@@ -44,8 +44,8 @@ use temper_step::TransitionTable;
 use crate::admitted::{Load, decide_load};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
 use crate::commit::{
-    CommitKey, CommitRecord, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after, every_commit,
-    kernel_request, kernel_set, platform_principal,
+    CommitKey, CommitRecord, MoveMachine, MoveRequest, Serving, WrittenRecord, append_fact_move, commit_time_after,
+    every_commit, kernel_request, kernel_set, platform_principal,
 };
 use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
@@ -1282,8 +1282,8 @@ struct Control<'a, G, A> {
     holds: &'a NodeHolds,
     /// What its node can find of this app's bundles, and that app's handle, if a host minted one.
     given: &'a G,
-    /// The bundle this actor's own machine serves, with its table, which it reads before what its node can find.
-    own: Option<(&'a str, &'a TransitionTable)>,
+    /// This actor's own machine, whose table it reads for the bundle that machine serves before what its node can find.
+    own: Option<&'a MoveMachine>,
     app: Option<ScopeHandle<AppScope>>,
     /// More than one bundle can serve this app on this node, so its actors follow the pointer.
     follows: bool,
@@ -1295,7 +1295,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// The table of this bundle of this app: its own machine's when it serves that bundle, else what its node finds.
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
         match self.own {
-            Some((serving, table)) if serving == bundle => Some(Ok(table.clone())),
+            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
             Some(_) | None => self.given.table_of(app, bundle),
         }
     }
@@ -2082,7 +2082,7 @@ pub(crate) fn serving_of_row(row: &[u8]) -> Result<Serving, MachineError> {
 /// not adopted.
 pub(crate) fn run_control(
     holds: &NodeHolds,
-    (given, own, follows): (&impl FindsTables, Option<(&str, &TransitionTable)>, bool),
+    (given, own, follows): (&impl FindsTables, Option<&MoveMachine>, bool),
     asks: &impl AsksTheDoor,
     request: &[u8],
     txn: &mut impl OnNode,

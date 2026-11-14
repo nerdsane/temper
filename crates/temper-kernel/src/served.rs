@@ -493,7 +493,7 @@ impl ActorMachine for ServedMachine {
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
-        let own = self.moves.as_ref().map(|own| (own.serving().bundle.as_str(), own.table()));
+        let own = self.moves.as_ref();
         self.control_read
             .map(|_| run_control(holds, (given, own, follows), &ByDoors(doors), request, txn))
     }
@@ -571,7 +571,8 @@ impl ActorMachine for ServedMachine {
             let nothing = NodeHolds::nothing();
             let mut stored = NothingStored { now_ms, wrote: false };
             let holds = self.holds.as_ref().unwrap_or(&nothing);
-            let reply = run_control(holds, (&NodeBundles::default(), None, false), &NoDoor, request, &mut stored)?;
+            let none = NodeBundles::default();
+            let reply = run_control(holds, (&none, None, false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
         if matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
