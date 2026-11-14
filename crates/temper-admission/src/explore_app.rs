@@ -2230,7 +2230,8 @@ fn children_named(
             for field in rows.values().flat_map(|row| row.fields.values()) {
                 ids_held(field, DepthLeft::of(RECURSION), &mut held);
             }
-            ids.extend(held.into_iter().filter(|(of, _)| *of == record).map(|(_, id)| id.clone()));
+            let of_its_type = held.into_iter().filter(|(of, _)| *of == record);
+            ids.extend(of_its_type.map(|(_, id)| id.clone()));
         }
         let ids: Vec<Value> = ids.into_iter().map(|id| id_value(record, id)).collect();
         let mut named = extended(all, key, &ids);
