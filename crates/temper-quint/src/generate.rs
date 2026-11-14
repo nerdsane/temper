@@ -133,7 +133,8 @@ fn imports(program: &Program<'_>, module: &Indexed<'_>, other: &Indexed<'_>) -> 
 }
 
 /// The records whose tables a View holds: a parent's children, or a child's parent and siblings, that its module imports,
-/// so a child that reads its parent imports it and the parent leaves that child out (decision 204 (c)).
+/// so a child that reads its parent imports it and the parent leaves that child out, and a child's own type, which it
+/// needs no import for (S-IR-04, decision 204 (c)).
 fn viewed<'p, 'a>(program: &'p Program<'a>, module: &Indexed<'a>, wire_name: &str) -> Vec<&'p Indexed<'a>> {
     let mut viewed = children_of(program, wire_name);
     if viewed.is_empty()
@@ -147,7 +148,7 @@ fn viewed<'p, 'a>(program: &'p Program<'a>, module: &Indexed<'a>, wire_name: &st
                 .filter(|other| record_of(other).is_some_and(|(wire, _)| wire == parent)),
         );
     }
-    viewed.retain(|other| other.name != module.name && imports(program, module, other));
+    viewed.retain(|other| other.name == module.name || imports(program, module, other));
     viewed
 }
 
@@ -257,10 +258,10 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             let Some((child_wire, _)) = record_of(child) else {
                 return refuse_missing(child, "record");
             };
-            out.push_str("    ");
-            out.push_str(child.name);
-            out.push_str("_rows: ");
-            out.extend([child.name, "::", child_wire, "Id -> ", child.name, "::Row,\n"]);
+            // Its own type's names are its module's own, which it can't qualify.
+            let of = if child.name == module.name { "" } else { "::" };
+            let at = if of.is_empty() { "" } else { child.name };
+            out.extend(["    ", child.name, "_rows: ", at, of, child_wire, "Id -> ", at, of, "Row,\n"]);
         }
         out.push_str("  }\n");
     }
@@ -463,8 +464,8 @@ fn write_template(
                 } else {
                     "_rows: in_group("
                 },
-                child.name,
-                "::",
+                if child.name == table { "" } else { child.name },
+                if child.name == table { "" } else { "::" },
                 child.name,
                 "_rows, id),\n",
             ]);
@@ -590,7 +591,12 @@ fn write_step(
         out.push_str("_keep\n");
         return Ok(());
     }
-    out.push_str("{\n    nondet id = oneOf(wrapper_ids)\n    any {\n");
+    // A child's id is its parent's and a part, so Quint picks one among the children its parent made too.
+    if parent_of(module).is_some() {
+        out.extend(["{\n    nondet id = oneOf(wrapper_ids.union(", table, "_rows.keys()))\n    any {\n"]);
+    } else {
+        out.push_str("{\n    nondet id = oneOf(wrapper_ids)\n    any {\n");
+    }
     let index = program.module_named(module.name).unwrap_or_default();
     for (one, (name, _)) in moves.iter().zip(inputs) {
         write_move_pick(program, index, module, name, "", out)?;
