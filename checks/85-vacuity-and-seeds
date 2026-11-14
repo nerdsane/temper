@@ -30,14 +30,15 @@
 #   fill asks for an intent on that cell: admitted, each seed holding each commit an intent made to the record its asking
 #   commit named.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
-#   being a child of its space: admitted, its basis naming that input as tried at each seat the state holds, since a
-#   child's id is made of its parent's and no slot names one.
+#   being a child of its space: admitted, its basis naming that input as tried at each child of the space's slots and
+#   each seat the state names, since a child's id is made of its parent's and no slot names one.
 # - pick-any-seat.qnt, the same with `pick` unguarded and a rule beside it that holds: its search finds the intent to a
 #   seat that isn't there, which names no path for a refusal, so the rule is rejected as false (S-WORK-12), and the fix
 #   it gives names that intent, which has no path to give it: guard the move that asks for it.
-# - pick-allowed-seat.qnt, the same with `pick` guarded on a seat id its space allows, which `allow` adds apart from
-#   making the seat: refused for the intent to an allowed seat that isn't there, which the search reaches only if a
-#   caller's child id can be one no record holds, as the kernel takes any (S-WORK-12).
+# - pick-named-seat.qnt, the same with `pick` guarded on the seat's id being its space's child at a part the caller
+#   names, read as text, which holds whether the seat is there or not: refused for the intent to a seat that isn't
+#   there, which the search reaches only if a caller's child id can be one no record holds, as a caller may give one
+#   (S-WORK-12).
 # - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
 #   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
 #   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every
@@ -250,7 +251,7 @@ case "$first" in
     "admission: admitted "*) echo "vacuity-and-seeds: pick-a-seat.qnt: admitted" ;;
     *) fail "pick-a-seat.qnt, whose pick is guarded on a seat its space holds, was not admitted: $first" ;;
 esac
-grep -qE "^bound vacuity: .*seat of pick \(and each stored Seat\) in \[" <<<"$said" ||
+grep -qF "seat of pick (each Seat under these Space slots at each text the search tries, and each a state names) in [" <<<"$said" ||
     fail "pick-a-seat.qnt's basis does not name its seat input as tried at each stored seat"
 # The same unguarded, with a rule that holds: the rule's search finds the send refused, and the fix names the send.
 said="$(admit pick-any-seat.qnt)" || exit 2
@@ -262,13 +263,13 @@ case "$first" in
     *) fail "pick-any-seat.qnt was not refused for its intent to a seat that isn't there, with a fix that names the send: $first" ;;
 esac
 
-# A child's id a guard can't tell from a stored child's, allowed and not there: the send to it is refused.
-said="$(admit pick-allowed-seat.qnt)" || exit 2
+# A child's id a guard can't tell from a stored child's, and not there: the send to it is refused.
+said="$(admit pick-named-seat.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
     *"refused "*": a verdict for every rule: the sends of "*": false: its receiver refuses a send, on this run: "*)
-        echo "vacuity-and-seeds: pick-allowed-seat.qnt: refused for its intent to an allowed seat that isn't there" ;;
-    *) fail "pick-allowed-seat.qnt was not refused for its intent to an allowed seat that isn't there: $first" ;;
+        echo "vacuity-and-seeds: pick-named-seat.qnt: refused for its intent to a seat that isn't there" ;;
+    *) fail "pick-named-seat.qnt was not refused for its intent to a seat that isn't there: $first" ;;
 esac
 
 # A spec with a module, the suite's pager where it is: its seeds run its module, so each names the module calls its nodes
