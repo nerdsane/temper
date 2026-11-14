@@ -64,7 +64,8 @@ struct Desk {
     /// What this node's work has said to keep loaded or not, in order, by the name the runtime holds each actor under.
     kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
-    now_ms: u64,
+    /// The run's clock, which a wait reads.
+    elapsed_ms: u64,
     /// Its node's wall clock, skew and all, as that node's transactions read `now`.
     wall_ms: u64,
     random: Schedule,
@@ -134,9 +135,9 @@ impl NodeSeam for Seam {
     }
 
     fn after(&self, wait: Milliseconds) -> Waiting<'_> {
-        let until = self.desk().now_ms.saturating_add(wait.0);
+        let until = self.desk().elapsed_ms.saturating_add(wait.0);
         Box::pin(std::future::poll_fn(move |_| {
-            if self.desk().now_ms >= until {
+            if self.desk().elapsed_ms >= until {
                 std::task::Poll::Ready(())
             } else {
                 std::task::Poll::Pending
@@ -300,7 +301,7 @@ impl NodesWork {
                 asked: vec![],
                 kept: vec![],
                 answers: BTreeMap::new(),
-                now_ms: 0,
+                elapsed_ms: 0,
                 wall_ms: 0,
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
@@ -353,11 +354,11 @@ impl NodesWork {
     }
 
     /// This node's turn, at this time and at this reading of its node's wall clock. Comes back with what it asked.
-    pub(crate) fn turn(&mut self, node: u64, (now_ms, wall_ms): (u64, u64)) -> Vec<Ask> {
+    pub(crate) fn turn(&mut self, node: u64, (elapsed_ms, wall_ms): (u64, u64)) -> Vec<Ask> {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
-        on.desk().now_ms = now_ms;
+        on.desk().elapsed_ms = elapsed_ms;
         on.desk().wall_ms = wall_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)

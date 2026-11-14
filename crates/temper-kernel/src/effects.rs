@@ -731,7 +731,11 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
-                send_by: if reader.present()? { Some(reader.number()?) } else { None },
+                send_by: if reader.present()? {
+                    Some(reader.number()?)
+                } else {
+                    None
+                },
             },
             b'n' => Self::No,
             _ => {
