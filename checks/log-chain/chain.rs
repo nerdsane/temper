@@ -1,4 +1,4 @@
-//! `checks/49-log-chain` (S-LOG-07): the chain as an app's tool sees it, from the real machine's answers.
+//! `checks/49-log-chain` (S-LOG-07): the chain as an app's tool sees it, from the kernel machine's answers.
 //!
 //! - A receipt names the head at its position, and a read the head at the position it reflects.
 //! - What the read of a range the policy permits returns walks whole against a head kept from a receipt, from the start or from
@@ -141,7 +141,7 @@ const OWNER: &str = "the-keeper";
 /// The role the app's policy lets read its commits.
 const KEEPER: &str = "keeper";
 
-/// The one machine, under the real door, with the one grant of the role that reads its commits.
+/// The one machine, under the one door, with the one grant of the role that reads its commits.
 fn machine() -> MoveMachine {
     let keeper = HeldGrant {
         holder: opaque(OWNER),
@@ -240,7 +240,7 @@ fn run(broken: &mut Vec<String>) -> Says {
         broken.push(format!("{} commits came back as {} entries", heads.len(), links.len()));
     }
     if verify(&links, &heads) != Verdict::Holds {
-        broken.push(format!("an honest log does not verify: {:?}", verify(&links, &heads)));
+        broken.push(format!("an untampered log does not verify: {:?}", verify(&links, &heads)));
     }
     let Some(past_compaction) = of_range(&mut machine, &mut one, OWNER, 2)? else {
         return Err("a range of commits from past the start refused the role the policy lets read them".to_owned());

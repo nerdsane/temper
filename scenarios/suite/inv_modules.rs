@@ -61,6 +61,20 @@ pub struct SendsOnceAJournaledStart {
     heard: Cell<u64>,
     /// The hosts of the destinations a calling module of each actor a look read declares, kept from look to look.
     hosts: RefCell<BTreeSet<String>>,
+    /// What the looks have counted of what the outside world heard ([`Counted`]).
+    counted: RefCell<Counted>,
+}
+
+/// How many times the outside world heard each door call's key at one of `hosts`, counted over its first `upto`
+/// requests, with `hosts` as many as `of_hosts`, and whether every log had been read at the look that counted them,
+/// which then passed: what the outside world heard only grows, and so do `hosts` and `started`, so a look counts only
+/// the requests past `upto`, unless `hosts` grew, when it counts them all again.
+#[derive(Debug, Default)]
+struct Counted {
+    upto: usize,
+    of_hosts: usize,
+    times: BTreeMap<String, usize>,
+    all_read: bool,
 }
 
 impl Invariant for DoorCallsJournaledOnce {
@@ -190,18 +204,38 @@ impl SendsOnceAJournaledStart {
         }
         // Whether every log has been read: a start a kept log holds may be what a request heard came from.
         let all_read = self.unread.none_left().is_ok();
-        let mut heard: BTreeMap<String, usize> = BTreeMap::new();
-        for request in seen.outside_heard() {
+        let mut counted = self
+            .counted
+            .try_borrow_mut()
+            .map_err(|_| broken(self.name(), in_use()))?;
+        let all = seen.outside_heard();
+        // Every key could break now when the counts start again or the last look had a log left unread; else only a key
+        // heard again since, as each other passed the last look and nothing it was held to has changed for it since.
+        let again = counted.of_hosts != hosts.len();
+        if again {
+            *counted = Counted::default();
+        }
+        let mut to_judge = BTreeSet::new();
+        for request in all.get(counted.upto..).unwrap_or_default() {
             let to_a_calling_module = request.tls_name.as_ref().is_some_and(|host| hosts.contains(host));
             if !to_a_calling_module {
                 continue;
             }
             for key in request.header(KEY_HEADER) {
-                *heard.entry(key.to_owned()).or_default() += 1;
+                *counted.times.entry(key.to_owned()).or_default() += 1;
+                to_judge.insert(key.to_owned());
             }
         }
-        self.heard.set(len_of(heard.len()));
-        for (key, times) in &heard {
+        counted.upto = all.len();
+        counted.of_hosts = hosts.len();
+        let judge_all = again || !counted.all_read;
+        counted.all_read = false;
+        self.heard.set(len_of(counted.times.len()));
+        let heard = counted
+            .times
+            .iter()
+            .filter(|(key, _)| judge_all || to_judge.contains(*key));
+        for (key, times) in heard {
             if *times > 1 {
                 return Err(broken(
                     self.name(),
@@ -215,6 +249,7 @@ impl SendsOnceAJournaledStart {
                 ));
             }
         }
+        counted.all_read = all_read;
         Ok(())
     }
 }

@@ -35,7 +35,7 @@
 //!   breaks this: it was decided past its window. A request a node's door answered itself is a run of that node that
 //!   begins and ends at once.
 //!
-//! The move holds if the real door, asked as its machine asks it, says what the client heard under some state in that
+//! The move holds if the one door, asked as its machine asks it, says what the client heard under some state in that
 //! range: lets it through for an applied move, its receipt, or a move refused only after the policy let it through (by
 //! its step, or by a child or key another record holds, or claims it needs, which production's `decide` reaches only
 //! once its first ask of the policy permits), and refuses it for one the policy refused. It is asked by production's

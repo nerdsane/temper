@@ -101,13 +101,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, Sources};
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::Principal;
 use temper_ir::kinds::record::STAMP_NAMES;
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
 use temper_sim::Event;
+use temper_step::interpret::reads_and_writes::ActionParts;
 
 use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -726,12 +727,12 @@ fn declares(app: &App, record: &Name) -> bool {
     app.records.iter().any(|declared| declared.name == *record)
 }
 
-/// This action spawns a record of this type in its move's entity group.
+/// This action spawns a record of this type in its move's entity group, by what the one step reads of it.
 fn spawns(action: &Action, record: &Name) -> bool {
-    action
-        .effects
+    ActionParts::of(action)
+        .spawns
         .iter()
-        .any(|effect| matches!(effect, Effect::Spawn { record: spawned, .. } if spawned == record))
+        .any(|(spawned, _)| spawned == record)
 }
 
 /// What a borrow of a judge's state says when another look already holds it.
