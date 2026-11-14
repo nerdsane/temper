@@ -1989,6 +1989,7 @@ fn failure(what: &str, stderr: &[u8]) -> String {
 
 pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let target = args.first().ok_or("plant needs an ID or all")?.clone();
+    let share = share_arg(&args[1..])?;
     if env::var_os(IN_PLANT).is_some() {
         return Err("a plant's check can't run plants".to_string());
     }
@@ -2008,6 +2009,16 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     for stray in &strays {
         println!("plant: {stray} would never run: a plant is plants/<ID>/<name>.patch, in plain words");
     }
+    let secs = last_secs(&state);
+    let chosen = match share {
+        Some((at, of)) => {
+            let checks = share_of(&chosen, &secs, at, of);
+            let named: Vec<&str> = checks.iter().map(|check| if check.is_empty() { "-" } else { check }).collect();
+            println!("plant: share {at} of {of} takes {} checks: {}", named.len(), named.join(" "));
+            chosen.into_iter().filter(|plant| checks.contains(plant.check.as_str())).collect()
+        }
+        None => chosen,
+    };
     if chosen.is_empty() {
         println!("plant: none to run for {target}");
         return Ok(target == "all" && strays.is_empty());
@@ -2052,7 +2063,6 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .collect();
     // The longest first, by each plant's seconds in the newest record of it here, and one with none before all of
     // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it.
-    let secs = last_secs(&state);
     let took = |plant: &Plant| {
         secs.get(&format!("{}/{}", plant.id, plant.name))
             .copied()
@@ -2215,8 +2225,56 @@ impl Drop for Running<'_, '_> {
     }
 }
 
+/// `plant <ID|all> --share <i>/<n>`: the share of the plants this run takes, when the background checks split one plant
+/// run over several machines; none without it.
+fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
+    match rest {
+        [] => Ok(None),
+        [flag, value] if flag == "--share" => {
+            let parsed = value
+                .split_once('/')
+                .and_then(|(at, of)| Some((at.parse::<usize>().ok()?, of.parse::<usize>().ok()?)));
+            match parsed {
+                Some((at, of)) if 1 <= at && at <= of => Ok(Some((at, of))),
+                _ => Err(format!("--share takes <i>/<n>, with i from 1 to n, not {value:?}")),
+            }
+        }
+        _ => Err(format!("plant takes an ID or all, then --share <i>/<n> or nothing, not {rest:?}")),
+    }
+}
+
+/// The checks that share `at` of `of` takes, of the plants chosen. Each share takes whole checks, so a check's clean run
+/// happens on one machine only, once, and each plant is judged there against its own check's clean answer, as in a run
+/// of all of them on one machine. The checks go longest first, by their plants' seconds in the newest record of each
+/// here (`last_secs`; a plant with none counts as the longest recorded, and each plant as at least 1), the name first on
+/// a tie, each to the share with the fewest seconds so far, the lowest on a tie. Every share reads the same plants at
+/// the same commit, and the same records once the background checks give each machine the records of the machine that
+/// keeps them, so the shares together take each check once. Which share takes a check changes how its plants are
+/// judged in nothing: it is the split of one run's work, as the benches split a run's on one machine.
+fn share_of<'a>(chosen: &[&'a Plant], secs: &HashMap<String, u64>, at: usize, of: usize) -> BTreeSet<&'a str> {
+    let longest = secs.values().copied().max().unwrap_or(0);
+    let mut by_check: BTreeMap<&str, u64> = BTreeMap::new();
+    for plant in chosen {
+        let took = secs.get(&format!("{}/{}", plant.id, plant.name)).copied().unwrap_or(longest);
+        let sum = by_check.entry(plant.check.as_str()).or_default();
+        *sum = sum.saturating_add(took.max(1));
+    }
+    let mut checks: Vec<(&str, u64)> = by_check.into_iter().collect();
+    checks.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut loads = vec![0u64; of];
+    let mut taken = BTreeSet::new();
+    for (check, sum) in checks {
+        let least = (0..of).min_by_key(|share| (loads[*share], *share)).unwrap_or(0);
+        loads[least] = loads[least].saturating_add(sum);
+        if least + 1 == at {
+            taken.insert(check);
+        }
+    }
+    taken
+}
+
 /// Each plant's seconds as the newest record of it here gives them (`record`), by its ID and name. Only the order the
-/// work starts in reads them, never a verdict.
+/// work starts in, and which share of a split run takes each check (`share_of`), read them, never a verdict.
 fn last_secs(state: &Path) -> HashMap<String, u64> {
     let entries = fs::read_dir(state.join("plants")).into_iter().flatten().flatten();
     let mut records: Vec<(SystemTime, PathBuf)> = entries
