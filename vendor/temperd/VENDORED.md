@@ -233,12 +233,13 @@ production code run in DST, and none copies temperd's logic into v2. Each is dro
   holds no log there. Every judge of the suite reads a node's log through it, once a look (`Observed::log_read`,
   scenarios/suite/invariant.rs, through temper-sim's `NodeView::rows_or_failure`): through `Observed::log_rows`,
   directly or by scenarios/suite/unread.rs, or, for inv_door's walk of the logs, through `Observed::served_rows`, which
-  says a failure as text. None of them weighs a failure's kind or cause: every failed read is `Err`, and each keeps that
-  log for its later looks and the run's end, after the quiet phase, where a read that still fails breaks it
-  (scenarios/suite/unread.rs, and inv_door's own list); a `Damaged` read is kept as any failed read is, until that copy
-  reads again. No judge keeps a log by the run's record of a changed disk any more: the storm reads every log of such a
-  node at every look. The kind only says, in what is kept, which way the read failed. inv_grants keeps each move it
-  can't judge for a log it can't read, for its later looks and the run's end, breaking on a lock a handler's panic
+  says a failure as text. None of them weighs a failure's kind or cause: every failed read is `Err`. The judges that
+  read through scenarios/suite/unread.rs, inv_grants and inv_door's own list keep that log for their later looks and the
+  run's end, after the quiet phase, where a read that still fails breaks it, and a `Damaged` read is kept as any failed
+  read is, until that copy reads again; inv_keys' end look and inv_reads' pass over a log they can't read, as the other
+  judges' to judge. No judge keeps a log by the run's record of a changed disk any more: the storm reads every log of
+  such a node at every look. The kind only says, in what is kept, which way the read failed. inv_grants keeps each move
+  it can't judge for a log it can't read, for its later looks and the run's end, breaking on a lock a handler's panic
   poisoned at once. The suite's schedules read through `Observed::log`, which reads as main read before the deferral: it
   skips a `DiskRefused` read while the run's record (`World::reads_failing`) says a drawn `DiskReadsFail` has that
   node's reads fail, and a `Damaged` read on a node the run's record says a fault changed the disk of
