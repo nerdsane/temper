@@ -1,4 +1,5 @@
 check: 85-vacuity-and-seeds
+line: intents-and-a-child.qnt, whose intents move a hive and its cell, was not admitted
 by: plantwriter-2
 why: S-VERIFY-10 (admission's seed set holds each commit to what the step does on its record): the kernel lists a delivered move's written records last first, so a commit an intent, a message, a module's answer or an effect's answer runs, when its move writes more than one record, writes some other record first, not the one it was asked on; a request's and a fire's commits are as they were.
 
