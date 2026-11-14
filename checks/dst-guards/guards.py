@@ -31,7 +31,7 @@ each simulator function named `weight...` (the fault weights, arm by arm) and of
 `as_a_node_runs` (a run's defaults), and holds each to its pin.
 
 Each guard's list sits beside this file. A line of `copies.txt` or a row of `fault-free.txt` marked `owed` is a
-pathology found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
+violation found on main at `BASE` that may only shrink: it must still be found at `BASE`, as many times or more, so no
 line can be written in for a new copy or phase, and a line no longer found fails, saying "a listed violation is
 gone; delete its row" (for a pin, "a pinned number is gone"), until the change that removed its thing removes it too.
 A row of `fault-free.txt` that names a SPEC ID and says why is a phase that draws no faults on purpose. A pin of `numbers.txt` marked `base` must hold how the number was written at `BASE`; anything else takes
@@ -46,7 +46,7 @@ that names no decision saying so. Exit 1 is a finding, exit 2 that this could no
 can't see: a copy with its shape changed or under `SHORTEST_COPY`, a rule re-derived in other words, a trait
 implemented through a macro, a fault-free wait under another name or inside a helper (a helper that quiets is counted
 once, where it calls), a floor written as a literal in an assertion, and whether a decision row says what its pin
-says; the inventory in the records (run/unit-notes/dst-pathologies.md) and the reviews are what catch those.
+says; the simulator inventory in the records and the reviews are what catch those.
 """
 import hashlib
 import os
@@ -77,7 +77,7 @@ OTHER_DEPENDENCIES = {
     "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
 }
 SEAMS = {
-    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, randomness, sends, module runs",
+    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, sends, module runs; its jitter is no I/O, and both sides draw it from temper_host::Jitter",
     "temper_io::net::Network": "the network",
     "temper_io::net::Stream": "a connection on the network",
     "temper_egress::client::World": "the network an egress client goes out on",
@@ -86,7 +86,6 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
-    "temper_egress::vault::Draws": "the vault's randomness, which a node's shell gives it and the seed draws here",
     "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }

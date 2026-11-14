@@ -3,8 +3,8 @@
 # ranges over its group's root by one binder and reads a table otherwise only by a lookup written in place, keyed by
 # as many ChildId steps over that bound id as the table is below the root, and a rule not proven that reaches another
 # actor's records is refused as needing coordination (DST findings 205, 206).
-# None of this is a real path, so 61-no-unrun-code doesn't count what this runs as run (decision 109), as with
-# 49-paths-nothing-else-runs: what only this reaches is on that check's list, and in docs/NOT-WIRED.md.
+# None of this is a path production takes, so 61-no-unrun-code doesn't count what this runs as run (decision 109), as
+# with 49-paths-nothing-else-runs: what only this reaches is on that check's list, and in docs/NOT-WIRED.md.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-VERIFY-03"]
 # route = "proven"

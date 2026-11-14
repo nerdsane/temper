@@ -208,8 +208,8 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
     if let Some(escape) = TRUST_ESCAPES.iter().find(|word| words.contains(*word)) {
         return Some(ModuleStepFailed::Names(escape));
     }
-    let called = lexemes.windows(3).find_map(|three| match three {
-        [called, bang, open] if bang == "!" && ["(", "[", "{"].contains(&open.as_str()) => {
+    let called = (0..lexemes.len()).find_map(|at| match lexemes.get(at..)? {
+        [called, bang, open, ..] if bang == "!" && ["(", "[", "{"].contains(&open.as_str()) => {
             PLACE_MACROS.iter().copied().find(|one| *one == called.as_str())
         }
         _ => None,

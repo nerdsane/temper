@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # One try of a bundle, as a session's reply or a pilot bundle comes: the authored spec on stdin, its marked part written by
-# the real generator, then the real `temper-admission` with its pinned tools on the search path. It prints what admission
-# said, what its record says of each rule, since a rejected rule's run is said only there, and last a line
-# `moves=<n> moves_with_modules=<n> rules=<n>` of what the one loader read, when it took the file. Exit 0 means admission
-# said what it says, whichever way: this judges nothing. Exit 2 means it could not run.
+# the production generator, then the production `temper-admission` with its pinned tools on the search path. It prints
+# what admission said, what its record says of each rule, since a rejected rule's run is said only there, and last a
+# line `moves=<n> moves_with_modules=<n> rules=<n>` of what the one loader read, when it took the file. Exit 0 means
+# admission said what it says, whichever way: this judges nothing. Exit 2 means it could not run.
 set -uo pipefail
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/83-authoring-pilot}"
