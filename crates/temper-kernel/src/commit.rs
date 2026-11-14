@@ -68,7 +68,9 @@ use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
