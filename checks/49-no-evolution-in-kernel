@@ -7,7 +7,7 @@
 # runtime's store only as Txn's own methods, with the key it was handed; what the bucket holds is named only
 # from a scope handle's prefix; and no kernel crate depends on another way into what the runtime stores. The
 # crate graph's own check refuses a file or a socket in a crate without that permission.
-# Then through the real machine: a walk of moves over a fixture app reads no row it does not also write.
+# Then through the production machine: a walk of moves over a fixture app reads no row it does not also write.
 # covers = ["S-EVOLVE-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# TLS out on the serving program itself (Sesh, decision 138 item 7 and decision 143 item 12), as a real process on a real
-# bucket: the node's vault keeps its key table and sealed values on a store that speaks only TLS, a second SeaweedFS with
-# a certificate from an authority made here, so the node's own client meets a TLS server it did not make. A node told
-# of that authority in --egress-authorities puts an app's data key and a person's sealed value on the store; a node
-# told of no authority reaches no https address, so the same write reaches nothing there; and a node told of a file that
-# holds no certificate does not start. The node's listener is plain HTTP on loopback, as every first-run tool runs it.
+# TLS out on the serving program itself (Sesh, decision 138 item 7 and decision 143 item 12), as an OS process on a
+# SeaweedFS bucket: the node's vault keeps its key table and sealed values on a store that speaks only TLS, a second
+# SeaweedFS with a certificate from an authority made here, so the node's own client meets a TLS server it did not make.
+# A node told of that authority in --egress-authorities puts an app's data key and a person's sealed value on the store;
+# a node told of no authority reaches no https address, so the same write reaches nothing there; and a node told of a
+# file that holds no certificate does not start. The node's listener is plain HTTP on loopback, as every first-run tool
+# runs it.
 # The bucket stays the pinned runtime's own client, below the seam. Exit 1 means a promise is broken, and exit 2 that
 # this could not run.
 # covers = ["S-DOOR-03"]

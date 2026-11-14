@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A real node's typed status (S-CLUSTER-07), by tools/first-run/status.sh on a real process, a real bucket and real disk:
+# A temper-serve node's typed status (S-CLUSTER-07), by tools/first-run/status.sh on an OS process, a SeaweedFS bucket
+# and the host's disk:
 # the platform reads the cluster's status, which names this node and its kernel commit and says the cluster is not
 # durable, and one app's, and its wait on that app's status is answered once the node serves the deploy its owner sent,
 # with no polling (S-WORK-04). A deploy answers at once (decision 191 (o)), and a waiter follows the status with ?after=

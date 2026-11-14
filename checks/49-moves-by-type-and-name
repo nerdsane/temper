@@ -2,12 +2,13 @@
 # A move is named by its record type and its name, as the URL `<Set>('<id>')/App.<Action>` carries it (decision 191 (o),
 # Sesh: "renamed moves - yes recommended"), so two types may each declare a move of one name and each keeps its own.
 # The fixture's three types each declare `close`, two of them a first move `open`, and one is a child of another. Through
-# the real generator and the one loader it loads with each move its own action, and one type declaring one name twice is
-# still refused (checks/moves-by-type/loads.rs). Then each request's path goes through temper-api's own route to the real
-# machine of its actor, under the real Cedar door, and the commit it leaves says it ran its own type's move and wrote
-# only its own type's record: a Line's close in an Order's group closes the Line and not the Order, an Order's and a
-# Shelf's under one id are each their own, and a set that declares no move of a name runs none of another type's
-# (checks/moves-by-type/routes.rs). Exit 1 means a promise is broken, and exit 2 means this could not run.
+# the production generator and the one loader it loads with each move its own action, and one type declaring one name
+# twice is still refused (checks/moves-by-type/loads.rs). Then each request's path goes through temper-api's own route
+# to the production machine of its actor, under the production Cedar door, and the commit it leaves says it ran its own
+# type's move and wrote only its own type's record: a Line's close in an Order's group closes the Line and not the
+# Order, an Order's and a Shelf's under one id are each their own, and a set that declares no move of a name runs none
+# of another type's (checks/moves-by-type/routes.rs).
+# Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["S-IR-05"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).

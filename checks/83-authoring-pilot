@@ -7,10 +7,11 @@
 # (B-15's default). Each of these lines opens `judged elsewhere: `, the one kind of line `temper-v2` shows of a check that passes,
 # so they are in the checks' output. They are in no record the ledger counts, and `temper-v2 status` does not show them.
 #
-# What can be red: the three bundles those sessions wrote must still be admitted, through the real generator and the real
-# admission, so a parser change that refuses a construct they use fails this. And a corpus that shrank is a promise kept by
-# testing less of it, so three bundles and a row for each app in each skin, with and without rules, must be there. Exit 1 means a
-# bundle is no longer admitted or a row or a stated margin is gone, and exit 2 means this could not run.
+# What can be red: the three bundles those sessions wrote must still be admitted, through the production generator and
+# the production admission, so a parser change that refuses a construct they use fails this. And a corpus that shrank is
+# a promise kept by testing less of it, so three bundles and a row for each app in each skin, with and without rules,
+# must be there. Exit 1 means a bundle is no longer admitted or a row or a stated margin is gone, and exit 2 means this
+# could not run.
 # It is a script, not agents using a live v2 as users, which is what SPEC's route for B-15, qa, is, so it
 # can't meet that row.
 # covers = ["B-15"]
