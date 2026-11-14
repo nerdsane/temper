@@ -303,6 +303,9 @@ pub struct Judge {
     /// moment it was taken at (front.rs).
     pub tried: Vec<invariant::FrontTry>,
     pub taken: Vec<(u64, u64)>,
+    /// What the invariants' looks while the run goes on have decoded of each node's log of each actor, so a look decodes
+    /// again only the rows that are not as they were (`invariant::commits_of`).
+    decoded: invariant::DecodedLogs,
 }
 
 impl Judge {
@@ -444,7 +447,8 @@ impl Scenario for Judge {
             &self.actors,
             (&self.apps, &self.served),
         )
-        .trying(&self.tried, &self.taken);
+        .trying(&self.tried, &self.taken)
+        .decoding(&self.decoded);
         for invariant in &self.invariants {
             let covers = invariant.covers().join(", ");
             invariant
@@ -851,6 +855,7 @@ impl Run {
             moves: vec![],
             tried: vec![],
             taken: vec![],
+            decoded: invariant::DecodedLogs::default(),
         };
         let mut sim = Sim::<PlatformMachine>::start(seed, options, &mut judge)
             .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
