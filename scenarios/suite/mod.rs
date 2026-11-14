@@ -57,6 +57,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: |seed| a_storm(seed, &storm::FOLLOW_ONS),
     },
     Entry {
+        name: "outside_work_holds_through_a_storm",
+        run: |seed| a_storm(seed, &storm::OUTSIDE_WORK),
+    },
+    Entry {
         name: "tenants_and_sign_in_hold_through_a_storm",
         run: |seed| a_storm(seed, &storm::TENANTS_AND_SIGN_IN),
     },
