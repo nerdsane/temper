@@ -79,20 +79,19 @@
 //!   a fresh counter, the stopped holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails
 //!   with the last try's words. A keyed write held twice it leaves to the suite's `a_repeat_gets_its_first_receipt`,
 //!   which holds at every step that no key is in two commits of one log.
-//! - A life of a node begun where its last life began. On the counter's app again, whose data key the storm's own setup
-//!   made before any fault, as a schedule whose subject is not installing sets up (decision 207), the faults on after
-//!   it: the platform writes one of the app's vault keys at another node, so the holders that write asks are up; a node
-//!   runs its wall clock as far ahead of the run's as a skew can, crashes and boots at once, and its program begins at
-//!   a wall ms; the platform writes another of the app's keys at exactly that node's front, one try at a time, for as
-//!   long as a lease, which its shell seals on its own vault before it answers; its clock then steps back to that ms,
-//!   as a clock an operator or a time server puts back does, and it crashes and boots at once, so its next life begins
-//!   at the same ms on its clock; and the platform writes a third key there the same way. The race is placed when both
-//!   lives began at one ms and each of their writes was answered done at that node in that life, said at its end
-//!   (`note: ... life: ...`). The two values are under one data key, and `a_nonce_seals_under_a_key_once` says at each
-//!   step whether their nonces were one (DST-FINDINGS 233): a node's draws keyed on its boot's wall ms draw them alike.
-//!   A life whose ms differs, a node that leaves its life on the way, or a write not answered done is a race not
-//!   placed, said with "nothing tested", and the next try goes on; with none of `MOVED_TRIES` placed, the run fails
-//!   with the last try's words.
+//! - A life of a node begun where its last life began. On the counter's app again, whose data key the install path
+//!   made: the platform writes one of the app's vault keys at another node, so the holders that write asks are up; a
+//!   node runs its wall clock as far ahead of the run's as a skew can, crashes and boots at once, and its program
+//!   begins at a wall ms; the platform writes another of the app's keys at exactly that node's front, one try at a
+//!   time, which its shell seals on its own vault before it answers; its clock then steps back to that ms, as a clock
+//!   an operator or a time server puts back does, and it crashes and boots at once, so its next life begins at the same
+//!   ms on its clock; and the platform writes a third key there the same way. The race is placed when both lives began
+//!   at one ms and each of their writes was answered done at that node in that life, said at its end (`note: ... life:
+//!   ...`). The two values are under one data key, and `a_nonce_seals_under_a_key_once` says at each step whether their
+//!   nonces were one (DST-FINDINGS 233): a node's draws keyed on its boot's wall ms draw them alike. A life whose ms
+//!   differs, a node that leaves its life on the way, or a write not answered done is a race not placed, said with
+//!   "nothing tested", and the next try goes on; with none of `MOVED_TRIES` placed, the run fails with the last try's
+//!   words.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, but the clock-back schedule's, which is S-COMMIT-01's, and what the
@@ -1209,11 +1208,10 @@ fn written_anywhere(run: &mut Run, to: To, app: (&str, &str), handle: &str) -> R
     Ok(Some(told))
 }
 
-/// That write at exactly this node's front, one try at a time and none at any other node, asked again under its key
-/// while the node stays in the life it is in, until the run's clock is past a lease from its first try, so a lease the
-/// node's last life held has run out, and for no more than `DRIVE_STEPS` tries: nothing once it is answered done, so
-/// that node's shell sealed every value it sealed for it, on its own vault, in this life, before it answered; else what
-/// it was told, and where.
+/// That write at exactly this node's front, one try at a time and none at any other node, asked again under its key up
+/// to `TRIES` times while the node stays in the life it is in: nothing once it is answered done, so that node's shell
+/// sealed every value it sealed for it, on its own vault, in this life, before it answered; else what it was told, and
+/// where.
 fn sealed_at(run: &mut Run, node: u64, app: (&str, &str), handle: &str) -> Result<Option<String>, Failure> {
     let life_of = |run: &Run| {
         run.sim
@@ -1225,11 +1223,7 @@ fn sealed_at(run: &mut Run, node: u64, app: (&str, &str), handle: &str) -> Resul
     };
     let life = life_of(run);
     let mut told = String::new();
-    let until_ms = run.sim.world().elapsed_ms().saturating_add(past_the_lease(run));
-    for _ in 0..DRIVE_STEPS {
-        if run.sim.world().elapsed_ms() > until_ms {
-            break;
-        }
+    for _ in 0..TRIES {
         let request = a_key_written(run, app, handle, run.sim.world().elapsed_ms());
         let answer = run.once_at_a_front(node, request)?;
         if life_of(run) != life {
@@ -1340,14 +1334,17 @@ pub fn a_life_begun_where_its_last_life_began(seed: u64) -> Ending {
     scheduled_on_lives(seed)
 }
 
-/// The life schedule's run: its apps installed by the storm's own setup with the seed's faults held, and the faults
-/// begun, as a written schedule whose subject is not installing starts (decision 207), and its race tried under them
-/// until it is placed or `MOVED_TRIES` have missed.
+/// The life schedule's run: started as the storm starts one, its setup until a counter is installed, under the seed's
+/// faults, and its race tried until it is placed or `MOVED_TRIES` have missed.
 fn scheduled_on_lives(seed: u64) -> Ending {
-    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+    let mut run = match Run::start(seed) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter app.
+    if let Err(failure) = run.set_up_a_counter() {
+        return run.ended(Some(failure));
+    }
     tried_up_to(run, MOVED_TRIES, |run, at| {
         let tried = a_life_begun_where_the_last_began(run, seed, at);
         if let Err(Missed::Placing(failure)) = &tried {
