@@ -2600,14 +2600,14 @@ impl Run {
         Ok(())
     }
 
-    /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with the timers of the nodes up as it
-    /// begins running,
+    /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
     /// its work done and the seed's faults drawn meanwhile (`Sim::pass`), so that a timer the storm's apps arm comes due
-    /// under them.
+    /// under them. It names every node of the run, not only those up as it begins, so that one that comes back meanwhile
+    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends.
     fn time_passes(&mut self) -> Result<(), Failure> {
         let ms = TIME_MS[self.time_draw.choose(TIME_MS.len())];
-        let nodes: Vec<u64> = self.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
-        self.sim.pass(ms, &nodes, &mut self.judge)
+        let every = self.swarm.nodes.clone();
+        self.sim.pass(ms, &every, &mut self.judge)
     }
 
     /// A caller asks again, at a node's front, a move of the storm's the client finished, under its own key (decision 208,
