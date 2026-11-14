@@ -43,7 +43,7 @@ At `pause`, no plant but `the-sweep-takes-only-what-is-a-tick-past-the-window` a
 
 ## Finding UR3-1: the once-a-window bound is read from the sweep's own bookkeeping
 
-`at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from `due`, computed from `last_sweep`, the same time the guard reads. A sweep that keeps that time wrong breaks S-READ-08's "at most once per window, counted in B-07" and the property can't see it: with `last_sweep` set to the cutoff (now less a window), the sweep runs at time 2 and again at time 3, each taking an object, and every property holds. That is the shape of a real slip, a sweep that records how far it listed rather than when it ran.
+`at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from `due`, computed from `last_sweep`, the same time the guard reads. A sweep that keeps that time wrong breaks S-READ-08's "at most once per window, counted in B-07" and the property can't see it: with `last_sweep` set to the cutoff (now less a window), the sweep runs at time 2 and again at time 3, each taking an object, and every property holds. That is the shape of a slip an implementation could make, a sweep that records how far it listed rather than when it ran.
 
 Run 2 shows the proposal works. `finding-sweep-ghost-*` add a ghost, `swept_at`, set in `next_state` at each sweep that runs, and the property `no_two_sweeps_in_one_window`, which reads it:
 
