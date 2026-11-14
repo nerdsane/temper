@@ -80,8 +80,10 @@ pub async fn node_program<S: ProgramSeam>(
     let reports = seam.first_start(&config).await;
     for one in &followed {
         if let Some(body) = one.ask() {
+            // The window counts from the ask (decision 210), so the clock is read before it is sent.
+            let asked_ms = seam.mono_ms();
             let reply = seam.ask(one.control(), body).await;
-            one.heard(reply.as_deref(), seam.mono_ms());
+            one.heard(reply.as_deref(), asked_ms);
         }
     }
     let began = seam.run_off_handlers(parts);

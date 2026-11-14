@@ -203,6 +203,8 @@ pub trait Sees {
     fn stored(&self, actor: &str) -> bool;
     /// The time on a clock with no skew.
     fn wall_ms(&self) -> u64;
+    /// How many transitions the run has taken, this one included.
+    fn transition(&self) -> usize;
     /// What the operator's object store holds, by each object's target, as someone with access to the store reads it.
     fn store_objects(&self) -> BTreeMap<String, Vec<u8>>;
     /// The cluster's name each node's key table is under and the root key each was configured with, if the run told its
@@ -731,6 +733,9 @@ impl Sees for Observed<'_> {
     fn wall_ms(&self) -> u64 {
         Observed::wall_ms(self)
     }
+    fn transition(&self) -> usize {
+        self.world.transition()
+    }
     fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
         self.world.store_objects()
     }
@@ -1048,6 +1053,9 @@ impl Sees for Snapshot {
     }
     fn wall_ms(&self) -> u64 {
         self.wall_ms
+    }
+    fn transition(&self) -> usize {
+        self.transition
     }
     fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
         self.objects.clone()

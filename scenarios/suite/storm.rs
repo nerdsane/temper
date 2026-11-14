@@ -348,12 +348,15 @@ impl Judge {
                     self.runs.push(run);
                 }
             }
+            // A run's end, where only one run of that actor under that epoch is open on that node: with two, which one
+            // ended can't be told, so neither's span is cut short, and each is bounded by its move's answer.
             Event::Finished { node, actor, epoch, .. } => {
                 let mono_ms = on(*node).and_then(|view| view.mono_ms());
                 let open = |run: &&mut RunStarted| {
                     run.node == *node && run.actor == *actor && run.epoch == Some(*epoch) && run.ended.is_none()
                 };
-                if let (Some(run), Some(mono_ms)) = (self.runs.iter_mut().rev().find(open), mono_ms) {
+                let mut runs = self.runs.iter_mut().filter(open);
+                if let (Some(run), None, Some(mono_ms)) = (runs.next(), runs.next(), mono_ms) {
                     run.ended = Some((mono_ms, world.transition()));
                 }
             }

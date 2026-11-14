@@ -41,8 +41,7 @@ use crate::program::{asks_before_a_request, asks_on_a_commit};
 /// Whether an answer a node heard to an ask it sent at `asked_ms` on its monotonic clock still counts at `mono_ms` on
 /// it: S-POLICY-04's window until the barrier lands, for what a node last heard a tenant's platform log answer (decision
 /// 200), and for what it last adopted of an app's grants (decision 178, DST-FINDINGS 209). Counted from when the ask
-/// that the answer answered was sent, so an answer however long in flight is no more than 10 s stale (the lead's ruling
-/// on decision 200: stricter than counting from the answer heard, which a delayed answer would stretch), and on the
+/// that the answer answered was sent, so an answer however long in flight is no more than 10 s stale (decision 210: stricter than counting from the answer heard, which a delayed answer would stretch), and on the
 /// monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is handed this.
 #[must_use]
 pub fn heard_within_the_window(asked_ms: u64, mono_ms: u64) -> bool {
@@ -56,8 +55,9 @@ pub fn heard_within_the_window(asked_ms: u64, mono_ms: u64) -> bool {
 #[derive(Debug, Default)]
 struct Place {
     adopted: Option<AdoptedGrants>,
-    /// When on its node's monotonic clock this life last adopted an answer of the control actor: S-POLICY-04's window
-    /// counts from here (decision 178, DST-FINDINGS 209), not from the last ask, which may have found no answer.
+    /// When on its node's monotonic clock this life sent the ask of the latest answer of the control actor it adopted:
+    /// S-POLICY-04's window counts from here (decision 178, DST-FINDINGS 209, decision 210), not from the last ask, which
+    /// may have found no answer, nor from the answer heard, which may have been long in flight.
     heard_ms: Option<u64>,
     wanted: bool,
     asking: bool,
@@ -136,9 +136,9 @@ impl GrantsHere {
             .is_some_and(|place| place.starts.iter().any(|(one, _)| one == start))
     }
 
-    /// Whether this life last adopted an answer within the window of this reading of its node's monotonic clock
-    /// ([`heard_within_the_window`]): S-POLICY-04's window (decision 178), in which it may decide a caller's request under
-    /// what it adopted.
+    /// Whether this life sent the ask of the answer it adopted within the window of this reading of its node's monotonic
+    /// clock ([`heard_within_the_window`]): S-POLICY-04's window (decision 178, counted from the ask by decision 210), in
+    /// which it may decide a caller's request under what it adopted.
     fn in_window(&self, mono_ms: u64) -> bool {
         let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
         heard.is_some_and(|heard| heard_within_the_window(heard, mono_ms))
@@ -251,7 +251,8 @@ impl FollowedGrants {
     /// node asks once `GRANTS_ASK_AGAIN` has passed since this following last asked, whether or not a machine here has
     /// needed the grants (S-POLICY-04's window, decision 178; DST findings 181). The node that decides the request may be
     /// another, its actor's holder. An ask with no answer leaves the older grants in place, but the window counts from the
-    /// last answer heard, so past it no caller's request is decided under them (DST-FINDINGS 209).
+    /// ask of the last answer adopted (decision 210), so past it no caller's request is decided under them (DST-FINDINGS
+    /// 209).
     pub fn before_a_request(&self, now_ms: u64) -> Option<Vec<u8>> {
         if self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms) {
             return self.ask();
@@ -503,11 +504,11 @@ impl NodeGrants {
     /// something it couldn't decide, having adopted none of that app's grants, or none heard within their window
     /// (DST-FINDINGS 209): a start's ask that was lost, or one never answered, leaves a life so, and so does a cut from
     /// the control actor, and only an ask brings it out. Each such app is asked at most once for each time a machine
-    /// found it so, which is the node asking as it is asked (S-WORK-04), never on a clock. A node's program looks at
+    /// wanted its grants with none adopted or past their window, which is the node asking as it is asked (S-WORK-04), never on a clock. A node's program looks at
     /// this at each turn of its pointers, and the simulator at each node's grants turn (DST-FINDINGS 161).
     ///
     /// An app this life found as it ran is looked for among `held`, the actors this node holds, each through the one door
-    /// from the name its runtime holds it under, which the program lists only once some machine here has wanted its
+    /// from the name its runtime holds it under, which the program lists only when some machine here has wanted its
     /// grants: the machine that wanted them is one of its actors', and its place is kept by its app, so only an actor of
     /// it reaches it. A node may hold such an app's actors with no caller ever asking through its own door, as each other
     /// node's door hands its callers' requests on to the holder, and nothing else here would ask for it there. The mark

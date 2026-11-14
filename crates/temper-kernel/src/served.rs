@@ -156,7 +156,7 @@ pub trait FindsTables {
         None
     }
     /// Whether the ask of the answer of this app's grants this life adopted was sent within S-POLICY-04's window
-    /// (decision 178; counted from that ask, the lead's ruling on decision 200), by its node's own monotonic clock, at
+    /// (decision 178; counted from that ask, decision 210), by its node's own monotonic clock, at
     /// the time a run is decided: a caller's request is decided under them only while it was. Read before
     /// [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
     fn grants_in_their_window(&self, _app: &ScopeHandle<AppScope>) -> bool {

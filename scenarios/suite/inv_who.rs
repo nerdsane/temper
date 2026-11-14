@@ -25,7 +25,7 @@
 //!   (`FrontTry::life`), had taken that log's answer of that person's standing, found, before its shell made its first
 //!   ask past verifying, its window counted from when the answer's own ask was made, no more than 10 s before that ask
 //!   on the node's own monotonic clock (`made_mono` of the answer's ask against `made_mono` of the deciding ask: the
-//!   lead's ruling on decision 200, that the window counts from the ask, not the answer heard), read at or past the last write or Gone of that log it took, with no refusal of
+//!   decision 210, that the window counts from the ask, not the answer heard), read at or past the last write or Gone of that log it took, with no refusal of
 //!   that standing, and no write or Gone of that log, taken since. What came before the decision is told by the
 //!   shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts only if a shell of that node took it
 //!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. The decision is

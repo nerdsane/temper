@@ -57,7 +57,7 @@ pub trait ShellsNode {
     /// the node's `NodeClaims` to keep, its window counted from that send, or to end what it kept, as it says.
     fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], asked: (bool, u64));
     /// This node's monotonic clock now, read as an ask is sent: what it keeps of the answer counts in its window from
-    /// then (decision 200, and the lead's ruling that the window counts from the ask, so no answer is more than 10 s
+    /// then (decision 200, and decision 210, that the window counts from the ask, so no answer is more than 10 s
     /// stale however long it took).
     fn mono_ms(&self) -> u64;
 }
