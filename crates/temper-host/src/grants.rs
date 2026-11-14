@@ -38,14 +38,15 @@ use temper_kernel::served::HeldBundle;
 use crate::FollowsGrants;
 use crate::program::{asks_before_a_request, asks_on_a_commit};
 
-/// Whether what a node heard at `heard_ms` on its monotonic clock still counts at `mono_ms` on it: S-POLICY-04's window
-/// until the barrier lands, for what a node last heard a tenant's platform log answer (decision 200), and for what it
-/// last adopted of an app's grants (decision 178, DST-FINDINGS 209). Counted from the answer heard, never the ask
-/// sent, and on the monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is
-/// handed this.
+/// Whether an answer a node heard to an ask it sent at `asked_ms` on its monotonic clock still counts at `mono_ms` on
+/// it: S-POLICY-04's window until the barrier lands, for what a node last heard a tenant's platform log answer (decision
+/// 200), and for what it last adopted of an app's grants (decision 178, DST-FINDINGS 209). Counted from when the ask
+/// that the answer answered was sent, so an answer however long in flight is no more than 10 s stale (the lead's ruling
+/// on decision 200: stricter than counting from the answer heard, which a delayed answer would stretch), and on the
+/// monotonic clock, which no wall clock's step moves. The kernel holds no period, so its keeping is handed this.
 #[must_use]
-pub fn heard_within_the_window(heard_ms: u64, mono_ms: u64) -> bool {
-    mono_ms.saturating_sub(heard_ms) <= GRANTS_ASK_AGAIN.value().0
+pub fn heard_within_the_window(asked_ms: u64, mono_ms: u64) -> bool {
+    mono_ms.saturating_sub(asked_ms) <= GRANTS_ASK_AGAIN.value().0
 }
 
 /// What one life holds of one app's grants: what it has adopted, whether a machine was asked something since with none
@@ -150,14 +151,15 @@ impl GrantsHere {
             .and_then(|place| place.adopted.clone())
     }
 
-    /// What came of an ask of the control actor, heard at this reading of the node's monotonic clock: what is no older than
+    /// What came of an ask of the control actor sent at `asked_ms` on the node's monotonic clock: what is no older than
     /// what this life holds is what it decides under from here on, by the kernel's rule ([`AdoptedGrants::heard`]), its
-    /// window counted from now, and whatever asked, each start that waited for any goes on (S-CLUSTER-03), woken once
-    /// the place is let go.
-    fn heard(&self, reply: Option<&[u8]>, mono_ms: u64) {
+    /// window counted from when that ask was sent, which bounds how stale it is however long its answer took (the lead's
+    /// ruling on decision 200), and whatever asked, each start that waited for any goes on (S-CLUSTER-03), woken once the
+    /// place is let go.
+    fn heard(&self, reply: Option<&[u8]>, asked_ms: u64) {
         let starts = self.change(|place| {
             if AdoptedGrants::heard(reply, &mut place.adopted) {
-                place.heard_ms = Some(mono_ms);
+                place.heard_ms = place.heard_ms.max(Some(asked_ms));
                 std::mem::take(&mut place.starts)
             } else {
                 Vec::new()
@@ -182,16 +184,12 @@ impl GrantsHere {
     }
 
     /// A run of a machine of this app is to decide: its node's program looks at its next turn whether to ask for the app's
-    /// grants ([`NodeGrants::wanted`]), since this is it being asked. The place is marked first and, if this life has
-    /// adopted none, the life after, so a turn that finds the life's mark finds the place's.
+    /// grants ([`NodeGrants::wanted`]), since this is it being asked, and asks if this life has adopted none or last heard
+    /// them past their window (`wanted_now`), so a node no front of its own asks of still hears them again. The place is
+    /// marked first and the life after, so a turn that finds the life's mark finds the place's.
     fn want(&self) {
-        let none = self.change(|place| {
-            place.wanted = true;
-            place.adopted.is_none()
-        });
-        if none {
-            self.wanting.store(true, Ordering::Release);
-        }
+        self.change(|place| place.wanted = true);
+        self.wanting.store(true, Ordering::Release);
     }
 }
 
@@ -261,10 +259,10 @@ impl FollowedGrants {
         None
     }
 
-    /// What came of an ask, heard at this reading of the node's monotonic clock. What is no older than what it holds is
-    /// what it decides under from here on, and an ask that found no answer changes nothing, with the next one on its way.
-    pub fn heard(&self, reply: Option<&[u8]>, mono_ms: u64) {
-        self.held.heard(reply, mono_ms);
+    /// What came of an ask sent at `asked_ms` on the node's monotonic clock. What is no older than what it holds is what
+    /// it decides under from here on, and an ask that found no answer changes nothing, with the next one on its way.
+    pub fn heard(&self, reply: Option<&[u8]>, asked_ms: u64) {
+        self.held.heard(reply, asked_ms);
     }
 }
 
@@ -560,17 +558,18 @@ impl NodeGrants {
         asks
     }
 
-    /// What came of this ask: no answer changes nothing, and what is no older than what this life holds is what it
-    /// decides under from here on. Says whether the control actor answered with its grants. The end of the ask a mark
-    /// sent lets its app's next one go, and if a mark was kept while it was out and still none is adopted, the program
-    /// is to look again at its next turn: that mark asks once more, as it would have had no ask been out.
-    pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>, mono_ms: u64) -> bool {
+    /// What came of this ask, sent at `asked_ms` on the node's monotonic clock: no answer changes nothing, and what is no
+    /// older than what this life holds is what it decides under from here on, its window counted from that send. Says
+    /// whether the control actor answered with its grants. The end of the ask a mark sent lets its app's next one go, and
+    /// if a mark was kept while it was out and still none is adopted, the program is to look again at its next turn: that
+    /// mark asks once more, as it would have had no ask been out.
+    pub fn heard(&self, ask: &GrantsAsk, reply: Option<&[u8]>, asked_ms: u64) -> bool {
         let prefix = ask.app.app_key_prefix();
         for (_, followed) in self.started.iter().filter(|(app, _)| app.app_key_prefix() == prefix) {
-            followed.heard(reply, mono_ms);
+            followed.heard(reply, asked_ms);
         }
         if let Some(one) = locked(&self.found).get(&ask.app) {
-            one.followed.heard(reply, mono_ms);
+            one.followed.heard(reply, asked_ms);
         }
         if ask.marked {
             let kept = self.place(&ask.app).change(|place| {

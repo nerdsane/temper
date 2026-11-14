@@ -234,7 +234,8 @@ struct HeardOfTheTenant {
     ended_at: u64,
 }
 
-/// A tenant's log's answer of a fact, and when on the node's monotonic clock it was heard.
+/// A tenant's log's answer of a fact, and when on the node's monotonic clock the ask it answered was sent, which its
+/// window counts from (the lead's ruling on decision 200).
 struct HeardFact {
     reply: Vec<u8>,
     heard_ms: u64,
@@ -258,7 +259,7 @@ pub struct NodeClaims {
 impl NodeClaims {
     /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
     /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
-    /// time it was heard is within its window.
+    /// time its ask was sent is within its window.
     pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
         if claim {
             return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
@@ -268,7 +269,7 @@ impl NodeClaims {
         fresh(heard.heard_ms).then(|| heard.reply.clone())
     }
 
-    /// What this ask of this actor was answered, heard at `heard_ms` on the node's monotonic clock. A claim `keeps`
+    /// What this ask of this actor, sent at `heard_ms` on the node's monotonic clock, was answered. A claim `keeps`
     /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
     /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
     /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes

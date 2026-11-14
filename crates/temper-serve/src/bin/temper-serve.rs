@@ -346,10 +346,11 @@ impl FindsBundles for AdmissionStores {
     }
 }
 
-/// Asks a control actor what its log holds of its app's grants, and adopts the answer.
+/// Asks a control actor what its log holds of its app's grants, and adopts the answer, its window counted from the ask.
 fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
+    let asked_ms = temper_host::mono_ms();
     let ended = node.ask(&ask.control, &ask.body);
-    grants.heard(ask, ended_of(&ended).reply(), temper_host::mono_ms());
+    grants.heard(ask, ended_of(&ended).reply(), asked_ms);
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
@@ -687,10 +688,13 @@ impl ShellsNode for Shell {
         let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
         claims.reply_to(actor, body, claim, fresh)
     }
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], (claim, asked_ms): (bool, u64)) {
         if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(actor, body, reply, claim, temper_host::mono_ms());
+            claims.heard(actor, body, reply, claim, asked_ms);
         }
+    }
+    fn mono_ms(&self) -> u64 {
+        temper_host::mono_ms()
     }
 }
 

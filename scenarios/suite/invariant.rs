@@ -129,10 +129,12 @@ pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
     holds.map(|report| report.actor).collect()
 }
 
-/// A handler's run that began on a node, as its `Event::Started` came: which life of which node, when on that node's
-/// monotonic clock and at which transition, of which actor and request, and after how many of the client's moments
-/// (`Heard::sent_at`), and whether its node held the actor's app's control actor then. A run reads its node's clock as
-/// it begins, so this is when on that clock it decided what it did.
+/// A handler's run that began on a node, as its `Event::Started` came, or a request its node's door answered itself
+/// (`World::doors_answered`), which begins and ends at once: which life of which node, when on that node's monotonic
+/// clock and at which transition, of which actor and request, after how many of the client's moments
+/// (`Heard::sent_at`), whether its node held the actor's app's control actor then, the actor's epoch the run was under
+/// (none at a door), and when on that clock and at which transition it finished, once it has (`Event::Finished`). A run
+/// reads its node's clock somewhere between its start and its end, so what it decided under is read over that span.
 #[derive(Clone, Debug)]
 pub struct RunStarted {
     pub node: u64,
@@ -142,6 +144,8 @@ pub struct RunStarted {
     pub actor: String,
     pub body: Vec<u8>,
     pub after: usize,
+    pub epoch: Option<u64>,
+    pub ended: Option<(u64, usize)>,
     pub held_its_control: bool,
 }
 
@@ -178,6 +182,9 @@ pub trait Sees {
     fn runs(&self) -> &[RunStarted];
     /// Each answer of a control actor's grants a node's following heard, in the order heard (`World::grants_heard`).
     fn grants_heard(&self) -> &[GrantsHeard];
+    /// Each commit of a control actor its client heard answered, by that actor, at the transition it was heard, and its
+    /// position, in order.
+    fn control_commits(&self) -> &[(String, usize, u64)];
     /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
@@ -263,11 +270,9 @@ pub struct Heard {
     pub ended_at: Option<usize>,
     /// The moment its shell made it, among the shells' own moments, each the making of an ask or the taking of an
     /// ask's end by its shell (`Sees::taken`), in the order they happened; and its node's monotonic clock then, as the
-    /// front last read it, and when its end came, as the shell stamps what it hears (none while the node is down, or
-    /// for an end not heard).
+    /// front last read it, which the shell stamps what it keeps of the answer with (none while the node is down).
     pub made_at: u64,
     pub made_mono: Option<u64>,
-    pub ended_mono: Option<u64>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
@@ -422,6 +427,7 @@ pub struct Observed<'a> {
     heard: &'a HeardLog,
     asking: &'a [Heard],
     runs: &'a [RunStarted],
+    control_commits: &'a [(String, usize, u64)],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
@@ -434,7 +440,7 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking, runs): (&'a HeardLog, &'a [Heard], &'a [RunStarted]),
+        (heard, asking, (runs, control_commits)): (&'a HeardLog, &'a [Heard], (&'a [RunStarted], &'a [(String, usize, u64)])),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
@@ -443,6 +449,7 @@ impl<'a> Observed<'a> {
             heard,
             asking,
             runs,
+            control_commits,
             actors,
             apps,
             served,
@@ -694,6 +701,9 @@ impl Sees for Observed<'_> {
     fn runs(&self) -> &[RunStarted] {
         self.runs
     }
+    fn control_commits(&self) -> &[(String, usize, u64)] {
+        self.control_commits
+    }
     fn grants_heard(&self) -> &[GrantsHeard] {
         self.world.grants_heard()
     }
@@ -836,6 +846,7 @@ pub struct Snapshot {
     heard: HeardLog,
     asking: Vec<Heard>,
     runs: Vec<RunStarted>,
+    control_commits: Vec<(String, usize, u64)>,
     grants_heard: Vec<GrantsHeard>,
     tried: Vec<FrontTry>,
     taken: Vec<(u64, u64)>,
@@ -941,6 +952,7 @@ impl Snapshot {
             heard: seen.heard.clone(),
             asking: seen.asking.to_vec(),
             runs: seen.runs.to_vec(),
+            control_commits: seen.control_commits.to_vec(),
             grants_heard: seen.world.grants_heard().to_vec(),
             tried: seen.tried.to_vec(),
             taken: seen.taken.to_vec(),
@@ -1006,6 +1018,9 @@ impl Sees for Snapshot {
     }
     fn runs(&self) -> &[RunStarted] {
         &self.runs
+    }
+    fn control_commits(&self) -> &[(String, usize, u64)] {
+        &self.control_commits
     }
     fn grants_heard(&self) -> &[GrantsHeard] {
         &self.grants_heard

@@ -23,8 +23,9 @@
 //!   allows for 10 s and no more, so that is held: its person is one a try presenting the same issuer, audience and
 //!   subject was verified as, in that tenant's log, which is of the actor's tenant; and the try's node, in the same life
 //!   (`FrontTry::life`), had taken that log's answer of that person's standing, found, before its shell made its first
-//!   ask past verifying, no more than 10 s before on the node's own monotonic clock (`Heard::ended_mono` of that answer
-//!   against `made_mono` of that ask), read at or past the last write or Gone of that log it took, with no refusal of
+//!   ask past verifying, its window counted from when the answer's own ask was made, no more than 10 s before that ask
+//!   on the node's own monotonic clock (`made_mono` of the answer's ask against `made_mono` of the deciding ask: the
+//!   lead's ruling on decision 200, that the window counts from the ask, not the answer heard), read at or past the last write or Gone of that log it took, with no refusal of
 //!   that standing, and no write or Gone of that log, taken since. What came before the decision is told by the
 //!   shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts only if a shell of that node took it
 //!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. The decision is
@@ -1009,8 +1010,9 @@ fn log_answer(heard: &Heard, taken_at: u64) -> Option<LogAnswer> {
     let Some(Event::Answered { reply, .. }) = &heard.ended else {
         return None;
     };
-    // An end that came with no clock read is one the node's shell keeps nothing of, and clears nothing by.
-    let heard_mono = heard.ended_mono?;
+    // An ask made with no clock read is one the node's shell keeps nothing of the answer of, and clears nothing by: its
+    // window counts from when it was made.
+    let heard_mono = heard.made_mono?;
     let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
     let at_this = |read: &[LogPosition]| read.iter().find(|one| one.log == heard.actor).map(|one| one.position);
     let user = asked.input.iter().find_map(|(name, value)| match value {

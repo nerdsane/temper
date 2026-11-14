@@ -53,9 +53,13 @@ pub trait ShellsNode {
     /// which says what may be answered so, under the node's own window: `claim` if it is the door's first ask
     /// (`Asking::asks_whose_issuer`). A new life keeps nothing.
     fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>>;
-    /// This reply was heard to this ask of this actor, for this life of the node's `NodeClaims` to keep, or to end what
-    /// it kept, as it says.
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool);
+    /// This reply was heard to this ask of this actor, sent at `asked_ms` on the node's monotonic clock, for this life of
+    /// the node's `NodeClaims` to keep, its window counted from that send, or to end what it kept, as it says.
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], (claim, asked_ms): (bool, u64));
+    /// This node's monotonic clock now, read as an ask is sent: what it keeps of the answer counts in its window from
+    /// then (decision 200, and the lead's ruling that the window counts from the ask, so no answer is more than 10 s
+    /// stale however long it took).
+    fn mono_ms(&self) -> u64;
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -104,9 +108,10 @@ async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
     if let Some(reply) = node.kept(&asking.actor, &asking.body, asking.asks_whose_issuer()) {
         return AskEnded::Replied(reply);
     }
+    let asked_ms = node.mono_ms();
     let asked = node.ask(&asking.actor, &asking.body).await;
     if let AskEnded::Replied(reply) = &asked {
-        node.heard_reply(&asking.actor, &asking.body, reply, asking.asks_whose_issuer());
+        node.heard_reply(&asking.actor, &asking.body, reply, (asking.asks_whose_issuer(), asked_ms));
     }
     asked
 }

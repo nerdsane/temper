@@ -1,16 +1,19 @@
-//! A grant's change reaches each move in its window, and no move before it (S-POLICY-04, decision 178). SPEC's words,
-//! as decision 200 gives the window: a node that doesn't hold an app's control actor decides a caller's request under
-//! the grants it last heard for at most 10 s since it last heard that log's answer, on its monotonic clock, and the
-//! control actor's holder decides under its own latest commit (DST-FINDINGS 179). So the window is judged on the
-//! deciding node's own monotonic clock, as production holds it (`GRANTS_ASK_AGAIN`, `<=`): when a run of the move began
-//! on its node (`Sees::runs`) against when that node's life heard each answer of the control log
-//! (`Sees::grants_heard`). There is no margin for skew, since no wall clock is read, and a pause counts as it does on
-//! the node, whose monotonic clock stops while it is paused. The exact boundary, 10 000 ms passing and 10 001 breaking,
-//! is held by reading this `<=` against production's `heard_within_the_window`, not by a run: a run can't be pinned to
-//! the millisecond on another node's clock. So is a pause within the window after a change on the run's clock: no seed
-//! of 1-8 placed one in a schedule. No move answered before a change was asked for is decided under it. This file is
-//! the one owner of that promise, the refused moves' half among it (inv_door's refusal side, which judged those, is
-//! retired).
+//! A grant's change reaches each move in its window, and no move before it (S-POLICY-04, decision 178). As decision 200
+//! gives the window, and the lead's ruling on it counts it: a node that doesn't hold an app's control actor decides a
+//! caller's request under the grants it last adopted for at most 10 s since it sent the ask that answer answered, on
+//! its monotonic clock, so no answer is more than 10 s stale however long it took; and the control actor's holder
+//! decides under its own latest commit (DST-FINDINGS 179). So the window is judged on the deciding node's own monotonic
+//! clock, with production's `<=` and the judge's own 10 s (`WINDOW_MS`): when a run of the move ran on its node
+//! (`Sees::runs`) against when that node's life sent the ask of each answer of the control log it heard
+//! (`Sees::grants_heard`), each such answer held to every change of that log its client heard committed before that ask
+//! was sent. There is no margin for skew, since no wall clock is read. On the run's clock the rule is the same, the
+//! node's monotonic clock being the run's less the pauses the simulator put on that node; across a pause it is not
+//! judged on the run's clock, since until the barrier S-POLICY-04 bounds staleness only on the node's own clock
+//! (decisions 141, 178). The exact boundary, 10 000 ms passing and 10 001 breaking, is held by reading this `<=`
+//! against production's `heard_within_the_window`, not by a run: a run can't be pinned to the millisecond on another
+//! node's clock. So is a pause within the window after a change on the run's clock: no seed of 1-8 placed one in a
+//! schedule. No move answered before a change was asked for is decided under it. This file is the one owner of that
+//! promise, the refused moves' half among it (inv_door's refusal side, which judged those, is retired).
 //!
 //! What an observer sees of it: each move the one client heard decided by the policy (`Applied`, its first receipt
 //! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is taken up at
@@ -25,10 +28,11 @@
 //!   held both the move's actor and the app's control actor at every look from the first that saw the ask to the one
 //!   that saw it answered, so it decided the move and held the control log all the while;
 //! - anything else, a repeat's receipt among them, off the holder: for each run of it under its key, on a node that
-//!   didn't hold the control actor as the run began, the state of each answer of that log the node's life heard no more
-//!   than `GRANTS_ASK_AGAIN` before the run began on its clock, and the newest it had heard by then
-//!   ([`window_states`]); a run on a node that held the control actor is under the holder's states. A move none of
-//!   whose runs began within the window of an answer breaks this: it was decided past its window.
+//!   didn't hold the control actor as the run began, the state of each answer of that log the node's life heard by the
+//!   run's end whose ask was sent no more than 10 s before a moment of the run, on its clock, and the newest it had
+//!   heard ([`window_states`]); a run on a node that held the control actor is under the holder's states. A move none
+//!   of whose runs was within the window of an answer's ask breaks this: it was decided past its window. A request a
+//!   node's door answered itself is a run of that node that begins and ends at once.
 //!
 //! The move holds if the real door, asked as its machine asks it, says what the client heard under some state in that
 //! range: lets it through for an applied move, its receipt, or a move refused only after the policy let it through (by
@@ -114,7 +118,6 @@ use super::invariant::{
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
-use temper_ir::limits::GRANTS_ASK_AGAIN;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
 use temper_kernel::grants::{AdoptedGrants, reads_grants};
 use temper_kernel::log::LOG_PREFIX;
@@ -679,22 +682,30 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, 
     Ok(Err(unread.unwrap_or((Unread::NotShown, why))))
 }
 
-/// The states of the control log, as prefix lengths, a move decided off its holder may have been decided under: for
-/// each run of it that began on a node (`Sees::runs`, under its key, from its first ask's send, that moment included,
-/// to its end), each answer of the control log that node's life had heard no more than `GRANTS_ASK_AGAIN` before the
-/// run began, on that node's own monotonic clock, and the newest it had heard by then, while one such answer stands.
-/// That is decision 200's window in its words, "on its monotonic clock", held as production holds it (`<=`), with no
-/// allowance: a pause counts as it does on the node. An answer heard in the run's own transition may have come before
-/// it or after, so both are taken. A run on a node that held the control actor as it began is under the holder's rule,
-/// every state from `on_the_holder`. `Err`, a break, where every run began with no answer in its window; and where no
-/// run of it began on any node.
+/// S-POLICY-04's window until the barrier, 10 s (decision 178), the judge's own number and not production's
+/// `GRANTS_ASK_AGAIN`, so a change to that bound shows here as a break, not as a judge moved with it.
+const WINDOW_MS: u64 = 10_000;
+
+/// The states of the control log, as prefix lengths, a move decided off its holder may have been decided under. For
+/// each run of it (`Sees::runs`, under its key, from its first ask's send, that moment included, to its end), on a node
+/// that didn't hold the control actor as it began: each answer of that log the node's life heard by the run's end whose
+/// ask was sent no more than `WINDOW_MS` before some moment of the run on that node's own monotonic clock, at or after
+/// its hearing, and the newest it had heard by the run's end, while one such answer stands. That is decision 200's
+/// window, "on its monotonic clock", counted from the ask the answer answered (the lead's ruling), held with
+/// production's `<=` and no allowance; a run reads its clock between its start and its end, so the whole span counts.
+/// Each such answer is held to every change of that log its client heard committed before its ask was sent
+/// (`Sees::control_commits`): an answer short of one breaks this. On the run's clock the rule is the same, the node's
+/// monotonic clock being the run's less the pauses the simulator put on that node; across a pause it is not held on the
+/// run's clock, since until the barrier S-POLICY-04 bounds staleness only on the node's own clock (decisions 141, 178).
+/// A run on a node that held the control actor as it began is under the holder's rule, every state from
+/// `on_the_holder`. `Err`, a break, where every run of it began with no answer in its window, where an answer is short,
+/// and where no run of it began on any node.
 fn window_states(
     seen: &dyn Sees,
     decided: &Decided,
     control: &str,
     on_the_holder: std::ops::RangeInclusive<usize>,
 ) -> Result<BTreeSet<usize>, String> {
-    let window = GRANTS_ASK_AGAIN.value().0;
     let under_its_key = |run: &&RunStarted| {
         run.actor == decided.actor
             && key_of(&run.body).as_deref() == Some(decided.request.key.as_str())
@@ -706,6 +717,11 @@ fn window_states(
         Ok(ControlReply::Grants { position, .. }) => usize::try_from(position).ok(),
         _ => None,
     };
+    // What the client heard committed of the control log before this transition, as the shortest prefix holding it.
+    let committed_before = |at: usize| {
+        let heard = seen.control_commits().iter().filter(|(of, heard_at, _)| of == control && *heard_at < at);
+        heard.map(|(_, _, at)| usize::try_from(*at).unwrap_or(usize::MAX).saturating_add(1)).max().unwrap_or(0)
+    };
     let mut states = BTreeSet::new();
     let mut past = vec![];
     for run in &runs {
@@ -713,8 +729,10 @@ fn window_states(
             states.extend(on_the_holder.clone());
             continue;
         }
+        let (_, end_at) = run.ended.unwrap_or((u64::MAX, usize::MAX));
+        let end_mono = run.ended.map_or(u64::MAX, |(mono_ms, _)| mono_ms);
         let of_its_life = |one: &&GrantsHeard| {
-            one.node == run.node && one.life == run.life && one.control == control && one.transition <= run.transition
+            one.node == run.node && one.life == run.life && one.control == control && one.transition <= end_at
         };
         let answers: Vec<(&GrantsHeard, usize)> = seen
             .grants_heard()
@@ -722,28 +740,42 @@ fn window_states(
             .filter(of_its_life)
             .filter_map(|one| Some((one, position(one)?)))
             .collect();
-        let sure = answers.iter().filter(|(one, _)| one.transition < run.transition).count();
-        let before = (sure..=answers.len()).filter_map(|heard| answers.get(..heard));
-        let mut in_window = false;
-        for heard in before {
-            let fresh = heard.iter().filter(|(one, _)| run.mono_ms.saturating_sub(one.mono_ms) <= window);
-            let fresh: Vec<usize> = fresh.map(|(_, at)| *at).collect();
-            if !fresh.is_empty() {
-                in_window = true;
-                states.extend(fresh);
-                states.extend(heard.iter().map(|(_, at)| *at).max());
+        // Some moment of the run, at or after the answer was heard, no more than the window after its ask was sent.
+        let fresh = |one: &GrantsHeard| {
+            let from = run.mono_ms.max(one.mono_ms);
+            from <= end_mono && from.saturating_sub(one.asked.0) <= WINDOW_MS
+        };
+        let in_window: Vec<&(&GrantsHeard, usize)> = answers.iter().filter(|(one, _)| fresh(one)).collect();
+        for (one, at) in &in_window {
+            let floor = committed_before(one.asked.1);
+            if *at < floor {
+                return Err(format!(
+                    "{} answered by node {} ({} by {:?}) was decided under an answer of {control} to an ask node \
+                     {} sent at {} ms on its clock (transition {}), which names {at} commit(s), short of the {floor} \
+                     its client heard committed before that ask was sent",
+                    decided.actor,
+                    decided.node,
+                    decided.request.action.as_str(),
+                    decided.request.principal,
+                    run.node,
+                    one.asked.0,
+                    one.asked.1,
+                ));
             }
+            states.insert(*at);
         }
-        if !in_window {
-            let last = answers.last().map(|(one, _)| one.mono_ms);
+        if in_window.is_empty() {
+            let last = answers.last().map(|(one, _)| one.asked.0);
             let (node, at) = (run.node, run.mono_ms);
-            past.push(format!("node {node}'s run at {at} ms on its clock, its life's last answer at {last:?}"));
+            past.push(format!("node {node}'s run from {at} ms on its clock, its life's last answer asked at {last:?}"));
+        } else {
+            states.extend(answers.iter().map(|(_, at)| *at).max());
         }
     }
     if states.is_empty() {
         return Err(format!(
-            "{} answered by node {} ({} by {:?}) was decided past its window: no run of it began within {window} ms on \
-             its node's monotonic clock of an answer of {control} that node's life heard ({})",
+            "{} answered by node {} ({} by {:?}) was decided past its window: no run of it was within {WINDOW_MS} ms \
+             on its node's monotonic clock of the ask of an answer of {control} that node's life heard ({})",
             decided.actor,
             decided.node,
             decided.request.action.as_str(),
