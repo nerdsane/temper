@@ -855,11 +855,13 @@ pub enum Event {
         made: Vec<Vec<u8>>,
     },
     /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
-    /// something else, when it began.
+    /// something else, when it began. Once for each rollback its report says: `left` is `None` when the database
+    /// could not be read at the run's start or at its report, so what the rollback left can't be told, and the log is
+    /// still named, for an observer that reads each change to a log from its node (decision 208).
     RolledBack {
         node: u64,
         actor: String,
-        left: Vec<String>,
+        left: Option<Vec<String>>,
     },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
