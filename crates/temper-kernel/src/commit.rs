@@ -3285,8 +3285,7 @@ impl MoveMachine {
     /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
     /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
     /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the reply gate
-    /// may let it go long after this start, and its node sends nothing once that much has passed on its own monotonic
-    /// clock.
+    /// may let it go long after this start, and its node sends nothing once that much has passed on its own clocks.
     fn begin_attempt(
         &mut self,
         position: u64,

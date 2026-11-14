@@ -58,6 +58,9 @@ pub trait NodeSeam: Send + Sync {
     /// This node's monotonic clock, in milliseconds, which a span counts on, since a wall clock can step back (DST-FINDINGS
     /// 207, 209).
     fn mono_ms(&self) -> u64;
+    /// This node's wall clock, in milliseconds, as the transactions it runs read `now`, which keeps moving while the
+    /// node is paused.
+    fn now_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
@@ -454,6 +457,14 @@ async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorC
     }
 }
 
+/// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,
+/// which no step of the wall clock moves, or the wall clock, which keeps moving while the node is paused (DST-FINDINGS
+/// 228). A monotonic clock that reads earlier than its reading counts as no time left at all.
+fn since(seam: &dyn NodeSeam, (mono_ms, wall_ms): (u64, u64)) -> u64 {
+    let on_mono = seam.mono_ms().checked_sub(mono_ms).unwrap_or(u64::MAX);
+    on_mono.max(seam.now_ms().saturating_sub(wall_ms))
+}
+
 /// A start no task here is running, which ends unknown.
 async fn close(
     seam: &dyn NodeSeam,
@@ -472,8 +483,8 @@ async fn close(
 
 /// Journals a start, and on its go-ahead sends that attempt, once, and journals how it ended. A resend goes only "inside
 /// the time the destination declares its target keeps keys (S-DOOR-12), after which the effect ends unknown"
-/// (S-WORK-07): one whose window has run out by the send, counted on this node's monotonic clock from before it asked to
-/// begin, so from no later than its start, is not sent, and ends as nothing sent does.
+/// (S-WORK-07): one whose window has run out by the send, counted on this node's clocks from before it asked to begin,
+/// so from no later than its start, is not sent, and ends as nothing sent does.
 async fn attempt_once(
     seam: &dyn NodeSeam,
     actor: &str,
@@ -486,7 +497,7 @@ async fn attempt_once(
         epoch,
     };
     let body = asked.to_bytes().map_err(|_| AskFailed)?;
-    let asked_at = seam.mono_ms();
+    let asked_at = (seam.mono_ms(), seam.now_ms());
     let said = seam.ask(actor, body).await?;
     let GoAhead::Send {
         destination,
@@ -501,9 +512,7 @@ async fn attempt_once(
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
         Some(call) => match keyed(seam, actor, call).await {
             // A resend whose window has run out: nothing is sent, as if no connection could be made.
-            Some(_) if window_left.is_some_and(|left| seam.mono_ms().saturating_sub(asked_at) > left.0) => {
-                AttemptHeard::Transient
-            }
+            Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
             Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
             // Nothing was sent, and the same attempt can go again.
             None => AttemptHeard::Transient,

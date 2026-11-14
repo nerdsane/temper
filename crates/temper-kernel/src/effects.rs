@@ -682,8 +682,8 @@ pub enum GoAhead {
         /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
         /// its start's commit time. The reply gate may let the go-ahead go long after the start, and a resend is sent
         /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
-        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its monotonic clock since it
-        /// asked to begin. A first attempt has none, as the window bounds resends only.
+        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
+        /// to begin. A first attempt has none, as the window bounds resends only.
         window_left: Option<Milliseconds>,
     },
     No,
