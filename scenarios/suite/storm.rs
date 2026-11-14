@@ -1909,8 +1909,7 @@ impl Run {
         // one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
         eprintln!(
             "note: seed {} storm: moves drawn among those their record's heard status takes, by type: {:?}",
-            self.swarm.seed,
-            self.by_status
+            self.swarm.seed, self.by_status
         );
         // What is still in flight goes on to its end, under the faults, before anything looks at the run as the storm
         // left it.
