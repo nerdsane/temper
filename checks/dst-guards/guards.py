@@ -782,15 +782,10 @@ SUITE_QUIET = f"{SUITE}/quiet.rs"
 # The suite's files that may leave a run's faults off, each on the design's word (run/unit-notes/new-dst-design.md):
 # the quiet phase after a storm, and the model-trace replay, whose faults are its model's own steps.
 SUITE_MBT = f"{SUITE}/mbt.rs"
-# Per decision 207 (Sesh's "yes do it temperd way", and the lead's reading for written schedules): the cut-off schedules
-# install their app before their faults, as temperd's scripted scenarios set up their actors first, and every try runs
-# under them. Until B's one shared setup-first function is on main, when this schedule moves onto it and this goes.
-SUITE_CUT_OFF = f"{SUITE}/grants_cut_off.rs"
-SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT, SUITE_CUT_OFF}
+SUITE_PHASE_FILES = {SUITE_QUIET, SUITE_MBT}
 # What leaves faults off that each may hold: the quiet phase any of it, the replay only the run it makes for itself with
-# no faults (its model's own steps are its faults): no quiet, no end of faults, which a replay that starts with none needs
-# not; the cut-off schedules only an end of the faults before their setup, which they draw again after it.
-PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}, SUITE_CUT_OFF: {"faults-end"}}
+# no faults (its model's own steps are its faults): no quiet, no end of faults, which a replay that starts with none needs not.
+PHASE_FILE_KINDS = {SUITE_QUIET: None, SUITE_MBT: {"fault-option"}}
 SUITE_ENTRY = f"{SUITE}/mod.rs"
 SUITE_MAY_USE = {"Ending", "Entry", "client", "suite"}
 # What the suite's entry may call after the quiet phase: the invariants' one look at the run's end, over a snapshot of
