@@ -83,7 +83,7 @@ use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    give_up_message, is_actor_of, key_changes, names_a_registry,
+    gives_up, is_actor_of, key_changes, names_a_registry,
 };
 use crate::dedup::{
     DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
@@ -928,7 +928,7 @@ impl CommitKey {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
@@ -2805,7 +2805,6 @@ impl MoveMachine {
         let mut stored = Stored::at(key, commit_time, log.next_due());
         let touches_effects = !journal.is_empty() || !calls_ended.is_empty();
         let mut leaves_work = false;
-        let mut gives_up = Vec::new();
         let mut sent_by = None;
         if let Some(carried) = carried {
             stored.key = carried.key;
@@ -2886,11 +2885,17 @@ impl MoveMachine {
                     }
                 }
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
-                gives_up = values.gives_up;
                 stored.claims = claims
                     .into_iter()
                     .map(|one| ClaimFact::Carried { claim: one.claim })
                     .collect();
+                // What it gives up is released by a message after this commit, the kernel's own, which its claim facts
+                // hold at the places after what the step left, never among the step's follow-ons (S-WORK-05).
+                let after = u64::try_from(moved.follow_ons().len()).unwrap_or(u64::MAX);
+                for (step, given) in (after..).zip(&values.gives_up) {
+                    let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
+                    stored.claims.push(gives_up(given, key));
+                }
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
                 let asker = (&request.principal, request.trace_context.as_slice(), &request.set);
                 log.effects
@@ -2907,13 +2912,6 @@ impl MoveMachine {
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
-        // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
-        for given in &gives_up {
-            let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given));
-            stored.follow_on_keys.push(key);
-        }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;

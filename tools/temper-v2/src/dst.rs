@@ -137,7 +137,7 @@ impl DstLine {
 }
 
 /// A seed this line says failed, any way.
-fn failed_on(line: &DstLine, seed: u64) -> bool {
+pub fn failed_on(line: &DstLine, seed: u64) -> bool {
     line.assertion.contains(&seed) || line.crash.contains(&seed) || line.mismatch.contains(&seed)
 }
 

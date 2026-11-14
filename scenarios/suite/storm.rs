@@ -47,19 +47,23 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
-/// How many steps a storm draws, each as likely, and how many requests of the install path its setup may make before
-/// them: a storm draw.
+/// How many steps a storm draws, each as likely, and how many requests of the install path a written schedule's setup
+/// may make, under the seed's faults, before its own steps: a storm draw. The storm's own setup, before its faults, asks
+/// the whole install path instead (`SETUP_ASKS_EACH`).
 const STEPS: [usize; 3] = [40, 80, 160];
-/// How many tries the storm's setup makes at the install path before it says nothing was installed, the first counting the
-/// start's own pass (`found`) and each of up to its drawn number of requests (STEPS). One, as the setup has always had:
-/// more tries raise this bound, which is held for Sesh (run/held-for-sesh.md in the records, with the measure that would
-/// set it).
+/// How many tries a written schedule's setup, under the seed's faults, makes at the install path before it says nothing
+/// was installed, the first counting the start's own pass (`found`) and each of up to its drawn number of requests
+/// (STEPS). One, as the setup has always had: more tries raise this bound, which is held for Sesh (run/held-for-sesh.md
+/// in the records, with the measure that would set it). The storm's own setup is before its faults (decision 207).
 const SETUP_TRIES: usize = 1;
-/// How many times, at most, the storm's setup before its faults (decision 207) asks each request of the install path in
-/// all: its first ask and one more. With no faults, a read of an app's adoption came back short once while the app was
-/// asleep: production's status said `"state":"asleep"` with `adopted_through` null, and the next read said it was
-/// adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98 requests; the other 63 seeds asked each
-/// request once; DST-FINDINGS 230). A request no faults let through in two asks is a defect, not a draw.
+/// How many times, at most, the storm's setup before its faults (decision 207) lets any one request of the install path
+/// be asked in all, counted on the request (`Pending::asks`): its first ask, the start's own pass (`found`) or the
+/// setup's for one queued after that pass, and one more. With the simulator's faults held, a read of an app's adoption
+/// came back short once while the app was asleep: production's status said `"state":"asleep"` with `adopted_through`
+/// null, and the next read said it was adopted (storm seed 9 at fd400c4c6: its relay's and its waits' reads, of 98
+/// requests, each asked twice by the setup then; the other 63 seeds' setups asked each request once; DST-FINDINGS 230).
+/// Then the outside world's seeded failures were still on; from the setup that holds them too, a request the setup's
+/// held faults let through in no two asks is a defect, not a draw.
 const SETUP_ASKS_EACH: usize = 2;
 /// One move but a make in this many, on a record whose status the client heard, is drawn among the storm's moves its
 /// app's IR lets that status take, so an app's later statuses, its timed ones among them, are reached; the rest are
@@ -207,8 +211,9 @@ pub struct Swarm {
     pub seed: u64,
     pub nodes: Vec<u64>,
     pub steps: usize,
-    /// How many requests of the install path the storm's setup may make, drawn as the storm's length is, until an app
-    /// is installed through the front for its callers to ask of; the storm's own steps count from then.
+    /// How many requests of the install path a written schedule's setup may make under the seed's faults, drawn as the
+    /// storm's length is, until what it waits for is installed through the front; the storm's own setup, before its
+    /// faults, asks the whole path (decision 207).
     pub setup: usize,
     pub records: usize,
     /// How many tenants the platform makes, each with a counter and a relay.
@@ -594,12 +599,14 @@ impl Signer {
 
 /// A request of the install path the storm has not yet heard go through, under the key it was first sent with, which
 /// each later try of it carries, as a real operator's does; for a status read, the version its last read answered,
-/// which its next read waits to see change (`?after=`).
+/// which its next read waits to see change (`?after=`); and how many times it has been asked, the start's own pass
+/// (`found`) among them, which the storm's setup before its faults holds to `SETUP_ASKS_EACH`.
 #[derive(Clone, Debug)]
 struct Pending {
     is: Install,
     key: String,
     after: Option<String>,
+    asks: usize,
 }
 
 /// A commit an operator names, in lower-case hex, as long as git's: from a stream of its own, so every draw before it is
@@ -789,29 +796,38 @@ pub struct Run {
     pub across: super::callers_across::Draws,
 }
 
+/// How a run's simulator is started: with the seed's faults on from its first step, or held (the storm's alone).
+type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
+
 impl Run {
     /// The seed's cluster up for the storm, holding the storm's apps, with the seed's faults held until its setup has
     /// installed them (`Run::storm`, decision 207), as temperd's own storm starts from ready actors.
     pub fn start_for_the_storm(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], true)
+        Self::starting(seed, vec![], |seed, options, judge| {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+        })
     }
 
     /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
-    /// schedule's, whose setup installs under them.
+    /// schedule's, whose setup asks the install path under them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, vec![], false)
+        Self::starting(seed, vec![], |seed, options, judge| {
+            Sim::<PlatformMachine>::start(seed, options, judge)
+        })
     }
 
     /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
     /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
     /// never asks of.
     pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        Self::starting(seed, more, false)
+        Self::starting(seed, more, |seed, options, judge| {
+            Sim::<PlatformMachine>::start(seed, options, judge)
+        })
     }
 
-    /// The seed's cluster up, holding the storm's apps and these, under the seed's faults from its first step or, for
-    /// the storm, with them held (`start_for_the_storm`).
-    fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, faults_held: bool) -> Result<Self, Ending> {
+    /// The seed's cluster up, holding the storm's apps and these, its simulator started by `start`: under the seed's
+    /// faults from its first step, or, for the storm alone, with them held (`start_for_the_storm`).
+    fn starting(seed: u64, more: Vec<(&'static str, Loaded)>, start: SimStart) -> Result<Self, Ending> {
         let swarm = Swarm::of(seed);
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
@@ -906,12 +922,8 @@ impl Run {
             taken: vec![],
             decoded: invariant::DecodedLogs::default(),
         };
-        let started = if faults_held {
-            Sim::<PlatformMachine>::start_with_faults_held(seed, options, &mut judge)
-        } else {
-            Sim::<PlatformMachine>::start(seed, options, &mut judge)
-        };
-        let mut sim = started.map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+        let mut sim =
+            start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
         sim.reading_modules_in(ModulesStore {
             read_modules: apps::modules_named,
@@ -992,7 +1004,7 @@ impl Run {
     /// A request of the install path, to be sent under a key of its own.
     fn pending_install(&mut self, is: Install) {
         let key = self.a_key();
-        self.pending.push(Pending { is, key, after: None });
+        self.pending.push(Pending { is, key, after: None, asks: 0 });
     }
 
     /// The first request of the install path not yet gone through that `this` takes, tried, and put at the back if it
@@ -1014,11 +1026,14 @@ impl Run {
     /// One request of the install path, by its tries at a node's front under its key (`at_a_door`), and what it made if
     /// it went through: then it is done, and what comes next of the install path is to be sent. Says whether it went.
     fn install(&mut self, at: usize) -> Result<bool, Failure> {
-        let Some(Pending { is, key, after }) = self.pending.get(at).cloned() else {
+        let Some(Pending { is, key, after, .. }) = self.pending.get(at).cloned() else {
             return Ok(false);
         };
         let queued_under = key.clone();
         self.install_requests = self.install_requests.saturating_add(1);
+        if let Some(pending) = self.pending.get_mut(at) {
+            pending.asks = pending.asks.saturating_add(1);
+        }
         let platform = (self.platform.clone(), "platform".to_owned(), "operator".to_owned());
         let made = match is {
             Install::Tenant => None,
@@ -1922,10 +1937,10 @@ impl Run {
         &self.callers
     }
 
-    /// The storm itself (decision 207, as temperd's own storm): its setup, the storm's own mix of steps under no fault
-    /// until the whole install path has gone through, and then, the seed's faults begun, each of the seed's steps, one
-    /// draw at a time, under them. The storm's draws are the same either side of the faults' start; only the setup
-    /// comes before it. Installs under faults are the written schedules' setups', which start under the seed's faults
+    /// The storm itself (decision 207, as temperd's own storm): its setup, the install path alone with the seed's faults
+    /// held, the outside world's among them, until it has all gone through, and then, the faults begun, each of the
+    /// seed's steps, one draw at a time, under them. The storm's workload draws come only after the faults begin. The
+    /// install path asked under faults is the written schedules' setups', which start under the seed's faults
     /// (`Run::start`, `Run::start_holding`).
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
@@ -1946,38 +1961,41 @@ impl Run {
         self.drain()
     }
 
-    /// The storm's setup, before any fault (decision 207): its own mix of steps until the whole install path has gone
-    /// through the front, each request asked at most `SETUP_ASKS_EACH` times in all, a held read of a deploy's adoption
-    /// among them. Under no faults an install that does not go through is a defect, so a setup that has not installed
-    /// everything by then fails the seed as a setup that failed, saying what was still to go.
+    /// The storm's setup, before any fault (decision 207): the install path alone, with the seed's faults held, asked
+    /// until it has all gone through the front, with nothing of the storm's own mix among it, each request asked at most
+    /// `SETUP_ASKS_EACH` times in all, the start's own pass (`found`) among them. With the faults held a request that has
+    /// not gone through in that many asks is a defect, so the setup fails the seed as a setup that failed, naming that
+    /// request and its key. After an ask that did not go through, one of the scheduler's own steps passes before the
+    /// next, so the nodes' own work goes on.
     fn set_up_before_the_faults(&mut self) -> Result<(), Failure> {
-        let asks = self.install_tree_holds().saturating_mul(SETUP_ASKS_EACH);
-        while !self.pending.is_empty() && self.install_requests < asks {
-            self.a_step()?;
+        let mut most = usize::from(self.install_requests > 0);
+        while let Some(Pending { is, key, asks, .. }) = self.pending.first().cloned() {
+            if asks >= SETUP_ASKS_EACH {
+                return Err(self.failed(format!(
+                    "the setup failed, with the seed's faults held: seed {}'s install path asked {} under its key {key} \
+                     {asks} times, the start's own pass among them, and it did not go through, the last answered {}; \
+                     {} requests of the path still to go",
+                    self.swarm.seed,
+                    self.what_it_is(is),
+                    self.last_install_heard
+                        .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
+                    self.pending.len()
+                )));
+            }
+            most = most.max(asks.saturating_add(1));
+            let through = self.installs_through;
+            self.install_next(|_| true)?;
+            if self.installs_through == through {
+                self.steps(1)?;
+            }
         }
-        // How many of the install path's requests the setup asked again, which no fault made it: one line on stderr,
-        // which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
+        // How many of the install path's requests the setup asked, and the most any one was asked, with the faults
+        // held: one line on stderr, which `temper-v2 dst` reads past as a note, and which the trace holds nothing of.
         eprintln!(
-            "note: seed {} setup with no faults: {} requests of the install path asked, {} through, {} still to go",
-            self.swarm.seed,
-            self.install_requests,
-            self.installs_through,
-            self.pending.len()
+            "note: seed {} setup with its faults held: {} requests of the install path asked, {} through, at most {} \
+             asks of one, the start's own pass among them",
+            self.swarm.seed, self.install_requests, self.installs_through, most
         );
-        if !self.pending.is_empty() {
-            return Err(self.failed(format!(
-                "the setup failed, with no faults: seed {}'s setup made {} requests of the install path, at most {} \
-                 each of its {}, and {} are still to go (next {}), the last answered {}",
-                self.swarm.seed,
-                self.install_requests,
-                SETUP_ASKS_EACH,
-                self.install_tree_holds(),
-                self.pending.len(),
-                self.the_first_pending(),
-                self.last_install_heard
-                    .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
-            )));
-        }
         self.drain()
     }
 

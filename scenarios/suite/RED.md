@@ -45,14 +45,14 @@ Sesh); made-ids draws only once the setup is over, and at a94723abc the 37 seeds
 12d937200's traces. Of the seeds named here, 8, 25 and 61 install nothing at 9a6830b89, where at ebffd6aee they failed
 the audit's floor (below), and 14 passes.
 
-scenario=a_storm_holds_every_invariant seed=0 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 24912: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 18 still to go (next Some(App(0, 1))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=8 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 229258: nothing tested: nothing installed under its faults: seed 8's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 24 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=13 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 27764: nothing tested: nothing installed under its faults: seed 13's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 2 through, 2 still to go (next Some(Issuer(0))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=18 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 204492: nothing tested: nothing installed under its faults: seed 18's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 9 through, 12 still to go (next Some(App(0, 0))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=22 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 42301: nothing tested: nothing installed under its faults: seed 22's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 13 still to go (next Some(App(0, 2))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=25 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 21003: nothing tested: nothing installed under its faults: seed 25's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 13 still to go (next Some(Deploy(1, 4))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=27 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 126888: nothing tested: nothing installed under its faults: seed 27's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 10 through, 18 still to go (next Some(App(0, 3))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=61 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 22045: nothing tested: nothing installed under its faults: seed 61's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 15 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 200
+From decision 207, at fd400c4c6 (`work/dstp-B-setup-first`), the storm installs its apps before any fault, as temperd's
+own storm starts from ready actors, so no storm seed installs nothing there: every seed's setup of 0-63 went through
+with no faults on, 63 asking each request of the install path once and seed 9 asking two adoption reads twice
+(DST-FINDINGS 230). The class stays the written schedules': their setups ask the install path under the seed's faults
+(`Run::start`, `Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing
+under faults: that is the design's installs-under-faults storm's, not built yet. The storm's lines this section held, at
+1be88eb66, are gone with the class; seeds 8, 18, 25 and 27 pass at fd400c4c6, and 0, 13, 22 and 61 hold no receipt
+(below).
 
 ## The storm committed nothing (B, the suite's base)
 
@@ -76,6 +76,14 @@ with no credential). Each caller tried again under its key for 60 s, by the one 
 through. The quiet phase, which asks each again once the faults stop, does not run once the audit's floor has failed
 (mod.rs's `a_storm`), so whether these moves commit then is not shown.
 
+At 1be88eb66, the status draws (B's) on main 545917022, the red lines above are redone, each seed in the class it had at
+9a6830b89; seeds 2 and 14, which passed at 9a6830b89, hold no receipt there, as they do at main 545917022 itself, so
+main's own moves since took them there, not the status draws. Of seeds 0-63 there 22 passed, 34 installed nothing and 8
+held no receipt (2, 9, 14, 34, 36, 37, 51 and 58), seed for seed the ends main 545917022 has; the 34 that install
+nothing have main's traces. Seed 6 passes at both (11 receipts there, 7 at main); it held no receipt, at transition
+22409, on suite-tenant-auth's run at e60b278ae (covers-e60b278ae.log in the records), a tree with more than main
+545917022's. The seeds' runs: run/logs/dstp-B/status-draws-storm-0-63.log in the records.
+
 The storm's fix (made-ids, B's): a move but a make is drawn on a record the client heard one of its moves commit on, or
 on one slot beside those (a record asked of and not heard made, or a fresh one), and a make names a record of its type
 no one made yet. At a94723abc, made-ids on main 12d937200, 11 of seeds 0-63 failed so (1, 4, 15, 19, 27, 31, 38, 46, 51,
@@ -88,8 +96,39 @@ records, its finding 11): the audit read a platform log's reply as a record read
 by its own form; at 12d937200 seeds 2 and 27 hold no receipt instead and seed 11 passes, and at 9a6830b89 seed 2 passes
 and seed 27 installs nothing.
 
-scenario=a_storm_holds_every_invariant seed=9 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 54412: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 94, claim_nothing: 1, unjudged: 249 }
-scenario=a_storm_holds_every_invariant seed=34 commit=9a6830b89ddfdc351a00fb270a2be9c2bd1edca6 assertion=transition 58145: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: Judged { receipts: 0, refusals: 0, reads: 95, claim_nothing: 1, unjudged: 212 }
+At fd400c4c6, with the setup before the faults, 24 of seeds 0-63 hold no receipt after the storm (0, 1, 5, 12, 13, 21,
+22, 26, 31, 32, 34, 36, 37, 39, 44, 47, 48, 49, 50, 51, 52, 55, 61 and 63), against 8 at its base, status draws
+c28a0cf2e, whose 34 seeds that installed nothing now install: every one of them installed its apps, and the storm's
+moves under its faults committed nothing the client heard; the logs show only `receipts: 0`, and no trace at fd400c4c6
+is taken, so whether this is DST-FINDINGS 202's class there is not shown. Seeds 2, 9 and 14 pass there. The seeds' runs:
+run/logs/dstp-B/setup-first-storm-0-63.log in the records.
+
+scenario=a_storm_holds_every_invariant seed=0 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 22929: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 569, claim_nothing: 0, unjudged: 355 }
+scenario=a_storm_holds_every_invariant seed=1 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 37377: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 475, claim_nothing: 0, unjudged: 296 }
+scenario=a_storm_holds_every_invariant seed=13 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 17736: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 349, claim_nothing: 0, unjudged: 232 }
+scenario=a_storm_holds_every_invariant seed=22 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 50904: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 589, claim_nothing: 0, unjudged: 361 }
+scenario=a_storm_holds_every_invariant seed=34 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 24400: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 522, claim_nothing: 0, unjudged: 323 }
+scenario=a_storm_holds_every_invariant seed=61 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 19483: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 508, claim_nothing: 0, unjudged: 333 }
+
+## A tell's resend past its destination's keys window (DST-FINDINGS 228)
+
+At fd400c4c6 (decision 207's setup before the faults), storm seed 4 fails `effects_run_after_the_commit` (S-WORK-07): a
+tell's second attempt to `brief` began 12,106 ms after the first look that saw its asking commit, past the 10,000 ms its
+target keeps keys. At its base, status draws c28a0cf2e, the seed passed with 19 receipts. Not traced here (the lead's
+tracer has it); DST-FINDINGS 228 says what the judge saw.
+
+scenario=a_storm_holds_every_invariant seed=4 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 16599: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 2 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t102's effect 0db2d0484df9a3d44e8b66da119864585b6ae496c66975fd6ec9b9bad32f9409 to brief, begun no earlier than its 1000 ms deadline before: 12106 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
+
+## A failed answer held against a commit a later try made (the audit's, DST-FINDINGS 229)
+
+At fd400c4c6 storm seed 38 fails the audit's rule B: a wait's open under storm-102 was told `Failed { code: Store }`,
+and the bucket holds its move applied at position 0. Traced (the lead's seed-38 tracer): production answered right,
+three tries failing on node 1's full disk and rolling back with nothing committed, and a fourth, told `Unknown`, making
+the commit, which a fifth was told `Replayed`; the audit's `made_later` names a commit's maker only when it was told
+`Applied`. DST-FINDINGS 229 (Part 2); the judge's fix is its own landing (decision 208). At c28a0cf2e the seed passed
+with 2 receipts.
+
+scenario=a_storm_holds_every_invariant seed=38 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 13734: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6", position: None } }
 
 ## A move no node showed again (`grants_reach_in_time` at the run's end)
 
@@ -178,6 +217,27 @@ After main f364c90c2 (module calls and the concurrent front) was merged, seed 3 
 is DST-FINDINGS 202's class above. Seed 0 there passes the setup with the vault and ends on the audit floor, where main's
 installs nothing. So no seed of these stands as the vault's own red or green after that merge; the one red-then-green is
 seed 3 at 4ac4a967e and 12feef44d.
+
+## A made app with no data key on the store (`made_keys_in_the_table` at the run's end; clock-back's, DST-FINDINGS 227, replayed, whether a bug open)
+
+`a_commit_after_its_new_holders_clock_steps_back` seed 2 placed its race and then failed at the run's end on another
+invariant. This is the scenarios binary's line, run as `temper-v2 dst` runs it (opt-level 2, `env -i`, an empty
+directory), at 1fd15f4e6, whose tree is the clock-back schedule's at c1d3c8b0c (records:
+run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log), trace 0a9b6fecffc5e362:
+
+a_commit_after_its_new_holders_clock_steps_back seed 2: transition 17314: made_keys_in_the_table () broke at the run's end: the app t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-control made at 4 of t124b1606ae8ba24fce646592a1506a6d-platform has no data key on the store: nothing holds /suite-cluster/keys/t124b1606ae8ba24fce646592a1506a6d-a817f9f16c50bfa575fc7386e2c991657-/app, so nothing sealed under it opens anywhere
+
+The client heard an app made at position 4 of its tenant's platform log, and at the run's end the operator's store
+holds no data key for that app (S-DOOR-03: a made app's key is in the key table). It is a red of its own, not the
+schedule's race: `commit_time_moves_only_forward` passed the placed commit on that seed, and seeds 6, 16 and 19, which
+placed the same race, pass. The replay below gives the course of events; whether it is a bug is open (DST-FINDINGS 227).
+
+Replayed at abf3c24ac (b6d39fa39 with prints never landed), seed 2, trace 87c59873ab413c08, transition 50612, another
+trace than the 0a9b6fecffc5e362 above; the same trace comes without the prints at 26951de46, b6d39fa39's tree
+(DST-FINDINGS 227 says how). The platform log answered the make Applied at 4 for two callers' requests. The store heard
+one GET for the app's key and no PUT, and each caller was told 503. Nothing asked the make again after caller 92's
+ask. Read from the code, not seen: the suite's quiet phase sends such a request again under its key (quiet.rs
+`settle`), and the schedules in schedules.rs end with none.
 
 ## The inherited-fire schedule places no race yet (log-position's)
 
