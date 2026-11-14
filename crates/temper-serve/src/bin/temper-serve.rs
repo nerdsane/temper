@@ -59,7 +59,7 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformMachine};
 use temper_kernel::scope::{
     ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
 };
-use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes};
+use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
@@ -487,9 +487,8 @@ struct Shell {
     vault: Option<Vault<RootKey, ShellDraws>>,
     /// What this life of the node follows of its apps' grants, which a machine may be waiting on.
     grants: NodeGrants,
-    /// What makes each request's nonce its own: a digest of the root key's file, this node, this boot, and how many came
-    /// before it. Every node of a cluster seals under the same root key, so a nonce that left out which node made it would
-    /// repeat on two nodes that booted in the same millisecond.
+    /// What makes each request's nonce its own (`temper_host::request_nonce`): the root key's file, this node, this boot,
+    /// and how many came before it.
     seed: KeyBytes,
     node_number: u64,
     boot: u64,
@@ -500,20 +499,6 @@ struct Shell {
 }
 
 impl Shell {
-    fn nonce(&self) -> Nonce {
-        let count = self.requests.fetch_add(1, Ordering::Relaxed);
-        let mut framed = b"nonce".to_vec();
-        framed.extend_from_slice(&self.seed);
-        framed.extend_from_slice(&self.node_number.to_be_bytes());
-        framed.extend_from_slice(&self.boot.to_be_bytes());
-        framed.extend_from_slice(&count.to_be_bytes());
-        let mut bytes = NonceBytes::default();
-        for (to, from) in bytes.iter_mut().zip(sha256(&framed).0) {
-            *to = from;
-        }
-        Nonce(bytes)
-    }
-
     /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
     /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
     fn ask(&self, actor: &str, body: &[u8]) -> Asked {
@@ -625,7 +610,8 @@ impl ShellsNode for Shell {
         core::future::ready(())
     }
     fn nonce(&self) -> Nonce {
-        Self::nonce(self)
+        let count = self.requests.fetch_add(1, Ordering::Relaxed);
+        temper_host::request_nonce(&self.seed, self.node_number, self.boot, count)
     }
     fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         core::future::ready(asked_ended(Self::ask(self, actor, body)))
@@ -696,14 +682,14 @@ impl ShellsNode for Shell {
     }
     /// A lock some other thread's panic poisoned keeps nothing: the ask is asked again. The clock is read once the lock
     /// is held, so a wait for the lock can't age the window's check.
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+    fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
         let claims = self.claims.lock().ok()?;
-        let mono_ms = temper_host::mono_ms();
-        claims.reply_to(actor, body, |heard_ms| heard_within_the_window(heard_ms, mono_ms))
+        let fresh = |heard_ms| heard_within_the_window(heard_ms, temper_host::mono_ms());
+        claims.reply_to(actor, body, claim, fresh)
     }
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
         if let Ok(mut claims) = self.claims.lock() {
-            claims.heard(actor, body, reply, temper_host::mono_ms());
+            claims.heard(actor, body, reply, claim, temper_host::mono_ms());
         }
     }
 }
@@ -1035,7 +1021,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         framed(&answer)
     };
     let ready = Ready::not_yet();
-    let said = (temper_api::http::busy(), temper_api::http::not_ready());
+    let said = (temper_api::http::busy(), framed(&temper_api::http::not_ready()));
     let listening =
         listen_from_now(&settings.listen, said, reading, answering, ready.clone()).map_err(WillNotServe::Listener)?;
     say(&format!("serve: listening on {}", settings.listen));

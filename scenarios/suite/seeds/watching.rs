@@ -449,7 +449,11 @@ impl Watching {
         Ok(())
     }
 
-    /// The record this commit moved, which only what the workload sent or what armed it says.
+    /// The record this commit moved: a request's is what the workload sent, a fire's what armed it, and any other move's,
+    /// an intent's, a message's, a module's or an effect's answer, the one it writes first, as the kernel reads a log,
+    /// since a move writes its own record first. Where it names the commit of its log that asked for it, the row it writes
+    /// first must be the record that commit named, as the kernel asks it there. So a timer any move armed fires on the
+    /// record that move moved, as the kernel arms it. A commit of the kernel's own moved no record.
     fn moved_by(&mut self, commit: &CommitRecord, fold: &Fold) -> Result<Option<OpaqueId>, String> {
         match commit.cause {
             CommitCause::Move(Cause::Request) => {
@@ -461,7 +465,25 @@ impl Watching {
             CommitCause::Move(Cause::TimerFire) => {
                 fire_behind(self.table.app(), commit, fold).map(|fire| Some(fire.record))
             }
-            _ => Ok(None),
+            CommitCause::Move(_) => {
+                let Some(own) = commit.written.first() else {
+                    return Ok(None);
+                };
+                if let Some(at) = commit.caused_by {
+                    let (record, id) = asked_on(commit, at, fold)?;
+                    if own.record != record || own.id != id {
+                        return Err(format!(
+                            "{} wrote {} {} first, and the commit at {at} that asked for it named {} {id}",
+                            commit.action.as_str(),
+                            own.record.as_str(),
+                            own.id,
+                            record.as_str()
+                        ));
+                    }
+                }
+                Ok(Some(own.id.clone()))
+            }
+            CommitCause::Kernel(_) => Ok(None),
         }
     }
 
@@ -668,6 +690,41 @@ fn fire_behind(app: &App, commit: &CommitRecord, fold: &Fold) -> Result<MoveRequ
         trace_context: vec![],
         platform_positions: vec![],
     })
+}
+
+/// The record the commit at this position asked this delivered move on, by its type and id, as the kernel asks it: an
+/// intent on a child is on that child, and anything else is on the record the asking commit moved, of the type that
+/// commit wrote first.
+fn asked_on(commit: &CommitRecord, at: u64, fold: &Fold) -> Result<(Name, OpaqueId), String> {
+    let Some((asking, moved)) = fold.commits.get(&at) else {
+        return Err(format!(
+            "{} names the commit at {at} as what asked for it, and no commit is there",
+            commit.action.as_str()
+        ));
+    };
+    if commit.cause == CommitCause::Move(Cause::IntentDelivery) {
+        let step = asking.follow_on_keys.iter().position(|key| *key == commit.key);
+        match step.and_then(|step| asking.follow_ons.get(step)) {
+            Some(Planned::Intent {
+                on: Some((child, Value::Id { id, .. })),
+                ..
+            }) => return Ok((child.clone(), id.clone())),
+            Some(Planned::Intent { .. }) => {}
+            _ => {
+                return Err(format!(
+                    "{} keeps a key that no intent of the commit at {at} stored",
+                    commit.action.as_str()
+                ));
+            }
+        }
+    }
+    let (Some(own), Some(moved)) = (asking.written.first(), moved) else {
+        return Err(format!(
+            "the commit at {at} asked for {} and moved no record",
+            commit.action.as_str()
+        ));
+    };
+    Ok((own.record.clone(), moved.clone()))
 }
 
 impl Scenario for Watching {

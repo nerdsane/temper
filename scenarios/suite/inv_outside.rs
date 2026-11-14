@@ -158,6 +158,7 @@ use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome};
+use temper_kernel::log::LOG_PREFIX;
 use temper_sim::outside::Heard as Request;
 use temper_step::Planned;
 
@@ -521,6 +522,20 @@ fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<(Log, App)>, String> {
         logs.push((decode(Some(node), &actor, &rows)?, app.clone()));
     }
     Ok(logs)
+}
+
+/// This actor's log as the bucket's files rebuild it, its commits only. Those rows (`Observed::bucket_rows`, and
+/// `Snapshot::rebuilt` at the end) are every row of the actor's store, and a read model's row is no commit: the kernel
+/// stores `tail-from` beside the commits at every 32nd position (S-CLUSTER-06, `read_models::store_rows_of`). This
+/// judge judges commits, so it keeps the rows under `LOG_PREFIX`, as `Observed::log_rows` reads a node's log and as the
+/// audit's `log_of`, inv_grants' `confirmed` and inv_reads' end look read these same rows.
+fn bucket_log(actor: &str, rows: &[temper_kernel::Row]) -> Result<Log, String> {
+    let commits: Vec<_> = rows
+        .iter()
+        .filter(|(key, _)| key.starts_with(LOG_PREFIX))
+        .cloned()
+        .collect();
+    decode(None, actor, &commits)
 }
 
 /// These rows of this actor's log, decoded.
@@ -935,7 +950,7 @@ fn open_holders(seen: &Observed<'_>, so_far: &mut HeardSoFar, holders: &BTreeSet
             .map_err(|why| format!("{actor}: the bucket's files do not rebuild: {why}"))?
             .unwrap_or_default();
         so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
-        let log = decode(None, actor, &rows)?;
+        let log = bucket_log(actor, &rows)?;
         let folded = fold(&log, app, Clause::Work07)?;
         keep_effects(&mut so_far.effects, &folded, Clause::Work07)?;
         first_seen(so_far, (&log, &folded), seen.wall_ms());
@@ -1111,7 +1126,7 @@ impl Invariant for EffectsRunAfterTheCommit {
                         })?
                         .unwrap_or_default();
                     so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
-                    let bucket_log = decode(None, &log.actor, &rows).map_err(|what| broken(name, what))?;
+                    let bucket_log = bucket_log(&log.actor, &rows).map_err(|what| broken(name, what))?;
                     let in_bucket = fold(&bucket_log, app, Clause::Work07).map_err(|what| broken(name, what))?;
                     keep_effects(&mut so_far.effects, &in_bucket, Clause::Work07).map_err(|what| broken(name, what))?;
                     first_seen(&mut so_far, (&bucket_log, &in_bucket), now);
@@ -1242,7 +1257,7 @@ impl Invariant for EffectsRunAfterTheCommit {
                     )
                 })?
                 .unwrap_or_default();
-            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            let log = bucket_log(actor, &rows).map_err(|what| broken(name, what))?;
             let folded = fold(&log, app, Clause::Work07).map_err(|what| broken(name, what))?;
             keep_effects(&mut so_far.effects, &folded, Clause::Work07).map_err(|what| broken(name, what))?;
         }
@@ -1311,7 +1326,7 @@ impl EffectsRunAfterTheCommit {
                 .map_err(|why| broken(name, format!("{actor}: the bucket's files do not rebuild: {why}")))?
                 .unwrap_or_default();
             so_far.counts.rebuilds = so_far.counts.rebuilds.saturating_add(1);
-            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            let log = bucket_log(actor, &rows).map_err(|what| broken(name, what))?;
             let app = seen
                 .app_served(actor)
                 .ok_or_else(|| broken(name, format!("{actor}: no app the storm loaded serves it")))?;
@@ -1425,7 +1440,7 @@ impl Invariant for EffectsThatMayRepeatSaySo {
                     )
                 })?
                 .unwrap_or_default();
-            let log = decode(None, actor, &rows).map_err(|what| broken(name, what))?;
+            let log = bucket_log(actor, &rows).map_err(|what| broken(name, what))?;
             folds.push(fold(&log, app, Clause::Door12).map_err(|what| broken(name, what))?);
         }
         for folded in &folds {

@@ -11,6 +11,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
 
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
+use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
 use temperd_execution::actor::NodeBoard;
@@ -207,6 +208,20 @@ struct HandlerTxn<'a> {
     /// Both of the node's clocks as this transaction began: its wall clock is the move's time, and the window of its
     /// app's grants is read on its monotonic one.
     now: Now,
+}
+
+/// The nonce a node's shell seals one request's answer under: a digest of the root key's seed, this node, this boot of
+/// it (its wall clock as it started) and how many nonces this boot made before this one. Every node of a cluster seals
+/// under the same root key, so a nonce that left out which node made it would repeat on two nodes that booted in the
+/// same millisecond. temper-serve's shell takes each of its nonces from here, and so does the simulator's front.
+#[must_use]
+pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce {
+    let mut framed = [b"nonce".as_slice(), seed.as_slice()].concat();
+    for part in [node, boot, count] {
+        framed.extend_from_slice(&part.to_be_bytes());
+    }
+    let digest = temper_ir::hash::sha256(&framed).0;
+    Nonce(digest.first_chunk().copied().unwrap_or_default())
 }
 
 impl<'a> HandlerTxn<'a> {

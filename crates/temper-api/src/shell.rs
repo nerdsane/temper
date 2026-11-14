@@ -50,11 +50,12 @@ pub trait ShellsNode {
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
     /// The reply this life of the node kept to this ask of this actor, from its `NodeClaims` (`temper_kernel::caller`),
-    /// which says what may be answered so, under the node's own window. A new life keeps nothing.
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>>;
+    /// which says what may be answered so, under the node's own window: `claim` if it is the door's first ask
+    /// (`Asking::asks_whose_issuer`). A new life keeps nothing.
+    fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>>;
     /// This reply was heard to this ask of this actor, for this life of the node's `NodeClaims` to keep, or to end what
     /// it kept, as it says.
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]);
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool);
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -100,12 +101,12 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
 /// ended with, whose reply goes to what the node keeps (DST-FINDINGS 202: every request asked the cluster's log and its
 /// tenant's log first, so a fault on either's holder failed them all).
 async fn asked_or_kept(node: &impl ShellsNode, asking: &Asking) -> AskEnded {
-    if let Some(reply) = node.kept(&asking.actor, &asking.body) {
+    if let Some(reply) = node.kept(&asking.actor, &asking.body, asking.asks_whose_issuer()) {
         return AskEnded::Replied(reply);
     }
     let asked = node.ask(&asking.actor, &asking.body).await;
     if let AskEnded::Replied(reply) = &asked {
-        node.heard_reply(&asking.actor, &asking.body, reply);
+        node.heard_reply(&asking.actor, &asking.body, reply, asking.asks_whose_issuer());
     }
     asked
 }

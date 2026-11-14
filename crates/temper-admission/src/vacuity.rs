@@ -21,6 +21,7 @@ use temper_io::run_with_input;
 use temper_ir::errors::SeedStepError;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::App;
+use temper_ir::limits::{SEEDS_AT_ADMISSION, SEEDS_PAST_THE_SET};
 use temper_ir::seed_answer::{SeedInput, SeedModule};
 use temper_ir::values::Name;
 use temper_step::interpret::reads_and_writes::calls_out;
@@ -129,28 +130,32 @@ pub fn seeds_of(
     for (line, bytes) in modules {
         input.push_str(&SeedInput::module(&held(line, bytes)?));
     }
-    let finished = run_with_input(&tools.seeds, &[], &input).map_err(|failure| SeedStepError::CouldNotStart {
-        doing: failure.doing,
-        kind: failure.kind.to_string(),
-    })?;
-    if !matches!(finished.code, Some(0 | 1)) {
-        let said = finished
-            .output
-            .lines()
-            .chain(finished.errors.lines())
-            .last()
-            .unwrap_or_default();
-        return Err(SeedStepError::EndedOtherwise {
-            code: finished.code,
-            said: said.to_string(),
-        });
+    let has_modules = !app.module_contracts.is_empty();
+    let (mut answer, mut passed) = answer_of(&tools.seeds, &[], &input)?;
+    // A set that passed but did not reach a kind of fault it must runs seeds past it, one at a time, until its runs
+    // reach every kind, each of which must pass too (Sesh, decision 202).
+    let (set, most) = (SEEDS_AT_ADMISSION.value().0, SEEDS_PAST_THE_SET.value().0);
+    let missed = match answer.refusal(&hash, set, any_call, has_modules) {
+        Some(SeedStepError::FaultNotReached { missed, .. }) if passed => Some(missed),
+        _ => None,
+    };
+    let mut ran = set;
+    while missed.is_some()
+        && ran < set.saturating_add(most)
+        && let Some(SeedStepError::FaultNotReached { .. }) = answer.refusal(&hash, ran, any_call, has_modules)
+    {
+        ran = ran.saturating_add(1);
+        let (more, its) = answer_of(&tools.seeds, &["--seed".to_string(), ran.to_string()], &input)?;
+        if more.bundle != hash {
+            return Err(SeedStepError::OtherBundle { answered: more.bundle });
+        }
+        answer.add(more);
+        passed &= its;
     }
-    let first = finished.output.lines().next().unwrap_or_default();
-    let answer = SeedAnswer::decoded(first)?;
-    if let Some(why) = answer.refusal(&hash, any_call, !app.module_contracts.is_empty()) {
+    if let Some(why) = answer.refusal(&hash, ran, any_call, has_modules) {
         return Err(why);
     }
-    if finished.code != Some(0) {
+    if !passed {
         return Err(SeedStepError::FailedUnnamed);
     }
     let mut lines: Vec<String> = answer
@@ -158,6 +163,19 @@ pub fn seeds_of(
         .into_iter()
         .map(|line| format!("seeds: {line}"))
         .collect();
+    if let Some(missed) = missed {
+        let first = set.saturating_add(1);
+        let past = if ran == first {
+            format!("seed {ran}")
+        } else {
+            format!("seeds {first} to {ran}")
+        };
+        let kinds: Vec<&str> = missed.iter().map(|(kind, _)| *kind).collect();
+        let kinds = kinds.join(" nor ");
+        lines.push(format!(
+            "seeds: {past} ran past the set, since by seed {set} its runs reached no {kinds}"
+        ));
+    }
     lines.extend(
         FAULTS_NOT_RUN
             .iter()
@@ -175,4 +193,27 @@ fn held(line: &str, bytes: &[u8]) -> Result<SeedModule, SeedStepError> {
     let module = Name::parse(module).map_err(|_| not_held())?;
     let bytes = bytes.to_vec();
     Ok(SeedModule { module, named, bytes })
+}
+
+/// What one run of the seed program said, with these arguments, and whether every seed it ran passed. A run that ends
+/// any way but passing or failing a seed is one that could not run.
+fn answer_of(seeds: &str, args: &[String], input: &str) -> Result<(SeedAnswer, bool), SeedStepError> {
+    let finished = run_with_input(seeds, args, input).map_err(|failure| SeedStepError::CouldNotStart {
+        doing: failure.doing,
+        kind: failure.kind.to_string(),
+    })?;
+    if !matches!(finished.code, Some(0 | 1)) {
+        let said = finished
+            .output
+            .lines()
+            .chain(finished.errors.lines())
+            .last()
+            .unwrap_or_default();
+        return Err(SeedStepError::EndedOtherwise {
+            code: finished.code,
+            said: said.to_string(),
+        });
+    }
+    let first = finished.output.lines().next().unwrap_or_default();
+    Ok((SeedAnswer::decoded(first)?, finished.code == Some(0)))
 }

@@ -5,10 +5,13 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
+use temper_kernel::MachineError;
 use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
@@ -162,6 +165,11 @@ pub trait Sees {
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
     /// the read failed if it failed (`Observed::log_rows`).
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread>;
+    /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
+    /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(None, node, actor, rows)
+    }
     /// Each actor a client has asked of, by its runtime name.
     fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
@@ -175,6 +183,11 @@ pub trait Sees {
     /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
     /// `heard`.
     fn asking(&self) -> &[Heard];
+    /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
+    fn tried(&self) -> &[FrontTry];
+    /// Each ask whose end its shell has taken, by the ask's id, with the shells' moment it was taken at
+    /// (`Heard::made_at`), in that order.
+    fn taken(&self) -> &[(u64, u64)];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
@@ -200,6 +213,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_no_gap::NoGap::default()),
         Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
         Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
+        Box::new(super::inv_commit::ARepeatGetsItsFirstReceipt::default()),
+        Box::new(super::inv_reads::AReadHoldsItsLogAtItsPosition::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
@@ -221,6 +236,8 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_keys::KeyStaysInside::default()),
         Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
         Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
+        Box::new(super::inv_acts_in::ActsInItsTenant::default()),
+        Box::new(super::inv_who::MovesRecordTheirCaller::default()),
         // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
         Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
     ]
@@ -244,11 +261,38 @@ pub struct Heard {
     pub sent_at: usize,
     /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
     pub ended_at: Option<usize>,
+    /// The moment its shell made it, among the shells' own moments, each the making of an ask or the taking of an
+    /// ask's end by its shell (`Sees::taken`), in the order they happened; and its node's monotonic clock then, as the
+    /// front last read it, and when its end came, as the shell stamps what it hears (none while the node is down, or
+    /// for an end not heard).
+    pub made_at: u64,
+    pub made_mono: Option<u64>,
+    pub ended_mono: Option<u64>,
     /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
     pub front_request: Option<u64>,
     /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
     /// count of them, or none.
     pub front_try: Option<u64>,
+}
+
+/// One try at a node's front, each an HTTP request, as its caller sees it: the request it sent, as it sent it, its
+/// credential and every header among it, and the answer it was shown, if one came. Its asks are those whose
+/// `Heard::front_try` is its `try_of`.
+#[derive(Clone, Debug)]
+pub struct FrontTry {
+    /// The caller it is a try of (`Heard::front_request`), and which try of the run's it is (`Heard::front_try`).
+    pub caller: u64,
+    pub try_of: u64,
+    /// The node whose front it went to.
+    pub node: u64,
+    pub request: temper_api::ApiRequest,
+    /// The answer its caller was shown: `None` while it goes on, or once its node's life ended under it with none.
+    pub answer: Option<temper_api::ApiAnswer>,
+    /// When it began, and when it ended, on the run's clock.
+    pub began_ms: u64,
+    pub ended_ms: Option<u64>,
+    /// Which of its node's processes it went to, as the front last read the node's boots: none while the node is down.
+    pub life: Option<u64>,
 }
 
 /// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
@@ -381,6 +425,9 @@ pub struct Observed<'a> {
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
+    tried: &'a [FrontTry],
+    taken: &'a [(u64, u64)],
+    decoded: Option<&'a DecodedLogs>,
 }
 
 impl<'a> Observed<'a> {
@@ -399,6 +446,24 @@ impl<'a> Observed<'a> {
             actors,
             apps,
             served,
+            tried: &[],
+            taken: &[],
+            decoded: None,
+        }
+    }
+
+    /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
+    #[must_use]
+    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+        Self { tried, taken, ..self }
+    }
+
+    /// The same, decoding a log's rows through what the run's looks decoded of each log before (`Sees::commits_of`).
+    #[must_use]
+    pub const fn decoding(self, decoded: &'a DecodedLogs) -> Self {
+        Self {
+            decoded: Some(decoded),
+            ..self
         }
     }
 
@@ -638,6 +703,12 @@ impl Sees for Observed<'_> {
     fn asking(&self) -> &[Heard] {
         self.asking
     }
+    fn tried(&self) -> &[FrontTry] {
+        self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        self.taken
+    }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
     }
@@ -657,6 +728,9 @@ impl Sees for Observed<'_> {
         self.world
             .vault_configured()
             .map(|(cluster, root)| (cluster.to_owned(), root))
+    }
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(self.decoded, node, actor, rows)
     }
 }
 
@@ -694,6 +768,51 @@ pub fn decoded(node: u64, actor: &str, rows: Vec<temper_kernel::Row>) -> Result<
     Ok(log)
 }
 
+/// What the looks of one run decoded of each node's log of each actor, as they last decoded it: its rows, spelled out as
+/// `LogRows` spells them, and the commit each holds. A row's commit is what `CommitRecord::from_row` makes of its bytes
+/// alone, so a row the same as the one at its place when the log was kept holds the same commit, and [`commits_of`]
+/// decodes again only the rows past those. A log with a row that does not decode is not kept. The storm's judge keeps
+/// one for its looks while the run goes on (storm.rs); the look at the end decodes every row, as before.
+#[derive(Debug, Default)]
+pub struct DecodedLogs(RefCell<BTreeMap<u64, BTreeMap<String, KeptLog>>>);
+
+/// One log as the looks last decoded it: its rows, and the commits they hold, in order.
+type KeptLog = (Vec<(Vec<u8>, Vec<u8>)>, Rc<Vec<CommitRecord>>);
+
+/// The commits a log's rows hold, in order, up to the first row that does not decode, and that row's place and why.
+pub type CommitsOf = (Rc<Vec<CommitRecord>>, Option<(usize, MachineError)>);
+
+/// The commits these rows of this node's log of this actor hold, each as `CommitRecord::from_row` reads it, in order, up
+/// to the first row that does not decode, with that row's place among them and why. Every row is decoded or, with what
+/// the looks kept (`kept`), its commit taken from the log as kept when it is the same row, at the same place, as each
+/// row before it there: so a row added since, or changed, or a log that lost rows from its start, is decoded now.
+pub fn commits_of(kept: Option<&DecodedLogs>, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+    let mut logs = kept.and_then(|kept| kept.0.try_borrow_mut().ok());
+    let before = logs.as_ref().and_then(|logs| logs.get(&node)?.get(actor));
+    if let Some((was, commits)) = before
+        && was.as_slice() == rows
+    {
+        return (Rc::clone(commits), None);
+    }
+    let (same, mut commits) = before.map_or((0, vec![]), |(was, commits)| {
+        let same = was.iter().zip(rows).take_while(|(then, now)| then == now).count();
+        (same, commits.get(..same).unwrap_or_default().to_vec())
+    });
+    for (at, (_, row)) in rows.iter().enumerate().skip(same) {
+        match CommitRecord::from_row(row) {
+            Ok(commit) => commits.push(commit),
+            Err(why) => return (Rc::new(commits), Some((at, why))),
+        }
+    }
+    let commits = Rc::new(commits);
+    if let Some(logs) = logs.as_mut() {
+        logs.entry(node)
+            .or_default()
+            .insert(actor.to_owned(), (rows.to_vec(), Rc::clone(&commits)));
+    }
+    (commits, None)
+}
+
 /// The commit one row of this node's log of this actor holds, or what `served_log` says of a row that does not decode.
 pub fn decoded_row(node: u64, actor: &str, row: &[u8]) -> Result<CommitRecord, String> {
     CommitRecord::from_row(row)
@@ -718,6 +837,8 @@ pub struct Snapshot {
     asking: Vec<Heard>,
     runs: Vec<RunStarted>,
     grants_heard: Vec<GrantsHeard>,
+    tried: Vec<FrontTry>,
+    taken: Vec<(u64, u64)>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
     /// Each actor it can name whose change files the bucket holds some of.
@@ -821,6 +942,8 @@ impl Snapshot {
             asking: seen.asking.to_vec(),
             runs: seen.runs.to_vec(),
             grants_heard: seen.world.grants_heard().to_vec(),
+            tried: seen.tried.to_vec(),
+            taken: seen.taken.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
             objects: Sees::store_objects(seen),
@@ -892,6 +1015,12 @@ impl Sees for Snapshot {
     }
     fn asking(&self) -> &[Heard] {
         &self.asking
+    }
+    fn tried(&self) -> &[FrontTry] {
+        &self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        &self.taken
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)

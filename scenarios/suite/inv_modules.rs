@@ -17,6 +17,7 @@
 //! a calling module's destination, by key, at the last look.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use super::invariant::{Broken, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
 use super::unread::Unread;
@@ -145,7 +146,7 @@ impl Invariant for SendsOnceAJournaledStart {
         let mut hosts: BTreeSet<String> = BTreeSet::new();
         for Log { actor, commits, .. } in &logs {
             hosts.extend(calling_hosts(seen, actor));
-            for commit in commits {
+            for commit in commits.iter() {
                 for entry in &commit.door_journal {
                     if let DoorEntry::Started { key, place, .. } = entry {
                         let sent = door_call_key(key, *place)
@@ -238,20 +239,18 @@ fn len_of(count: usize) -> u64 {
 struct Log {
     node: u64,
     actor: String,
-    commits: Vec<CommitRecord>,
+    commits: Rc<Vec<CommitRecord>>,
 }
 
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
+/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
 fn served(seen: &dyn Sees, unread: &Unread) -> Result<Vec<Log>, String> {
     let mut logs = vec![];
     for (node, actor, rows) in unread.look(seen, |_| None)? {
-        let mut commits = Vec::with_capacity(rows.len());
-        for (at, (_, row)) in rows.iter().enumerate() {
-            commits.push(
-                CommitRecord::from_row(row)
-                    .map_err(|why| format!("{actor} on node {node}: row {at} does not decode: {why:?}"))?,
-            );
+        let (commits, failed) = seen.commits_of(node, &actor, &rows);
+        if let Some((at, why)) = failed {
+            return Err(format!("{actor} on node {node}: row {at} does not decode: {why:?}"));
         }
         logs.push(Log { node, actor, commits });
     }

@@ -851,6 +851,14 @@ pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
 );
 
+/// How many seeds past the set admission may run, one at a time, for a bundle whose set passed but did not reach every
+/// kind of fault it must, until its runs reach them (Sesh, decision 202). Each must pass too.
+pub const SEEDS_PAST_THE_SET: Limit<Count> = Limit::new(
+    "seeds a bundle may run past the set, for a kind of fault the set did not reach",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a fixed seed set, which a set that misses a kind of fault extends (decision 202)"),
+);
+
 /// How many states one rule's search may explore.
 pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     "explored states per rule",
