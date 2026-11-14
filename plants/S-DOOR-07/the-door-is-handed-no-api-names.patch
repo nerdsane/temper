@@ -3,13 +3,13 @@ line: a call to this cluster's own API reached the door's address check
 why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the real-node check must fail.
 
 diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
-index 54cc5f0af..6fb7b0373 100644
+index 02277f90d..93831ab30 100644
 --- a/crates/temper-serve/src/bin/temper-serve.rs
 +++ b/crates/temper-serve/src/bin/temper-serve.rs
-@@ -1197,10 +1197,9 @@ mod outside {
+@@ -1115,10 +1115,9 @@ mod outside {
          /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
          /// caller's to make.
-         fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (seed, held): (KeyBytes, Held)) -> Self {
+         fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
 -            let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
              Self {
                  node,
@@ -17,4 +17,4 @@ index 54cc5f0af..6fb7b0373 100644
 +                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &[]),
                  doors: doors.to_vec(),
                  modules,
-                 seed,
+                 jitter,
