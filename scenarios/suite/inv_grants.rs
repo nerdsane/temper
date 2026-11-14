@@ -1,12 +1,13 @@
 //! A grant's change reaches each move in its window, and no move before it (S-POLICY-04, decision 178). SPEC's words,
-//! as decision 200 gives the window: a node that doesn't hold an app's control actor decides a caller's request under the
-//! grants it last heard for at most 10 s since it last heard that log's answer, on its monotonic clock, and the control
-//! actor's holder decides under its own latest commit (DST-FINDINGS 179). So the window is judged on the deciding
-//! node's own monotonic clock, as production holds it (`GRANTS_ASK_AGAIN`, `<=`): when a run of the move began on its
-//! node (`Sees::runs`) against when that node's life heard each answer of the control log (`Sees::grants_heard`). There
-//! is no margin for skew, since no wall clock is read, and a pause counts as it does on the node, whose monotonic clock
-//! stops while it is paused. No move answered before a change was asked for is decided under it. This file is the one
-//! owner of that promise, the refused moves' half among it (inv_door's refusal side, which judged those, is retired).
+//! as decision 200 gives the window: a node that doesn't hold an app's control actor decides a caller's request under
+//! the grants it last heard for at most 10 s since it last heard that log's answer, on its monotonic clock, and the
+//! control actor's holder decides under its own latest commit (DST-FINDINGS 179). So the window is judged on the
+//! deciding node's own monotonic clock, as production holds it (`GRANTS_ASK_AGAIN`, `<=`): when a run of the move began
+//! on its node (`Sees::runs`) against when that node's life heard each answer of the control log
+//! (`Sees::grants_heard`). There is no margin for skew, since no wall clock is read, and a pause counts as it does on
+//! the node, whose monotonic clock stops while it is paused. No move answered before a change was asked for is decided
+//! under it. This file is the one owner of that promise, the refused moves' half among it (inv_door's refusal side,
+//! which judged those, is retired).
 //!
 //! What an observer sees of it: each move the one client heard decided by the policy (`Applied`, its first receipt
 //! `Replayed`, or `Refused` with `PolicyRefused`) and each app's control log as nodes serve it. A move is taken up at
@@ -675,14 +676,15 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, 
     Ok(Err(unread.unwrap_or((Unread::NotShown, why))))
 }
 
-/// The states of the control log, as prefix lengths, a move decided off its holder may have been decided under: for each
-/// run of it that began on a node (`Sees::runs`, under its key, from its first ask's send, that moment included, to its
-/// end), each answer of the control log that node's life had heard no more than `GRANTS_ASK_AGAIN` before the run began,
-/// on that node's own monotonic clock, and the newest it had heard by then, while one such answer stands. That is decision 200's window
-/// in its words, "on its monotonic clock", held as production holds it (`<=`), with no allowance: a pause counts as it
-/// does on the node. An answer heard in the run's own transition may have come before it or after, so both are taken.
-/// A run on a node that held the control actor as it began is under the holder's rule, every state from `on_the_holder`.
-/// `Err`, a break, where every run began with no answer in its window; and where no run of it began on any node.
+/// The states of the control log, as prefix lengths, a move decided off its holder may have been decided under: for
+/// each run of it that began on a node (`Sees::runs`, under its key, from its first ask's send, that moment included,
+/// to its end), each answer of the control log that node's life had heard no more than `GRANTS_ASK_AGAIN` before the
+/// run began, on that node's own monotonic clock, and the newest it had heard by then, while one such answer stands.
+/// That is decision 200's window in its words, "on its monotonic clock", held as production holds it (`<=`), with no
+/// allowance: a pause counts as it does on the node. An answer heard in the run's own transition may have come before
+/// it or after, so both are taken. A run on a node that held the control actor as it began is under the holder's rule,
+/// every state from `on_the_holder`. `Err`, a break, where every run began with no answer in its window; and where no
+/// run of it began on any node.
 fn window_states(
     seen: &dyn Sees,
     decided: &Decided,
@@ -731,7 +733,8 @@ fn window_states(
         }
         if !in_window {
             let last = answers.last().map(|(one, _)| one.mono_ms);
-            past.push(format!("node {}'s run at {} ms on its clock, its life's last answer at {last:?}", run.node, run.mono_ms));
+            let (node, at) = (run.node, run.mono_ms);
+            past.push(format!("node {node}'s run at {at} ms on its clock, its life's last answer at {last:?}"));
         }
     }
     if states.is_empty() {
