@@ -496,7 +496,7 @@ struct GuestListening {
     /// A request's body, for which of [`ACTORS`] it is for and its number.
     body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
-    /// Says its own failure on every rollback it hears of.
+    /// Says its own failure on every rollback it hears of whose database read, so what it left is told.
     says_at_a_rollback: bool,
     /// Says its own failure, in each of its world's checks, once a node has a place for an actor that
     /// has an owner record, which is what the library's own look at a world reads.
@@ -516,6 +516,7 @@ struct Seen {
     owed: u64,
     /// Commits whose rows could not be read, which no property can judge.
     commits_unread: u64,
+    /// Rollbacks whose database read, at the run's start and at its report.
     rollbacks: u64,
 }
 impl Seen {
@@ -571,7 +572,8 @@ impl GuestListening {
                 }
             }
             Event::Committing { rows: None, .. } => self.seen.commits_unread += 1,
-            Event::RolledBack { .. } => self.seen.rollbacks += 1,
+            // A rollback whose database read, as before every rollback was named (decision 208).
+            Event::RolledBack { left: Some(_), .. } => self.seen.rollbacks += 1,
             _ => {}
         }
     }
@@ -597,7 +599,7 @@ impl Scenario for GuestListening {
             show_event(&mut self.hyp, &shown, world);
         }
         self.count(event);
-        if self.says_at_a_rollback && matches!(event, Event::RolledBack { .. }) {
+        if self.says_at_a_rollback && matches!(event, Event::RolledBack { left: Some(_), .. }) {
             return Err(SCENARIO_SAYS.to_owned());
         }
         Ok(())

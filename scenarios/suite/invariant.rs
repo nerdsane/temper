@@ -59,6 +59,12 @@ pub trait Invariant {
     fn name(&self) -> &'static str;
     /// The SPEC promises it holds.
     fn covers(&self) -> &'static [SpecId];
+    /// Whether what this transition brought, each thing once (`Seen`), keeps it, beside what an observer sees now: what
+    /// an invariant that hears each commit and each answer once, as it comes, judges (decision 208). Called after every
+    /// transition, just before `check`.
+    fn saw(&self, _new: &Seen<'_>, _now: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
     /// Whether what an observer sees now keeps it.
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
     /// Whether what an observer saw once the run was over, after its quiet phase, keeps it: what had to wait for a look
@@ -80,6 +86,54 @@ pub trait Invariant {
     fn judged(&self) -> Vec<(&'static str, u64)> {
         vec![]
     }
+}
+
+/// What one transition brought an observer, each thing once (decision 208, as temperd's audit hears each store
+/// operation once, as it is applied): each commit a node's report said committed in it, and where the client's records,
+/// which only ever grow, begin to be new since the last look.
+pub struct Seen<'a> {
+    /// Each commit of the transition, in the order their reports came.
+    pub commits: &'a [Committed],
+    /// Each node's log of an actor that this transition changed or may have: one whose database's commit number moved
+    /// since the last look, or that its node newly has a place for (`NodeView::commit_now`: whatever moved it, a run of
+    /// the kernel's own as much as a caller's); one a run's transaction was about to commit to (`Event::Committing`,
+    /// after whose step its node's database holds the commit, as a look after every step saw it), rolled back
+    /// (`Event::RolledBack`), committed (`Event::Committed`), or restored (`Event::Restored`); one whose restore began
+    /// and is not heard to be over (`Event::RestoreBegan`), as a restore installs its rows at a step no event names;
+    /// and every log of a node a fault changed the disk of where it lay (`World::disk_damaged`), which no event names.
+    ///
+    /// The other disk work on an actor's database changes none of its rows: a checkpoint and a compaction move what the
+    /// database holds between its files, and a capture's parts read it for an upload. A read torn there either fails (a
+    /// page read answers an I/O error, which ends that work) or comes back empty (a whole read of the write-ahead log's
+    /// file, which feeds only what the capture uploads, never the rows); a crash in any of them takes the node down, and
+    /// its logs come back only through a restore, which `Event::RestoreBegan` names.
+    pub changed: &'a BTreeSet<(u64, String)>,
+    /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
+    /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
+    pub heard_before: usize,
+    pub tried_before: usize,
+    pub taken_before: usize,
+}
+
+impl Seen<'_> {
+    /// Each node's log of an actor that an event of this transition changed or may have (`changed`), by the node and
+    /// the actor, once each. An invariant that judges logs reads these from their nodes, as a look after every step
+    /// read every log, and judges what is new in them (`Unread::look_at`).
+    #[must_use]
+    pub fn shown(&self) -> BTreeSet<(u64, String)> {
+        self.changed.clone()
+    }
+}
+
+/// One commit, as its node's report said it committed (`temper_sim::Event::Committed`), with the life of its node it
+/// came in (`NodeView::boots`), so what an observer keeps of a node's log is that life's.
+#[derive(Clone, Debug)]
+pub struct Committed {
+    pub node: u64,
+    pub life: u64,
+    pub actor: String,
+    /// The keys of the rows it wrote, as its `Committing` read them.
+    pub made: Vec<Vec<u8>>,
 }
 
 /// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
@@ -221,7 +275,7 @@ pub trait Sees {
 pub fn every() -> Vec<Box<dyn Invariant>> {
     vec![
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
-        Box::new(super::inv_no_panic::NoHandlerPanicked),
+        Box::new(super::inv_no_panic::NoHandlerPanicked::default()),
         Box::new(super::inv_no_gap::NoGap::default()),
         Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
         Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),

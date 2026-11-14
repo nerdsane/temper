@@ -23,7 +23,7 @@
 //! guard, and a view over several actors under one position) need a delete and a minimum-position read, which the storm
 //! has neither of.
 //!
-//! It says how much it judged, for the seed's report (`counted`).
+//! It says how much it judged, for the seed's report (`judged`, and `counted` beside it).
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -105,15 +105,24 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
         }
         Ok(())
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            (
+                "reads found held to their log at the position they name",
+                u64::try_from(judged.found).unwrap_or(u64::MAX),
+            ),
+            (
+                "reads absent held to their log at the position they name",
+                u64::try_from(judged.absent).unwrap_or(u64::MAX),
+            ),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!(
-            "{}: {} reads found and {} absent held to their log at the position they name, {} no log showed that far",
-            self.name(),
-            judged.found,
-            judged.absent,
-            judged.waiting.len()
-        ))
+        Some(format!("{} reads no log showed that far", judged.waiting.len()))
     }
 }
 
