@@ -644,7 +644,7 @@ fn refused_ir(app: &App, broken: &mut Vec<String>) -> Result<(), Stopped> {
 
 /// A peg a request makes: under an id that names its board it is made, and its ping asks its board's pinged, which runs
 /// as a later move of the board's actor; under an id that names no board, none is made, so no peg stands as an actor of
-/// its own with no parent in it.
+/// its own with no parent in it, and a later move there is not found.
 fn pegs(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = loaded(PEG).map_err(|why| Stopped(format!("the one loader refused the pegs: {why}")))?;
     let mut alone = Group::of(&app);
@@ -657,6 +657,17 @@ fn pegs(broken: &mut Vec<String>) -> Result<(), Stopped> {
         other => broken.push(format!(
             "a peg's put under p1, an id that names no board, answered {other:?} with {:?}, not refused as no child's id",
             rootless.commits
+        )),
+    }
+    // A later move under such an id finds no record, as S-COMMIT-04 answers any move but a make on an absent id.
+    let later = alone.ask("Peg", "ping", "p1", Vec::new())?;
+    match &later.reply {
+        Some(MoveReply::Refused {
+            reason: RefusedFor::NoSuchRecord,
+        }) if later.commits.iter().all(|commit| commit.written.is_empty()) => {}
+        other => broken.push(format!(
+            "a peg's ping under p1 answered {other:?} with {:?}, not refused as not found",
+            later.commits
         )),
     }
     let mut board = Group::of(&app);
