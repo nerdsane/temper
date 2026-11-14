@@ -310,6 +310,9 @@ pub enum ReadFailed {
     Poisoned(temperd_storage::failure::Failure),
     /// The storage's own failure, whose kind says whether the disk refused the read.
     Storage(temperd_storage::failure::Failure),
+    /// The database read back what its process never wrote to it, so nothing more of it is served or stored
+    /// (`temperd_storage::written`): its activation fails, and the next claim restores the actor from the bucket.
+    Damaged(temperd_storage::failure::Failure),
 }
 
 /// What a fault did to the system, recorded where it happened. A fault that changed nothing leaves
@@ -1225,7 +1228,13 @@ impl<A: SimActor> Cluster<A> {
         }
         slot.call(true, |txn| txn.list(prefix))
             .map(Some)
-            .map_err(ReadFailed::Storage)
+            .map_err(|failure| {
+                if slot.damaged() {
+                    ReadFailed::Damaged(failure)
+                } else {
+                    ReadFailed::Storage(failure)
+                }
+            })
     }
     /// The database of this actor on this node, if it is here and no handler has it open.
     fn slot_to_read(

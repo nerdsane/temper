@@ -34,6 +34,9 @@ pub enum LogUnread {
     Poisoned(String),
     /// Any other failure, the storage's own (`ReadFailed::Storage`).
     Failed(String),
+    /// The node's copy read back what its process never wrote to it (`ReadFailed::Damaged`): that copy is served no
+    /// more, and the actor is restored from the bucket, so a later read of its log on any node is what it holds.
+    Damaged(String),
 }
 
 impl LogUnread {
@@ -41,7 +44,7 @@ impl LogUnread {
     #[must_use]
     pub fn said(&self) -> &str {
         match self {
-            Self::Poisoned(said) | Self::Failed(said) => said,
+            Self::Poisoned(said) | Self::Failed(said) | Self::Damaged(said) => said,
         }
     }
 }
@@ -648,6 +651,9 @@ impl<'a> Observed<'a> {
             ReadFailed::Storage(failure) => {
                 LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
             }
+            ReadFailed::Damaged(failure) => LogUnread::Damaged(format!(
+                "{actor} on node {node}: its log read back what that node never wrote: {failure}"
+            )),
         })
     }
 
@@ -689,7 +695,7 @@ impl<'a> Observed<'a> {
             {
                 Ok(None)
             }
-            Err(ReadFailed::Storage(failure)) => Err(unread(&failure)),
+            Err(ReadFailed::Storage(failure) | ReadFailed::Damaged(failure)) => Err(unread(&failure)),
         }
     }
 

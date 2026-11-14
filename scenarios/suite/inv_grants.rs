@@ -572,7 +572,7 @@ fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
             return Ok(Err((Unread::NotShown, why)));
         }
         Err(LogUnread::Poisoned(why)) => return Err(why),
-        Err(LogUnread::Failed(why)) => return Ok(Err((Unread::Failed, why))),
+        Err(LogUnread::Failed(why) | LogUnread::Damaged(why)) => return Ok(Err((Unread::Failed, why))),
     };
     let mut log = vec![];
     for (_, row) in rows {
