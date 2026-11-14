@@ -110,8 +110,14 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
             return vec![];
         };
         vec![
-            ("reads found held to their log at the position they name", u64::try_from(judged.found).unwrap_or(u64::MAX)),
-            ("reads absent held to their log at the position they name", u64::try_from(judged.absent).unwrap_or(u64::MAX)),
+            (
+                "reads found held to their log at the position they name",
+                u64::try_from(judged.found).unwrap_or(u64::MAX),
+            ),
+            (
+                "reads absent held to their log at the position they name",
+                u64::try_from(judged.absent).unwrap_or(u64::MAX),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {

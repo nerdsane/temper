@@ -456,7 +456,10 @@ impl Invariant for NoTenantCrossed {
         vec![
             ("answers held to the tenants told", count(kept.answers_judged)),
             ("commits held to their tenant", count(kept.commits_judged.len())),
-            ("commits of a message held to their senders' tenant", count(kept.messages_judged.len())),
+            (
+                "commits of a message held to their senders' tenant",
+                count(kept.messages_judged.len()),
+            ),
         ]
     }
 }

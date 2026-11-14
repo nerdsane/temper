@@ -115,7 +115,8 @@ impl Invariant for MessagesInTheirSendersOrder {
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
-        let (Ok(decisions), Ok(outcomes)) = (self.decisions_judged.try_borrow(), self.outcomes_judged.try_borrow()) else {
+        let (Ok(decisions), Ok(outcomes)) = (self.decisions_judged.try_borrow(), self.outcomes_judged.try_borrow())
+        else {
             return vec![];
         };
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
@@ -138,9 +139,10 @@ impl MessagesInTheirSendersOrder {
                     .map_err(|what| broken(self.name(), format!("{what}, as node {node} serves {receiver}")))?;
             }
             ended_in_order(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
-            if let (Ok(mut decisions), Ok(mut outcomes)) =
-                (self.decisions_judged.try_borrow_mut(), self.outcomes_judged.try_borrow_mut())
-            {
+            if let (Ok(mut decisions), Ok(mut outcomes)) = (
+                self.decisions_judged.try_borrow_mut(),
+                self.outcomes_judged.try_borrow_mut(),
+            ) {
                 decisions.extend(decided.values().map(|at| (receiver.clone(), *at)));
                 let ended = log.iter().filter_map(|commit| commit.message_outcome.as_ref());
                 outcomes.extend(ended.map(|outcome| (receiver.clone(), outcome.sent_at, outcome.step)));

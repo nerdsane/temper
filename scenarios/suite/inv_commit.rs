@@ -210,8 +210,14 @@ impl Invariant for CommitTimeMovesOnlyForward {
             return vec![];
         };
         vec![
-            ("commits held to the time of the one before", u64::try_from(judged.after_another.len()).unwrap_or(u64::MAX)),
-            ("records' stamps held to their commit's time", u64::try_from(judged.stamped.len()).unwrap_or(u64::MAX)),
+            (
+                "commits held to the time of the one before",
+                u64::try_from(judged.after_another.len()).unwrap_or(u64::MAX),
+            ),
+            (
+                "records' stamps held to their commit's time",
+                u64::try_from(judged.stamped.len()).unwrap_or(u64::MAX),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {
@@ -358,12 +364,18 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
         };
         vec![
             ("records begun", u64::try_from(judged.begun.len()).unwrap_or(u64::MAX)),
-            ("moves under an initial action held to an absent record", u64::try_from(judged.initial.len()).unwrap_or(u64::MAX)),
+            (
+                "moves under an initial action held to an absent record",
+                u64::try_from(judged.initial.len()).unwrap_or(u64::MAX),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!("{} commits under a bundle not loaded", judged.unknown_bundle.len()))
+        Some(format!(
+            "{} commits under a bundle not loaded",
+            judged.unknown_bundle.len()
+        ))
     }
 }
 
@@ -519,9 +531,18 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
             return vec![];
         };
         vec![
-            ("commits' keys held to their logs", u64::try_from(judged.keys.len()).unwrap_or(u64::MAX)),
-            ("repeats held to their key's first receipt", u64::try_from(judged.repeats).unwrap_or(u64::MAX)),
-            ("receipts held to the commit they name", u64::try_from(judged.matched.len()).unwrap_or(u64::MAX)),
+            (
+                "commits' keys held to their logs",
+                u64::try_from(judged.keys.len()).unwrap_or(u64::MAX),
+            ),
+            (
+                "repeats held to their key's first receipt",
+                u64::try_from(judged.repeats).unwrap_or(u64::MAX),
+            ),
+            (
+                "receipts held to the commit they name",
+                u64::try_from(judged.matched.len()).unwrap_or(u64::MAX),
+            ),
         ]
     }
     fn counted(&self) -> Option<String> {

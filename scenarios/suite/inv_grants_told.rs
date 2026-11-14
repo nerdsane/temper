@@ -96,7 +96,10 @@ impl Invariant for GrantsHeldAsTold {
             return vec![];
         };
         vec![
-            ("gives and takes held to what was told of their grant before", kept.judged),
+            (
+                "gives and takes held to what was told of their grant before",
+                kept.judged,
+            ),
             ("repeats held to their key's first commit", kept.repeats),
         ]
     }
