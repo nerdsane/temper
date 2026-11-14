@@ -1,5 +1,5 @@
-"""on-host/log: one actor's log on the host with the fence at the reply. Round 1 (../../plant-round/) planted the reply
-gate, the restore's choice of area, the epoch's bump, G-SETTLE, G-LOAD and G-POS; these aim at what it did not: S-LOG-06's
+"""on-host/log: one actor's log on the host with the fence at the reply. Round 1 (../../plant-round/) planted the
+recheck, the restore's choice of area, the epoch's bump, G-SETTLE, G-LOAD and G-POS; these aim at what it did not: S-LOG-06's
 host facts (a handler sees its holder's earlier writes, one handler at a time, a restore from the bucket and never from a
 node's own memory, a late write before the listing in the new holder's first snapshot), S-LOG-02's "no read answer ...
 reflects a move before it is confirmed", S-LOG-01's "a record a new holder inherits in a restore", and S-CLUSTER-05's "a

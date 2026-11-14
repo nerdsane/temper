@@ -1,6 +1,6 @@
 # Used as a user
 
-What agents did with Temper from outside, as a person or agent would, and what it answered: real HTTP against a real `temper-serve`, with the commit. See "Built isn't done" in `AGENTS.md`.
+What agents did with Temper from outside, as a person or agent would, and what it answered: HTTP over TCP against a running `temper-serve`, with the commit. See "Built isn't done" in `AGENTS.md`.
 
 Each file is a record of runs on 9 and 10 November 2026, at the commits it names, written as it ran. "Today" and "now" in a file mean that day. Main has moved since, and no one has rerun these against it. What changed since that a reader would trip on:
 

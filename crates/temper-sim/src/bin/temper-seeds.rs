@@ -1,4 +1,4 @@
-//! `temper-seeds`: the seed checks of the install gate (S-VERIFY-10), a program of its own that admission runs as it runs
+//! `temper-seeds`: the install checks' seed checks (S-VERIFY-10), a program of its own that admission runs as it runs
 //! its solvers, so the simulator is linked into no kernel binary and a crash in it is a refusal, not admission's.
 //!
 //! ```text

@@ -26,7 +26,7 @@ is `Rule.HoldsWhileNothingGivesUp`, from the same proof with `everyPath` false: 
 that leaves open.
 
 Here a move is refused only for its status, for its guard or because it stops on a count below zero, so
-`ending_action_arrives` shows an action is not refused for those. The real kernel may also refuse it for a
+`ending_action_arrives` shows an action is not refused for those. The Rust kernel may also refuse it for a
 reached budget or chain bound (S-WORK-09), at the door (S-AUTH-06), by a run-time rule check (S-VERIFY-06) or
 past the step's own limits (`StepError::Limit`). Those paths are not modeled. A refusal of a fire or an intent for
 one of them writes no record, which is the step `.giveUp` here, and so is a refusal of a message or a call that

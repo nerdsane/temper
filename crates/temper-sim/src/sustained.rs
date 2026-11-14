@@ -3,7 +3,7 @@
 //!
 //! A partition hands the code under test nothing. What would cross the cut is simply not offered to
 //! the scheduler, so requests and frames sit where they are and connections stop answering pings.
-//! The real code finds out from its own timers, as it would behind a real partition: storage and
+//! The production code finds out from its own timers, as it would behind an actual partition: storage and
 //! ownership give up on a request, Messaging on an open, keepalive on a connection.
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.

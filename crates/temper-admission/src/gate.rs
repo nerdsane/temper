@@ -1,4 +1,4 @@
-//! The install gate's rule step, and the gate with it (S-VERIFY-01). What takes no tool is `temper_check::gate`; what
+//! The install checks' rule step, and the rest with it (S-VERIFY-01). What takes no tool is `temper_check::gate`; what
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
 pub use temper_check::gate::STEPS;
@@ -48,9 +48,9 @@ fn bounds_of(judged: &RuleJudgement) -> String {
     )
 }
 
-/// What the gate says of one rule it rejected: which of the three it is and what would fix it, so that an author hears
-/// both where a refusal is told and has no need of the record (S-VERIFY-03). A rejected rule always has a fix, and one
-/// with none still says what it is.
+/// What the install checks say of one rule they rejected: which of the three it is and what would fix it, so that an
+/// author hears both where a refusal is told and has no need of the record (S-VERIFY-03). A rejected rule always has a
+/// fix, and one with none still says what it is.
 fn rejected_with_its_fix(judged: &RuleJudgement) -> String {
     let RuleVerdict { rule, outcome } = &judged.verdict;
     match judged.fix {

@@ -99,5 +99,5 @@ checker-bar run p3200.pack 16 5                     # 16 threads
 checker-bar agree p3200.pack                        # the same answers on 1, 2, 4, 8 and 16 threads, half of them refused
 same-work/bend_split.py $B/main.bend 3200 whole.bend defs.bend
 same-work/bend_chunks.py $B/main.bend 16 chunks
-same-work/compare.py out.tsv                        # reads the paths at its top
+TEMPER_V2_BEND_DIR=<dir> same-work/compare.py out.tsv  # <dir>: tools/bendtt/bendtt and bend-try/
 ```

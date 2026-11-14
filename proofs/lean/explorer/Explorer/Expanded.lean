@@ -185,8 +185,8 @@ section Renaming
 
 variable {canon : State → State} {rename : Names → State → State} {renameMove : Names → Move → Move}
 
-/-- **With renaming on, the line is exactly true of the real system, over what it read.** This is the mode
-admission runs. A real state reached in fewer moves than the depth it reached has its canonical form among those it
+/-- **With renaming on, the line is exactly true of the actual system, over what it read.** This is the mode
+admission runs. An actual state reached in fewer moves than the depth it reached has its canonical form among those it
 went on from, and whatever it can do that form can do, by a move of the same action. -/
 theorem never_enabled_expanded_is_exact_up_to_renaming (lawful : store.Lawful)
     (harmless : RenamingsAreHarmless sys bad canon rename renameMove) (bounds : Bounds)
@@ -214,7 +214,7 @@ theorem never_enabled_expanded_is_exact_up_to_renaming (lawful : store.Lawful)
 
 end Renaming
 
-/-- **The line of what admission runs is exactly true of the real system, over what it read.** -/
+/-- **The line of what admission runs is exactly true of the actual system, over what it read.** -/
 theorem explore_never_enabled_expanded_is_exact [DecidableEq State] {canon : State → State}
     {kit : RenamingKit State Move Names}
     (lawful : store.Lawful)
