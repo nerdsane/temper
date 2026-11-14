@@ -2201,13 +2201,19 @@ impl<M: MakesMachine> Sim<M> {
         asked
     }
 
+    /// Whether the run's faults are held and no ask under the install path's mark is entering a node now: what every way
+    /// a request enters a node refuses while it holds (decision 207).
+    const fn held_without_a_pass(&self) -> bool {
+        self.faults_held() && self.passes_open == 0
+    }
+
     /// Decision 207: while the run's faults are held, an ask enters a node only under the install path's mark, whatever
     /// way the code sent it; any other fails the run, naming it.
-    fn refuse_while_held(&self, actor: &str, body: &[u8]) -> Result<(), Failure> {
-        if self.faults_held() && self.passes_open == 0 {
+    fn refuse_while_held(&self, way: &str, actor: &str, body: &[u8]) -> Result<(), Failure> {
+        if self.held_without_a_pass() {
             return Err(self.failure(format!(
-                "an ask entered a node before the faults began: {actor}, {} bytes, not under the install path's mark \
-                 (decision 207)",
+                "an ask entered a node before the faults began, by {way}: {actor}, {} bytes, not under the install \
+                 path's mark (decision 207)",
                 body.len()
             )));
         }
@@ -2564,8 +2570,8 @@ impl<M: MakesMachine> Sim<M> {
         };
         if let Some((actor, bytes)) = self.held_refused.take() {
             return Err(self.failure(format!(
-                "an ask entered a node before the faults began: {actor}, {bytes} bytes, the workload's own, not under the \
-                 install path's mark (decision 207)"
+                "an ask entered a node before the faults began, by the scheduler's draw of the workload: {actor}, {bytes} \
+                 bytes, not under the install path's mark (decision 207)"
             )));
         }
         self.take(step, scenario)?;
@@ -2732,7 +2738,7 @@ impl<M: MakesMachine> Sim<M> {
     /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
     /// knows its own end from another caller's of the same bytes.
     pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
-        self.refuse_while_held(actor, body)?;
+        self.refuse_while_held("Sim::send", actor, body)?;
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         self.until_it_runs(from, scenario)?;
@@ -2757,6 +2763,7 @@ impl<M: MakesMachine> Sim<M> {
         life: Option<u64>,
         scenario: &mut impl Scenario,
     ) -> Result<Begun, Failure> {
+        self.refuse_while_held("Sim::before_a_request", &format!("node {node}'s front"), &[])?;
         self.until_it_runs(node, scenario)?;
         if !self.cluster.booted(node) || Some(self.cluster.boots(node)) != life {
             return Ok(Begun::Gone);
@@ -2952,7 +2959,7 @@ impl<M: MakesMachine> Sim<M> {
     /// caller's of the same bytes. For the suite's front, whose requests began at the node (`before_a_request`), the hold
     /// here is a second look that passes at once within that life of the node.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
-        self.refuse_while_held(actor, body)?;
+        self.refuse_while_held("Sim::call", actor, body)?;
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -4232,7 +4239,7 @@ impl<M: MakesMachine> Sim<M> {
             return vec![];
         };
         // Decision 207: while the faults are held, a request of the workload's own is refused, at the step that drew it.
-        if self.faults_held() && self.passes_open == 0 {
+        if self.held_without_a_pass() {
             self.held_refused = Some((request.actor, request.body.len()));
             return vec![];
         }
@@ -4849,7 +4856,7 @@ impl<M: MakesMachine> Sim<M> {
         // What a script held for this moment comes to the node's listener, which holds it as any caller's until the node is
         // ready, and the turn goes on meanwhile.
         for (_, actor, body) in held {
-            self.refuse_while_held(&actor, &body)?;
+            self.refuse_while_held("a script's request held for a row's move", &actor, &body)?;
             if let Some(step) = self.handed_on_or_held(node, Request { actor, body }) {
                 self.take(step, scenario)?;
             }
