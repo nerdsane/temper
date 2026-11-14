@@ -16,7 +16,10 @@ use crate::{
     tree_is_commit,
 };
 
-const BINARY: &str = "temper-scenarios";
+pub const BINARY: &str = "temper-scenarios";
+/// Where `dst` builds the scenarios binary, under the build directory, when it runs at opt-level 0
+/// (`CARGO_PROFILE_DEV_OPT_LEVEL=0`, as a plant's run does): raised to opt-level 2 (`build`), in a directory of its own.
+pub const RAISED_TARGET: &str = "dst-opt2";
 /// How a seed of the suite says, on stderr, how many events an invariant that covers a SPEC ID judged in all, by its
 /// name: `judged: <invariant> <count>` (scenarios/suite/storm.rs, `Judge::report`). A pass counts for an invariant's
 /// covers only where it said it judged one or more (the ledger, `DstLine::judged_on`).
@@ -264,7 +267,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let below_one = env::var("CARGO_PROFILE_DEV_OPT_LEVEL").is_ok_and(|level| level.trim() == "0");
     let named = env::var_os("CARGO_TARGET_DIR").is_some() || env::var_os(SHARED_BUILD).is_some();
     let own_target = if below_one {
-        target_dir.join("dst-opt2")
+        target_dir.join(RAISED_TARGET)
     } else if named {
         target_dir.clone()
     } else {
@@ -441,7 +444,7 @@ fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String>
         .collect()
 }
 
-fn build(root: &Path, target: &Path, raised: bool) -> Result<()> {
+pub fn build(root: &Path, target: &Path, raised: bool) -> Result<()> {
     let mut command = cargo();
     command
         .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
