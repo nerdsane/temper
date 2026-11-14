@@ -50,7 +50,7 @@ pub trait Draws: Send + Sync {
 /// (`temper_host::VaultDraws`, DST-FINDINGS 233).
 #[must_use]
 pub fn drawn_on_this_host() -> Option<u64> {
-    let (mut drawn, provider) = ([0; 8], rustls::crypto::ring::default_provider());
+    let (mut drawn, provider) = (0_u64.to_be_bytes(), rustls::crypto::ring::default_provider());
     provider.secure_random.fill(&mut drawn).ok()?;
     Some(u64::from_be_bytes(drawn))
 }
