@@ -166,7 +166,7 @@ Each signed by an issuer outside v2, on `GET /apps/<ann's app>/$metadata`.
 | bea asks in her own app; reads it; ann reads it; tenant B's `subject-ann` reads it, and ann's | `200`; `200`; `404 no_such`; `200`, and `404 no_such` |
 | bea's program reads ann's app | `404 no_such` |
 
-The fix's scenario, `a_program_id_that_is_no_text_is_no_person`, passed seeds 0 to 2 twice at `36e71869` through `temper-v2 dst`, after its red at `a2a55cb3` (`scenarios/read/real-app-inputs/RED.md`), and `a_kind_comes_from_its_credential_alone` and `a_credential_is_read_one_way`, which read credentials too, passed a seed each. On the merges with later main, `0899e999`, `e3680fdd` and `dc0e08b7`, the first passed seeds 0 to 2 twice again, and `temper-serve`, `temper-admission` built and `cargo fmt --all --check` passed each time; the whole workspace built at `0899e999` and `e3680fdd`, and at `0899e999` the second passed a seed too. `temper-v2 check` and `plant all` were not run: the background checks run them on main.
+The fix's scenario, `a_program_id_that_is_no_text_is_no_person`, passed seeds 0 to 2 twice at `36e71869` through `temper-v2 dst`, after its red at `a2a55cb3` (`scenarios/read/real-app-inputs/RED.md`), and `a_kind_comes_from_its_credential_alone` and `a_credential_is_read_one_way`, which read credentials too, passed a seed each. On the merges with later main, `0899e999`, `e3680fdd` and `dc0e08b7`, the first passed seeds 0 to 2 twice again, and `temper-serve`, `temper-admission` built and `cargo fmt --all --check` passed each time; the whole workspace built at `0899e999` and `e3680fdd`, and at `0899e999` the second passed a seed too. `temper-v2 check` and `plant all` were not run: the checks run them on main.
 
 ## What `docs/` doesn't tell a team
 

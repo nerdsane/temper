@@ -128,6 +128,6 @@ What the node said of the claims, from its own log: the first sign-up's actor sa
 
 ## What did not run
 
-- The full `temper-v2 check`, `plant all`, and every check under `checks/`: the background checks run them on main. `81-lines-and-packages` stays with Sesh.
+- The full `temper-v2 check`, `plant all`, and every check under `checks/`: the checks run them on main. `81-lines-and-packages` stays with Sesh.
 - At `36c46ea4`, the three scenarios here on seeds 0 to 2 twice, and 11 others of the routes, claims and history on seed 0 and the seeds their `RED.md` names, all passed. On `2b2acc31`, 29 scenarios of the read routes, the API, history, the read door and the `real-app-inputs` unit ran on seed 0 and the seeds their `RED.md` names, and all passed but `an_app_is_described_from_what_it_serves`, which fails on main's vault route and not on anything here: finding 103.
 - Nothing in the user run ran under a fault. One node, one healthy machine, three `kill -9`s.

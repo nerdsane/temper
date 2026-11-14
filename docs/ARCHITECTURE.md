@@ -17,7 +17,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | Checking | Loader checks, explorer, obligation builder, the small proof checker, the verdict, the policy sheet | `temper-check` |
 | Actor machine | Decide and fold for one actor: commits with keys and receipts, dedup, timers, messages, claims, the calls journal, grants; the kernel-run actors (control, registry, index). Pure over a small transaction interface. The log's one schema, sealing and the key table's decisions live here too; a shell moves the table's bytes | `temper-kernel` |
 | Host | Runs the actor machine on the runtime: maps its transaction interface onto the runtime's handler context; apps, pointers, node start | `temper-host` |
-| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, replies held until their changes are durable, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
+| Runtime | Ownership, leases, takeover, one handler at a time, SQLite per actor, change files on a bucket, the recheck before each reply leaves, messaging, timers and the pace each app's overdue ones keep on a node, its simulated bucket, disk and network. A pinned copy in `vendor/` | `vendor/temperd` |
 | API | Pure request handling: routes, OData subset, tokens, policy request, offered moves, typed refusals. HTTP framing lives in the shell | `temper-api` |
 | Door | The one way out: destinations, redirects, secrets, keys | `temper-egress` |
 | Modules | The WASM host, with no compiler: it runs what admission compiled, through the one crate that may use `unsafe` to load it, with what both engines share and what a module may import in a crate of its own | `temper-wasm`, `temper-module-load`, `temper-module-engine` |
@@ -25,7 +25,7 @@ Everything that decides anything is a pure step: `(state, input) -> (state, effe
 | I/O | The only crate that touches files, environment, processes or clocks | `temper-io` |
 | Simulator | Seeded scheduler over the runtime's production engine and its simulated bucket, disk, network and clock. Runs production v2 actors on production nodes | `temper-sim` |
 | Serve | The serving binary. Links no solver or verifier | `temper-serve` |
-| Admission | The binary that admits an install or refuses it. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
+| Admission | The install checks' binary. Pipes SMT-LIB text to solvers, runs Verus and rustc | `temper-admission` |
 | App source | A program outside the node, which no node links: it resolves a ref to one immutable id and the bundle's bytes, and claims their hash, which the bundle route recomputes (decision 190). Its first source is a git directory on disk, read by the git binary | `temper-source` |
 | Module compiler | Compiles a module for the engine a node runs it on, a program in a workspace of its own, so no feature in the root workspace can bring a compiler into serving | `tools/module-compile` |
 

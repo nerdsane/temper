@@ -38,7 +38,7 @@ This ran from about 16:55 to 17:40 UTC, when the session was cut off. What each 
 | `shelf-no-rule.qnt`: the guard, and no rule | admitted, `46411c69...` |
 | `shelf-no-rule-v2.qnt`: renewed at most three times | admitted, `091119d1...` |
 
-So an app refused for a broken rule could be fixed, and the fixed rule was proven, but no app with a rule can be admitted: admission stops at a step that hasn't landed. The app served from here on has the guard and no rule.
+So an app refused for a broken rule could be fixed, and the fixed rule was proven, but no app with a rule can be admitted: the install checks stop at a step that hasn't landed. The app served from here on has the guard and no rule.
 
 ### Using it
 

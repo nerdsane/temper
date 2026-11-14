@@ -41,7 +41,7 @@ Run 3 is printed below. Run 4, at `2bc74b2ed`, holding main as of `f0af5c571` wi
 ## What did not run
 
 - The vacuity and seed checks: they have not landed, and the verdict says so.
-- No fault: one run on one loaded machine, and a `kill -9` between lives. The simulator is where the faults are, and `a_first_version_is_compared_with_nothing_stored` runs this admission step there through the production API under the seed's faults.
+- No fault: one run on one loaded machine, and a `kill -9` between lives. The simulator is where the faults are, and `a_first_version_is_compared_with_nothing_stored` runs this step of the install checks there through the production API under the seed's faults.
 - No second version: a proposal over a deployed app is refused at its route, `new_version_not_checked_yet`, and that scenario shows it. Nothing here proposes one over HTTP.
 - No app from an actual user. UniKon apps are tried on the laptop by the ports agent, not here.
 

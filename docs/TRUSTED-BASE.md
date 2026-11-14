@@ -2,7 +2,7 @@
 
 C-12's trusted base: what a proven verdict believes without proof, and why each part is there. `checks/49-core-proofs` reads this table against SPEC's list, `checks/crates.txt` and its `uses` lines, so a crate added there has no base until it has a row here. A row's first cell is the part's exact name, and its second is the reason.
 
-Trusting a part means: if it is wrong, a proof here can be wrong with it, and nothing else in admission is sure to notice.
+Trusting a part means: if it is wrong, a proof here can be wrong with it, and nothing else in the install checks is sure to notice.
 
 ## The parts SPEC names
 
@@ -37,8 +37,8 @@ Trusting a part means: if it is wrong, a proof here can be wrong with it, and no
 | temper-policy | Calls cedar-policy-core, which can't be proved. The differential in S-VERIFY-05 checks it. |
 | temper-io | The only crate that calls files, the environment and processes. It moves bytes and decides nothing, so there is nothing of a verdict in it to prove. |
 | temper-serve | The serving binary, which wires the others together and links no solver or verifier. QA runs it. |
-| temper-admission | The binary that admits an install or refuses it. It pipes text to solvers and translates what they write, and the small checker judges all of that, so a bug here can refuse a rule and can't prove one. It does choose what the checker is asked, and that is what the translation's proof is for. |
-| temper-bundle | What an author runs on a bundle's files before proposing it. Admission reads the result again, so a bug here can't get past admission. |
+| temper-admission | The install checks' binary. It pipes text to solvers and translates what they write, and the small checker judges all of that, so a bug here can refuse a rule and can't prove one. It does choose what the checker is asked, and that is what the translation's proof is for. |
+| temper-bundle | What an author runs on a bundle's files before proposing it. The install checks read the result again, so a bug here can't get past admission. |
 | temper-source | The git app source (decision 190): a program apart from the node that resolves a branch, tag or commit in a local git directory to one commit's id, reads what git gives of the files under the bundle's directory at that commit into a bundle, and says the bundle with the hash it claims for it. It sits outside the core because it runs git and reads what git prints, which Verus can't read. It decides nothing of a verdict: admission judges the bytes it says as it judges any upload, and the bundle route recomputes their hash and refuses a claim that differs (`claimed_hash_differs`). It is trusted that the bytes are the named commit's files and that the id is the commit its ref named when it ran, and with it the first git on the search path and the machine's git settings, which it runs under. It runs git with `--no-replace-objects` and `core.useReplaceRefs` off, so a directory's replace refs (`refs/replace/`) don't change what it reads (DST-FINDINGS 221). What can go wrong here is which bundle a pinned ref stands for, and admission still judges whatever bytes it says. No node keeps the pinned id yet. `checks/44-serve-app-source` runs it on a bare git directory: admission admits the bytes it says for main under the hash it claims, after main moves it names another commit and hash, the pinned commit again gives the same id and bytes, a branch that isn't there is refused with no bundle written, a replace ref of the pinned commit's tree leaves the pinned commit's id and bytes as they were, and the route refuses those bytes claiming another hash, deploying nothing, and deploys them under their own. It refuses a directory whose git settings don't read, or name a promisor remote, which could fetch what it lacks, and no check shows that refusal. `checks/41-crate-graph` holds that it reaches the OS only through `temper-io`. |
 
 ## What these proofs say and how they read the code
