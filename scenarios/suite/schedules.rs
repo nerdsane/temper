@@ -80,19 +80,19 @@
 //!   with the last try's words. A keyed write held twice it leaves to the suite's `a_repeat_gets_its_first_receipt`,
 //!   which holds at every step that no key is in two commits of one log.
 //! - A life of a node begun where its last life began. On the counter's app again, whose data key the storm's own setup
-//!   made before any fault, as a schedule whose subject is not installing sets up (decision 207), the faults on after it:
-//!   a node runs its wall clock as far ahead of the run's as a skew can, crashes, and stays down past any lease it held,
-//!   while the platform writes one of the app's vault keys at another node, so the holders that write asks are up; it
-//!   boots, and its program begins at a wall ms; the platform writes another of the app's keys at exactly that node's
-//!   front, one try at a time, which its shell seals on its own vault before it answers; its clock then steps back to
-//!   that ms, as a clock an operator or a time server puts back does, and it crashes and boots at once, so its next life
-//!   begins at the same ms on its clock; and the platform writes a third key there the same way. The race is placed when
-//!   both lives began at one ms and each of their writes was answered done at that node in that life, said at its end
+//!   made before any fault, as a schedule whose subject is not installing sets up (decision 207), the faults on after
+//!   it: the platform writes one of the app's vault keys at another node, so the holders that write asks are up; a node
+//!   runs its wall clock as far ahead of the run's as a skew can, crashes and boots at once, and its program begins at
+//!   a wall ms; the platform writes another of the app's keys at exactly that node's front, one try at a time, for as
+//!   long as a lease, which its shell seals on its own vault before it answers; its clock then steps back to that ms,
+//!   as a clock an operator or a time server puts back does, and it crashes and boots at once, so its next life begins
+//!   at the same ms on its clock; and the platform writes a third key there the same way. The race is placed when both
+//!   lives began at one ms and each of their writes was answered done at that node in that life, said at its end
 //!   (`note: ... life: ...`). The two values are under one data key, and `a_nonce_seals_under_a_key_once` says at each
 //!   step whether their nonces were one (DST-FINDINGS 233): a node's draws keyed on its boot's wall ms draw them alike.
-//!   A life whose ms differs, a node that leaves its life on the way, or a write not answered done is a race not placed,
-//!   said with "nothing tested", and the next try goes on; with none of `MOVED_TRIES` placed, the run fails with the
-//!   last try's words.
+//!   A life whose ms differs, a node that leaves its life on the way, or a write not answered done is a race not
+//!   placed, said with "nothing tested", and the next try goes on; with none of `MOVED_TRIES` placed, the run fails
+//!   with the last try's words.
 //!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, but the clock-back schedule's, which is S-COMMIT-01's, and what the
@@ -1184,9 +1184,9 @@ fn told_of(answer: Option<&temper_api::ApiAnswer>) -> String {
     )
 }
 
-/// That write at whichever node takes work, by the one client's rule, asked again under its key up to `TRIES` times
-/// until it is answered done: nothing then, or else what it was told last.
-fn written_anywhere(run: &mut Run, app: (&str, &str), handle: &str) -> Result<Option<String>, Failure> {
+/// That write, its first try at the node `to` names if it takes work, each next one by the one client's rule, asked
+/// again under its key up to `TRIES` times until it is answered done: nothing then, or else what it was told last.
+fn written_anywhere(run: &mut Run, to: To, app: (&str, &str), handle: &str) -> Result<Option<String>, Failure> {
     let mut told = String::new();
     for _ in 0..TRIES {
         let platform = run.platform.clone();
@@ -1200,7 +1200,7 @@ fn written_anywhere(run: &mut Run, app: (&str, &str), handle: &str) -> Result<Op
             request.headers.push((VAULT_EXPECTED_HEADER.to_owned(), "0".to_owned()));
             request
         };
-        let answer = run.at_a_front(To::Any, None, Box::new(request_of))?;
+        let answer = run.at_a_front(to, None, Box::new(request_of))?;
         if answer.as_ref().is_some_and(front::done) {
             return Ok(None);
         }
@@ -1252,15 +1252,14 @@ fn life_missed(run: &Run, seed: u64, step: &str, said: &str) -> Missed {
     not_placed_at(run, seed, step, format!("{said}: nothing tested"))
 }
 
-/// A node booted, its clock first where this offset from the run's puts it and the node crashed, if it is up: the ms
-/// its program began at, on its own clock, as it reads it once the boot is taken (the program begins in that step).
+/// This node, if it is up, its clock stepped to where this offset from the run's puts it, crashed and booted at once:
+/// the ms its program began at, on its own clock, as it reads it once the boot is taken (the program begins in that
+/// step), or none for a node down, which it leaves to the seed's own steps.
 fn booted_at(run: &mut Run, node: u64, offset_ms: i64) -> Result<Option<u64>, Failure> {
-    if nodes(run).contains(&node) {
-        if !clock_to(run, node, offset_ms)? {
-            return Ok(None);
-        }
-        run.apply(Step::Crash(node))?;
+    if !nodes(run).contains(&node) || !clock_to(run, node, offset_ms)? {
+        return Ok(None);
     }
+    run.apply(Step::Crash(node))?;
     run.apply(Step::Boot(node))?;
     Ok(wall_of(run, node))
 }
@@ -1290,32 +1289,28 @@ fn a_life_begun_where_the_last_began(run: &mut Run, seed: u64, at: usize) -> Tri
 fn two_lives_begun_at_one_ms(run: &mut Run, seed: u64, at: usize, (node, app): (u64, &(String, String))) -> Tried {
     let widest = i64::try_from(WIDEST_SKEW_MS).unwrap_or(i64::MAX);
     let (tenant, id) = (app.0.as_str(), app.1.as_str());
-    // Its clock as far ahead as a skew can put it, so it has the widest room to step back to the ms its next life begins
-    // at, and down past any lease its last life held; meanwhile the platform writes a key of the app at another node,
-    // whose holders of the app's control actor and its tenant's log are then up, so this life's own write waits on none.
-    if !clock_to(run, node, widest)? {
+    // The platform writes a key of the app at another node first, whose holders of the app's control actor and its
+    // tenant's log are then up, so this node's own writes wait on no holder of theirs that is down.
+    let Some(other) = nodes(run).into_iter().find(|up| *up != node) else {
         return Err(life_missed(
             run,
             seed,
             BEGUN_AGAIN,
-            &format!("node {node} has no clock to step"),
+            &format!("no node but {node} is up"),
         ));
-    }
-    run.apply(Step::Crash(node))?;
-    run.apply(Step::Advance(past_the_lease(run)))?;
-    let before = written_anywhere(run, (tenant, id), &format!("life_{at}_before"))?;
-    // It boots whatever that write was told, so no try leaves down a node its own crash took.
-    let first = booted_at(run, node, widest)?;
-    if let Some(told) = before {
-        let said = format!("the platform's write of life_{at}_before at any node's front was told {told}");
+    };
+    if let Some(told) = written_anywhere(run, To::Prefer(other), (tenant, id), &format!("life_{at}_before"))? {
+        let said = format!("the platform's write of life_{at}_before at node {other}'s front was told {told}");
         return Err(life_missed(run, seed, BEGUN_AGAIN, &said));
     }
-    let Some(first) = first else {
+    // Its clock as far ahead as a skew can put it, so it has the widest room to step back to the ms this life begins
+    // at, and a crash and a boot at once.
+    let Some(first) = booted_at(run, node, widest)? else {
         return Err(life_missed(
             run,
             seed,
             BEGUN_AGAIN,
-            &format!("node {node} did not boot"),
+            &format!("node {node} is down or has no clock"),
         ));
     };
     if let Some(said) = sealed_at(run, node, (tenant, id), &format!("life_{at}_first"))? {
