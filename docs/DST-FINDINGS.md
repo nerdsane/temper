@@ -1634,7 +1634,7 @@ This record starts from what was written down by 9 November, so some details are
 
 # Not sorted
 
-## 227. A tell's second attempt to `brief` began 12,106 ms after its asking commit, past the 10,000 ms its target keeps keys
+## 228. A tell's second attempt to `brief` began 12,106 ms after its asking commit, past the 10,000 ms its target keeps keys
 
 - **Scenario:** `a_storm_holds_every_invariant` seed 4, at fd400c4c6 (`work/dstp-B-setup-first`, decision 207: the storm installs its apps before any fault), trace 8ca599a00dccc715, transition 16599, on ws-8.
 - **Found at:** fd400c4c6, the first run of storm seeds 0-63 with the setup before the faults.
@@ -1642,15 +1642,15 @@ This record starts from what was written down by 9 November, so some details are
 - **Where:** not traced yet (the lead has a tracer on it).
 - **Fixed:** open.
 
-## 228. A wait's open was told Failed { code: Store }, and the bucket holds its move applied at position 0
+## 229. A wait's open was told Failed { code: Store }, and the bucket holds its move applied at position 0
 
-- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (as 227), trace 0dd1da7f1fa116a6, transition 13734, on ws-8.
-- **Found at:** fd400c4c6, the same run as 227.
+- **Scenario:** `a_storm_holds_every_invariant` seed 38, at fd400c4c6 (as 228), trace 0dd1da7f1fa116a6, transition 13734, on ws-8.
+- **Found at:** fd400c4c6, the same run as 228.
 - **What the judge saw:** the audit after the storm (S-LOG-02, S-COMMIT-02), its rule B: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: \"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6\", position: None } }". No later ask under storm-102 was told `Applied` at that position, which is the one commit the audit does not hold against a refused or failed write.
 - **Where:** not traced yet (the lead has a tracer on it).
 - **Fixed:** open.
 
-## 229. Not sure: an app's held status read came back short while the app was asleep, with no faults on
+## 230. Not sure: an app's held status read came back short while the app was asleep, with no faults on
 
 - **Scenario:** the storm's setup before its faults (decision 207), storm seed 9 at fd400c4c6, traced on a scratch print of each install answer that did not go through (43577f318, never to land), trace e08357744cc26f59, on ws-2.
 - **What the trace shows:** the setup asked 100 requests of the install path and 98 went through; the two asked again were reads of a deploy's adoption, `Adopted(0, 1, 3)` (the relay) at transition 4065 and `Adopted(0, 3, 3)` (the waits) at transition 4179. Each was answered `{"version":"…","app":"…","tenant":"…","readable_name":"relay","state":"asleep","failed_actors":[],"bundle":null,"adopted_through":null,"next_due_ms":null,"nodes":[]}` (the waits' the same, `"readable_name":"waits"`), and the next read of each said the app was adopted. No fault was on: the run's faults were held until its setup ended. The other 63 seeds of 0-63 asked each request once.
