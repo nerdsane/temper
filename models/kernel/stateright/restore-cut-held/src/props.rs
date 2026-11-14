@@ -63,7 +63,7 @@ fn each_copy_holds_its_actors_log_as_it_stood_when_taken(_: &RestoreCut, s: &Sta
     s.copies.iter().zip(&s.log_at_copy).all(|(copy, length)| copy.log_to == *length)
 }
 
-/// RX-1, as the round proposed it: every commit made at a tick before an actor's copy was taken lies within that copy.
+/// RX-1, as the round proposed it: every commit made at a tick before an actor's copy was taken is within that copy.
 fn a_copy_reaches_every_move_before_it_was_taken(_: &RestoreCut, s: &State) -> bool {
     (0..s.copies.len()).all(|actor| {
         let before = s.logs[actor].iter().filter(|commit| commit.at < s.copies[actor].taken_at).count();

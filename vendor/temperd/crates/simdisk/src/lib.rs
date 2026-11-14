@@ -109,6 +109,20 @@ struct State {
     next_read_refused: bool,
     /// Reads that went wrong either way, since the last time someone asked.
     failed_reads: u64,
+    /// Changes to the files that reach no write through a handle: a power loss, a corruption, a file written,
+    /// replaced or removed whole (v2's own patch, decision 217).
+    changed_whole: u64,
+}
+
+/// How a read of a file would go wrong now (`SimDisk::reads_go_wrong`), as `x_read` decides it, in its order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadGoesWrong {
+    /// The disk fails its reads with an I/O error ([`SimDisk::fail_reads`]).
+    Fails,
+    /// The disk refuses the next read ([`SimDisk::refuse_next_read`]).
+    Refused,
+    /// The disk tears its reads ([`SimDisk::tear_reads`]).
+    Tears,
 }
 
 /// What a power loss left behind.
@@ -226,6 +240,7 @@ impl SimDisk {
             file.current = kept;
             file.synced = file.current.clone();
         }
+        state.changed_whole += 1;
         loss
     }
     /// From now on syncs say they worked and keep nothing, until this is switched off. It belongs to
@@ -303,6 +318,7 @@ impl SimDisk {
         if let Some(byte) = file.synced.get_mut(at) {
             *byte ^= 1;
         }
+        state.changed_whole += 1;
         true
     }
     /// The last of `bytes` changes where they first lie in each file but the logs, as a disk can return
@@ -327,6 +343,7 @@ impl SimDisk {
                 changed += 1;
             }
         }
+        state.changed_whole += changed;
         changed
     }
     /// From now on a read of a file fails with an I/O error, until this is switched off. What SQLite
@@ -376,6 +393,7 @@ impl SimDisk {
             state.refused_writes += 1;
             return Err("No space left on device (os error 28)".to_owned());
         }
+        state.changed_whole += 1;
         let held = state.files.get(path).map_or(0, |f| f.current.len());
         let fits = state.room.map_or(bytes.len(), |room| room + held);
         let kept = &bytes[..bytes.len().min(fits)];
@@ -409,9 +427,57 @@ impl SimDisk {
             .get(path)
             .map_or_else(Vec::new, |f| f.current.clone())
     }
+    /// A file's current image as an observer of the disk reads it, outside every handle and every connection: no read
+    /// is counted and no fault is taken (v2's own patch, decision 217). Empty if it does not exist.
+    #[must_use]
+    pub fn image(&self, path: &str) -> Vec<u8> {
+        self.inner
+            .lock()
+            .files
+            .get(path)
+            .map_or_else(Vec::new, |f| f.current.clone())
+    }
+    /// Whether a file's current image is these bytes, as [`Self::image`] reads it, with no copy made and nothing
+    /// counted: what does not exist is empty (v2's own patch, decision 217).
+    #[must_use]
+    pub fn image_is(&self, path: &str, bytes: &[u8]) -> bool {
+        self.inner
+            .lock()
+            .files
+            .get(path)
+            .map_or(bytes.is_empty(), |f| f.current == bytes)
+    }
+    /// How many changes have reached this disk's files: every write, truncate, sync, file made or deleted through a
+    /// handle ([`Self::writes`]), and every change made to the files whole. While it stays the same, no file has changed,
+    /// so an observer that read a file when it was this needs no new look at that file (v2's own patch, decision 217).
+    /// A file a handle deletes on its close is not counted: SQLite opens only its temporary files so (a statement's
+    /// journal, a sort's spill), never a database or its log.
+    #[must_use]
+    pub fn changes(&self) -> u64 {
+        let state = self.inner.lock();
+        state.writes + state.changed_whole
+    }
+    /// How a read of a file would go wrong now, if it would: the disk failing reads ([`Self::fail_reads`]), tearing them
+    /// ([`Self::tear_reads`]) or refusing the next ([`Self::refuse_next_read`]). Read as an observer reads it, with
+    /// nothing taken and nothing counted (v2's own patch, decision 217).
+    #[must_use]
+    pub fn reads_go_wrong(&self) -> Option<ReadGoesWrong> {
+        let state = self.inner.lock();
+        if state.reads_fail {
+            Some(ReadGoesWrong::Fails)
+        } else if state.next_read_refused {
+            Some(ReadGoesWrong::Refused)
+        } else if state.tearing_reads {
+            Some(ReadGoesWrong::Tears)
+        } else {
+            None
+        }
+    }
     /// Replace a file, durably.
     pub fn write(&self, path: &str, bytes: &[u8]) {
-        self.inner.lock().files.insert(
+        let mut state = self.inner.lock();
+        state.changed_whole += 1;
+        state.files.insert(
             path.to_owned(),
             File {
                 current: bytes.to_vec(),
@@ -421,10 +487,9 @@ impl SimDisk {
     }
     /// Remove every file whose path starts with `prefix`.
     pub fn remove_all(&self, prefix: &str) {
-        self.inner
-            .lock()
-            .files
-            .retain(|path, _| !path.starts_with(prefix));
+        let mut state = self.inner.lock();
+        state.changed_whole += 1;
+        state.files.retain(|path, _| !path.starts_with(prefix));
     }
     /// Every file's path, in order.
     #[must_use]

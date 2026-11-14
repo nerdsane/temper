@@ -23,6 +23,7 @@ mod inv_log_position;
 mod inv_modules;
 mod inv_no_gap;
 mod inv_no_panic;
+mod inv_nonces;
 mod inv_outside;
 mod inv_policy;
 mod inv_reads;
@@ -90,6 +91,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_commit_after_its_new_holders_clock_steps_back",
         run: schedules::a_commit_after_its_new_holders_clock_steps_back,
+    },
+    Entry {
+        name: "a_life_begun_where_its_last_life_began",
+        run: schedules::a_life_begun_where_its_last_life_began,
     },
 ];
 
