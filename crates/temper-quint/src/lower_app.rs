@@ -2473,9 +2473,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(points) = held.each_listed() else {
             return Ok(None);
         };
-        let mut read = Vec::new();
-        for point in &points {
-            let held = self.lowering.apply(point, vec![as_this(record)], of.span, below.child())?;
+        let (this, mut read) = (as_this(record), Vec::new());
+        for one in &points {
+            let held = self.lowering.apply(one, vec![this.clone()], of.span, below.child())?;
             read.push(self.lowering.value(index, of.span, held)?.expr);
         }
         if self.lowering.tables_read != before {
