@@ -266,8 +266,11 @@ const fn found_of(owner: &Owner) -> EpochRecord {
 }
 
 impl Recording {
+    /// What a node's database shows of an actor at a run's start. On a node whose disk a fault changed where it lay,
+    /// a read that meets what the node's process never wrote shows nothing: no commit made that change, so it says
+    /// nothing about S-COMMIT-01 (`Cluster::rows_digest_unless_changed`). Every other read is held as any other node's.
     fn rows_of<A: SimActor>(&self, node: u64, actor: &str, cluster: &Cluster<A>) -> Option<u64> {
-        cluster.rows_digest(node, actor)
+        cluster.rows_digest_unless_changed(node, actor)
     }
     /// The protocol steps of one step of the run: what the store did, then what the executor's report
     /// ended, then what the nodes said, in order. A node that dies does so after whatever it said on

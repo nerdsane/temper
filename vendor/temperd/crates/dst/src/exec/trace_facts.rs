@@ -101,14 +101,21 @@ impl<A: SimActor> Cluster<A> {
             return None;
         }
         let slot = h.local.slot(actor).ok()?;
-        slot.observe_unheld(|txn| {
-            let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
-            digest.rows(&txn.list(b"")?);
-            digest.text(b" ");
-            write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
-            Ok(digest.0)
-        })
-        .ok()
+        slot.observe_unheld(digest_of).ok()
+    }
+    /// As [`Self::rows_digest`], but on a node whose disk a landed fault changed where it lay, the digest of a read
+    /// held to what the node's process wrote, and `None` where that read met what the process never wrote: for the
+    /// recording's read at a run's start, which on such a node read nothing at all before reads were held.
+    #[must_use]
+    pub fn rows_digest_unless_changed(&self, node: u64, actor: &str) -> Option<u64> {
+        if !self.disk_changed(node) {
+            return self.rows_digest(node, actor);
+        }
+        let h = self.nodes.get(&node)?;
+        if !h.local.has(actor) {
+            return None;
+        }
+        h.local.slot(actor).ok()?.observe(digest_of).ok()
     }
 }
 
@@ -147,4 +154,15 @@ impl Write for ShownDigest {
         self.text(text.as_bytes());
         Ok(())
     }
+}
+
+/// A digest of every row and timer a read of a database shows.
+fn digest_of(
+    txn: &mut temperd_storage::db::Txn<'_>,
+) -> Result<u64, temperd_storage::failure::Failure> {
+    let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
+    digest.rows(&txn.list(b"")?);
+    digest.text(b" ");
+    write!(digest, "{:?}", txn.timers()?).map_err(|e| e.to_string())?;
+    Ok(digest.0)
 }
