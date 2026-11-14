@@ -284,7 +284,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             input: no_input(program, index, module, timer.fires),
         })
         .collect();
-    let parents = std::iter::successors(parent_of(module), |parent| {
+    let parents = core::iter::successors(parent_of(module), |parent| {
         let above = program.modules.iter().find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
         above.and_then(|above| parent_of(above))
     });
