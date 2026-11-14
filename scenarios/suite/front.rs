@@ -35,7 +35,7 @@ use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeVault, Schedule, Sim};
 
 use super::apps;
-use super::invariant::Heard;
+use super::invariant::{FrontTry, Heard};
 use super::storm::Judge;
 use crate::client::{self, Ask, Asks, To, Tries, Turn, Way};
 
@@ -117,6 +117,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), to)),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -131,6 +132,7 @@ impl Front {
             moves: moves.map(|actor| (actor.to_owned(), To::Prefer(node))),
             shell: None,
             reads_a_status_at: None,
+            tried: None,
         })
     }
 
@@ -157,6 +159,7 @@ impl Front {
         if !over.is_empty() || self.callers.is_empty() {
             return Ok(Driven { over, stepped: false });
         }
+        self.hand_over_takes(judge);
         let before = sim.world().transition();
         sim.run_for(1, judge)?;
         let world = sim.world();
@@ -183,6 +186,7 @@ impl Front {
     fn go_on(&mut self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<Vec<Over>, Failure> {
         let mut over = vec![];
         loop {
+            self.hand_over_takes(judge);
             self.send((sim, judge))?;
             judge.settle(&mut self.book.borrow_mut());
             // A send can take the run on, its node's listener holding it or the node stopped, past an ask's time.
@@ -198,7 +202,7 @@ impl Front {
                     0
                 };
                 let mut calling = waiting.remove(next);
-                let (moved, ended) = self.turn(&mut calling, &world);
+                let (moved, ended) = self.turn(&mut calling, &world, &mut judge.tried);
                 went_on = went_on || moved;
                 match ended {
                     Some(answer) => over.push(Over {
@@ -234,6 +238,12 @@ impl Front {
         book.until.retain(|id, _| judge.is_asking(*id));
     }
 
+    /// Each end a shell has taken since the last time, handed to the judge, as it was taken (`Judge::taken`): before each
+    /// send, and before each transition, so every look sees each one its shells have taken.
+    fn hand_over_takes(&self, judge: &mut Judge) {
+        judge.taken.append(&mut self.book.borrow_mut().taken);
+    }
+
     /// Each ask the shells made, sent once, in the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
         loop {
@@ -263,6 +273,9 @@ impl Front {
                     id: ask.id,
                     sent_at: 0,
                     ended_at: None,
+                    made_at: ask.made_at,
+                    made_mono: ask.made_mono,
+                    ended_mono: None,
                     front_request: Some(ask.caller),
                     front_try: Some(ask.try_of),
                 },
@@ -342,7 +355,13 @@ impl Front {
 
     /// One caller goes on as far as it can without the run moving: whether it did anything, and its last try's answer
     /// if it is over.
-    fn turn(&mut self, calling: &mut Calling, world: &temper_sim::World<'_>) -> (bool, Option<Option<ApiAnswer>>) {
+    /// Each try it begins, and the answer each was shown, goes in `tried`, as its caller sees it.
+    fn turn(
+        &mut self,
+        calling: &mut Calling,
+        world: &temper_sim::World<'_>,
+        tried: &mut Vec<FrontTry>,
+    ) -> (bool, Option<Option<ApiAnswer>>) {
         let mut context = Context::from_waker(Waker::noop());
         let mut moved = false;
         loop {
@@ -356,6 +375,9 @@ impl Front {
                     calling.shell = None;
                     calling.reads_a_status_at = None;
                     moved = true;
+                    if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                        one.ended_ms = Some(world.elapsed_ms());
+                    }
                     match calling.tries.as_mut() {
                         Some(tries) => tries.heard_nothing(world.elapsed_ms()),
                         None => return (true, Some(None)),
@@ -365,6 +387,10 @@ impl Front {
                 calling.shell = None;
                 calling.reads_a_status_at = None;
                 moved = true;
+                if let Some(one) = calling.tried.take().and_then(|at| tried.get_mut(at)) {
+                    one.answer = Some(answer.clone());
+                    one.ended_ms = Some(world.elapsed_ms());
+                }
                 match calling.tries.as_mut() {
                     Some(tries) => tries.heard(answer.clone(), unavailable(&answer), world.elapsed_ms()),
                     None => return (true, Some(Some(answer))),
@@ -397,6 +423,17 @@ impl Front {
                 asked_last: Cell::new(0),
             };
             let request = (calling.request)(world.elapsed_ms());
+            calling.tried = Some(tried.len());
+            tried.push(FrontTry {
+                caller: calling.id,
+                try_of: self.tries_begun,
+                node,
+                request: request.clone(),
+                answer: None,
+                began_ms: world.elapsed_ms(),
+                ended_ms: None,
+                life: self.book.borrow().life_of(node),
+            });
             let reads_a_status = matches!(
                 route_of(&request.method, &request.path),
                 Some(Route::Status { .. } | Route::AppStatus { .. })
@@ -440,6 +477,8 @@ struct Calling {
     shell: Option<Pin<Box<dyn Future<Output = ApiAnswer>>>>,
     /// The node its try's shell reads a status at, while it goes on.
     reads_a_status_at: Option<u64>,
+    /// Where its try going on is in the judge's record of the tries (`Judge::tried`).
+    tried: Option<usize>,
 }
 
 /// What the shells in flight ask of their nodes, shared between each shell (`OnNode`), the front that sends their asks
@@ -479,6 +518,10 @@ pub struct Book {
     heard_mono: BTreeMap<u64, u64>,
     /// The ask a shell has just taken the end of, and when that end was heard, for its `heard_reply`.
     just_heard: Option<(u64, u64)>,
+    /// How many of the shells' moments there have been, each the making of an ask or the taking of an end
+    /// (`Heard::made_at`), and each end taken since the judge was last handed them, by its ask's id, with its moment.
+    shell_moments: u64,
+    taken: Vec<(u64, u64)>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -577,6 +620,9 @@ struct Queued {
     actor: String,
     body: Vec<u8>,
     to: To,
+    /// The shells' moment it was made at, and its node's monotonic clock then (`Heard::made_at`).
+    made_at: u64,
+    made_mono: Option<u64>,
 }
 
 /// How an ask's end, as the client heard it, reads to the shell that made it.
@@ -625,6 +671,8 @@ impl OnNode {
         book.last_ask = book.last_ask.saturating_add(1);
         let id = book.last_ask;
         self.asked_last.set(id);
+        book.shell_moments = book.shell_moments.saturating_add(1);
+        let (made_at, made_mono) = (book.shell_moments, book.mono_of(self.node));
         // The asks of its caller's own move are its caller's, and go where its first try went.
         let to = match &self.moves {
             Some((moved, to)) if moved == actor => *to,
@@ -639,6 +687,8 @@ impl OnNode {
             actor: actor.to_owned(),
             body: body.to_vec(),
             to,
+            made_at,
+            made_mono,
         });
         Awaiting {
             book: Rc::clone(&self.book),
@@ -660,6 +710,9 @@ impl Future for Awaiting {
         match book.ended.remove(&self.id) {
             Some(ended) => {
                 book.just_heard = book.heard_mono.remove(&self.id).map(|mono_ms| (self.id, mono_ms));
+                book.shell_moments = book.shell_moments.saturating_add(1);
+                let at = book.shell_moments;
+                book.taken.push((self.id, at));
                 Poll::Ready(ended)
             }
             None => Poll::Pending,
@@ -846,17 +899,17 @@ impl ShellsNode for OnNode {
     fn heard_no_verdict(&self, _asked: &Admitting, _hash: &str) {}
     fn heard_a_move(&self, _actor: &str, _ended: CallEnded<'_>) {}
     /// As serve's: under the window by this node's own monotonic clock, through the host's one rule.
-    fn kept(&self, actor: &str, body: &[u8]) -> Option<Vec<u8>> {
+    fn kept(&self, actor: &str, body: &[u8], claim: bool) -> Option<Vec<u8>> {
         let mono_ms = self.book.borrow().mono_of(self.node)?;
         let kept = self.claims.borrow();
         let lifes = kept.get(&self.node)?;
         let fresh = |heard_ms| heard_within_the_window(heard_ms, mono_ms);
         (Some(lifes.boots) == self.life)
-            .then(|| lifes.claims.reply_to(actor, body, fresh))
+            .then(|| lifes.claims.reply_to(actor, body, claim, fresh))
             .flatten()
     }
     /// Stamped with when its end came, as the judge heard it (`Judge::heard`), as serve's shell stamps what it hears.
-    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8]) {
+    fn heard_reply(&self, actor: &str, body: &[u8], reply: &[u8], claim: bool) {
         let (now, mono_ms) = {
             let mut book = self.book.borrow_mut();
             let heard = book.just_heard.take().filter(|(id, _)| *id == self.asked_last.get());
@@ -873,7 +926,7 @@ impl ShellsNode for OnNode {
                 claims: NodeClaims::default(),
             };
         }
-        lifes.claims.heard(actor, body, reply, mono_ms);
+        lifes.claims.heard(actor, body, reply, claim, mono_ms);
     }
 }
 

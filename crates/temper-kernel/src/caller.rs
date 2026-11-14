@@ -173,25 +173,29 @@ pub struct VerifyingAsk {
     stage: Box<Stage>,
 }
 
-/// Whether this is the door's first ask, of the cluster's log, whose a pair is.
-fn is_a_claim_ask(actor: &str, body: &[u8]) -> bool {
-    actor == CLUSTER_LOG
-        && PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+impl VerifyingAsk {
+    /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+    /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
+    pub fn asks_whose_issuer(&self) -> bool {
+        matches!(*self.stage, Stage::WhoseIssuer)
+    }
 }
 
-/// Whether a node may keep this reply to this ask for the rest of its life, and answer the same ask from it from then
-/// on, at the position it was read at: the cluster's log naming the tenant that claimed the pair, with that tenant's
-/// log, read at the cluster's log, and no refusal. Nothing changes that once it is written: a claim is never released
-/// (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and log are drawn once (`create_tenant`), so a node asking again
-/// would hear this, at a later position. What can change of a tenant's caller is read from its tenant's log. A pair no
-/// tenant has claimed is asked again, since one may claim it later, and so is the platform issuer's keys, which the
-/// platform's own callers read (DST-FINDINGS 202: every request asked this first).
+/// Whether a node may keep this reply to the door's first ask, of this log, for the rest of its life, and answer the
+/// same ask from it from then on, at the position it was read at: an ask of whose an issuer is, which only the
+/// cluster's log takes, so whatever its caller says the ask is, the kernel keeps nothing else; and the cluster's log
+/// naming the tenant that claimed the pair, with that tenant's log, read at the log asked, and no refusal. Nothing
+/// changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and
+/// log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position. What can change
+/// of a tenant's caller is read from its tenant's log. A pair no tenant has claimed is asked again, since one may claim
+/// it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every
+/// request asked this first).
 fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
     let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
         return false;
     };
-    is_a_claim_ask(actor, body)
-        && read.iter().any(|one| one.log == CLUSTER_LOG)
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+        && read.iter().any(|one| one.log == actor)
         && field_in(&fact, field::KEYS).is_none()
         && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
         && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
@@ -252,10 +256,11 @@ pub struct NodeClaims {
 }
 
 impl NodeClaims {
-    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, or a claimed tenant's log's answer
-    /// of a fact, if `fresh` says the time it was heard is within its window.
-    pub fn reply_to(&self, actor: &str, body: &[u8], fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
-        if is_a_claim_ask(actor, body) {
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
+    /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
+    /// time it was heard is within its window.
+    pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+        if claim {
             return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
         }
         let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
@@ -264,20 +269,18 @@ impl NodeClaims {
     }
 
     /// What this ask of this actor was answered, heard at `heard_ms` on the node's monotonic clock. A claim `keeps`
-    /// takes is kept for the life. Of a claimed tenant's log, a fact found there, read at or past the last end heard of
-    /// that log, is kept from now; a refusal of it ends it; and a write that log applied, or a Gone from it, ends all it
-    /// kept of that tenant at once.
-    pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], heard_ms: u64) {
-        if keeps(actor, body, reply) {
+    /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
+    /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
+    /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes
+    /// nothing.
+    pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], claim: bool, heard_ms: u64) {
+        if claim && keeps(actor, body, reply) {
             let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
             heard.replies.insert(body.to_vec(), reply.to_vec());
             self.heard.insert(&mint_cluster(), heard);
             return;
         }
-        let Some(tenant) = PlatformRequest::from_bytes(body)
-            .ok()
-            .and_then(|_| self.tenant_of(actor))
-        else {
+        let Some(tenant) = self.tenant_of(actor) else {
             return;
         };
         let mut kept = self.tenants.remove(&tenant).unwrap_or_default();
