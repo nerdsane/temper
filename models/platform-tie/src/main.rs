@@ -1,9 +1,9 @@
-//! `platform-tie walk`: seeded walks of the platform model's steps, each asked of the real platform logs too: the cluster's log
-//! and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the seam (`Txn`),
-//! asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must agree at each
-//! step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a vault's
-//! compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's handed,
-//! as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
+//! `platform-tie walk`: seeded walks of the platform model's steps, each asked of the production platform logs too: the
+//! cluster's log and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the
+//! seam (`Txn`), asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must
+//! agree at each step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a
+//! vault's compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's
+//! handed, as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
 //! `README.md` says what this reaches and what it doesn't.
 #[path = "../../kernel/stateright/platform-held/src/model.rs"]
 mod model;
@@ -132,8 +132,8 @@ fn read_of(reply: &PlatformReply) -> &[LogPosition] {
     }
 }
 
-/// One platform log: the real machine a host runs for it, on what its holder has landed. Each commit here lands as it's
-/// made, as each lands in one step of the model.
+/// One platform log: the production machine a host runs for it, on what its holder has landed. Each commit here lands
+/// as it's made, as each lands in one step of the model.
 struct Log {
     name: String,
     machine: PlatformMachine,
@@ -193,7 +193,7 @@ struct Tenant {
     deleted: bool,
 }
 
-/// The real platform logs, and what the model's steps have done with them.
+/// The production platform logs, and what the model's steps have done with them.
 struct Real {
     cluster: Log,
     /// The model's tenants, by its numbers, and one more where its apps go once those are deleted.

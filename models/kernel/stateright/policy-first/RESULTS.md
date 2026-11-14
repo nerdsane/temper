@@ -31,9 +31,9 @@ Each is the shortest run, one thread, at the size named. The README says what ea
 
 13 rules taken out, 0 not as required.
 
-## The walk against the real code
+## The walk against the code
 
-`models/policy-first-tie` walks this model against the real machine a node makes for an app's actor under its real Cedar door (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
+`models/policy-first-tie` walks this model against the machine a node makes for an app's actor under its own Cedar door (its README says how). Run on workspace-temper-v2-7, at load about 100 on 16 cores, on 9 November 2026.
 
 **Finding, in the model: a pin on a log with no commit.** The first walk that ran, at `5e07478e3`, stopped on seed 2 at the first step:
 
@@ -69,7 +69,7 @@ Taken out, `a_receipt_shows_what_may_be_read_now` and `one_decision_waits_per_ca
 
 The whole run, the walks and the eleven without, took 62 s of CPU (5 min of wall clock at that load).
 
-**Guards taken out of the code.** On a scratch commit, `77772770b`, never pushed, `tmp-mut/mutate.py` took out one guard of the real code at a time, built the tie and ran its walk, on workspace-temper-v2-10. With none out the walk agreed (the line above). Each guard out, the first line the walk printed:
+**Guards taken out of the code.** On a scratch commit, `77772770b`, never pushed, `tmp-mut/mutate.py` took out one guard of the production code at a time, built the tie and ran its walk, on workspace-temper-v2-10. With none out the walk agreed (the line above). Each guard out, the first line the walk printed:
 
 | Guard taken out | Rule it stands for | What the walk printed |
 |---|---|---|

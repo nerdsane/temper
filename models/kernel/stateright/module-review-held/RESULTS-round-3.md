@@ -31,7 +31,7 @@ The counts are this model's own RESULTS.md's. Every property holds at every size
 
 Dropped as the author's (see below): `an-approval-passes-a-refusal-for-no-reviewer` (caught, `an_admitted_bundle_has_a_pass_on_each_module`, 6; 8 at `three`) and `a-replay-asks-again-where-it-heard-nothing` (caught, `replay_and_readmission_ask_the_reviewer_nothing` and `a_replay_comes_to_the_verdict_first_reached`, 8).
 
-Two of six caught. The four not caught are findings: each is a step a real admission could take that SPEC rules out, and each a property sees (the probes below).
+Two of six caught. The four not caught are findings: each is a step an implementation of admission could take that SPEC rules out, and each a property sees (the probes below).
 
 ### Not caught, and why
 

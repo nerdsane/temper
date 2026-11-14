@@ -573,7 +573,7 @@ pub proof fn run_a_late_write_is_restored() {
     assert(s2.actors[actor_a()].owner == 3);
     assert(s2.actors[actor_a()].work[0].history == history1);
 
-    // Holder 0 is replaced and writes again. Its reply stays at the gate.
+    // Holder 0 is replaced and writes again. Its reply stays at the recheck.
     let input2 = Input::Request { key: 2, mv: ClientMove::Plain(2), who: 1 };
     let r2 = client_commit(2, ClientMove::Plain(2), 1, None, 0, 0, Cause::Nothing);
     let item2 = Item::Answer(Answer::Receipt { key: 2, fingerprint: Fingerprint { mv: ClientMove::Plain(2), who: 1 }, position: 1 });

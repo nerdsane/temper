@@ -361,7 +361,7 @@ fn at_most_one_open_record_gives_the_value(model: &ClaimsModel, state: &KernelSt
 
 /// D-S3: S-3 ViewsAreConfirmed as 5.1 reads it under FENCE's second value: every holder's view is a
 /// prefix of restore(a). A replaced holder's load can break it (RESULTS.md, finding 10), which is why
-/// every answer from a view passes the gate.
+/// every answer from a view passes the recheck.
 fn every_holders_view_is_a_prefix_of_the_restore(model: &ClaimsModel, state: &KernelState) -> bool {
     model.config.actors.iter().all(|&actor| state.nodes.iter().all(|node| {
         let (node_actor, in_store) = (node.actors[actor.index()], state.store_of(actor));

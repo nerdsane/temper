@@ -1,8 +1,8 @@
 //! Finding 10, S-3 ViewsAreConfirmed over restore(a) (4.2, 5.2). Load reads whatever the restore is now.
-//! With a fence at the reply that can be a stored record no gate released, which the next owner's Snap
+//! With a fence at the reply that can be a stored record no recheck released, which the next owner's Snap
 //! then drops, so a replaced holder's view stops being a prefix of the restore. The rule here is a
 //! candidate, not the protocol: Load reads the epoch record, and a replaced holder stops holding.
-//! Removed: the protocol as written, where only the gate on answers keeps such a view from misleading.
+//! Removed: the protocol as written, where only the recheck on answers keeps such a view from misleading.
 
 use stateright::{Model, Property};
 
