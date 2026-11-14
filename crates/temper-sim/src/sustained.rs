@@ -8,6 +8,7 @@
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
+
 use temper_kernel::MakesMachine;
 use temperd_dst::messaging::KEEPALIVE_MS;
 
@@ -61,15 +62,27 @@ impl<M: MakesMachine> Sim<M> {
         let first = on[self.fault.choose(on.len())];
         let mut left: Vec<u64> = nodes.iter().copied().filter(|n| *n != first).collect();
         let mut side = BTreeSet::from([first]);
-        for _ in 0..self.fault.choose(nodes.len().saturating_sub(1).max(1)) {
-            side.insert(left.remove(self.fault.choose(left.len())));
-        }
-        // Every kind in turn, in the seed's order, so that a run with few partitions does not miss one.
-        if self.cut_shapes_left.is_empty() {
-            self.cut_shapes_left.clone_from(&self.options.cut_shapes);
-        }
-        let at = self.fault.choose(self.cut_shapes_left.len());
-        let (peers, from_bucket) = match self.cut_shapes_left.remove(at) {
+        let shape = if self.options.bucket_cuts_take_a_minority {
+            // The shape first, since a side that loses the bucket is a minority of the nodes (the lead's ruling, 11
+            // November): it is at most half of the others. A cut between peers alone, or of every node from the
+            // bucket, takes its side as before.
+            let shape = self.next_cut_shape();
+            let others = nodes.len().saturating_sub(1);
+            let widest = match shape {
+                CutShape::PeersAndBucket | CutShape::SideFromBucket => others / 2,
+                CutShape::Peers | CutShape::AllFromBucket => others,
+            };
+            for _ in 0..self.fault.choose(widest.max(1)) {
+                side.insert(left.remove(self.fault.choose(left.len())));
+            }
+            shape
+        } else {
+            for _ in 0..self.fault.choose(nodes.len().saturating_sub(1).max(1)) {
+                side.insert(left.remove(self.fault.choose(left.len())));
+            }
+            self.next_cut_shape()
+        };
+        let (peers, from_bucket) = match shape {
             CutShape::Peers => (true, BTreeSet::new()),
             CutShape::PeersAndBucket => (true, side.clone()),
             CutShape::SideFromBucket => (false, side.clone()),
@@ -104,6 +117,16 @@ impl<M: MakesMachine> Sim<M> {
         self.partition = Some(cut);
     }
 
+    /// The next kind of partition: every kind in turn, in the seed's order, so that a run with few partitions does not
+    /// miss one.
+    fn next_cut_shape(&mut self) -> CutShape {
+        if self.cut_shapes_left.is_empty() {
+            self.cut_shapes_left.clone_from(&self.options.cut_shapes);
+        }
+        let at = self.fault.choose(self.cut_shapes_left.len());
+        self.cut_shapes_left.remove(at)
+    }
+
     fn heal(&mut self) {
         if let Some(cut) = self.partition.take() {
             self.trace.absorb(&("healed", &cut.side));
@@ -116,8 +139,31 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
 
-    /// This step would cross the partition in force.
+    /// A written schedule cuts one node off from opening a connection to another, `(from, to)`, from now until
+    /// `until_ms` on the run's clock, as a partition cuts a side off until its time is up, in one direction: what any
+    /// life of `from` would send `to` waits on its open, and its own timers give up on each, while its connections to
+    /// every other node, and `to`'s connections to it, stay open. A fault the schedule places, as a pause is: the seed's
+    /// own faults go on all the while, and the faults' end (`Sim::quiet`) waits it out as it waits out a partition, so
+    /// one still on as the faults stop heals inside the quiet phase, which draws no fault.
+    pub fn cut_connections(&mut self, (from, to): (u64, u64), until_ms: u64) {
+        self.trace.absorb(&("connections cut", from, to, until_ms));
+        self.outbound_cut = Some(((from, to), until_ms));
+    }
+
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
+    /// the run's clock it ends.
+    pub(super) fn cut_now(&self) -> Option<((u64, u64), u64)> {
+        self.outbound_cut
+            .filter(|(_, until_ms)| self.cluster.elapsed_ms() < *until_ms)
+    }
+
+    /// This step would cross the partition in force, or open a connection a written schedule has cut.
     pub(super) fn crosses(&self, step: &Step) -> bool {
+        if let (Some((cut, _)), Step::NetOpen(from, to) | Step::NetRefuseOpen(from, to)) = (self.cut_now(), step)
+            && (*from, *to) == cut
+        {
+            return true;
+        }
         let Some(cut) = &self.partition else {
             return false;
         };
@@ -299,7 +345,13 @@ impl<M: MakesMachine> Sim<M> {
             let until = out.asked_at_ms.saturating_add(super::ASK_HEARD_WITHIN_MS);
             now_ms.saturating_add(until.saturating_sub(self.cluster.mono_ms(out.node)))
         });
-        cut.chain(self.full.values().copied()).chain(waits).max().unwrap_or(0)
+        // A written schedule's cut lasts until its time on the run's clock, as a partition does.
+        let placed = self.outbound_cut.map(|(_, until_ms)| until_ms);
+        cut.chain(self.full.values().copied())
+            .chain(waits)
+            .chain(placed)
+            .max()
+            .unwrap_or(0)
     }
 
     pub(super) fn open_windows(&self) -> Vec<Window> {

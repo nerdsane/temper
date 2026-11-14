@@ -1,20 +1,18 @@
-//! From a spec's declarations to the IR's kinds: every form the library lists, read as literal syntax with
-//! nothing evaluated (S-IR-02, S-IR-04). A form this does not read does not exist, and what no form reads
-//! is refused, so nothing is accepted and then ignored.
-
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{
+    Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target,
+};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
     Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
     Verifier, VerifierKind,
 };
-use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, ManyOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
 use temper_ir::kinds::module::{Constraint, ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{
@@ -26,12 +24,12 @@ use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Superstat
 use temper_ir::kinds::rule::{HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, Sentence};
-use temper_ir::limits::{Bytes, Count, DepthLeft, Milliseconds, RECURSION};
+use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_quint_parser::{
-    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, Span, Type, TypeKind,
+    BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
 
 use crate::forms::{annotated, constructor_of, field_of, list_items, moves_of, record_of, text_of, texts_of, value_of};
@@ -41,32 +39,25 @@ use crate::program::{Found, Indexed, Program, TypeDeclared, parameter_names};
 use crate::refusal::{Reason, Refusal};
 use crate::shape::in_marked_part;
 
-/// The IR's expression and type: this crate reads the file's, and writes these.
 type Ir = temper_ir::kinds::expr::Expr;
 type IrType = temper_ir::values::Type;
 
-/// A move value: the action it names, its keys, and the module that declares it, if this file does.
 type MoveValue = (Name, BTreeMap<Name, Ir>, Option<usize>);
 
-/// A template's text is in the file: this keeps its prefix and hash for the sheet (S-IR-01).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TemplateUse {
     pub prefix: Name,
     pub hash: Vec<u8>,
 }
 
-/// What the skin reads out of one spec file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpecRead {
     pub app: App,
-    /// The module sources the spec names, each by hash.
     pub module_hashes: Vec<Vec<u8>>,
-    /// The hash of each bundle this one follows, which the authoring tool writes.
     pub parents: Vec<Vec<u8>>,
     pub templates: Vec<TemplateUse>,
 }
 
-/// The names the forms of a record module take, each read by the form it is, and read in no other module.
 pub const RECORD_FORMS: [&str; 7] = [
     "record",
     "moves",
@@ -76,7 +67,6 @@ pub const RECORD_FORMS: [&str; 7] = [
     "status_timers",
     "wire_names",
 ];
-/// The names the forms of an app module take, read in no other module.
 pub const APP_FORMS: [&str; 12] = [
     "parents",
     "imports",
@@ -91,10 +81,8 @@ pub const APP_FORMS: [&str; 12] = [
     "limits",
     "templates",
 ];
-/// The one form both kinds of module read: an app module's declared types and rules have wire names too.
 const WIRE_NAMES: &str = "wire_names";
 
-/// Reads a whole spec's declarations.
 pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
     let mut reading = Reading {
         lowering: Lowering::new(program),
@@ -103,6 +91,7 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
         imported_moves: BTreeMap::new(),
         armed: Vec::new(),
         statuses: BTreeMap::new(),
+        module_inputs: BTreeMap::new(),
     };
     reading.index_records()?;
     reading.read()
@@ -110,20 +99,16 @@ pub fn lower_spec(program: &Program<'_>) -> Result<SpecRead, Refusal> {
 
 struct Reading<'p, 'a> {
     lowering: Lowering<'p, 'a>,
-    /// Each move value's constructor: the module that declares the action, and its wire name.
-    moves: BTreeMap<String, (usize, Name)>,
-    /// Each action's Quint name, and its wire name.
-    quint_moves: BTreeMap<&'a str, Name>,
-    /// Each published action's constructor, and its wire name.
+    moves: BTreeMap<String, Vec<(usize, Name)>>,
+    quint_moves: BTreeMap<&'a str, Vec<(usize, Name)>>,
     imported_moves: BTreeMap<String, Name>,
-    /// Each timer a follow-on arms, with the move it names, where it does.
     armed: Vec<(Name, Name, usize, Span)>,
-    /// Each record type's status field and its statuses, which a follow-on on the status a move leaves reads.
     statuses: BTreeMap<Name, (Name, BTreeSet<Name>)>,
+    /// Each declared module's input type, read before any action, so a module call's input is taken as its contract
+    /// takes it.
+    module_inputs: BTreeMap<Name, IrType>,
 }
 
-/// What the follow-ons read here happen on: the statuses the move may leave its record in for them to, out of all of
-/// its statuses, and the one expression the move leaves its status by, which a condition must read it as (S-WORK-01).
 #[derive(Clone)]
 struct LeftIn {
     left: Option<Ir>,
@@ -131,7 +116,6 @@ struct LeftIn {
     under: BTreeSet<Name>,
 }
 
-/// A call on a child's table: which operator, on what table, at what key, with what row.
 fn table_call<'a>(expr: &'a Expr<'a>) -> Option<(&'a str, &'a Expr<'a>, &'a Expr<'a>, &'a Expr<'a>)> {
     if let ExprKind::MethodCall {
         receiver,
@@ -154,6 +138,46 @@ fn is_authored(module: &Indexed<'_>) -> bool {
     !module.is_library
 }
 
+/// What a function says of one record, read as `Expr::This`, with its type, or where and why it is no one record's.
+type OneRecord = Result<(Name, Ir), (Span, Reason)>;
+
+/// A rule with no helper facts, proof steps or outline.
+fn plain_rule(name: Name, sentence: Sentence, form: RuleForm) -> Rule {
+    Rule {
+        name,
+        sentence,
+        form,
+        helper_facts: Vec::new(),
+        proof_steps: Vec::new(),
+        leads_to_outline: Vec::new(),
+    }
+}
+
+/// Whether a module call's input, as its contract takes it, holds the own id only as it is: as the whole input, or as one
+/// whole field of the record it is (decision 193 (a)).
+fn own_id_only_as_it_is(input: &Ir) -> bool {
+    if matches!(input, Ir::OwnId) {
+        return true;
+    }
+    if let Ir::MakeRecord(fields) = input {
+        return fields
+            .values()
+            .all(|value| matches!(value, Ir::OwnId) || !reads_own_id(value));
+    }
+    !reads_own_id(input)
+}
+
+fn reads_own_id(expr: &Ir) -> bool {
+    let mut left = vec![expr];
+    while let Some(next) = left.pop() {
+        if matches!(next, Ir::OwnId) {
+            return true;
+        }
+        left.extend(next.parts());
+    }
+    false
+}
+
 impl<'p, 'a> Reading<'p, 'a> {
     fn program(&self) -> &'p Program<'a> {
         self.lowering.program
@@ -164,7 +188,15 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn not_literal<T>(&self, module: usize, span: Span, named: &str) -> Result<T, Refusal> {
-        self.lowering.refuse_named(module, span, Reason::NotLiteral, named)
+        self.refuse_named(module, span, Reason::NotLiteral, named)
+    }
+
+    fn refuse<T>(&self, module: usize, span: Span, reason: impl Into<Reason>) -> Result<T, Refusal> {
+        self.lowering.refuse(module, span, reason)
+    }
+
+    fn refuse_named<T>(&self, module: usize, span: Span, reason: Reason, named: &str) -> Result<T, Refusal> {
+        self.lowering.refuse_named(module, span, reason, named)
     }
 
     fn literal_text(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<&'a str, Refusal> {
@@ -210,26 +242,24 @@ impl<'p, 'a> Reading<'p, 'a> {
         match value {
             Ok(value) if negative => Ok(value.saturating_neg()),
             Ok(value) => Ok(value),
-            Err(_) => self.lowering.refuse(module, expr.span, Reason::IntegerTooLarge),
+            Err(_) => self.refuse(module, expr.span, Reason::IntegerTooLarge),
         }
     }
 
-    /// A literal count: never below zero, and held in 64 bits.
     fn literal_count(&self, module: usize, expr: &'a Expr<'a>) -> Result<u64, Refusal> {
         let value = self.literal_int(module, expr)?;
         match u64::try_from(value) {
             Ok(count) => Ok(count),
-            Err(_) => self.lowering.refuse(module, expr.span, Reason::ValueOutOfRange),
+            Err(_) => self.refuse(module, expr.span, Reason::ValueOutOfRange),
         }
     }
 
-    /// `seconds(5)` and the like, as a count of milliseconds. Nothing is evaluated but the unit.
     fn literal_millis(&self, module: usize, expr: &'a Expr<'a>) -> Result<u64, Refusal> {
         let ExprKind::Call { operator, arguments } = &expr.kind else {
-            return self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral);
+            return self.refuse(module, expr.span, Reason::DurationNotLiteral);
         };
         let [count] = arguments.as_slice() else {
-            return self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral);
+            return self.refuse(module, expr.span, Reason::DurationNotLiteral);
         };
         let count = self.literal_count(module, count).ok();
         let total = match operator.last().text {
@@ -242,11 +272,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         };
         match total {
             Some(total) => Ok(total),
-            None => self.lowering.refuse(module, expr.span, Reason::DurationNotLiteral),
+            None => self.refuse(module, expr.span, Reason::DurationNotLiteral),
         }
     }
 
-    /// `None` or `Some(this)` of a literal form.
     fn literal_option(&self, module: usize, expr: &'a Expr<'a>, label: &str) -> Result<Option<&'a Expr<'a>>, Refusal> {
         let held = self.literal_field(module, expr, label)?;
         match constructor_of(held) {
@@ -266,9 +295,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
-    // ---- the file's names ----
-
-    /// Each record module's wire names, tables and moves, which every later form reads.
     fn index_records(&mut self) -> Result<(), Refusal> {
         for (index, module) in self.program().modules.iter().enumerate() {
             if !is_authored(module) {
@@ -283,9 +309,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     let quint = self.literal_text(index, item, "quint")?;
                     let wire = self.literal_name(index, item, "wire")?;
                     if wires.insert(quint.to_string(), wire).is_some() {
-                        return self
-                            .lowering
-                            .refuse_named(index, item.span, Reason::RepeatedName, quint);
+                        return self.refuse_named(index, item.span, Reason::RepeatedName, quint);
                     }
                 }
             }
@@ -312,14 +336,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             for one in moves {
                 let wire = self.lowering.wire(index, one.name, one.span)?;
-                self.moves.insert(move_value(one.name), (index, wire.clone()));
-                self.quint_moves.insert(one.name, wire);
+                self.moves
+                    .entry(move_value(one.name))
+                    .or_default()
+                    .push((index, wire.clone()));
+                self.quint_moves.entry(one.name).or_default().push((index, wire));
             }
         }
         Ok(())
     }
-
-    // ---- the whole file ----
 
     fn read(mut self) -> Result<SpecRead, Refusal> {
         let last = self.program().modules.len().saturating_sub(1);
@@ -327,11 +352,11 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Err(Refusal::plain("", Span { start: 0, end: 0 }, Reason::ModuleOrder));
         };
         if record_of(app_module).is_some() {
-            return self.lowering.refuse(last, app_module.module.span, Reason::ModuleOrder);
+            return self.refuse(last, app_module.module.span, Reason::ModuleOrder);
         }
         for (index, module) in self.program().modules.iter().enumerate() {
             if is_authored(module) && index != last && record_of(module).is_none() {
-                return self.lowering.refuse(index, module.module.span, Reason::ModuleOrder);
+                return self.refuse(index, module.module.span, Reason::ModuleOrder);
             }
         }
         let imports = self.read_imports(last)?;
@@ -339,6 +364,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut actions = Vec::new();
         let mut rules = Vec::new();
         let mut timers = Vec::new();
+        let (module_contracts, module_hashes) = self.read_modules(last)?;
+        self.module_inputs = module_contracts
+            .iter()
+            .map(|contract| (contract.name.clone(), contract.input.clone()))
+            .collect();
         let record_modules: Vec<usize> = self.lowering.records.keys().copied().collect();
         let mut text_forms = Vec::new();
         for index in record_modules {
@@ -368,7 +398,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             rules.extend(self.read_rules(index)?);
         }
         let mut doors = self.read_doors(last)?;
-        let (module_contracts, module_hashes) = self.read_modules(last)?;
         let replies = self.read_short_lived_replies(last, &doors, &module_contracts)?;
         doors.extend(text_forms);
         doors.extend(replies);
@@ -400,24 +429,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// A timer fires the move it declares, so an arming that names another says what never happens. One that names no
-    /// timer is the loader's to refuse, by the name it holds.
     fn refuse_arming_as_another_move(&self, timers: &[Timer]) -> Result<(), Refusal> {
         for (timer, action, module, span) in &self.armed {
             if timers
                 .iter()
                 .any(|declared| declared.name == *timer && declared.fires != *action)
             {
-                return self
-                    .lowering
-                    .refuse_named(*module, *span, Reason::MoveValueNotLiteral, action.as_str());
+                return self.refuse_named(*module, *span, Reason::MoveValueNotLiteral, action.as_str());
             }
         }
         Ok(())
     }
 
-    /// What nothing read has no meaning anything enforces, so it is refused (S-IR-02). A form counts as read only
-    /// in the kind of module that reads it: a `statements` in a record module is a policy nothing holds.
     fn refuse_unused(&mut self, index: usize) -> Result<(), Refusal> {
         let Some(module) = self.program().module(index) else {
             return Ok(());
@@ -442,16 +465,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                     && !matches!(definition.qualifier, Qualifier::Val)
                     && !self.lowering.used.contains(&(index, name))
                 {
-                    return self
-                        .lowering
-                        .refuse_named(index, definition.span, Reason::UnusedDeclaration, name);
+                    return self.refuse_named(index, definition.span, Reason::UnusedDeclaration, name);
                 }
             }
         }
         Ok(())
     }
 
-    /// A wire name for a Quint name nothing in this module declared names nothing, so it too is refused.
     fn refuse_unread_wires(&self, index: usize) -> Result<(), Refusal> {
         let Some(table) = self
             .program()
@@ -464,16 +484,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         for item in list_items(table).unwrap_or_default() {
             let quint = self.literal_text(index, item, "quint")?;
             if !read.contains(&(index, quint.to_string())) {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::UnusedDeclaration, quint);
+                return self.refuse_named(index, item.span, Reason::UnusedDeclaration, quint);
             }
         }
         self.lowering.wires_read.set(read);
         Ok(())
     }
-
-    // ---- types ----
 
     fn ir_type(
         &self,
@@ -482,9 +498,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         held: &BTreeMap<&'a str, IrType>,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, ty.span, reached))?;
+        let below = self.lowering.below(module, ty.span, depth)?;
         Ok(match &ty.kind {
             TypeKind::Int => IrType::Int,
             TypeKind::Str => IrType::Text,
@@ -492,9 +506,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             TypeKind::Variable(name) => match held.get(name.text) {
                 Some(known) => known.clone(),
                 None => {
-                    return self
-                        .lowering
-                        .refuse_named(module, ty.span, Reason::TypeNotInTheIr, name.text);
+                    return self.refuse_named(module, ty.span, Reason::TypeNotInTheIr, name.text);
                 }
             },
             TypeKind::Named(name) => self.named_ir_type(module, name, &[], ty.span, below.child())?,
@@ -520,7 +532,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.named_ir_type(module, constructor, &given, ty.span, below.child())?
             }
             TypeKind::Record(_) | TypeKind::Operator { .. } | TypeKind::Unit | TypeKind::Tuple(_) => {
-                return self.lowering.refuse(module, ty.span, Reason::TypeNotInTheIr);
+                return self.refuse(module, ty.span, Reason::TypeNotInTheIr);
             }
         })
     }
@@ -533,13 +545,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
+        let below = self.lowering.below(module, span, depth)?;
         let Some((behind, declared)) = self.program().find_type(module, name) else {
-            return self
-                .lowering
-                .refuse_named(module, span, Reason::UnknownType, name.last().text);
+            return self.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
         self.declared_ir_type(
             (module, span),
@@ -551,7 +559,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         )
     }
 
-    /// A declared type in the IR's terms. A refusal stands at `span`, in `at`, where the type is named.
     fn declared_ir_type(
         &self,
         place: (usize, Span),
@@ -562,9 +569,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
     ) -> Result<IrType, Refusal> {
         let (at, span) = place;
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(at, span, reached))?;
+        let below = self.lowering.below(at, span, depth)?;
         if self.program().is_from_library(behind) {
             match named {
                 "Time" => return Ok(IrType::Time),
@@ -572,13 +577,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "Blob" => return Ok(IrType::Blob),
                 "User" => return Ok(IrType::User),
                 "Principal" => return Ok(IrType::Principal),
-                "Id" | "ForeignId" => return self.lowering.refuse(at, span, Reason::BareId),
-                "Cause" => return self.lowering.refuse(at, span, Reason::TypeNotInTheIr),
+                "Id" | "ForeignId" => return self.refuse(at, span, Reason::BareId),
+                "Cause" => return self.refuse(at, span, Reason::TypeNotInTheIr),
                 _ => {}
             }
         }
         match declared {
-            TypeDeclared::Abstract => self.lowering.refuse_named(at, span, Reason::TypeNotInTheIr, named),
+            TypeDeclared::Abstract => self.refuse_named(at, span, Reason::TypeNotInTheIr, named),
             TypeDeclared::Alias { head, aliased } => {
                 let held: BTreeMap<&'a str, IrType> = head
                     .parameters
@@ -590,7 +595,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             TypeDeclared::Bare { target, .. } => {
                 let Some((target_module, target_declared)) = self.program().find_plain_type(behind, target.text) else {
-                    return self.lowering.refuse_named(at, span, Reason::UnknownType, target.text);
+                    return self.refuse_named(at, span, Reason::UnknownType, target.text);
                 };
                 if self.program().is_from_library(target_module) {
                     if target.text == "Id"
@@ -636,26 +641,20 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    // ---- records ----
-
     fn read_record(&mut self, index: usize) -> Result<Record, Refusal> {
         let Some(module) = self.program().module(index) else {
             return Err(Refusal::plain("", Span { start: 0, end: 0 }, Reason::ModuleOrder));
         };
         let span = module.module.span;
         let Some((wire_name, status)) = record_of(module) else {
-            return self.lowering.refuse_named(index, span, Reason::NotLiteral, "record");
+            return self.refuse_named(index, span, Reason::NotLiteral, "record");
         };
         let name = self.lowering.name_of(index, wire_name, span)?;
         let Some(TypeDeclared::Alias { aliased, .. }) = module.types.get("Row").copied() else {
-            return self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, "Row");
+            return self.refuse_named(index, span, Reason::MissingDeclaration, "Row");
         };
         let TypeKind::Record(row) = &aliased.kind else {
-            return self
-                .lowering
-                .refuse_named(index, aliased.span, Reason::TypeNotInTheIr, "Row");
+            return self.refuse_named(index, aliased.span, Reason::TypeNotInTheIr, "Row");
         };
         let mut fields = Vec::new();
         for field in &row.fields {
@@ -703,19 +702,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         for field in fields {
             let name = self.lowering.wire(index, field.label.text, field.label.span)?;
             let Some(declared) = record.fields.iter_mut().find(|declared| declared.name == name) else {
-                return self.lowering.refuse_named(
-                    index,
-                    field.label.span,
-                    Reason::MissingDeclaration,
-                    field.label.text,
-                );
+                return self.refuse_named(index, field.label.span, Reason::MissingDeclaration, field.label.text);
             };
             declared.initial = Some(self.literal_value(index, &field.value, &declared.ty, DepthLeft::of(RECURSION))?);
         }
         Ok(())
     }
 
-    /// A value the spec writes, of the type its place declares.
     fn literal_value(
         &self,
         module: usize,
@@ -723,9 +716,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         ty: &IrType,
         depth: DepthLeft,
     ) -> Result<Value, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         let int_of = |value: i128| Int::from_i128(value);
         Ok(match (&expr.kind, ty) {
             (ExprKind::Boolean(value), IrType::Bool) => Value::Bool(*value),
@@ -845,7 +836,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let Some(field) = text_of(payload) else {
                     return self.not_literal(index, span, form);
                 };
-                // It lands among the doors, by `read_text_forms`: here its field must be declared.
                 self.marked_field(index, record, field, span)?;
             }
             "FieldSays" => {
@@ -872,7 +862,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 record.parent = Some(self.lowering.name_of(index, parent, span)?);
             }
-            // These are about moves: `read_actions` takes them.
             "MoveSays" | "Published" | "KeyFromPrincipal" | "KeyActingFor" | "KeyCommitTime" | "KeyStoredBytes"
             | "KeyFromSpec" => {}
             _ => return self.not_literal(index, span, form),
@@ -880,7 +869,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(())
     }
 
-    /// A literal list of a module's own names, each by its wire name.
     fn literal_wires(&self, index: usize, payload: &'a Expr<'a>, label: &str) -> Result<Vec<Name>, Refusal> {
         let names = self.literal_field(index, payload, label)?;
         let Some(texts) = texts_of(names) else {
@@ -911,17 +899,32 @@ impl<'p, 'a> Reading<'p, 'a> {
         match self.literal_option(index, payload, label)? {
             None => Ok(None),
             Some(inner) => match text_of(inner) {
-                Some(text) => self.move_named(index, text, inner.span).map(Some),
+                Some(text) if self.lowering.records.contains_key(&index) => {
+                    self.move_named(index, text, inner.span).map(Some)
+                }
+                Some(text) => Ok(Some(self.move_of_any_module(index, text, inner.span)?.1)),
                 None => self.not_literal(index, inner.span, label),
             },
         }
     }
 
-    /// An action, by its Quint name in a form.
     fn move_named(&self, index: usize, text: &str, span: Span) -> Result<Name, Refusal> {
-        match self.quint_moves.get(text) {
-            Some(wire) => Ok(wire.clone()),
+        self.move_of_module(index, index, text, span)
+    }
+
+    fn move_of_module(&self, index: usize, of: usize, text: &str, span: Span) -> Result<Name, Refusal> {
+        let declared = self.quint_moves.get(text).into_iter().flatten();
+        match declared.into_iter().find(|(module, _)| *module == of) {
+            Some((_, wire)) => Ok(wire.clone()),
             None => self.lowering.name_of(index, text, span),
+        }
+    }
+
+    fn move_of_any_module(&self, index: usize, text: &str, span: Span) -> Result<(Option<Name>, Name), Refusal> {
+        match self.quint_moves.get(text).map(Vec::as_slice) {
+            Some([(module, wire)]) => Ok((self.lowering.records.get(module).cloned(), wire.clone())),
+            Some([_, _, ..]) => self.refuse_named(index, span, Reason::AmbiguousMove, text),
+            _ => Ok((None, self.lowering.name_of(index, text, span)?)),
         }
     }
 
@@ -935,13 +938,9 @@ impl<'p, 'a> Reading<'p, 'a> {
         let name = self.lowering.wire(index, field, span)?;
         match record.fields.iter_mut().find(|declared| declared.name == name) {
             Some(found) => Ok(found),
-            None => self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, field),
+            None => self.refuse_named(index, span, Reason::MissingDeclaration, field),
         }
     }
-
-    // ---- actions ----
 
     fn read_actions(&mut self, index: usize) -> Result<Vec<Action>, Refusal> {
         let Some(module) = self.program().module(index) else {
@@ -953,16 +952,16 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(moves) = moves_of(module) else {
             return self.not_literal(index, module.module.span, "moves");
         };
+        self.lowering.moves_a_child = crate::forms::parent_of(module).is_some();
         let mut actions = Vec::new();
         for one in &moves {
             actions.push(self.read_action(index, module, &record, one)?);
         }
+        self.lowering.moves_a_child = false;
         self.refuse_marks_of_no_move(index, module, &actions)?;
         Ok(actions)
     }
 
-    /// A mark about a move reads as nothing if it names no move of this module, or no key of that move's input.
-    /// `read_action` takes each mark by the names it holds, so nothing else would see one that names neither.
     fn refuse_marks_of_no_move(&self, index: usize, module: &Indexed<'a>, actions: &[Action]) -> Result<(), Refusal> {
         for mark in value_of(module, "marks").and_then(list_items).unwrap_or_default() {
             let Some((form, Some(payload))) = constructor_of(mark) else {
@@ -979,16 +978,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             };
             let wire = self.lowering.wire(index, named, mark.span)?;
             let Some(action) = actions.iter().find(|action| action.name == wire) else {
-                return self
-                    .lowering
-                    .refuse_named(index, mark.span, Reason::MissingDeclaration, named);
+                return self.refuse_named(index, mark.span, Reason::MissingDeclaration, named);
             };
             if let Some(key) = field_of(payload, "key").and_then(text_of) {
                 let wire = self.lowering.wire(index, key, mark.span)?;
                 if !action.input.keys.iter().any(|declared| declared.name == wire) {
-                    return self
-                        .lowering
-                        .refuse_named(index, mark.span, Reason::MissingDeclaration, key);
+                    return self.refuse_named(index, mark.span, Reason::MissingDeclaration, key);
                 }
             }
         }
@@ -1009,13 +1004,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.lowering.used.insert((index, *name));
                 Ok(*definition)
             }
-            None => self
-                .lowering
-                .refuse_named(index, one.span, Reason::MissingDeclaration, &named),
+            None => self.refuse_named(index, one.span, Reason::MissingDeclaration, &named),
         }
     }
 
-    /// What a move's guard and apply hold in their parameters.
     fn env_of_move(
         &mut self,
         index: usize,
@@ -1028,14 +1020,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             ([Some(view), Some(input), Some(context)], true) => (Some(*view), *input, *context),
             ([Some(input), Some(context)], false) => (None, *input, *context),
             _ => {
-                return self
-                    .lowering
-                    .refuse_named(index, definition.span, Reason::ApplyNotAMove, one.name);
+                return self.refuse_named(index, definition.span, Reason::ApplyNotAMove, one.name);
             }
         };
         let mut env: Env<'a> = Vec::new();
         if let Some(view) = view {
-            let held = if self.has_children(record) {
+            let held = if self.has_children(record) || crate::forms::takes_a_view(definition) {
                 Held::View {
                     record: record.clone(),
                     module: index,
@@ -1093,17 +1083,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         let guard_env = self.env_of_move(index, record, one, guard_definition)?;
         let mut guard = Vec::new();
         let Some(guard_body) = &guard_definition.body else {
-            return self
-                .lowering
-                .refuse_named(index, guard_definition.span, Reason::DefinitionWithNoBody, one.name);
+            return self.refuse_named(index, guard_definition.span, Reason::DefinitionWithNoBody, one.name);
         };
         self.guard_chain(index, guard_body, &guard_env, DepthLeft::of(RECURSION), &mut guard)?;
 
         let apply_env = self.env_of_move(index, record, one, apply_definition)?;
         let Some(apply_body) = &apply_definition.body else {
-            return self
-                .lowering
-                .refuse_named(index, apply_definition.span, Reason::DefinitionWithNoBody, one.name);
+            return self.refuse_named(index, apply_definition.span, Reason::DefinitionWithNoBody, one.name);
         };
         let (effects, follow_ons) = self.read_apply(
             index,
@@ -1142,7 +1128,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// An action's closed input: the keys of the record type its apply names, or none for `NoInput`.
     fn read_input(
         &mut self,
         index: usize,
@@ -1151,14 +1136,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         apply: &'a OperatorDefinition<'a>,
     ) -> Result<InputSchema, Refusal> {
         let Some((parameters, _)) = annotated(apply) else {
-            return self
-                .lowering
-                .refuse_named(index, apply.span, Reason::NotFullyTyped, one.name);
+            return self.refuse_named(index, apply.span, Reason::NotFullyTyped, one.name);
         };
         let Some(ty) = parameters.iter().rev().nth(1).copied() else {
-            return self
-                .lowering
-                .refuse_named(index, apply.span, Reason::ApplyNotAMove, one.name);
+            return self.refuse_named(index, apply.span, Reason::ApplyNotAMove, one.name);
         };
         let lowered = self.ir_type_of_input(index, ty)?;
         let mut keys = Vec::new();
@@ -1176,7 +1157,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(InputSchema { keys })
     }
 
-    /// `NoInput` is no record at all, and any other input is a record of keys.
     fn ir_type_of_input(&self, index: usize, ty: &'a Type<'a>) -> Result<IrType, Refusal> {
         if let TypeKind::Named(name) = &ty.kind
             && name.last().text == "NoInput"
@@ -1187,11 +1167,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         if matches!(lowered, IrType::Record(_)) {
             Ok(lowered)
         } else {
-            self.lowering.refuse(index, ty.span, Reason::TypeNotInTheIr)
+            self.refuse(index, ty.span, Reason::TypeNotInTheIr)
         }
     }
 
-    /// Where a key's value comes from: a mark says if the kernel gives it (S-IR-06).
     fn source_of_key(
         &self,
         index: usize,
@@ -1206,7 +1185,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             let Some((form, Some(payload))) = constructor_of(mark) else {
                 continue;
             };
-            // A mark names a key by its Quint name, as it does a field, and `key` is its wire name.
             let is_this_key = field_of(payload, "move").and_then(text_of) == Some(move_name)
                 && field_of(payload, "key").and_then(text_of).is_some_and(|marked| {
                     self.lowering
@@ -1242,7 +1220,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// A guard: a chain of `require`, through `and` and through helpers that are chains themselves.
     fn guard_chain(
         &mut self,
         module: usize,
@@ -1251,9 +1228,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         out: &mut Vec<Require>,
     ) -> Result<(), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         if matches!(expr.kind, ExprKind::Boolean(true)) {
             return Ok(());
         }
@@ -1280,7 +1255,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.guard_chain(module, body, &inner, below.child(), out);
         }
         let ExprKind::Call { operator, arguments } = &expr.kind else {
-            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+            return self.refuse(module, expr.span, Reason::GuardNotAChain);
         };
         let named = operator.last().text;
         if named == "and" && operator.as_plain().is_some() {
@@ -1294,14 +1269,14 @@ impl<'p, 'a> Reading<'p, 'a> {
             definition,
         }) = self.program().find_value(module, operator)
         else {
-            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+            return self.refuse(module, expr.span, Reason::GuardNotAChain);
         };
         if named == "require" && self.program().is_from_library(behind) {
             let [condition, sentence] = arguments.as_slice() else {
-                return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+                return self.refuse(module, expr.span, Reason::GuardNotAChain);
             };
             let Some(sentence) = text_of(sentence) else {
-                return self.lowering.refuse(module, sentence.span, Reason::SentenceNotLiteral);
+                return self.refuse(module, sentence.span, Reason::SentenceNotLiteral);
             };
             let condition = self.lowering.lower_value(module, condition, env, below.child())?;
             out.push(Require {
@@ -1312,11 +1287,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         self.lowering.used.insert((behind, named));
         let Some(body) = &definition.body else {
-            return self.lowering.refuse(module, expr.span, Reason::GuardNotAChain);
+            return self.refuse(module, expr.span, Reason::GuardNotAChain);
         };
         let parameters = parameter_names(definition);
         if parameters.len() != arguments.len() {
-            return self.lowering.refuse(module, expr.span, Reason::WrongArgumentCount);
+            return self.refuse(module, expr.span, Reason::WrongArgumentCount);
         }
         let mut inner: Env<'a> = Vec::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
@@ -1335,9 +1310,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Result<(), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, Span { start: 0, end: 0 }, reached))?;
+        let below = self.lowering.below(module, Span { start: 0, end: 0 }, depth)?;
         let temper_quint_parser::Definition::Operator(inner) = definition else {
             return Err(Refusal::plain(
                 self.text_of(module),
@@ -1346,17 +1319,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             ));
         };
         let Some(body) = &inner.body else {
-            return self.lowering.refuse(module, inner.span, Reason::DefinitionWithNoBody);
+            return self.refuse(module, inner.span, Reason::DefinitionWithNoBody);
         };
         if !parameter_names(inner).is_empty() {
-            return self.lowering.refuse(module, inner.span, Reason::NextNotAView);
+            return self.refuse(module, inner.span, Reason::NextNotAView);
         }
         let held = self.lowering.lower(module, body, env, below.child())?;
         env.push((inner.name.last().text, held));
         Ok(())
     }
 
-    /// An apply: `{ next: ..., follow: [...] }`, through definitions in front of it and helpers.
     fn read_apply(
         &mut self,
         module: usize,
@@ -1366,12 +1338,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<Effect>, Vec<FollowOn>), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         if let ExprKind::Record { spread: None, .. } = &expr.kind {
             let (Some(next), Some(follow)) = (field_of(expr, "next"), field_of(expr, "follow")) else {
-                return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+                return self.refuse(module, expr.span, Reason::ApplyNotAMove);
             };
             let (effects, set) = self.read_next(module, record, first_move, next, env, below.child())?;
             let when = self.left_by(record, first_move, set);
@@ -1387,18 +1357,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.read_apply(module, record, first_move, body, &inner, below.child());
         }
         let ExprKind::Call { operator, arguments } = &expr.kind else {
-            return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+            return self.refuse(module, expr.span, Reason::ApplyNotAMove);
         };
         let Some(Found::Definition {
             module: behind,
             definition,
         }) = self.program().find_value(module, operator)
         else {
-            return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+            return self.refuse(module, expr.span, Reason::ApplyNotAMove);
         };
         self.lowering.used.insert((behind, operator.last().text));
         let (Some(body), parameters) = (&definition.body, parameter_names(definition)) else {
-            return self.lowering.refuse(module, expr.span, Reason::ApplyNotAMove);
+            return self.refuse(module, expr.span, Reason::ApplyNotAMove);
         };
         let mut inner: Env<'a> = Vec::new();
         for (parameter, argument) in parameters.iter().zip(arguments) {
@@ -1410,7 +1380,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.read_apply(behind, record, first_move, body, &inner, below.child())
     }
 
-    /// What a move's `next` changes, each effect reading the records as they were before the move.
     fn read_next(
         &mut self,
         module: usize,
@@ -1420,9 +1389,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<Effect>, Option<Ir>), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, next.span, reached))?;
+        let below = self.lowering.below(module, next.span, depth)?;
         let mut effects = Vec::new();
         let status = self.statuses.get(record).map(|(field, _)| field.clone());
         let mut left = None;
@@ -1443,12 +1410,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             return Ok((effects, left));
         }
         let ExprKind::Record { spread, fields } = &next.kind else {
-            return self.lowering.refuse(module, next.span, Reason::NextNotAView);
+            return self.refuse(module, next.span, Reason::NextNotAView);
         };
         if let Some(spread) = spread {
             let held = self.lowering.lower(module, spread, env, below.child())?;
             if !matches!(held, Held::View { .. }) {
-                return self.lowering.refuse(module, spread.span, Reason::NextNotAView);
+                return self.refuse(module, spread.span, Reason::NextNotAView);
             }
         }
         for field in fields {
@@ -1478,7 +1445,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok((effects, left))
     }
 
-    /// A child type's table after the move: what it was, with a new child by `put` and a changed one by `set`.
     fn child_effects(
         &mut self,
         module: usize,
@@ -1488,16 +1454,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         effects: &mut Vec<Effect>,
     ) -> Result<(), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         let called = table_call(expr);
         let Some((operator, table, key, row)) = called else {
             let held = self.lowering.lower_value(module, expr, env, below.child())?;
             if held.expr == Ir::Table(child.clone()) {
                 return Ok(());
             }
-            return self.lowering.refuse(module, expr.span, Reason::NextNotAView);
+            return self.refuse(module, expr.span, Reason::NextNotAView);
         };
         self.child_effects(module, child, table, env, below.child(), effects)?;
         let key = self.lowering.lower_value(module, key, env, below.child())?;
@@ -1530,11 +1494,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
                 Ok(())
             }
-            _ => self.lowering.refuse(module, expr.span, Reason::NextNotAView),
+            _ => self.refuse(module, expr.span, Reason::NextNotAView),
         }
     }
 
-    /// The fields a next record gives that differ from `identity`, the record as it stands, if it stands.
     fn next_fields(
         &mut self,
         module: usize,
@@ -1544,9 +1507,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<BTreeMap<Name, Lowered>, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         let field_of_identity = |field: &Name| {
             identity.map(|of| Ir::Field {
                 of: Box::new(of.clone()),
@@ -1594,12 +1555,10 @@ impl<'p, 'a> Reading<'p, 'a> {
         if identity == Some(&held.expr) {
             Ok(BTreeMap::new())
         } else {
-            self.lowering.refuse(module, expr.span, Reason::NextNotAView)
+            self.refuse(module, expr.span, Reason::NextNotAView)
         }
     }
 
-    /// One `if` over two next records: each field either branch changes takes its value by the condition, and
-    /// a branch that leaves it keeps what it is.
     fn merge_branches(
         &mut self,
         module: usize,
@@ -1619,7 +1578,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .or_else(|| unchanged(&name))
             };
             let (Some(when_then), Some(when_not)) = (side(&then), side(&otherwise)) else {
-                return self.lowering.refuse(module, span, Reason::NextNotAView);
+                return self.refuse(module, span, Reason::NextNotAView);
             };
             let nodes = condition
                 .nodes
@@ -1641,10 +1600,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(merged)
     }
 
-    // ---- follow-ons ----
-
-    /// What a move's follow-ons happen on, before any condition: every status, and the status its effects leave, which
-    /// is the one they set it to, or the record's own status when they leave it as it is.
     fn left_by(&self, record: &Name, first_move: bool, set: Option<Ir>) -> LeftIn {
         let Some((field, all)) = self.statuses.get(record).cloned() else {
             return LeftIn {
@@ -1665,9 +1620,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
     }
 
-    /// The statuses a condition on the status a move leaves holds for, read as it is written: that status compared with
-    /// one of the record's statuses by `==` or `!=`, joined by `and`, `or` and `not`. The status is read as the move
-    /// leaves it, `left`. Anything else reads more than that status, and is none.
     fn statuses_where(
         &mut self,
         module: usize,
@@ -1676,9 +1628,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<BTreeSet<Name>>, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, condition.span, reached))?;
+        let below = self.lowering.below(module, condition.span, depth)?;
         let compared = |op: &BinaryOperator| matches!(op, BinaryOperator::Equal | BinaryOperator::NotEqual);
         if let ExprKind::Binary {
             operator,
@@ -1736,7 +1686,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(None)
     }
 
-    /// The statuses a run of conditions holds for, all of them or any.
     fn statuses_joined(
         &mut self,
         module: usize,
@@ -1746,9 +1695,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<BTreeSet<Name>>, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, span, reached))?;
+        let below = self.lowering.below(module, span, depth)?;
         let mut so_far = if both { all.clone() } else { BTreeSet::new() };
         for item in items {
             let Some(holds) = self.statuses_where(module, item, env, below.child(), (left, all))? else {
@@ -1763,8 +1710,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(Some(so_far))
     }
 
-    /// The status `status` names, if `read` is the status the move leaves, as `left` is, and `status` one of the
-    /// record's statuses, each compared whole as the lowering writes it.
     fn status_named(
         &mut self,
         module: usize,
@@ -1773,9 +1718,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         depth: DepthLeft,
         (left, all): (&Ir, &BTreeSet<Name>),
     ) -> Result<Option<Name>, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, read.span, reached))?;
+        let below = self.lowering.below(module, read.span, depth)?;
         let read = self.lowering.lower_value(module, read, env, below.child())?;
         if read.expr != *left {
             return Ok(None);
@@ -1791,11 +1734,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(all.iter().find(is).cloned())
     }
 
-    /// The follow-ons a move's `follow` gives, each under the statuses a condition on the status the move leaves holds
-    /// for, if it is under one: a `WhenLeft` with those statuses goes right before it, one under every status goes alone,
-    /// and one under none can't happen, so it goes nowhere (S-WORK-01, S-IR-04). A message if any goes right after the
-    /// `WhenHolds` its form gives it, and one follow-on stands under one condition at most, so a message if any under a
-    /// condition on the status left is refused.
     fn read_follows(
         &mut self,
         module: usize,
@@ -1805,20 +1743,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         out: &mut Vec<FollowOn>,
         when: &LeftIn,
     ) -> Result<(), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         if let Some(items) = list_items(expr) {
             for item in items {
                 let (holds, follow_on) = self.read_follow(module, item, env, below.child())?;
                 if when.under != when.all {
                     if holds.is_some() {
-                        return self.lowering.refuse_named(
-                            module,
-                            item.span,
-                            Reason::FollowOnNotLiteral,
-                            "SendToRecordIfAny",
-                        );
+                        return self.refuse_named(module, item.span, Reason::FollowOnNotLiteral, "SendToRecordIfAny");
                     }
                     if when.under.is_empty() {
                         continue;
@@ -1834,15 +1765,14 @@ impl<'p, 'a> Reading<'p, 'a> {
         }
         if let ExprKind::If { branches, otherwise } = &expr.kind {
             let Some(left) = when.left.clone() else {
-                return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
+                return self.refuse(module, expr.span, Reason::FollowOnNotLiteral);
             };
             let mut remaining = when.under.clone();
             for branch in branches {
-                // A condition that reads anything but the status the move leaves leaves the follow-ons no list.
                 let Some(holds) =
                     self.statuses_where(module, &branch.condition, env, below.child(), (&left, &when.all))?
                 else {
-                    return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
+                    return self.refuse(module, expr.span, Reason::FollowOnNotLiteral);
                 };
                 let here = LeftIn {
                     under: remaining.intersection(&holds).cloned().collect(),
@@ -1877,12 +1807,9 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             return self.read_follows(module, body, &inner, below.child(), out, when);
         }
-        self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral)
+        self.refuse(module, expr.span, Reason::FollowOnNotLiteral)
     }
 
-    /// One follow-on of a `follow` list, with the `WhenHolds` it goes right after if its form gives it one: a message
-    /// if any goes under one on what its `to` holds, read on the records before the move, and goes, while that holds an
-    /// id, to the record the id names, which a match on that same value with its one arm reads (S-WORK-01, S-IR-04).
     fn read_follow(
         &mut self,
         module: usize,
@@ -1890,16 +1817,12 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<(Option<FollowOn>, FollowOn), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         let Some((form, payload)) = constructor_of(expr) else {
-            return self.lowering.refuse(module, expr.span, Reason::FollowOnNotLiteral);
+            return self.refuse(module, expr.span, Reason::FollowOnNotLiteral);
         };
         let Some(payload) = payload else {
-            return self
-                .lowering
-                .refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
+            return self.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
         };
         let value_of_field = |reading: &mut Self, label: &str| -> Result<Lowered, Refusal> {
             let held = reading.literal_field(module, payload, label)?;
@@ -1908,7 +1831,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut holds = None;
         let follow_on = match form {
             "Intent" => {
-                let (action, input, _) = self.read_move_value(module, payload, env, below.child())?;
+                let (action, input, _) = self.read_move_value((module, Some(module)), payload, env, below.child())?;
                 FollowOn::Intent {
                     action,
                     on: Target::This,
@@ -1922,10 +1845,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                     env,
                     below.child(),
                 )?;
-                let (action, input, owner) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let Some(record) = owner.and_then(|owner| self.lowering.records.get(&owner).cloned()) else {
-                    return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
+                    return self.refuse(module, expr.span, Reason::MoveValueNotLiteral);
                 };
                 FollowOn::Intent {
                     action,
@@ -1935,10 +1862,16 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToRecord" => {
                 let to = value_of_field(self, "to")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
+                let record = self.receiver_of(module, owner, expr.span)?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Message {
+                    record,
                     action,
                     to: to.expr,
                     input: input.into(),
@@ -1947,8 +1880,13 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToRecordIfAny" => {
                 let to = value_of_field(self, "to")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, owner) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
+                let record = self.receiver_of(module, owner, expr.span)?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 let some = self.lowering.name_of(module, "Some", expr.span)?;
                 let id = self.lowering.name_of(module, "id", expr.span)?;
@@ -1957,6 +1895,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     variant: some.clone(),
                 });
                 FollowOn::Message {
+                    record,
                     action,
                     to: Ir::Match {
                         on: Box::new(to.expr),
@@ -1972,8 +1911,12 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             "SendToApp" => {
                 let alias = self.literal_name(module, payload, "alias")?;
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let (action, input, _) = self.read_move_value(
+                    (module, None),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let foreign_id = match self.literal_option(module, payload, "foreign_id")? {
                     Some(inner) => Some(self.lowering.lower_value(module, inner, env, below.child())?.expr),
                     None => None,
@@ -1990,7 +1933,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             "ArmTimer" => {
                 let timer = self.literal_name(module, payload, "timer")?;
                 let (action, input, _) = self.read_move_value(
-                    module,
+                    (module, Some(module)),
                     self.literal_field(module, payload, "input")?,
                     env,
                     below.child(),
@@ -2014,25 +1957,61 @@ impl<'p, 'a> Reading<'p, 'a> {
                 request: value_of_field(self, "request")?.expr,
                 paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
             },
-            "RunModule" => FollowOn::ModuleCall {
-                module: self.literal_name(module, payload, "mod")?,
-                input: value_of_field(self, "input")?.expr,
-                paths: self.read_paths(module, self.literal_field(module, payload, "paths")?)?,
-            },
+            "RunModule" => {
+                let named = self.literal_name(module, payload, "mod")?;
+                // The own id is judged in what the module is given, the input as its contract takes it (decision
+                // 193 (a), DST findings 195): where the record's Ask is a sum, that is the payload of the variant.
+                let taken = match self.reading_own_id(|reading| value_of_field(reading, "input")) {
+                    Ok(input) => {
+                        let span = self.literal_field(module, payload, "input")?.span;
+                        let taken =
+                            self.input_as_its_contract_takes(module, &named, input.expr, span, below.child())?;
+                        Ok(taken)
+                    }
+                    Err(refused) => Err(refused),
+                };
+                let input = if let Ok(input) = &taken
+                    && own_id_only_as_it_is(input)
+                {
+                    input.clone()
+                } else {
+                    match (value_of_field(self, "input"), taken) {
+                        (Err(refused), _) | (Ok(_), Err(refused)) => return Err(refused),
+                        (Ok(_), Ok(_)) => {
+                            let span = self.literal_field(module, payload, "input")?.span;
+                            return self.refuse_named(module, span, Reason::OwnIdRead, "own_id");
+                        }
+                    }
+                };
+                FollowOn::ModuleCall {
+                    module: named,
+                    input,
+                    paths: self.read_module_paths(module, self.literal_field(module, payload, "paths")?)?,
+                }
+            }
             "Make" | "MakeIfMissing" => {
                 let record = self.literal_name(module, payload, "record")?;
-                let id = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
-                // A make's id is typed: the maker's own id, as it is, and no other id, text or value (decision 191 (p)).
-                if !matches!(id.expr, Ir::OwnId) {
-                    let span = self.literal_field(module, payload, "id")?.span;
-                    return self.lowering.refuse(module, span, Reason::MadeIdNotOwnOrMinted);
-                }
-                let (action, input, _) =
-                    self.read_move_value(module, self.literal_field(module, payload, "msg")?, env, below.child())?;
+                let given = self.literal_field(module, payload, "id")?;
+                let id = if self.lowering.says_minted_id(module, given, env, below.child())? {
+                    None
+                } else {
+                    let own = self.reading_own_id(|reading| value_of_field(reading, "id"))?;
+                    if !matches!(own.expr, Ir::OwnId) {
+                        return self.lowering.refuse(module, given.span, Reason::MadeIdNotOwnOrMinted);
+                    }
+                    Some(own.expr)
+                };
+                let made = self.record_module(&record);
+                let (action, input, _) = self.read_move_value(
+                    (module, made),
+                    self.literal_field(module, payload, "msg")?,
+                    env,
+                    below.child(),
+                )?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::Make {
                     record,
-                    id: id.expr,
+                    id,
                     action,
                     input: input.into(),
                     paths,
@@ -2047,16 +2026,12 @@ impl<'p, 'a> Reading<'p, 'a> {
                 below.child(),
             )?)),
             _ => {
-                return self
-                    .lowering
-                    .refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
+                return self.refuse_named(module, expr.span, Reason::FollowOnNotLiteral, form);
             }
         };
         Ok((holds, follow_on))
     }
 
-    /// Lowers what `read` reads where a move may read its own id, by `own_id`: a make's id, and no other place, a message's
-    /// input included, since a receiver reads its sender from the kernel (S-IR-02, S-WORK-05, decisions 164 (s), 191 (j)).
     fn reading_own_id<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T, Refusal>) -> Result<T, Refusal> {
         let before = self.lowering.own_id_readable;
         self.lowering.own_id_readable = true;
@@ -2072,9 +2047,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         self.lowering.lower_value(module, expr, env, below.child())
     }
 
@@ -2086,9 +2059,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<GrantChange, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, payload.span, reached))?;
+        let below = self.lowering.below(module, payload.span, depth)?;
         let holder = self.literal_field(module, payload, "holder")?;
         let holder = self.lowering.lower_value(module, holder, env, below.child())?.expr;
         let what = self.read_grantable(module, self.literal_field(module, payload, "what")?)?;
@@ -2144,28 +2115,30 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// A move value, read off its constructor.
     fn read_move_value(
         &mut self,
-        module: usize,
+        (module, first): (usize, Option<usize>),
         expr: &'a Expr<'a>,
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<MoveValue, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(module, expr.span, reached))?;
+        let below = self.lowering.below(module, expr.span, depth)?;
         let Some((label, payload)) = constructor_of(expr) else {
-            return self.lowering.refuse(module, expr.span, Reason::MoveValueNotLiteral);
+            return self.refuse(module, expr.span, Reason::MoveValueNotLiteral);
         };
-        let (action, owner) = if let Some((owner, wire)) = self.moves.get(label) {
-            (wire.clone(), Some(*owner))
-        } else if let Some(wire) = self.imported_moves.get(label) {
-            (wire.clone(), None)
-        } else {
-            return self
-                .lowering
-                .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+        let declared = self.moves.get(label).map(Vec::as_slice).unwrap_or_default();
+        let preferred = declared.iter().find(|(owner, _)| Some(*owner) == first);
+        let (action, owner) = match (preferred, declared) {
+            (Some((owner, wire)), _) | (None, [(owner, wire)]) => (wire.clone(), Some(*owner)),
+            (None, [_, _, ..]) => {
+                return self.refuse_named(module, expr.span, Reason::AmbiguousMove, label);
+            }
+            (None, []) => match self.imported_moves.get(label) {
+                Some(wire) => (wire.clone(), None),
+                None => {
+                    return self.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+                }
+            },
         };
         let mut input = BTreeMap::new();
         match payload.map(|payload| (&payload.kind, payload)) {
@@ -2181,21 +2154,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }
             }
             Some(_) => {
-                return self
-                    .lowering
-                    .refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
+                return self.refuse_named(module, expr.span, Reason::MoveValueNotLiteral, label);
             }
         }
         Ok((action, input, owner))
     }
 
-    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
-        let mut paths = OutcomePaths::default();
-        // A `pure val` of paths, by its name, is as literal as what it holds.
+    fn receiver_of(&self, module: usize, owner: Option<usize>, span: Span) -> Result<Name, Refusal> {
+        match owner.and_then(|owner| self.lowering.records.get(&owner)) {
+            Some(record) => Ok(record.clone()),
+            None => self.refuse(module, span, Reason::MoveValueNotLiteral),
+        }
+    }
+
+    /// The fields a follow-on's paths are written with: a record literal, as written or as the body of the value it names,
+    /// with no spread but the name of the empty paths, `none`. That name alone is no fields at all: it takes no path.
+    fn paths_written(
+        &mut self,
+        module: usize,
+        expr: &'a Expr<'a>,
+        none: &str,
+    ) -> Result<Option<&'a [RecordField<'a>]>, Refusal> {
         let mut expr = expr;
         if let ExprKind::Name(name) = &expr.kind {
-            if name.last().text == "no_paths" {
-                return Ok(paths);
+            if name.last().text == none {
+                return Ok(None);
             }
             let Some(Found::Definition {
                 module: behind,
@@ -2214,10 +2197,18 @@ impl<'p, 'a> Reading<'p, 'a> {
             return self.not_literal(module, expr.span, "paths");
         };
         if let Some(spread) = spread
-            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == "no_paths")
+            && !matches!(&spread.kind, ExprKind::Name(name) if name.last().text == none)
         {
             return self.not_literal(module, expr.span, "paths");
         }
+        Ok(Some(fields))
+    }
+
+    fn read_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<OutcomePaths, Refusal> {
+        let mut paths = OutcomePaths::default();
+        let Some(fields) = self.paths_written(module, expr, "no_paths")? else {
+            return Ok(paths);
+        };
         for field in fields {
             let chosen = match constructor_of(&field.value) {
                 Some(("None", None)) => None,
@@ -2238,7 +2229,69 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(paths)
     }
 
-    // ---- rules ----
+    /// A module call's input as its contract takes it (S-MODULE-04, DST findings 195): as written, where the record's `Ask`
+    /// is the contract's input type; or, where `Ask` is a sum of one variant per ask, the payload of the variant the call
+    /// names, where that payload is the contract's input type, since the variant only says which ask it is. Any other
+    /// input is refused, as no call of it could be given its declared input. A module no contract declares is the
+    /// loader's to refuse.
+    fn input_as_its_contract_takes(
+        &self,
+        module: usize,
+        named: &Name,
+        input: Ir,
+        span: Span,
+        depth: DepthLeft,
+    ) -> Result<Ir, Refusal> {
+        let Some(wanted) = self.module_inputs.get(named) else {
+            return Ok(input);
+        };
+        let Some(indexed) = self.program().module(module) else {
+            return Ok(input);
+        };
+        let ask = self.named_alias(module, indexed, "Ask", span, depth)?;
+        if ask == *wanted {
+            return Ok(input);
+        }
+        if let (
+            IrType::Sum(variants),
+            Ir::Variant {
+                name,
+                payload: Some(payload),
+            },
+        ) = (&ask, &input)
+            && variants.get(name).and_then(Option::as_ref) == Some(wanted)
+        {
+            return Ok((**payload).clone());
+        }
+        self.refuse_named(module, span, Reason::ModuleInputNotItsContract, named.as_str())
+    }
+
+    fn read_module_paths(&mut self, module: usize, expr: &'a Expr<'a>) -> Result<ModulePaths, Refusal> {
+        let mut paths = ModulePaths::default();
+        let Some(fields) = self.paths_written(module, expr, "no_module_paths")? else {
+            return Ok(paths);
+        };
+        for field in fields {
+            let ExprKind::List(items) = &field.value.kind else {
+                return self.not_literal(module, field.value.span, "paths");
+            };
+            let mut candidates = Vec::new();
+            for item in items {
+                match text_of(item) {
+                    Some(text) => candidates.push(self.move_named(module, text, item.span)?),
+                    None => return self.not_literal(module, item.span, "paths"),
+                }
+            }
+            match field.label.text {
+                "applied" => paths.applied = candidates,
+                "failed" => paths.failed = candidates,
+                "unknown" => paths.unknown = candidates,
+                "refused" => paths.refused = candidates,
+                other => return self.not_literal(module, field.value.span, other),
+            }
+        }
+        Ok(paths)
+    }
 
     fn read_rules(&mut self, index: usize) -> Result<Vec<Rule>, Refusal> {
         let Some(module) = self.program().module(index) else {
@@ -2289,46 +2342,39 @@ impl<'p, 'a> Reading<'p, 'a> {
         let span = definition.span;
         let name = self.lowering.wire(index, definition.name.last().text, span)?;
         let env: Env<'a> = Vec::new();
-        let below = DepthLeft::of(RECURSION)
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(index, span, reached))?;
+        let below = self.lowering.below(index, span, DepthLeft::of(RECURSION))?;
         let sentence_of = |reading: &Self, expr: &'a Expr<'a>| -> Result<Sentence, Refusal> {
             match text_of(expr) {
                 Some(text) => Ok(Sentence(text.to_string().into())),
-                None => reading.lowering.refuse(index, expr.span, Reason::SentenceNotLiteral),
+                None => reading.refuse(index, expr.span, Reason::SentenceNotLiteral),
             }
         };
         match (form, arguments) {
-            ("rule", [condition, sentence]) => Ok(Rule {
+            ("rule", [condition, sentence]) => Ok(plain_rule(
                 name,
-                sentence: sentence_of(self, sentence)?,
-                form: self.read_condition(index, condition, below.child())?,
-                helper_facts: Vec::new(),
-                proof_steps: Vec::new(),
-                leads_to_outline: Vec::new(),
-            }),
+                sentence_of(self, sentence)?,
+                self.read_condition(index, condition, below.child())?,
+            )),
             ("rule_proved", [condition, sentence, notes]) => {
                 let (helper_facts, proof_steps) = self.read_notes(index, notes, below.child())?;
                 Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: self.read_condition(index, condition, below.child())?,
                     helper_facts,
                     proof_steps,
-                    leads_to_outline: Vec::new(),
+                    ..plain_rule(
+                        name,
+                        sentence_of(self, sentence)?,
+                        self.read_condition(index, condition, below.child())?,
+                    )
                 })
             }
-            ("leads_to", [when, later, sentence]) => Ok(Rule {
+            ("leads_to", [when, later, sentence]) => Ok(plain_rule(
                 name,
-                sentence: sentence_of(self, sentence)?,
-                form: RuleForm::Liveness {
+                sentence_of(self, sentence)?,
+                RuleForm::Liveness {
                     when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
                     leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
                 },
-                helper_facts: Vec::new(),
-                proof_steps: Vec::new(),
-                leads_to_outline: Vec::new(),
-            }),
+            )),
             ("leads_to_by", [when, later, outline, sentence]) => {
                 let Some(outline) = list_items(outline) else {
                     return self.not_literal(index, outline.span, form);
@@ -2337,16 +2383,31 @@ impl<'p, 'a> Reading<'p, 'a> {
                 for point in outline {
                     leads_to_outline.push(self.lowering.lower_value(index, point, &env, below.child())?.expr);
                 }
+                let sentence = sentence_of(self, sentence)?;
+                let when = self.lowering.lower_value(index, when, &env, below.child())?.expr;
+                let leads_to = self.lowering.lower_value(index, later, &env, below.child())?.expr;
                 Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: RuleForm::Liveness {
-                        when: self.lowering.lower_value(index, when, &env, below.child())?.expr,
-                        leads_to: self.lowering.lower_value(index, later, &env, below.child())?.expr,
-                    },
-                    helper_facts: Vec::new(),
-                    proof_steps: Vec::new(),
                     leads_to_outline,
+                    ..plain_rule(name, sentence, RuleForm::Liveness { when, leads_to })
+                })
+            }
+            ("each_leads_to", [table, when, later, sentence])
+            | ("each_leads_to_by", [table, when, later, _, sentence]) => {
+                let (record, when) = self.read_of_each(index, table, when, &below)?;
+                let (_, leads_to) = self.read_of_each(index, table, later, &below)?;
+                let mut leads_to_outline = Vec::new();
+                if let [.., outline, _] = arguments
+                    && form == "each_leads_to_by"
+                {
+                    let Ir::Many(ManyOp::MakeList, points) = self.read_of_each(index, table, outline, &below)?.1 else {
+                        return self.not_literal(index, outline.span, form);
+                    };
+                    leads_to_outline = points;
+                }
+                let form = RuleForm::RecordLiveness { record, when, leads_to };
+                Ok(Rule {
+                    leads_to_outline,
+                    ..plain_rule(name, sentence_of(self, sentence)?, form)
                 })
             }
             ("policy_rule", [who, what, decide, sentence]) => {
@@ -2356,58 +2417,72 @@ impl<'p, 'a> Reading<'p, 'a> {
                     _ => return self.not_literal(index, decide.span, "decide"),
                 };
                 let (what, _) = self.read_what(index, what)?;
-                Ok(Rule {
-                    name,
-                    sentence: sentence_of(self, sentence)?,
-                    form: RuleForm::Policy {
-                        who: self.read_who(index, who)?,
-                        what,
-                        decides,
-                    },
-                    helper_facts: Vec::new(),
-                    proof_steps: Vec::new(),
-                    leads_to_outline: Vec::new(),
-                })
+                let sentence = sentence_of(self, sentence)?;
+                let who = self.read_who(index, who)?;
+                Ok(plain_rule(name, sentence, RuleForm::Policy { who, what, decides }))
             }
-            _ => self.lowering.refuse_named(index, span, Reason::NotARule, form),
+            _ => self.refuse_named(index, span, Reason::NotARule, form),
         }
     }
 
-    /// `every(table, r => ...)` reading only `r` is a single-record rule. Any other condition is cross-record.
-    fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, depth: DepthLeft) -> Result<RuleForm, Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(index, condition.span, reached))?;
+    /// What a function of a table's record says of that record, read as `Expr::This`, with the record's type, or where
+    /// and why it is no one record's: `table` is no table, or the function reads one.
+    fn of_each_record(
+        &mut self,
+        index: usize,
+        (table, function): (&'a Expr<'a>, &'a Expr<'a>),
+        below: &Below,
+    ) -> Result<OneRecord, Refusal> {
         let env: Env<'a> = Vec::new();
+        let Held::Value(Lowered {
+            shape: Shape::Table(record),
+            ..
+        }) = self.lowering.lower(index, table, &env, below.child())?
+        else {
+            return Ok(Err((table.span, Reason::NotATable)));
+        };
+        let before = self.lowering.tables_read;
+        let this = Held::Value(Lowered {
+            expr: Ir::This,
+            shape: Shape::Record(record.clone()),
+            nodes: 1,
+        });
+        let Held::Function(held) = self.lowering.lower(index, function, &env, below.child())? else {
+            return self.refuse(index, function.span, Reason::FunctionNotLiteral);
+        };
+        let holds = self.lowering.apply(&held, vec![this], function.span, below.child())?;
+        let holds = self.lowering.value(index, function.span, holds)?;
+        if self.lowering.tables_read != before {
+            return Ok(Err((function.span, Reason::ReadsATable)));
+        }
+        Ok(Ok((record, holds.expr)))
+    }
+
+    /// A record's own liveness rule reads that one record alone, so a function of it that reads a table is refused,
+    /// as one of what is no table is (S-IR-04).
+    fn read_of_each(
+        &mut self,
+        index: usize,
+        table: &'a Expr<'a>,
+        function: &'a Expr<'a>,
+        below: &Below,
+    ) -> Result<(Name, Ir), Refusal> {
+        match self.of_each_record(index, (table, function), below)? {
+            Ok(read) => Ok(read),
+            Err((span, reason)) => self.refuse(index, span, reason),
+        }
+    }
+
+    fn read_condition(&mut self, index: usize, condition: &'a Expr<'a>, depth: DepthLeft) -> Result<RuleForm, Refusal> {
+        let below = self.lowering.below(index, condition.span, depth)?;
         if let ExprKind::Call { operator, arguments } = &condition.kind
             && operator.last().text == "every"
             && let [table, function] = arguments.as_slice()
-            && let Held::Value(Lowered {
-                shape: Shape::Table(record),
-                ..
-            }) = self.lowering.lower(index, table, &env, below.child())?
+            && let Ok((record, holds)) = self.of_each_record(index, (table, function), &below)?
         {
-            let before = self.lowering.tables_read;
-            let this = Held::Value(Lowered {
-                expr: Ir::This,
-                shape: Shape::Record(record.clone()),
-                nodes: 1,
-            });
-            let function = self.lowering.lower(index, function, &env, below.child())?;
-            let Held::Function(function) = function else {
-                return self.lowering.refuse(index, condition.span, Reason::FunctionNotLiteral);
-            };
-            let holds = self
-                .lowering
-                .apply(&function, vec![this], condition.span, below.child())?;
-            let holds = self.lowering.value(index, condition.span, holds)?;
-            if self.lowering.tables_read == before {
-                return Ok(RuleForm::SingleRecord {
-                    record,
-                    holds: holds.expr,
-                });
-            }
+            return Ok(RuleForm::SingleRecord { record, holds });
         }
+        let env: Env<'a> = Vec::new();
         let holds = self.lowering.lower_value(index, condition, &env, below.child())?;
         Ok(RuleForm::CrossRecord { holds: holds.expr })
     }
@@ -2418,9 +2493,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         notes: &'a Expr<'a>,
         depth: DepthLeft,
     ) -> Result<(Vec<HelperFact>, Vec<ProofStep>), Refusal> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.lowering.limit_at(index, notes.span, reached))?;
+        let below = self.lowering.below(index, notes.span, depth)?;
         let Some(items) = list_items(notes) else {
             return self.not_literal(index, notes.span, "notes");
         };
@@ -2452,7 +2525,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok((facts, steps))
     }
 
-    /// A step rule: a pure value of one record before and after one move, of every record both tables hold.
     fn read_step_rule(
         &mut self,
         index: usize,
@@ -2462,17 +2534,17 @@ impl<'p, 'a> Reading<'p, 'a> {
         let span = definition.span;
         let name = self.lowering.wire(index, definition.name.last().text, span)?;
         let Some(record) = self.lowering.records.get(&index).cloned() else {
-            return self.lowering.refuse(index, span, Reason::NotARule);
+            return self.refuse(index, span, Reason::NotARule);
         };
         let [condition, sentence] = arguments else {
-            return self.lowering.refuse(index, span, Reason::NotARule);
+            return self.refuse(index, span, Reason::NotARule);
         };
         let Some(sentence) = text_of(sentence) else {
-            return self.lowering.refuse(index, sentence.span, Reason::SentenceNotLiteral);
+            return self.refuse(index, sentence.span, Reason::SentenceNotLiteral);
         };
         let parameters = parameter_names(definition);
         let [Some(before), Some(after)] = parameters.as_slice() else {
-            return self.lowering.refuse(index, span, Reason::NotARule);
+            return self.refuse(index, span, Reason::NotARule);
         };
         let key = self.lowering.name_of(index, "step_key", span)?;
         let row_of = |table: Ir| Ir::Binary(BinaryOp::Get, Box::new(table), Box::new(Ir::Bound(key.clone())));
@@ -2518,8 +2590,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             leads_to_outline: Vec::new(),
         })
     }
-
-    // ---- timers ----
 
     fn read_timers(&mut self, index: usize) -> Result<Vec<Timer>, Refusal> {
         let Some(module) = self.program().module(index) else {
@@ -2571,8 +2641,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    /// The timers a record module declares on its statuses: each the one timer kind, armed and cancelled by the step as
-    /// its record enters and leaves the status it names (S-WORK-01).
     fn read_status_timers(&mut self, index: usize) -> Result<Vec<Timer>, Refusal> {
         let Some(module) = self.program().module(index) else {
             return Ok(Vec::new());
@@ -2623,9 +2691,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let mut wait = String::from(timer);
         wait.push_str("_wait");
         let Some((name, definition)) = module.definitions.get_key_value(wait.as_str()) else {
-            return self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, &wait);
+            return self.refuse_named(index, span, Reason::MissingDeclaration, &wait);
         };
         self.lowering.used.insert((index, *name));
         let this = Held::Value(Lowered {
@@ -2636,7 +2702,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.body_with(index, definition, vec![this])
     }
 
-    /// A pure def of a form, with these held in its parameters.
     fn body_with(
         &mut self,
         index: usize,
@@ -2644,13 +2709,11 @@ impl<'p, 'a> Reading<'p, 'a> {
         held: Vec<Held<'a>>,
     ) -> Result<Ir, Refusal> {
         let Some(body) = &definition.body else {
-            return self
-                .lowering
-                .refuse(index, definition.span, Reason::DefinitionWithNoBody);
+            return self.refuse(index, definition.span, Reason::DefinitionWithNoBody);
         };
         let parameters = parameter_names(definition);
         if parameters.len() != held.len() {
-            return self.lowering.refuse(index, definition.span, Reason::WrongArgumentCount);
+            return self.refuse(index, definition.span, Reason::WrongArgumentCount);
         }
         let mut env: Env<'a> = Vec::new();
         for (parameter, value) in parameters.iter().zip(held) {
@@ -2663,8 +2726,6 @@ impl<'p, 'a> Reading<'p, 'a> {
             .lower_value(index, body, &env, DepthLeft::of(RECURSION))?
             .expr)
     }
-
-    // ---- the app's declarations ----
 
     fn read_imports(&mut self, index: usize) -> Result<Vec<Import>, Refusal> {
         let Some(module) = self.program().module(index) else {
@@ -2690,11 +2751,9 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let personal = self.literal_field(index, input, "personal")?;
                 let personal = self.literal_names(index, personal)?;
                 let shape = self.literal_text(index, input, "shape")?;
-                let lowered = self.named_alias(index, module, shape, input.span)?;
+                let lowered = self.named_alias(index, module, shape, input.span, DepthLeft::of(RECURSION))?;
                 let IrType::Record(fields) = lowered else {
-                    return self
-                        .lowering
-                        .refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
+                    return self.refuse_named(index, input.span, Reason::TypeNotInTheIr, shape);
                 };
                 let keys = by_name(fields)
                     .into_iter()
@@ -2708,7 +2767,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             }
             let app = self.literal_text(index, item, "app")?;
             let Ok(app_id) = OpaqueId::parse(app) else {
-                return self.lowering.refuse_named(index, item.span, Reason::NotAName, app);
+                return self.refuse_named(index, item.span, Reason::NotAName, app);
             };
             made.push(Import {
                 alias: self.literal_name(index, item, "alias")?,
@@ -2719,12 +2778,18 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    /// A type a form names by text, in the app module.
-    fn named_alias(&self, index: usize, module: &Indexed<'a>, shape: &str, span: Span) -> Result<IrType, Refusal> {
+    fn named_alias(
+        &self,
+        index: usize,
+        module: &Indexed<'a>,
+        shape: &str,
+        span: Span,
+        depth: DepthLeft,
+    ) -> Result<IrType, Refusal> {
         let Some((name, declared)) = module.types.get_key_value(shape) else {
-            return self.lowering.refuse_named(index, span, Reason::UnknownType, shape);
+            return self.refuse_named(index, span, Reason::UnknownType, shape);
         };
-        self.declared_ir_type((index, span), index, name, *declared, &[], DepthLeft::of(RECURSION))
+        self.declared_ir_type((index, span), index, name, *declared, &[], depth)
     }
 
     fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
@@ -2743,15 +2808,24 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return self.not_literal(index, item.span, "doors");
             };
             made.push(match form {
-                "RouteDoor" => Door::Route(Route {
-                    name: self.literal_name(index, payload, "name")?,
-                    path: (self.literal_text(index, payload, "path")?.to_string()).into(),
-                    verifier: Verifier {
-                        kind: self.read_verifier_kind(index, payload)?,
-                        key: self.literal_name(index, payload, "key")?,
-                    },
-                    action: self.move_named(index, self.literal_text(index, payload, "move")?, payload.span)?,
-                }),
+                "RouteDoor" => {
+                    let (record, action) =
+                        self.move_of_any_module(index, self.literal_text(index, payload, "move")?, payload.span)?;
+                    let Some(record) = record else {
+                        let named = self.literal_text(index, payload, "move")?;
+                        return self.refuse_named(index, payload.span, Reason::MissingDeclaration, named);
+                    };
+                    Door::Route(Route {
+                        name: self.literal_name(index, payload, "name")?,
+                        path: (self.literal_text(index, payload, "path")?.to_string()).into(),
+                        verifier: Verifier {
+                            kind: self.read_verifier_kind(index, payload)?,
+                            key: self.literal_name(index, payload, "key")?,
+                        },
+                        record,
+                        action,
+                    })
+                }
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
                     place: self.read_key_place(index, payload)?,
@@ -2763,20 +2837,17 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    /// The verifier a route says, which is one the kernel ships.
     fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
         let word = self.literal_text(index, payload, "verifier")?;
         match VerifierKind::SHIPPED.into_iter().find(|kind| kind.word() == word) {
             Some(kind) => Ok(kind),
             None => {
                 let said = self.literal_field(index, payload, "verifier")?;
-                self.lowering
-                    .refuse_named(index, said.span, Reason::VerifierNotShipped, word)
+                self.refuse_named(index, said.span, Reason::VerifierNotShipped, word)
             }
         }
     }
 
-    /// Which of this record type's fields keep a text form, each a mark among the app's doors.
     fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Door>, Refusal> {
         let marks = self
             .program()
@@ -2796,7 +2867,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    /// Which destinations' replies and which modules' answers are short-lived, each by its name.
     fn read_short_lived_replies(
         &self,
         index: usize,
@@ -2827,9 +2897,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 .iter()
                 .any(|door| matches!(door, Door::Destination(destination) if destination.name == of));
             if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
+                return self.refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
             }
             made.push(Door::Mark(DoorMark::ShortLivedReply { of, mark }));
         }
@@ -2911,7 +2979,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let port = self.literal_count(index, self.literal_field(index, payload, "port")?)?;
                 let Ok(port) = u16::try_from(port) else {
-                    return self.lowering.refuse(index, payload.span, Reason::ValueOutOfRange);
+                    return self.refuse(index, payload.span, Reason::ValueOutOfRange);
                 };
                 let streamed = match self.literal_option(index, payload, "streamed")? {
                     Some(inner) => match constructor_of(inner) {
@@ -2969,8 +3037,8 @@ impl<'p, 'a> Reading<'p, 'a> {
                 name: self.literal_name(index, item, "name")?,
                 source_hash,
                 form,
-                input: self.named_alias(index, module, input, item.span)?,
-                answer: self.named_alias(index, module, answer, item.span)?,
+                input: self.named_alias(index, module, input, item.span, DepthLeft::of(RECURSION))?,
+                answer: self.named_alias(index, module, answer, item.span, DepthLeft::of(RECURSION))?,
                 constraints: kept,
             });
         }
@@ -2985,16 +3053,12 @@ impl<'p, 'a> Reading<'p, 'a> {
     ) -> Result<Constraint, Refusal> {
         let holds = self.literal_text(index, expr, "holds")?;
         let Some((name, definition)) = module.definitions.get_key_value(holds) else {
-            return self
-                .lowering
-                .refuse_named(index, expr.span, Reason::MissingDeclaration, holds);
+            return self.refuse_named(index, expr.span, Reason::MissingDeclaration, holds);
         };
         self.lowering.used.insert((index, *name));
         let parameters = parameter_names(definition);
         let [Some(answer)] = parameters.as_slice() else {
-            return self
-                .lowering
-                .refuse_named(index, expr.span, Reason::WrongArgumentCount, holds);
+            return self.refuse_named(index, expr.span, Reason::WrongArgumentCount, holds);
         };
         let bound = self.lowering.name_of(index, answer, expr.span)?;
         let held = Held::Value(Lowered {
@@ -3009,7 +3073,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// Lower-case hex of a whole number of bytes.
     fn literal_hash(&self, index: usize, expr: &'a Expr<'a>, label: &str) -> Result<Vec<u8>, Refusal> {
         let text = self.literal_text(index, expr, label)?;
         self.hash_from_hex(index, text, expr.span)
@@ -3051,32 +3114,24 @@ impl<'p, 'a> Reading<'p, 'a> {
             let record = self.literal_name(index, item, "record")?;
             let by = self.literal_text(index, item, "by")?;
             let Some(owner) = self.record_module(&record) else {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::MissingDeclaration, record.as_str());
+                return self.refuse_named(index, item.span, Reason::MissingDeclaration, record.as_str());
             };
             let Some(owning) = self.program().module(owner) else {
                 continue;
             };
             let Some((name, definition)) = owning.definitions.get_key_value(by) else {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::MissingDeclaration, by);
+                return self.refuse_named(index, item.span, Reason::MissingDeclaration, by);
             };
             self.lowering.used.insert((owner, *name));
             let parameters = parameter_names(definition);
             let [Some(old)] = parameters.as_slice() else {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::WrongArgumentCount, by);
+                return self.refuse_named(index, item.span, Reason::WrongArgumentCount, by);
             };
             let Some(body) = &definition.body else {
-                return self
-                    .lowering
-                    .refuse_named(index, item.span, Reason::DefinitionWithNoBody, by);
+                return self.refuse_named(index, item.span, Reason::DefinitionWithNoBody, by);
             };
             let ExprKind::Record { spread: None, fields } = &body.kind else {
-                return self.lowering.refuse_named(index, item.span, Reason::NotLiteral, by);
+                return self.refuse_named(index, item.span, Reason::NotLiteral, by);
             };
             let env: Env<'a> = vec![(
                 *old,
@@ -3169,19 +3224,13 @@ impl<'p, 'a> Reading<'p, 'a> {
 
     fn read_policy_condition(&mut self, index: usize, record: &Name, named: &str, span: Span) -> Result<Ir, Refusal> {
         let Some(owner) = self.record_module(record) else {
-            return self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+            return self.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
         };
         let Some(module) = self.program().module(owner) else {
-            return self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
+            return self.refuse_named(index, span, Reason::MissingDeclaration, record.as_str());
         };
         let Some((name, definition)) = module.definitions.get_key_value(named) else {
-            return self
-                .lowering
-                .refuse_named(index, span, Reason::MissingDeclaration, named);
+            return self.refuse_named(index, span, Reason::MissingDeclaration, named);
         };
         self.lowering.used.insert((owner, *name));
         let this = Held::Value(Lowered {
@@ -3222,7 +3271,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         })
     }
 
-    /// What a statement is about, and the record whose module holds its condition, if it is about a record.
     fn read_what(&self, index: usize, what: &'a Expr<'a>) -> Result<(What, Option<Name>), Refusal> {
         let Some((form, Some(payload))) = constructor_of(what) else {
             return self.not_literal(index, what.span, "what");
@@ -3243,7 +3291,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 };
                 let mut actions = Vec::new();
                 for text in texts {
-                    actions.push(ActionRef(self.move_named(index, text, moves.span)?));
+                    actions.push(ActionRef(self.move_of_module(index, owner, text, moves.span)?));
                 }
                 Ok((
                     What::Moves {
@@ -3393,8 +3441,6 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 }
 
-/// A record type's fields in the order of their names, where a list holds them: a sorted map keeps the order of
-/// their forms, which is no order a spec says anything about.
 fn by_name(fields: SortedMap<Name, IrType>) -> Vec<(Name, IrType)> {
     let mut entries = fields.into_entries();
     entries.sort_by(|one, two| one.0.cmp(&two.0));

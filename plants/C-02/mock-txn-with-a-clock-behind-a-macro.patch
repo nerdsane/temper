@@ -1,4 +1,5 @@
 check: 47-determinism
+line: crates/temper-admission/src/mock_txn.rs:24:9: nondeterministic_system_time_now: call to nondeterministic `std::time::SystemTime::now`
 why: a mock of the kernel's Txn in a production crate, over a type its caller supplies, whose now() reads
 the real clock through a macro. After expansion structure_world_reach and the determinism lints see the
 clock, and only structure_second_implementation sees the mock.
@@ -17,7 +18,7 @@ index 8671ab10c..4276fdf7a 100644
  
  [lints]
 diff --git a/crates/temper-admission/src/lib.rs b/crates/temper-admission/src/lib.rs
-index b806ff7d8..a55b58b61 100644
+index 0b04ae884..66af3a911 100644
 --- a/crates/temper-admission/src/lib.rs
 +++ b/crates/temper-admission/src/lib.rs
 @@ -5,6 +5,7 @@
@@ -27,7 +28,7 @@ index b806ff7d8..a55b58b61 100644
 +pub mod mock_txn;
  pub mod modules;
  pub mod mutation;
- pub mod proof_budget;
+ pub mod opaque_core;
 diff --git a/crates/temper-admission/src/mock_txn.rs b/crates/temper-admission/src/mock_txn.rs
 new file mode 100644
 index 000000000..691c39fe4
@@ -76,7 +77,7 @@ index 000000000..691c39fe4
 +    fn list(&mut self, _: &[u8], _: &[u8], _: usize) -> Result<Vec<Row>, MachineError> {
 +        Ok(Vec::new())
 +    }
-+    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) {}
++    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) -> Result<(), MachineError> { Ok(()) }
 +    fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
 +        Ok(())
 +    }

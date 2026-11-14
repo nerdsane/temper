@@ -10,7 +10,7 @@
 
 use std::process::ExitCode;
 
-use temper_check::gate::{Parent, compared_with};
+use temper_check::gate::{NotOverStored, Parent, compared_with};
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
@@ -108,6 +108,7 @@ fn parent() -> App {
         refused: Some(name("TellRefused")),
     };
     let tell = FollowOn::Message {
+        record: name("Depot"),
         action: name("Told"),
         to: Expr::Literal(Value::Id {
             record: name("Depot"),
@@ -400,8 +401,10 @@ fn main() -> ExitCode {
                 "{}: it passed and its verdict claims what was not checked: {lines:?}",
                 change.what
             )),
-            (Says::Passes, Err(why)) => broken.push(format!("{}: refused, and it strands nothing: {why}", change.what)),
-            (Says::Refused(parts), Err(why)) => {
+            (Says::Passes, Err(NotOverStored(why))) => {
+                broken.push(format!("{}: refused, and it strands nothing: {why}", change.what))
+            }
+            (Says::Refused(parts), Err(NotOverStored(why))) => {
                 let missing: Vec<&String> = parts.iter().filter(|part| !why.contains(part.as_str())).collect();
                 if !missing.is_empty() {
                     broken.push(format!("{}: refused without naming {missing:?}: {why}", change.what));

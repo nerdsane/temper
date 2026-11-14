@@ -3,7 +3,8 @@
 //! The kernel mints a handle itself, at the one door [`mint_running`], from the name the runtime holds
 //! the running actor under. A value from a request or a record can't become one, since nothing else
 //! makes a handle, but for a tenant or an app the kernel has just created and so has no actor of yet:
-//! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew.
+//! `mint_drawn_tenant` and `mint_drawn_app`, private to this crate, take the id the create move drew; and
+//! the two mints only `caller::NodeClaims` uses, below, one of them from the cluster log's own claim.
 //! A handle gives only its own scope and the wider scopes around it, never a sibling's,
 //! so kernel code that holds app A's handle has no way to app B's state. `checks/48-scope` fails the
 //! build if any of that changes.
@@ -15,6 +16,13 @@
 //! - an actor: `t<tenant>-a<app>-<actor>/`, and the runtime holds it under the same text with no `/`
 //! - a tenant's platform log: the runtime holds it under `t<tenant>-platform`
 //!
+//! The cluster's own state, what its platform log holds, belongs to no tenant (S-LOG-11) and writes no key here. Its
+//! handle comes from `mint_cluster`, which takes nothing, so no request or record picks it, and which only a node's
+//! keeping of what that log said of claimed pairs calls (`caller::NodeClaims`). That keeping also keys what a claimed
+//! tenant's log answered under that tenant's handle, from `mint_claimed_tenant`: the one mint whose scope a record
+//! picks, the cluster log's own committed claim, which the door already asks that tenant's log by (the lead's reading
+//! of decision 200), and which only `NodeClaims` calls, its handle going no further.
+//!
 //! Tenant and app ids are written at one width, so one tenant's or app's prefix never starts another's.
 
 use alloc::collections::BTreeMap;
@@ -22,7 +30,7 @@ use alloc::format;
 use alloc::string::String;
 
 pub use temper_ir::errors::InputError;
-pub use temper_ir::scope::{ActorId, ActorScope, AppId, AppScope, Scope, TenantId, TenantScope};
+pub use temper_ir::scope::{ActorId, ActorScope, AppId, AppScope, ClusterScope, Scope, TenantId, TenantScope};
 
 /// What follows a tenant's prefix in the name of its platform log. An app's name has `a` there.
 const PLATFORM_LOG: &str = "platform";
@@ -133,6 +141,25 @@ pub(crate) fn mint_drawn_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
 pub(crate) fn mint_drawn_app(tenant: &ScopeHandle<TenantScope>, app: AppId) -> ScopeHandle<AppScope> {
     ScopeHandle {
         scope: AppScope::new(tenant.scope, app),
+    }
+}
+
+/// The handle of the cluster's own state. There is one cluster, so this takes nothing, and no request or record picks
+/// it. It stays private to this crate, and `checks/48-scope` lists it whole and holds its calls to what a node keeps of
+/// the cluster log's claims (`caller::NodeClaims`).
+pub(crate) fn mint_cluster() -> ScopeHandle<ClusterScope> {
+    ScopeHandle {
+        scope: ClusterScope::default(),
+    }
+}
+
+/// The handle of a tenant the cluster's log has claimed a pair for, from that claim as a node kept it: the kernel's own
+/// committed fact, which the door already asks that tenant's log by. It stays private to this crate, and
+/// `checks/48-scope` lists it whole and holds its one call to `caller::NodeClaims`, which keys only what that tenant's
+/// log answered under it (the lead's reading of decision 200).
+pub(crate) fn mint_claimed_tenant(tenant: TenantId) -> ScopeHandle<TenantScope> {
+    ScopeHandle {
+        scope: TenantScope::new(tenant),
     }
 }
 

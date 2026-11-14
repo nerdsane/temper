@@ -1,9 +1,9 @@
-//! `board-tie walk`: seeded walks of the board model's control steps, each asked of the real control actor too, on the one machine a host
-//! makes (`ServedMachine`), over rows in memory. The model and the machine must agree at each step on whether it wrote a row, what the pointer
-//! names and how each admission stands. `README.md` says what this reaches and what it doesn't.
-#[path = "../../kernel/stateright/board/src/model.rs"]
+//! `board-tie walk`: seeded walks of the board model's control steps, each asked of the production control actor too, on the one machine
+//! a host makes (`ServedMachine`), over rows in memory. The model and the machine must agree at each step on whether it wrote a row, what
+//! the pointer names and how each admission stands. `README.md` says what this reaches and what it doesn't.
+#[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/board/src/props.rs"]
+#[path = "../../kernel/stateright/board-held/src/props.rs"]
 mod props;
 
 use model::{Board, Entry, State, Step};
@@ -12,7 +12,7 @@ use stateright::Model;
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{AppChange, Decision, Policy, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -71,7 +71,9 @@ impl Txn for Rows {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -85,7 +87,22 @@ fn bundle(number: u8) -> String {
     format!("{:064x}", u64::from(number) + 1)
 }
 
-/// An app with nothing in it: only its control actor runs here.
+/// Who may propose and deploy is the policy's, of the version the pointer names (S-POLICY-09, decision 191 (l)): each
+/// version here lets a person do both, as the app before owners went let its one person through. The kernel still takes
+/// a proposal and a deploy only from a person or an agent for one (S-EVOLVE-01).
+fn a_person_proposes_and_deploys() -> Vec<Statement> {
+    [AppChange::Propose, AppChange::Deploy]
+        .into_iter()
+        .map(|change| Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(change),
+            condition: None,
+        })
+        .collect()
+}
+
+/// An app with nothing in it but that policy: only its control actor runs here.
 fn held() -> HeldBundle {
     let app = App {
         records: vec![],
@@ -96,7 +113,7 @@ fn held() -> HeldBundle {
         doors: vec![],
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy { groups: vec![], roles: vec![], statements: vec![] },
+        policy: Policy { groups: vec![], roles: vec![], statements: a_person_proposes_and_deploys() },
         limits: vec![],
     };
     let serving = Serving { bundle: bundle(0), control_position: 0 };
@@ -119,7 +136,7 @@ fn verdict(of: &str, admits: bool) -> String {
     )
 }
 
-/// The real control actor on one holder, and what the model's commit steps have done with its rows.
+/// The production control actor on one holder, and what the model's commit steps have done with its rows.
 struct Real {
     machine: ServedMachine,
     /// What the node holds, which a control request reads through.
@@ -128,8 +145,8 @@ struct Real {
     rows: Rows,
     /// A handler's write, not landed.
     tail: Option<Rows>,
-    /// What a dead holder left on the wire.
-    late: Option<Rows>,
+    /// What dead holders left on the wire, oldest first, as board-held keeps a late write for each older life.
+    late: Vec<Rows>,
     /// The position each proposal's move got, by the model's number.
     proposals: BTreeMap<u8, u64>,
 }
@@ -145,7 +162,7 @@ impl Real {
         given.hold(&actor.app(), held());
         let rows = Rows { rows: BTreeMap::new(), epoch: 1, running: Some(running) };
         let machine = Self::started(&rows, &given)?;
-        Ok(Self { machine, given, rows, tail: None, late: None, proposals: BTreeMap::new() })
+        Ok(Self { machine, given, rows, tail: None, late: Vec::new(), proposals: BTreeMap::new() })
     }
 
     /// A holder's machine, as a host makes one and starts it: on what its restore holds.
@@ -231,14 +248,17 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real) -> Result<Option
         }
         Step::ControlLateLands if next.is_some() => {
             let landed = next.as_ref().is_some_and(|t| t.control.log.len() > s.control.log.len());
-            if let (Some(late), true) = (real.late.take(), landed) {
+            let late = (!real.late.is_empty()).then(|| real.late.remove(0));
+            if let (Some(late), true) = (late, landed) {
                 let epoch = real.rows.epoch;
                 real.rows = late;
                 real.rows.epoch = epoch;
             }
         }
         Step::Restart if next.is_some() => {
-            real.late = real.tail.take();
+            if let Some(tail) = real.tail.take() {
+                real.late.push(tail);
+            }
             real.rows.epoch += 1;
             real.machine = Real::started(&real.rows, &real.given).map_err(failed)?;
         }

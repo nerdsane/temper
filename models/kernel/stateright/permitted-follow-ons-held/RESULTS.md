@@ -1,10 +1,12 @@
 # Results of the permitted-follow-ons-held model
 
+> The first `permitted-follow-ons`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `permitted-follow-ons` or `../permitted-follow-ons`, it means that copy as it stood at main `12d937200`.
+
 Run on workspace-temper-v2-9 at commit `1255ebbf9`, 10 November 2026, through `ws-run` with a 12 GB address-space cap, on a machine other work was sharing, so the seconds are only a guide. Every search below ran to its end. `checks/79-models-of-the-rest` doesn't run this model yet: its rows, the first three searches and the races, are on branch `work/models-held-a-pfo-pins`, and land once Sesh's words allow that change to `checks/` (`run/LANDING.md` rule 7). Until then nothing on `main` holds this model to these results.
 
 ## Searches
 
-Four threads, as the gate runs them.
+Four threads, as the checks run them.
 
 | Arguments | States | Generated | Depth | Seconds | Properties | Witnesses not reached |
 |---|---:|---:|---:|---:|---|---|

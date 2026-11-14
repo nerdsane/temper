@@ -13,9 +13,9 @@
 //! README.md names what is left out. Each step's doc comment names the protocol step it
 //! implements, and each named check (G-...) is marked where it is made.
 //!
-//! timers-held, beside ../timers (C-11's default: new beside old), adds what the second plant round
+//! timers-held, beside timers (C-11's default: new beside old), adds what the second plant round
 //! found the model does not read (../../plant-round-2/RESULTS-2.md, on-host/timers): the ghost
-//! `confirmed`, every write whose reply the gate released, set in Recheck where the confirmation
+//! `confirmed`, every write whose reply the recheck released, set in Recheck where the confirmation
 //! happens (TM-1); StoreReceive's G-POS, which its doc comment always named (TM-2). The property
 //! side is in props.rs.
 
@@ -121,7 +121,7 @@ pub struct State {
     /// True time (3.7).
     pub now: Time,
     pub spent: Spent,
-    /// Ghost, for SC-5t only (TM-1): every write whose reply the reply gate released, as the store
+    /// Ghost, for SC-5t only (TM-1): every write whose reply the recheck released, as the store
     /// holds it. It is set in `recheck`, the one place a confirmation happens, and never read by a
     /// step. S-CLUSTER-05: "a change of holder never loses a confirmed move"; S-WORK-03: a live
     /// arming fires "through restarts ... failovers".
@@ -243,7 +243,7 @@ impl TimersModel {
         Some(t)
     }
 
-    /// Recheck(n, a, p), 4.9: the reply gate. G-RECHECK: the record is stored, and only now the
+    /// Recheck(n, a, p), 4.9: the recheck. G-RECHECK: the record is stored, and only now the
     /// node reads the epoch record and finds its own epoch. A replaced holder's reply stays
     /// here for good, so this model needs no Sync: a step-down would change nothing later.
     fn recheck(&self, s: &State, n: Node) -> Option<State> {
@@ -347,7 +347,7 @@ impl TimersModel {
 
     /// StoreReceive, 4.9: accepted at its own area's next spot (G-POS), with no epoch check. A
     /// write may wait on the wire for any number of steps; the log model covers its loss.
-    /// ../timers named G-POS here and did not check it (TM-2); this is the log model's check. With
+    /// timers named G-POS here and did not check it (TM-2); this is the log model's check. With
     /// one write in flight per holder it refuses nothing, so no size's count moves; a plant of the
     /// host's one handler at a time now has a bounded space.
     fn store_receive(&self, s: &State, epoch: Epoch, spot: Spot) -> Option<State> {

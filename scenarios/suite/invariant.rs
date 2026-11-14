@@ -5,22 +5,46 @@
     dead_code,
     reason = "what an observer sees, for the suite's invariants that come next (run/unit-notes/new-dst-design.md)"
 )]
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use crate::client::{Asks, To};
 use temper_ir::kinds::App;
-use temper_kernel::commit::CommitRecord;
+use temper_kernel::MachineError;
+use temper_kernel::commit::{AskedOfASet, CommitRecord, Conditional, MoveRequest};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World};
+use temper_sim::{
+    Event, GrantsHeard, HandlerPanic, NodeView, ReadFailed, Request, StoreFailure, StoreFailureKind, StoredFile, World,
+};
 
 /// A SPEC promise, by its id.
 pub type SpecId = &'static str;
 
 /// A node's log of one actor as it serves it: each row's key, and the commit the row holds.
 pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
+
+/// How a node's read of a log failed, as the storage has it, each with what it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogUnread {
+    /// A lock a handler's panic poisoned (`ReadFailed::Poisoned`): a handler's panic is a bug, whoever sees it.
+    Poisoned(String),
+    /// Any other failure, the storage's own (`ReadFailed::Storage`).
+    Failed(String),
+}
+
+impl LogUnread {
+    /// What it said.
+    #[must_use]
+    pub fn said(&self) -> &str {
+        match self {
+            Self::Poisoned(said) | Self::Failed(said) => said,
+        }
+    }
+}
 
 /// What an invariant found broken, and which one found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +59,12 @@ pub trait Invariant {
     fn name(&self) -> &'static str;
     /// The SPEC promises it holds.
     fn covers(&self) -> &'static [SpecId];
+    /// Whether what this transition brought, each thing once (`Seen`), keeps it, beside what an observer sees now: what
+    /// an invariant that hears each commit and each answer once, as it comes, judges (decision 208). Called after every
+    /// transition, just before `check`.
+    fn saw(&self, _new: &Seen<'_>, _now: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
     /// Whether what an observer sees now keeps it.
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
     /// Whether what an observer saw once the run was over, after its quiet phase, keeps it: what had to wait for a look
@@ -43,6 +73,137 @@ pub trait Invariant {
     fn at_the_end(&self, _seen: &Snapshot) -> Result<(), Broken> {
         Ok(())
     }
+    /// How much it has judged, as one clause of the run's report on stderr (`Judge::report`), if it counts that: a pass
+    /// of an invariant that judged nothing looks like one that judged much, and this tells them apart. Beside `judged`,
+    /// what it says more.
+    fn counted(&self) -> Option<String> {
+        None
+    }
+    /// How many events of each kind it judges it has judged so far, for its line of the run's report at the end look,
+    /// broken or not (`Judge::report`); a run that fails before its end look reports nothing. A kind with none says
+    /// "judged nothing", and one all of whose kinds judged nothing says it judged nothing, and that it backs none of its
+    /// covers on that run. Empty for one that doesn't count so yet.
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![]
+    }
+}
+
+/// What one transition brought an observer, each thing once (decision 208, as temperd's audit hears each store
+/// operation once, as it is applied): each commit a node's report said committed in it, and where the client's records,
+/// which only ever grow, begin to be new since the last look.
+pub struct Seen<'a> {
+    /// Each commit of the transition, in the order their reports came.
+    pub commits: &'a [Committed],
+    /// Each node's log of an actor that this transition changed or may have: one whose database's commit number moved
+    /// since the last look, or that its node newly has a place for (`NodeView::commit_now`: whatever moved it, a run of
+    /// the kernel's own as much as a caller's); one a run's transaction was about to commit to (`Event::Committing`,
+    /// after whose step its node's database holds the commit, as a look after every step saw it), rolled back
+    /// (`Event::RolledBack`), committed (`Event::Committed`), or restored (`Event::Restored`); one whose restore began
+    /// and is not heard to be over (`Event::RestoreBegan`), as a restore installs its rows at a step no event names;
+    /// and every log of a node a fault changed the disk of where it lay (`World::disk_damaged`), which no event names.
+    ///
+    /// The other disk work on an actor's database changes none of its rows: a checkpoint and a compaction move what the
+    /// database holds between its files, and a capture's parts read it for an upload. A read torn there either fails (a
+    /// page read answers an I/O error, which ends that work) or comes back empty (a whole read of the write-ahead log's
+    /// file, which feeds only what the capture uploads, never the rows); a crash in any of them takes the node down, and
+    /// its logs come back only through a restore, which `Event::RestoreBegan` names.
+    pub changed: &'a BTreeSet<(u64, String)>,
+    /// How many of the asks the one client finished (`Sees::heard`), of the tries at the nodes' fronts (`Sees::tried`)
+    /// and of the ends the shells took (`Sees::taken`) the last look had: those past them are new.
+    pub heard_before: usize,
+    pub tried_before: usize,
+    pub taken_before: usize,
+}
+
+impl Seen<'_> {
+    /// Each node's log of an actor that an event of this transition changed or may have (`changed`), by the node and
+    /// the actor, once each. An invariant that judges logs reads these from their nodes, as a look after every step
+    /// read every log, and judges what is new in them (`Unread::look_at`).
+    #[must_use]
+    pub fn shown(&self) -> BTreeSet<(u64, String)> {
+        self.changed.clone()
+    }
+}
+
+/// One commit, as its node's report said it committed (`temper_sim::Event::Committed`), with the life of its node it
+/// came in (`NodeView::boots`), so what an observer keeps of a node's log is that life's.
+#[derive(Clone, Debug)]
+pub struct Committed {
+    pub node: u64,
+    pub life: u64,
+    pub actor: String,
+    /// The keys of the rows it wrote, as its `Committing` read them.
+    pub made: Vec<Vec<u8>>,
+}
+
+/// One invariant's line of the run's report: how many events of each kind it judged, and what else it counts, or, if
+/// it judged none, that it judged nothing; `None` from one that counts neither way.
+#[must_use]
+pub fn said_of(invariant: &dyn Invariant) -> Option<String> {
+    let kinds = invariant.judged();
+    let counted = invariant.counted();
+    if kinds.is_empty() {
+        return counted;
+    }
+    let name = invariant.name();
+    let said = if kinds.iter().all(|(_, count)| *count == 0) {
+        let none: Vec<String> = kinds.iter().map(|(kind, _)| format!("0 {kind}")).collect();
+        let covers = invariant.covers();
+        let backs = if covers.is_empty() {
+            String::new()
+        } else {
+            format!(", so on this run it backs none of {}", covers.join(", "))
+        };
+        format!("{name} judged nothing ({}){backs}", none.join(", "))
+    } else {
+        let each: Vec<String> = kinds
+            .iter()
+            .map(|(kind, count)| match count {
+                0 => format!("{kind}: judged nothing"),
+                _ => format!("{count} {kind}"),
+            })
+            .collect();
+        format!("{name} judged {}", each.join(", "))
+    };
+    Some(match counted {
+        Some(more) => format!("{said}; {more}"),
+        None => said,
+    })
+}
+
+/// Each actor this node holds now, by its runtime name: each its status reports it serves (S-CLUSTER-07) at the epoch the
+/// bucket's owner record names, so the one node the runtime says owns it.
+#[must_use]
+pub fn holding_on(world: &World<'_>, view: &NodeView<'_>) -> Vec<String> {
+    let owns = |actor: &str, epoch: u64| world.owner_epoch(actor) == Some(epoch);
+    let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
+        Holding::Serving { epoch } => owns(&report.actor, epoch),
+        Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
+    });
+    holds.map(|report| report.actor).collect()
+}
+
+/// A commit of a control actor its client heard answered: the actor, the transition it was heard at, and its position.
+pub type ControlCommit = (String, usize, u64);
+
+/// A handler's run that began on a node, as its `Event::Started` came, or a request its node's door answered itself
+/// (`World::doors_answered`), which begins and ends at once: which life of which node, when on that node's monotonic
+/// clock and at which transition, of which actor and request, after how many of the client's moments
+/// (`Heard::sent_at`), whether its node held the actor's app's control actor then, the actor's epoch the run was under
+/// (none at a door), and when on that clock and at which transition it finished, once it has (`Event::Finished`). A run
+/// reads its node's clock somewhere between its start and its end, so what it decided under is read over that span.
+#[derive(Clone, Debug)]
+pub struct RunStarted {
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+    pub actor: String,
+    pub body: Vec<u8>,
+    pub after: usize,
+    pub epoch: Option<u64>,
+    pub ended: Option<(u64, usize)>,
+    pub held_its_control: bool,
 }
 
 /// The reads an invariant may make of a run: of the run as it is now (`Observed`), or as it was once its quiet phase
@@ -56,18 +217,56 @@ pub trait Sees {
     fn holding(&self, node: u64) -> Vec<String>;
     /// This node's log of this actor as it serves it: `None` if it holds no such log, `Err` if the read fails.
     fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String>;
+    /// This node's log of this actor as it serves it, undecoded: the one read `served_log` makes, and how it failed if it
+    /// failed, so an invariant that keeps what it decoded of a log before reads it as one that decodes it all again does,
+    /// and `decoded` makes of its rows what `served_log` makes of them.
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String>;
     /// A fault has changed this node's disk where it lay.
     fn disk_damaged(&self, node: u64) -> bool;
+    /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
+    /// the read failed if it failed (`Observed::log_rows`).
+    fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread>;
+    /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
+    /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(None, node, actor, rows)
+    }
+    /// Each actor a client has asked of, by its runtime name.
+    fn actors(&self) -> &[String];
     /// Each ask the one client has finished.
     fn heard(&self) -> &[Heard];
-    /// Every request the one client has sent, the one it is asking now last.
+    /// Each handler's run that began on a node, in the order they began ([`RunStarted`]).
+    fn runs(&self) -> &[RunStarted];
+    /// Each answer of a control actor's grants a node's following heard, in the order heard (`World::grants_heard`).
+    fn grants_heard(&self) -> &[GrantsHeard];
+    /// Each commit of a control actor its client heard answered, by that actor, at the transition it was heard, and its
+    /// position, in order.
+    fn control_commits(&self) -> &[ControlCommit];
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on.
     fn sent(&self) -> Vec<&Heard>;
+    /// The asks the one client is making now, with nothing heard of them yet, in the order sent: what `sent` holds past
+    /// `heard`.
+    fn asking(&self) -> &[Heard];
+    /// Each try at a node's front so far, in the order begun: the HTTP request its caller sent and the answer it was shown.
+    fn tried(&self) -> &[FrontTry];
+    /// Each ask whose end its shell has taken, by the ask's id, with the shells' moment it was taken at
+    /// (`Heard::made_at`), in that order.
+    fn taken(&self) -> &[(u64, u64)];
     /// The app a bundle of this hash is, as the storm loaded it.
     fn app_of(&self, bundle: &str) -> Option<&App>;
     /// The app this actor is one of, as the storm loaded it at its app's place.
     fn app_served(&self, actor: &str) -> Option<&App>;
+    /// The bucket holds some change file of this actor's (`Observed::bucket_files`).
+    fn stored(&self, actor: &str) -> bool;
     /// The time on a clock with no skew.
     fn wall_ms(&self) -> u64;
+    /// How many transitions the run has taken, this one included.
+    fn transition(&self) -> usize;
+    /// What the operator's object store holds, by each object's target, as someone with access to the store reads it.
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>>;
+    /// The cluster's name each node's key table is under and the root key each was configured with, if the run told its
+    /// nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)>;
 }
 
 /// Every invariant the suite holds a run to, beside the simulator's own assertion library, which judges a run's
@@ -75,14 +274,38 @@ pub trait Sees {
 #[must_use]
 pub fn every() -> Vec<Box<dyn Invariant>> {
     vec![
-        Box::new(super::inv_no_gap::NoGap),
-        Box::new(super::inv_holder::OneHolderAtAPosition),
-        Box::new(super::inv_timers_messages::EachArmingEndsOnce),
-        Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder),
+        // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
+        Box::new(super::inv_no_panic::NoHandlerPanicked::default()),
+        Box::new(super::inv_no_gap::NoGap::default()),
+        Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
+        Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),
+        Box::new(super::inv_commit::ARepeatGetsItsFirstReceipt::default()),
+        Box::new(super::inv_reads::AReadHoldsItsLogAtItsPosition::default()),
+        Box::new(super::inv_holder::OneHolderAtAPosition::default()),
+        Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
+        Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
         Box::new(super::inv_door::DoorHolds::default()),
         Box::new(super::inv_grants::GrantsReachInTime::default()),
-        Box::new(super::inv_tenant::NoTenantCrossed),
+        Box::new(super::inv_grants_told::GrantsHeldAsTold::default()),
+        Box::new(super::inv_tenant::NoTenantCrossed::default()),
         Box::new(super::inv_policy::PolicyHolds::default()),
+        Box::new(super::inv_durable::LaterAnswersSeeAReceipt::default()),
+        Box::new(super::inv_deploy::ADeployAsksOnce::default()),
+        Box::new(super::inv_modules::DoorCallsJournaledOnce::default()),
+        Box::new(super::inv_modules::EachCallEndsOnce::default()),
+        Box::new(super::inv_modules::SendsOnceAJournaledStart::default()),
+        Box::new(super::inv_vault::MadeKeysInTheTable::default()),
+        Box::new(super::inv_vault::ValuesSealedAtTheirVersion::default()),
+        Box::new(super::inv_status_timers::StatusTimersFollowTheirStatus::default()),
+        Box::new(super::inv_status_timers::FiresOnlyLiveArmings::default()),
+        Box::new(super::inv_keys::KeyGoesWhereBound::default()),
+        Box::new(super::inv_keys::KeyStaysInside::default()),
+        Box::new(super::inv_outside::EffectsRunAfterTheCommit::default()),
+        Box::new(super::inv_outside::EffectsThatMayRepeatSaySo::default()),
+        Box::new(super::inv_acts_in::ActsInItsTenant::default()),
+        Box::new(super::inv_who::MovesRecordTheirCaller::default()),
+        // Last: it runs every request and fire again, so a defect another invariant here judges breaks that one first.
+        Box::new(super::inv_log_position::CheckedAtItsPosition::default()),
     ]
 }
 
@@ -95,9 +318,91 @@ pub struct Heard {
     pub is: Asks,
     pub to: To,
     pub ended: Option<Event>,
+    /// Which ask of the run's it is, by the order its shell made it in: several are in flight at once, from the
+    /// requests at the nodes' fronts, so one sent before another may end after it.
+    pub id: u64,
+    /// The moment it was sent, among the client's sends and ends, each its own moment, in the order they happened: an
+    /// ask sent after another ended has a later `sent_at` than that one's `ended_at`, which a count of transitions
+    /// alone can't say (a send between two transitions and an end in the first carry one number).
+    pub sent_at: usize,
+    /// The moment its end was heard, or its time ran out with none heard; `None` while it goes on.
+    pub ended_at: Option<usize>,
+    /// The moment its shell made it, among the shells' own moments, each the making of an ask or the taking of an
+    /// ask's end by its shell (`Sees::taken`), in the order they happened; and its node's monotonic clock then, as the
+    /// front last read it, which the shell stamps what it keeps of the answer with (none while the node is down).
+    pub made_at: u64,
+    pub made_mono: Option<u64>,
+    /// The caller at a node's front it was asked for, by that caller's number (`Front::begin_tries`), or none.
+    pub front_request: Option<u64>,
+    /// The try of that caller's request it was asked for, each try an HTTP request at a node's front, by the front's
+    /// count of them, or none.
+    pub front_try: Option<u64>,
+}
+
+/// One try at a node's front, each an HTTP request, as its caller sees it: the request it sent, as it sent it, its
+/// credential and every header among it, and the answer it was shown, if one came. Its asks are those whose
+/// `Heard::front_try` is its `try_of`.
+#[derive(Clone, Debug)]
+pub struct FrontTry {
+    /// The caller it is a try of (`Heard::front_request`), and which try of the run's it is (`Heard::front_try`).
+    pub caller: u64,
+    pub try_of: u64,
+    /// The node whose front it went to.
+    pub node: u64,
+    pub request: temper_api::ApiRequest,
+    /// The answer its caller was shown: `None` while it goes on, or once its node's life ended under it with none.
+    pub answer: Option<temper_api::ApiAnswer>,
+    /// When it began, and when it ended, on the run's clock.
+    pub began_ms: u64,
+    pub ended_ms: Option<u64>,
+    /// Which of its node's processes it went to, as the front last read the node's boots: none while the node is down.
+    pub life: Option<u64>,
+}
+
+/// Each ask the one client has finished, in the order their ends were heard, each as it was when it finished: rows are
+/// only ever added, never changed or taken out, so what a look read of one before reads the same at every later look.
+#[derive(Clone, Debug, Default)]
+pub struct HeardLog(Vec<Heard>);
+
+impl HeardLog {
+    /// One more finished ask.
+    pub fn push(&mut self, heard: Heard) {
+        self.0.push(heard);
+    }
+
+    /// How many asks have finished.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether none has.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every finished ask, in order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Heard] {
+        &self.0
+    }
+}
+
+impl core::ops::Deref for HeardLog {
+    type Target = [Heard];
+    fn deref(&self) -> &[Heard] {
+        &self.0
+    }
 }
 
 impl Heard {
+    /// Whether this ask was sent after that one's end was heard, so after all it did.
+    #[must_use]
+    pub fn sent_after_the_end_of(&self, other: &Self) -> bool {
+        other.ended_at.is_some_and(|ended| self.sent_at > ended)
+    }
+
     /// The request it was, to ask again under its own key.
     #[must_use]
     pub fn request(&self) -> Request {
@@ -111,6 +416,55 @@ impl Heard {
     #[must_use]
     pub const fn answered(&self) -> bool {
         answered(self.ended.as_ref())
+    }
+
+    /// The caller's move it asked, in a form whose decision is the move's own (`plain_move`), or `None`.
+    #[must_use]
+    pub fn the_move(&self) -> Option<MoveRequest> {
+        plain_move(&self.body)
+    }
+}
+
+/// The caller's move a body asks, where its form adds nothing to that move's decision: the move as it came, one a
+/// node's shell asked of its record's set (S-COMMIT-04: a move through the front goes so), or either under a
+/// `Conditional` that names no If-Match and pins no bundle, as the shell sends a move its caller set no condition on. A
+/// move under a condition, or with its claims granted, is `None`, as is what is no move: an invariant that judges a
+/// move by its plain form judges these by no plain form, so it says so, never takes them as plain.
+#[must_use]
+pub fn plain_move(body: &[u8]) -> Option<MoveRequest> {
+    if let Ok(asked) = MoveRequest::from_bytes(body) {
+        return Some(asked);
+    }
+    if let Ok(asked) = Conditional::from_bytes(body) {
+        return (asked.if_match.is_none() && asked.pinned.is_none()).then_some(asked.request);
+    }
+    AskedOfASet::from_bytes(body)
+        .ok()
+        .and_then(|asked| plain_move(&asked.asked))
+}
+
+/// The client's finished asks as an invariant has read them so far, each kept whole. What the client heard is only ever
+/// added to, each ask as it finished (`HeardLog`, the one thing an observer's look is given them by), so the asks past
+/// those read before are the new ones, and what an invariant judged of the asks it read stands.
+#[derive(Debug, Default)]
+pub struct HeardSoFar {
+    read: Vec<Heard>,
+}
+
+impl HeardSoFar {
+    /// How many of these asks, from the first, are the asks read before, the rest being new; these are the asks read
+    /// from now on.
+    pub fn read(&mut self, heard: &[Heard]) -> usize {
+        let before = self.read.len();
+        self.read
+            .extend(heard.get(before..).unwrap_or_default().iter().cloned());
+        before
+    }
+
+    /// The asks read so far, in order.
+    #[must_use]
+    pub fn asks(&self) -> &[Heard] {
+        &self.read
     }
 }
 
@@ -129,18 +483,23 @@ pub type ServedAt = [(String, String)];
 /// What a real observer of the run can see at one moment.
 pub struct Observed<'a> {
     world: &'a World<'a>,
-    heard: &'a [Heard],
-    asking: Option<&'a Heard>,
+    heard: &'a HeardLog,
+    asking: &'a [Heard],
+    runs: &'a [RunStarted],
+    control_commits: &'a [ControlCommit],
     actors: &'a [String],
     apps: &'a Loaded,
     served: &'a ServedAt,
+    tried: &'a [FrontTry],
+    taken: &'a [(u64, u64)],
+    decoded: Option<&'a DecodedLogs>,
 }
 
 impl<'a> Observed<'a> {
     #[must_use]
     pub const fn of(
         world: &'a World<'a>,
-        (heard, asking): (&'a [Heard], Option<&'a Heard>),
+        (heard, asking, (runs, control_commits)): (&'a HeardLog, &'a [Heard], (&'a [RunStarted], &'a [ControlCommit])),
         actors: &'a [String],
         (apps, served): (&'a Loaded, &'a ServedAt),
     ) -> Self {
@@ -148,9 +507,29 @@ impl<'a> Observed<'a> {
             world,
             heard,
             asking,
+            runs,
+            control_commits,
             actors,
             apps,
             served,
+            tried: &[],
+            taken: &[],
+            decoded: None,
+        }
+    }
+
+    /// The same, seeing these tries at the nodes' fronts, and when each shell took each ask's end.
+    #[must_use]
+    pub const fn trying(self, tried: &'a [FrontTry], taken: &'a [(u64, u64)]) -> Self {
+        Self { tried, taken, ..self }
+    }
+
+    /// The same, decoding a log's rows through what the run's looks decoded of each log before (`Sees::commits_of`).
+    #[must_use]
+    pub const fn decoding(self, decoded: &'a DecodedLogs) -> Self {
+        Self {
+            decoded: Some(decoded),
+            ..self
         }
     }
 
@@ -192,12 +571,12 @@ impl<'a> Observed<'a> {
 
     /// Each ask the one client has finished, and how its last try ended.
     #[must_use]
-    pub const fn heard(&self) -> &[Heard] {
-        self.heard
+    pub fn heard(&self) -> &[Heard] {
+        self.heard.as_slice()
     }
 
-    /// Every request the one client has sent, in order, the one it is asking now last, with nothing heard of it yet:
-    /// what an observer of the client sees, answered or not.
+    /// Every request the one client has sent: those that ended, in the order their ends were heard, then those going on,
+    /// with nothing heard of them yet: what an observer of the client sees, answered or not.
     #[must_use]
     pub fn sent(&self) -> Vec<&Heard> {
         self.heard.iter().chain(self.asking).collect()
@@ -221,15 +600,10 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn holding(&self, node: u64) -> Vec<String> {
         let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
-            return vec![];
-        };
-        let owns = |actor: &str, epoch: u64| self.world.owner_epoch(actor) == Some(epoch);
-        let holds = view.actor_reports().into_iter().filter(|report| match report.holding {
-            Holding::Serving { epoch } => owns(&report.actor, epoch),
-            Holding::NotHeld | Holding::InItsHook | Holding::OnItsWay => false,
-        });
-        holds.map(|report| report.actor).collect()
+        nodes
+            .iter()
+            .find(|view| view.id() == node)
+            .map_or_else(Vec::new, |view| holding_on(self.world, view))
     }
 
     /// The change files the bucket holds for this actor.
@@ -241,20 +615,10 @@ impl<'a> Observed<'a> {
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds: `None`
     /// if the node holds no such log now.
     pub fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
-        let nodes = self.world.nodes();
-        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+        let Some(rows) = self.served_rows(node, actor)? else {
             return Ok(None);
         };
-        let Some(rows) = view.rows(actor, LOG_PREFIX)? else {
-            return Ok(None);
-        };
-        let mut log = vec![];
-        for (key, row) in rows {
-            let commit = CommitRecord::from_row(&row)
-                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
-            log.push((key, commit));
-        }
-        Ok(Some(log))
+        decoded(node, actor, rows).map(Some)
     }
 
     /// This node's rows of this actor's log as it serves them, undecoded: `Err` if the node's read of them fails, and
@@ -268,13 +632,49 @@ impl<'a> Observed<'a> {
     }
 
     /// This node's rows of this actor's log as it serves them, undecoded, for an invariant to judge: `None` if the node
-    /// holds no such log now (an actor that has left the node holds none), and `None` too if the read failed for a
-    /// cause that is the storm's own fault on this node at this step and says nothing of what the log holds, which a
-    /// later step reads again: the disk refused it (the storage's own `DiskRefused`) while the run's record says a
-    /// drawn `DiskReadsFail` has this node's reads fail, or the storage failed it on a disk the run's record says a
-    /// fault changed where it lay. Any other failure is `Err`, for the invariant to break on, and a lock a handler's
-    /// panic poisoned always is, on any disk, since a handler's panic is a bug.
-    pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+    /// holds no such log now (an actor that has left the node holds none, and none reads while a handler has it open),
+    /// and `Err` if the read fails, whatever failed, saying which way: a lock a handler's panic poisoned, or the
+    /// storage's own failure. No cause is weighed here: an invariant keeps a log whose read failed for its later looks
+    /// and the run's end (scenarios/suite/unread.rs).
+    pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
+        let nodes = self.world.nodes();
+        let Some(view) = nodes.iter().find(|view| view.id() == node) else {
+            return Ok(None);
+        };
+        view.rows_or_failure(actor, LOG_PREFIX).map_err(|failed| match failed {
+            ReadFailed::Poisoned(failure) => LogUnread::Poisoned(format!(
+                "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
+            )),
+            ReadFailed::Storage(failure) => {
+                LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
+            }
+        })
+    }
+
+    /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
+    /// [`Self::served_log`] gives them, read as main read it before the suite's invariants deferred their failed reads:
+    /// `None` if the node holds no such log now, and `None` too if the read failed for a cause the run's record says is
+    /// the storm's own fault on this node at this step (the disk refused it, `DiskRefused`, while a drawn
+    /// `DiskReadsFail` has this node's reads fail, or the storage failed it on a disk a fault changed). Any other
+    /// failure, a lock a handler's panic poisoned above all, and a row that does not decode, is `Err`. Kept as it was for
+    /// what reads through it, schedules.rs, whose owner judges its own failed reads; the invariants that defer, inv_grants
+    /// among them, read through [`Self::log_rows`] (scenarios/suite/unread.rs). Once that owner defers too, this goes,
+    /// and `World::reads_failing` with it.
+    pub fn log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
+        let Some(rows) = self.rows_as_before(node, actor)? else {
+            return Ok(None);
+        };
+        let mut log = vec![];
+        for (key, row) in rows {
+            let commit = CommitRecord::from_row(&row)
+                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
+            log.push((key, commit));
+        }
+        Ok(Some(log))
+    }
+
+    /// The read [`Self::log`] makes, as main made it: see there.
+    fn rows_as_before(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
         let nodes = self.world.nodes();
         let Some(view) = nodes.iter().find(|view| view.id() == node) else {
             return Ok(None);
@@ -293,19 +693,11 @@ impl<'a> Observed<'a> {
         }
     }
 
-    /// As [`Self::log_rows`], each row by the key it is under and the commit it holds, as [`Self::served_log`] gives
-    /// them: a row that does not decode is `Err`.
-    pub fn log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
-        let Some(rows) = self.log_rows(node, actor)? else {
-            return Ok(None);
-        };
-        let mut log = vec![];
-        for (key, row) in rows {
-            let commit = CommitRecord::from_row(&row)
-                .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))?;
-            log.push((key, commit));
-        }
-        Ok(Some(log))
+    /// Each panic of a production handler or start hook so far, in order, as a node's operator sees it in its log: the
+    /// runtime catches one at its poll and fails that run alone.
+    #[must_use]
+    pub fn handler_panics(&self) -> &[HandlerPanic] {
+        self.world.handler_panics()
     }
 
     /// A fault has changed this node's own disk where it lay, so what its database shows says nothing of what a commit
@@ -313,6 +705,21 @@ impl<'a> Observed<'a> {
     #[must_use]
     pub fn disk_damaged(&self, node: u64) -> bool {
         self.world.disk_damaged(node)
+    }
+
+    /// Every whole request the outside world's services read, in the order they read them: what each service's own log
+    /// would show of what reached it, below the I/O boundary (`World::outside_heard`). None in a run with no outside world.
+    #[must_use]
+    pub fn outside_heard(&self) -> Vec<temper_sim::outside::Heard> {
+        self.world.outside_heard()
+    }
+
+    /// This actor's rows as the bucket's files rebuild them at this step, by temperd's own reader (`World::rebuilt_rows`):
+    /// what the bucket holds now, which no node serves, `None` while its files rebuild to no database. A read may move
+    /// SQLite's random generator, as the audit's own reads do, so an invariant reads it only at a step that needs it
+    /// (inv_outside.rs: one where the outside world has just heard a new request of an effect).
+    pub fn bucket_rows(&self, actor: &str) -> temper_sim::Rows {
+        self.world.rebuilt_rows(actor)
     }
 
     /// The key a log keeps the commit at this position under.
@@ -335,14 +742,41 @@ impl Sees for Observed<'_> {
     fn served_log(&self, node: u64, actor: &str) -> Result<Option<ServedLog>, String> {
         Observed::served_log(self, node, actor)
     }
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        Observed::served_rows(self, node, actor)
+    }
     fn disk_damaged(&self, node: u64) -> bool {
         Observed::disk_damaged(self, node)
+    }
+    fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
+        Observed::log_rows(self, node, actor)
+    }
+    fn actors(&self) -> &[String] {
+        Observed::actors(self)
     }
     fn heard(&self) -> &[Heard] {
         Observed::heard(self)
     }
+    fn runs(&self) -> &[RunStarted] {
+        self.runs
+    }
+    fn control_commits(&self) -> &[ControlCommit] {
+        self.control_commits
+    }
+    fn grants_heard(&self) -> &[GrantsHeard] {
+        self.world.grants_heard()
+    }
     fn sent(&self) -> Vec<&Heard> {
         Observed::sent(self)
+    }
+    fn asking(&self) -> &[Heard] {
+        self.asking
+    }
+    fn tried(&self) -> &[FrontTry] {
+        self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        self.taken
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         Observed::app_of(self, bundle)
@@ -350,8 +784,25 @@ impl Sees for Observed<'_> {
     fn app_served(&self, actor: &str) -> Option<&App> {
         Observed::app_served(self, actor)
     }
+    fn stored(&self, actor: &str) -> bool {
+        !self.bucket_files(actor).is_empty()
+    }
     fn wall_ms(&self) -> u64 {
         Observed::wall_ms(self)
+    }
+    fn transition(&self) -> usize {
+        self.world.transition()
+    }
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.world.store_objects()
+    }
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)> {
+        self.world
+            .vault_configured()
+            .map(|(cluster, root)| (cluster.to_owned(), root))
+    }
+    fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+        commits_of(self.decoded, node, actor, rows)
     }
 }
 
@@ -364,19 +815,113 @@ struct NodeSeen {
     disk_damaged: bool,
     /// Each log the snapshot read of this node, by the name it was asked under, and how the read came out.
     logs: BTreeMap<String, Result<Option<ServedLog>, String>>,
+    /// The same logs undecoded, as that one read of each gave them (`Sees::served_rows`).
+    served: BTreeMap<String, ServedRows>,
+    /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
+    rows: BTreeMap<String, LogRows>,
 }
+
+/// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
+/// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
+/// holds by its last name, and inv_policy.rs has a `Row` of its own.
+type LogRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, LogUnread>;
+
+/// How the read `served_log` makes of one actor's log came out, undecoded: its rows, none when the node holds no log of
+/// it, or why it did not read. Spelled out as `LogRows` is.
+type ServedRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String>;
+
+/// One node's log of one actor, decoded from the rows its node serves, as `Sees::served_log` gives it: each row by its
+/// key and the commit it holds, or, for the first row that does not decode, what `served_log` says of it.
+pub fn decoded(node: u64, actor: &str, rows: Vec<temper_kernel::Row>) -> Result<ServedLog, String> {
+    let mut log = vec![];
+    for (key, row) in rows {
+        log.push((key, decoded_row(node, actor, &row)?));
+    }
+    Ok(log)
+}
+
+/// What the looks of one run decoded of each node's log of each actor, as they last decoded it: its rows, spelled out as
+/// `LogRows` spells them, and the commit each holds. A row's commit is what `CommitRecord::from_row` makes of its bytes
+/// alone, so a row the same as the one at its place when the log was kept holds the same commit, and [`commits_of`]
+/// decodes again only the rows past those. A log with a row that does not decode is not kept. The storm's judge keeps
+/// one for its looks while the run goes on (storm.rs); the look at the end decodes every row, as before.
+#[derive(Debug, Default)]
+pub struct DecodedLogs(RefCell<BTreeMap<u64, BTreeMap<String, KeptLog>>>);
+
+/// One log as the looks last decoded it: its rows, and the commits they hold, in order.
+type KeptLog = (Vec<(Vec<u8>, Vec<u8>)>, Rc<Vec<CommitRecord>>);
+
+/// The commits a log's rows hold, in order, up to the first row that does not decode, and that row's place and why.
+pub type CommitsOf = (Rc<Vec<CommitRecord>>, Option<(usize, MachineError)>);
+
+/// The commits these rows of this node's log of this actor hold, each as `CommitRecord::from_row` reads it, in order, up
+/// to the first row that does not decode, with that row's place among them and why. Every row is decoded or, with what
+/// the looks kept (`kept`), its commit taken from the log as kept when it is the same row, at the same place, as each
+/// row before it there: so a row added since, or changed, or a log that lost rows from its start, is decoded now.
+pub fn commits_of(kept: Option<&DecodedLogs>, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
+    let mut logs = kept.and_then(|kept| kept.0.try_borrow_mut().ok());
+    let before = logs.as_ref().and_then(|logs| logs.get(&node)?.get(actor));
+    if let Some((was, commits)) = before
+        && was.as_slice() == rows
+    {
+        return (Rc::clone(commits), None);
+    }
+    let (same, mut commits) = before.map_or((0, vec![]), |(was, commits)| {
+        let same = was.iter().zip(rows).take_while(|(then, now)| then == now).count();
+        (same, commits.get(..same).unwrap_or_default().to_vec())
+    });
+    for (at, (_, row)) in rows.iter().enumerate().skip(same) {
+        match CommitRecord::from_row(row) {
+            Ok(commit) => commits.push(commit),
+            Err(why) => return (Rc::new(commits), Some((at, why))),
+        }
+    }
+    let commits = Rc::new(commits);
+    if let Some(logs) = logs.as_mut() {
+        logs.entry(node)
+            .or_default()
+            .insert(actor.to_owned(), (rows.to_vec(), Rc::clone(&commits)));
+    }
+    (commits, None)
+}
+
+/// The commit one row of this node's log of this actor holds, or what `served_log` says of a row that does not decode.
+pub fn decoded_row(node: u64, actor: &str, row: &[u8]) -> Result<CommitRecord, String> {
+    CommitRecord::from_row(row)
+        .map_err(|why| format!("{actor} on node {node}: a row of its log does not read: {why:?}"))
+}
+
+/// One actor's rows as the bucket's files rebuild them (`Sim::rebuilt_rows`, temperd's own reader), spelled out as
+/// `LogRows` is: none while they rebuild to no database yet, and why they don't read if they don't.
+pub type BucketRows = Result<Option<Vec<(Vec<u8>, Vec<u8>)>>, String>;
 
 /// What an observer saw of a run once its quiet phase was over, as plain data: every read an invariant may make, made
 /// once, with no handle to the simulator or its world (checks/dst-guards holds it so), so a look at it takes no step.
 /// It reads each node's log of every actor it can name: each the node has a place for or holds, each a client asked
-/// of, and each app's control actor.
+/// of, and each app's control actor. It also reads, undecoded and with how a failed read failed, the rows of each log
+/// of every actor a node has a place for (`Sees::log_rows`, which answers `None` for any other actor, as a node shows
+/// no log of an actor it has no place for), and keeps the actors a client asked of.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     each_node: Vec<NodeSeen>,
-    heard: Vec<Heard>,
-    asking: Option<Heard>,
+    actors: Vec<String>,
+    heard: HeardLog,
+    asking: Vec<Heard>,
+    runs: Vec<RunStarted>,
+    control_commits: Vec<ControlCommit>,
+    grants_heard: Vec<GrantsHeard>,
+    tried: Vec<FrontTry>,
+    taken: Vec<(u64, u64)>,
     apps: Vec<(String, App)>,
     served: Vec<(String, String)>,
+    /// Each actor it can name whose change files the bucket holds some of.
+    stored: BTreeSet<String>,
+    /// Each actor a client asked of, and each app's control actor, with its rows as the bucket's files rebuilt them when
+    /// this was taken, for the audit's look after the quiet phase (audit.rs) and grants_reach_in_time's at the end.
+    rebuilt: BTreeMap<String, BucketRows>,
+    /// What the operator's object store held, by each object's target, and the vault's configuration, if any.
+    objects: BTreeMap<String, Vec<u8>>,
+    vault: Option<(String, temper_kernel::seal::KeyBytes)>,
     wall_ms: u64,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
@@ -385,6 +930,22 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The same, holding these actors' rows as the bucket's files rebuild them, read once with it.
+    #[must_use]
+    pub fn holding_the_bucket(mut self, rebuilt: BTreeMap<String, BucketRows>) -> Self {
+        self.rebuilt = rebuilt;
+        self
+    }
+
+    /// This actor's rows as the bucket's files rebuilt them when this was taken: an error for an actor it read nothing
+    /// of, so what it did not read can't pass as empty.
+    pub fn rebuilt(&self, actor: &str) -> BucketRows {
+        self.rebuilt
+            .get(actor)
+            .cloned()
+            .unwrap_or_else(|| Err(format!("{actor}: the snapshot read nothing of it from the bucket")))
+    }
+
     /// What this observer sees now, read once, with the run's seed, the transition it is at and its trace so far.
     #[must_use]
     pub fn of(seen: &Observed<'_>, (seed, transition, trace): (u64, usize, String)) -> Self {
@@ -398,26 +959,69 @@ impl Snapshot {
         let each_node = seen
             .nodes()
             .into_iter()
-            .map(|id| NodeSeen {
-                id,
-                held: seen.held(id),
-                holding: seen.holding(id),
-                disk_damaged: seen.disk_damaged(id),
-                logs: named(id)
+            .map(|id| {
+                let (held, holding, disk_damaged) = (seen.held(id), seen.holding(id), seen.disk_damaged(id));
+                let rows = seen
+                    .held(id)
                     .into_iter()
                     .map(|name| {
-                        let log = seen.served_log(id, &name);
-                        (name, log)
+                        let rows = seen.log_rows(id, &name);
+                        (name, rows)
                     })
-                    .collect(),
+                    .collect();
+                // Each log read once, as `served_log` reads it, and decoded as it decodes it.
+                let served: BTreeMap<String, ServedRows> = named(id)
+                    .into_iter()
+                    .map(|name| {
+                        let rows = Sees::served_rows(seen, id, &name);
+                        (name, rows)
+                    })
+                    .collect();
+                let logs = served
+                    .iter()
+                    .map(|(name, rows)| {
+                        let log = rows
+                            .clone()
+                            .and_then(|rows| rows.map(|rows| decoded(id, name, rows)).transpose());
+                        (name.clone(), log)
+                    })
+                    .collect();
+                NodeSeen {
+                    id,
+                    held,
+                    holding,
+                    disk_damaged,
+                    logs,
+                    served,
+                    rows,
+                }
             })
             .collect();
+        // Each actor it can name, read once, whatever nodes there are: a client's, each app's control actor, and each one a
+        // node has a place for or holds.
+        let mut names: BTreeSet<String> = seen.actors().iter().cloned().collect();
+        names.extend(seen.served.iter().map(|(control, _)| control.clone()));
+        for node in seen.nodes() {
+            names.extend(seen.held(node));
+            names.extend(seen.holding(node));
+        }
+        let stored = names.into_iter().filter(|name| Sees::stored(seen, name)).collect();
         Self {
             each_node,
-            heard: seen.heard.to_vec(),
-            asking: seen.asking.cloned(),
+            stored,
+            rebuilt: BTreeMap::new(),
+            actors: seen.actors().to_vec(),
+            heard: seen.heard.clone(),
+            asking: seen.asking.to_vec(),
+            runs: seen.runs.to_vec(),
+            control_commits: seen.control_commits.to_vec(),
+            grants_heard: seen.world.grants_heard().to_vec(),
+            tried: seen.tried.to_vec(),
+            taken: seen.taken.to_vec(),
             apps: seen.apps.to_vec(),
             served: seen.served.to_vec(),
+            objects: Sees::store_objects(seen),
+            vault: Sees::vault_configured(seen),
             wall_ms: seen.wall_ms(),
             seed,
             transition,
@@ -450,14 +1054,50 @@ impl Sees for Snapshot {
             ))
         })
     }
+    fn served_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, String> {
+        let Some(seen) = self.node(node) else {
+            return Ok(None);
+        };
+        seen.served.get(actor).cloned().unwrap_or_else(|| {
+            Err(format!(
+                "{actor} on node {node}: the snapshot at the run's end read no log of it"
+            ))
+        })
+    }
     fn disk_damaged(&self, node: u64) -> bool {
         self.node(node).is_some_and(|seen| seen.disk_damaged)
+    }
+    fn log_rows(&self, node: u64, actor: &str) -> Result<Option<Vec<temper_kernel::Row>>, LogUnread> {
+        self.node(node)
+            .and_then(|seen| seen.rows.get(actor).cloned())
+            .unwrap_or(Ok(None))
+    }
+    fn actors(&self) -> &[String] {
+        &self.actors
     }
     fn heard(&self) -> &[Heard] {
         &self.heard
     }
+    fn runs(&self) -> &[RunStarted] {
+        &self.runs
+    }
+    fn control_commits(&self) -> &[ControlCommit] {
+        &self.control_commits
+    }
+    fn grants_heard(&self) -> &[GrantsHeard] {
+        &self.grants_heard
+    }
     fn sent(&self) -> Vec<&Heard> {
-        self.heard.iter().chain(self.asking.as_ref()).collect()
+        self.heard.iter().chain(&self.asking).collect()
+    }
+    fn asking(&self) -> &[Heard] {
+        &self.asking
+    }
+    fn tried(&self) -> &[FrontTry] {
+        &self.tried
+    }
+    fn taken(&self) -> &[(u64, u64)] {
+        &self.taken
     }
     fn app_of(&self, bundle: &str) -> Option<&App> {
         app_of(&self.apps, bundle)
@@ -465,8 +1105,20 @@ impl Sees for Snapshot {
     fn app_served(&self, actor: &str) -> Option<&App> {
         app_served(&self.apps, &self.served, actor)
     }
+    fn stored(&self, actor: &str) -> bool {
+        self.stored.contains(actor)
+    }
     fn wall_ms(&self) -> u64 {
         self.wall_ms
+    }
+    fn transition(&self) -> usize {
+        self.transition
+    }
+    fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.objects.clone()
+    }
+    fn vault_configured(&self) -> Option<(String, temper_kernel::seal::KeyBytes)> {
+        self.vault.clone()
     }
 }
 

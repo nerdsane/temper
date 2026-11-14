@@ -1,11 +1,14 @@
 # Used as a user: admission's last step, the vacuity and seed checks
 
+Recorded on 9 and 10 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 An author proposing three small apps of her own, written for this in `checks/vacuity-and-seeds/`: a lamp with four moves
-(`lamp.qnt`), the same lamp with one move whose guard asks for a level above ten and below five at once (`dead-action.qnt`),
-and a lamp with a rule that reads only a field the first move sets to `""` and no move changes (`unaffected-rule.qnt`, the
-L2-160 shape). Each went through the real generator and the real `temper-admission`, with the pinned solvers and the seed
-program `temper-seeds` built beside it on its search path, on `workspace-temper-v2-9`. That machine stood at six to seven
-times its sixteen threads' load throughout, so every time here is a loaded machine's, at opt-level 0.
+(`lamp.qnt`), the same lamp with one move whose guard asks for a level above ten and below five at once
+(`dead-action.qnt`), and a lamp with a rule that reads only a field the first move sets to `""` and no move changes
+(`unaffected-rule.qnt`, the L2-160 shape). Each went through the authoring pilot's generator and the built
+`temper-admission`, with the pinned solvers and the seed program `temper-seeds` built beside it on its search path, on
+`workspace-temper-v2-9`. That machine stood at six to seven times its sixteen threads' load throughout, so every time
+here is a loaded machine's, at opt-level 0.
 
 ## Before: main's admission, at `87aae69c`
 
@@ -74,10 +77,10 @@ transition, the trace and how to replay it.
 
 ## Over HTTP, at `ad933ab6`
 
-`tools/first-run/vacuity.sh`, on `workspace-temper-v2-9` on 10 November. That is one running `temper-serve`, a real SeaweedFS
+`tools/first-run/vacuity.sh`, on `workspace-temper-v2-9` on 10 November. That is one running `temper-serve`, a SeaweedFS
 bucket in docker, a tenant, an issuer and three apps made over HTTP, and `temper-admission` judging each bundle into its
-app's store with `temper-seeds` beside it on its search path. Then each proposal goes to the node over real HTTP. The run's
-lines follow, hashes shortened to `<hash>`, and the admission lines and the reasons cut at 260 characters:
+app's store with `temper-seeds` beside it on its search path. Then each proposal goes to the node over HTTP on TCP. The
+run's lines follow, hashes shortened to `<hash>`, and the admission lines and the reasons cut at 260 characters:
 
 ```text
 ad933ab6 tools/first-run/vacuity.sh: start the node as run.sh does now, with its messaging keys

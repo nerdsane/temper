@@ -1,10 +1,3 @@
-//! Compiles a module for an engine no node runs, so `checks/49-module-load` can show what a node does with one. No
-//! admission runs this.
-//!
-//! ```text
-//! compile-for-another-engine pin|no-fuel <module> <artefact>
-//! ```
-
 use std::process::ExitCode;
 use std::{env, fs};
 
@@ -12,7 +5,7 @@ use wasmtime::component::Component;
 use wasmtime::{Config, Engine, ModuleVersionStrategy};
 
 fn settings(differs_by: &str) -> Result<Config, String> {
-    let mut settings = temper_module_engine::engine_settings()?;
+    let mut settings = temper_module_engine::engine_settings().map_err(|refused| refused.0)?;
     match differs_by {
         "pin" => {
             settings

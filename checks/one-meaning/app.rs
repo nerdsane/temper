@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Require, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import};
 use temper_ir::kinds::policy::{Grantable, Policy};
@@ -22,6 +22,9 @@ pub const TOO_BIG: &str = "too_big_for_a_term";
 /// How many times over a number is doubled to get there, each doubling a term twice the size.
 const TERM_DOUBLINGS: u32 = 21;
 pub const CHILD: &str = "Slot";
+/// The one case on the stored record's kept child: its move reads its parent's record by the parent's id (decision 204
+/// (c)), which only a child's move reads.
+pub const PARENT_OF: &str = "parent_of";
 /// The id of the stored record every case but the first moves runs on.
 pub const STORED_ID: &str = "box-1";
 const NOW: i128 = 90_061_000;
@@ -521,6 +524,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
         (
             "message",
             FollowOn::Message {
+                record: name(RECORD),
                 action: name("add"),
                 to: lit(Value::Id {
                     record: name(RECORD),
@@ -561,14 +565,28 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             FollowOn::ModuleCall {
                 module: name("computes"),
                 input: field("n"),
-                paths: paths(),
+                paths: ModulePaths {
+                    applied: vec![name("add")],
+                    ..ModulePaths::default()
+                },
             },
         ),
         (
             "make_a_record",
             FollowOn::Make {
                 record: name(RECORD),
-                id: Expr::OwnId,
+                id: Some(Expr::OwnId),
+                action: name("make"),
+                input: input_of_one().into(),
+                paths: paths(),
+                if_missing: false,
+            },
+        ),
+        (
+            "make_under_a_minted_id",
+            FollowOn::Make {
+                record: name(RECORD),
+                id: None,
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
@@ -579,7 +597,7 @@ fn following() -> Vec<(&'static str, FollowOn)> {
             "make_if_missing",
             FollowOn::Make {
                 record: name(RECORD),
-                id: Expr::OwnId,
+                id: Some(Expr::OwnId),
                 action: name("make"),
                 input: input_of_one().into(),
                 paths: paths(),
@@ -673,6 +691,7 @@ pub fn the_app() -> App {
     // A message to the record an optional id names, as the skin writes a message if any: read only while it holds one.
     for (called, holds) in IF_ANY {
         let message = FollowOn::Message {
+            record: name(RECORD),
             action: name("add"),
             to: match_sum(optional_id(holds), "Some"),
             input: input_of_one().into(),
@@ -696,6 +715,20 @@ pub fn the_app() -> App {
     actions.push(action("spawn_again", from_open(), vec![spawn_child("kept")]));
     actions.push(action("set_child", from_open(), vec![set_child("kept")]));
     actions.push(action("set_no_child", from_open(), vec![set_child("absent")]));
+    let parent = binary(BinaryOp::Get, Expr::Table(name(RECORD)), unary(UnaryOp::ParentOf, Expr::OwnId));
+    let holds = Effect::Set {
+        on: Target::This,
+        field: name("holds"),
+        value: Expr::Field {
+            of: Box::new(parent),
+            record: name(RECORD),
+            field: name("n"),
+        },
+    };
+    actions.push(Action {
+        record: name(CHILD),
+        ..action(PARENT_OF, from_open(), vec![holds])
+    });
     actions.push(Action {
         guard: vec![Require {
             condition: lit(Value::Bool(false)),
@@ -832,7 +865,9 @@ pub fn someone() -> Principal {
     )
 }
 
+/// A move of this case on this record, or on its kept child for the case a child's move is.
 pub fn a_move(action: &str, id: &str, principal: Principal, cause: Cause, schema: &InputSchema) -> Move {
+    let on_the_child = action == PARENT_OF;
     let now = Time(Int::from_i128(NOW));
     let server = ServerValues {
         principal: principal.clone(),
@@ -843,8 +878,9 @@ pub fn a_move(action: &str, id: &str, principal: Principal, cause: Cause, schema
         .check_request(&[("by".to_owned(), int(3))], &server)
         .expect("a fixture's input has its form");
     Move {
+        set: name(if on_the_child { CHILD } else { RECORD }),
         action: name(action),
-        record: OpaqueId::new(id.to_owned()),
+        record: OpaqueId::new(if on_the_child { format!("{id}.kept") } else { id.to_owned() }),
         input,
         now,
         principal,
@@ -901,7 +937,7 @@ pub fn expected() -> (BTreeSet<String>, BTreeSet<String>) {
     applied.extend(following().iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(LEFT_IN.iter().map(|(called, _)| (*called).to_owned()));
     applied.extend(IF_ANY.iter().map(|(called, _)| (*called).to_owned()));
-    applied.extend(["open_or_add", "spawn", "set_child"].map(str::to_owned));
+    applied.extend(["open_or_add", "spawn", "set_child", PARENT_OF].map(str::to_owned));
     let mut refused: BTreeSet<String> = stopping().iter().map(|(called, _)| (*called).to_owned()).collect();
     refused.extend(
         [

@@ -1,5 +1,7 @@
 //! What `checks/49-module-proofs` and `checks/49-module-build` share: a contract, the real tools, and a real small app.
 
+use std::path::Path;
+
 use temper_admission::modules::{ModuleBuilder, ModuleToolPaths};
 use temper_check::gate::{ReviewAsk, Reviewer};
 use temper_check::loader::{BundleFile, generate_marked_part};
@@ -23,6 +25,15 @@ pub fn pure_contract(called: &str, source: &str, input: Type, answer: Type) -> M
     }
 }
 
+/// The directory a tool's file is in, `.` for a bare name, which is where what runs beside it is: as admission has it
+/// from the search path that found the tool.
+fn directory_of(file: &str) -> String {
+    match Path::new(file).parent() {
+        Some(directory) if !directory.as_os_str().is_empty() => directory.to_string_lossy().into_owned(),
+        _ => ".".to_owned(),
+    }
+}
+
 /// Where a run's tools are, as its script found them.
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -40,10 +51,15 @@ impl Found {
         ModuleBuilder {
             tools: ModuleToolPaths {
                 verus_macros: self.macros.clone(),
-                ..ModuleToolPaths::beside(&self.verus, &self.rustc, &self.module_compile)
+                ..ModuleToolPaths::beside(
+                    (&self.verus, &directory_of(&self.verus)),
+                    (&self.rustc, &directory_of(&self.rustc)),
+                    &self.module_compile,
+                )
             },
             store: format!("{}/stores/{store}", self.built),
             artefacts: format!("{}/artefacts/{store}", self.built),
+            given: Default::default(),
         }
     }
 }

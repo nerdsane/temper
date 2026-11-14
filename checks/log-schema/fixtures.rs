@@ -113,8 +113,9 @@ impl Txn for Rows {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.left += 1;
+        Ok(())
     }
 
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
@@ -233,6 +234,7 @@ static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
 
 fn request(action: &str, record: &str) -> MoveRequest {
     MoveRequest {
+        set: name("Order"),
         action: name(action),
         record: opaque(record),
         input: Vec::new(),
@@ -292,6 +294,7 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     rows.put(&log_key(armed_at), &arming.to_row()?)?;
     let fire = MoveRequest {

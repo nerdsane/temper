@@ -1,12 +1,12 @@
-//! `board-row-tie walk [rule ...]`: seeded walks of the board model, its node's steps asked of the real `Pointers::turn` in
-//! `temper_host::pointers`, its handlers' starts of the real start hook, and its control steps of the real control actor, with
-//! the node's board between them as rows in memory. No node is in memory: a turn is a function of the board and of what
-//! `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row names,
-//! what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches and
-//! what it doesn't.
-#[path = "../../kernel/stateright/board/src/model.rs"]
+//! `board-row-tie walk [rule ...]`: seeded walks of the board model against production code: its node's steps asked of
+//! `Pointers::turn` in `temper_host::pointers`, its handlers' starts of the start hook, and its control steps of the control
+//! actor, with the node's board between them as rows in memory. No node is in memory: a turn is a function of the board and
+//! of what `NodeFacts` says, and what it says here is the model's own state. At each step the two must agree on what the row
+//! names, what is drained, what each handler serves under, and when a deploy is answered. `README.md` says what this reaches
+//! and what it doesn't.
+#[path = "../../kernel/stateright/board-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/board/src/props.rs"]
+#[path = "../../kernel/stateright/board-held/src/props.rs"]
 mod props;
 
 use model::{Board, Entry, Position, State, Step};
@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key};
 use temper_ir::kinds::App;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::policy::{AppChange, Decision, Policy, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::OpaqueId;
 use temper_ir::verdict_record::THIS_RELEASE;
@@ -71,7 +71,9 @@ impl Txn for Rows {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -120,8 +122,8 @@ impl Txn for OnBoard<'_> {
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
         self.rows.list(prefix, start, most)
     }
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
-        self.rows.send(to, id, body);
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
+        self.rows.send(to, id, body)
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
         self.rows.set_timer(name, deadline_ms, payload, retries)
@@ -157,7 +159,22 @@ fn row_of(value: &[u8]) -> Result<(Position, u8), String> {
     }
 }
 
-/// An app with nothing in it: only its control actor's requests and its actors' start hooks run here.
+/// Who may propose and deploy is the policy's, of the version the pointer names (S-POLICY-09, decision 191 (l)): each
+/// version here lets a person do both, as the app before owners went let its one person through. The kernel still takes
+/// a proposal and a deploy only from a person or an agent for one (S-EVOLVE-01).
+fn a_person_proposes_and_deploys() -> Vec<Statement> {
+    [AppChange::Propose, AppChange::Deploy]
+        .into_iter()
+        .map(|change| Statement {
+            decision: Decision::Permit,
+            who: Who::Caller(CallerKind::Person),
+            what: What::ChangesOfApp(change),
+            condition: None,
+        })
+        .collect()
+}
+
+/// An app with nothing in it but that policy: only its control actor's requests and its actors' start hooks run here.
 fn held() -> HeldBundle {
     let app = App {
         records: vec![],
@@ -168,7 +185,7 @@ fn held() -> HeldBundle {
         doors: vec![],
         module_contracts: vec![],
         converters: vec![],
-        policy: Policy { groups: vec![], roles: vec![], statements: vec![] },
+        policy: Policy { groups: vec![], roles: vec![], statements: a_person_proposes_and_deploys() },
         limits: vec![],
     };
     let serving = Serving { bundle: bundle(0), control_position: 0 };
@@ -277,8 +294,8 @@ fn kept(pointers: &Pointers) -> Result<Kept, String> {
     Ok(Kept { unread: flag("drain_unread")?, settled: flag("older_life_settled")?, drained })
 }
 
-/// The real code on one node: the control actor on its holder and what the model's commit steps have done with its rows, the
-/// node's board, one life's `Pointers`, and each actor's start hook.
+/// The production code on one node: the control actor on its holder and what the model's commit steps have done with its
+/// rows, the node's board, one life's `Pointers`, and each actor's start hook.
 struct Real {
     machine: ServedMachine,
     /// What the node holds, which a control request reads through.
@@ -293,8 +310,8 @@ struct Real {
     rows: Rows,
     /// A handler's write, not landed.
     tail: Option<Rows>,
-    /// What a dead holder left on the wire.
-    late: Option<Rows>,
+    /// What dead holders left on the wire, oldest first, as board-held keeps a late write for each older life.
+    late: Vec<Rows>,
     /// The position each proposal's move got, by the model's number.
     proposals: BTreeMap<u8, u64>,
     /// What this life of the node keeps, which handlers and turns read and write.
@@ -344,7 +361,7 @@ impl Real {
             app,
             rows,
             tail: None,
-            late: None,
+            late: Vec::new(),
             proposals: BTreeMap::new(),
             board: BTreeMap::new(),
             pointers: Pointers::default(),
@@ -422,7 +439,10 @@ impl Real {
                 NodeRow::Counts | NodeRow::Waiting | NodeRow::Pass => {
                     self.board.insert(key, value);
                 }
-                NodeRow::Pointer | NodeRow::Barrier => return Err(format!("a run wrote its node's {row:?} row")),
+                // The model's machines decide under no grants, so none waits for them.
+                NodeRow::Pointer | NodeRow::Barrier | NodeRow::WaitsForGrants => {
+                    return Err(format!("a run wrote its node's {row:?} row"));
+                }
             }
         }
         if tells && !heard {
@@ -706,7 +726,8 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
         }
         Step::ControlLateLands if next.is_some() => {
             let landed = after.control.log.len() > s.control.log.len();
-            if let (Some(late), true) = (real.late.take(), landed) {
+            let late = (!real.late.is_empty()).then(|| real.late.remove(0));
+            if let (Some(late), true) = (late, landed) {
                 let epoch = real.rows.epoch;
                 real.rows = late;
                 real.rows.epoch = epoch;
@@ -715,7 +736,9 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
         }
         // The process dies: its control actor's holder and its node's life go with it, and the next life's board is empty.
         Step::Restart if next.is_some() => {
-            real.late = real.tail.take();
+            if let Some(tail) = real.tail.take() {
+                real.late.push(tail);
+            }
             real.rows.epoch += 1;
             real.machine = Real::started(&real.control, &real.rows, &real.given)?;
             real.pointers = Pointers::default();

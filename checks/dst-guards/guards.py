@@ -59,6 +59,13 @@ HERE = "checks/dst-guards"
 SIM = "crates/temper-sim/src"
 SUITE = "scenarios/suite"
 SCENARIO_CODE = ("scenarios", "crates/temper-scenarios/src")
+# The files a walk of the simulator and the scenarios must read, or it read nothing to judge by. A count of files said
+# that while the old scenarios stood; decision 204 (a) left the suite alone under scenarios/, so the tree as it stands
+# names its files, and BASE, from before the suite, keeps the count it always met.
+SCENARIO_FILES_NAMED = ("scenarios/suite/mod.rs", "scenarios/suite/storm.rs", "scenarios/suite/quiet.rs",
+                        "scenarios/suite/mbt.rs", "crates/temper-scenarios/src/main.rs")
+SIM_FILES_NAMED = ("crates/temper-sim/src/lib.rs",)
+FILES_AT_BASE = 100
 NOT_PRODUCTION = {"temper-sim", "temper-scenarios"}
 VENDOR = "vendor/temperd/crates"
 VENDOR_NOT_PRODUCTION = {"dst", "simdisk", "testing", "probe", "loopback", "macros"}
@@ -79,14 +86,15 @@ SEAMS = {
     "temper_io::listen::Connection": "one caller's connection to the listener",
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
+    "temper_egress::vault::Draws": "the vault's randomness, which a node's shell gives it and the seed draws here",
+    "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }
 # Traits `copies` counts as production's although production implements them only over a type parameter (see copies()).
 READ_OVER_A_PARAMETER = {"NodeFacts", "NodeReads"}
 # The files of temper-sim that may implement the kernel's traits: the assertion library's doctored machines, each
 # breaking one property so that the library shows it can fail (the determinism linter's SAMPLE_FOLDERS name it too).
-SAMPLES = ("crates/temper-sim/src/assertions/report.rs", "crates/temper-scenarios/src/sample.rs", "scenarios/sim/foundation/",
-           "scenarios/host/conformance/")
+SAMPLES = ("crates/temper-sim/src/assertions/report.rs",)
 STD_TRAITS = {"Debug", "Display", "Write", "Default", "Clone", "Iterator", "Drop", "From", "Future", "Read", "Hash",
               "PartialEq", "Eq", "PartialOrd", "Ord", "AsRef", "Deref", "Error", "FromStr", "TryFrom"}
 SHORTEST_COPY = 60
@@ -115,6 +123,73 @@ WAIT_BODIES = {
 SUITE_FIELDS = DST_FIELDS | {"nodes", "stay_dead", "idle_ms", "log_limit_frames", "peer_waiting_limit", "cut_shapes",
                              "scan_every", "bucket_ceiling", "work_between_faults"}
 QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults": "end-seeded-faults"}
+# A start whose seed's faults are held until the run begins them (`Sim::start_with_faults_held`): under the suite only
+# the storm's start may name it, and the start a written schedule whose subject is not installing is set up by, each for
+# its setup before any fault (decision 207: the storm installs its apps before any fault, as temperd's own storm starts
+# from ready actors, and such a schedule sets up its apps first, as temperd's scripted scenarios set up their actors),
+# and each one's row in fault-free.txt names why.
+HELD_CALLS = {"start_with_faults_held": "faults-held"}
+HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")}
+# Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
+# faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
+# that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
+HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
+             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
+             "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled")},
+             # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
+             "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
+# What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
+# begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
+HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
+              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"]}
+# The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
+# faults held past `begin_faults`, or holds fewer of them, needs a row.
+HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
+               "of_the_install_path", "held_without_a_pass"}
+# The storm's setup, which the begin of its faults must follow at once.
+HELD_SETUP = "set_up_before_the_faults"
+# What the storm runs before its faults begin (decision 207) is held at run time: while the run's faults are held, the
+# fronts fail the run on any caller not marked as the install path's (front.rs `Front::drive`), and a node takes no ask
+# but under that mark (`Sim::refuse_while_held`, first in `Sim::call` and `Sim::send`); the mark is the simulator's
+# `HeldPass`, whose making the guard holds to the storm's `install` (HELD_ENDS, `held_pass_rules`). This walk is a quick
+# first line before that, and no more: from the
+# storm's start, which takes the first pass over the install path (`starting`, `found`), its setup, and what `storm`
+# and the written schedules' held start name before their `begin_faults` (HELD_BEGINS), it follows the names of storm.rs's functions and item-level const and static items, to a
+# fixed point, and each function it reaches must be one of BEFORE_ALLOWED (a name stands for every storm.rs function of
+# that name, so a few more are listed: `at_the_end`, `move_of`, `start`, `status_after`). It holds functions, not what
+# they send: `a_caller` and the `at_a_door` chain send the install path's requests and the mix's moves and grants alike,
+# so it can't tell one from the other; and it reads storm.rs only, so a call out of it by a path it does not know (a
+# `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
+HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
+# Where the faults begin, before which what each names is walked: the storm, and the written schedules' held start.
+HELD_BEGINS = ("storm", "start_set_up_before_the_faults")
+BEFORE_ALLOWED = {
+    # The start, its first pass over the install path, and the setup.
+    "start_for_the_storm", "starting", "start", "found", HELD_SETUP, "pending_install", "install_next", "install",
+    "made_by", "what_it_is", "app_at", "place_of", "front_of", "person_of", "a_key", "a_kernel_commit", "a_value",
+    "signed", "kind", "of",
+    # A request at a node's front, by its tries under its key, and what its answers say.
+    "at_a_door", "at_a_door_as", "at_a_door_refused_only_as", "at_the_front_by", "a_caller", "the_callers", "heard",
+    "ended", "position_told", "a_moment", "actors", "move_of", "status_after",
+    # The scheduler's own steps, what is in flight to its end, and the judges' looks, the judge's hearing of each event
+    # among them (`Judge::ran`, which reads what is open and what stopped before its key).
+    "steps", "drive", "until_over", "unawaited", "drain", "snapshot", "report", "at_the_end", "failed", "ran", "open",
+    "stopped_before_its_key",
+    # What the storm's tenants install, read of its own data (the reshape's `Storm::installs` and `Storm::installed`).
+    "installs", "installed",
+}
+# The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
+# answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
+# `module::f` or `super::module::f`, is refused, as is a bare or `self.` call of a function only another suite file
+# defines and storm.rs binds by no `let`.
+BEFORE_PATHS = {
+    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::modules_named",
+    "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits", "audit::after_the_quiet_phase",
+    "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "inv_grants::control_of",
+    "invariant::holding_on", "front::cluster_root", "front::done",
+    "front::moved_by", "front::number", "front::request", "front::said", "front::unavailable", "front::under_way",
+    "invariant::DecodedLogs::default", "invariant::every", "invariant::said_of",
+}
 WAIT_CALLS = {"drive": "drive", "pass": "pass", "pass_where": "pass-where", "pass_at_the_stores_pace": "pass-at-pace"}
 # In the suite the kit's drive is a wait too (the old folders' calls of it are not counted, as on main).
 SUITE_WAIT_CALLS = {**WAIT_CALLS, "drive_holding": "drive-holding"}
@@ -123,7 +198,8 @@ PHASE_KINDS = {"quiet", "faults-end", "end-seeded-faults", "no-faults", "kinds-p
 # The run options that can thin a run's faults or turn them off. Under the suite any touch of one is a phase site: a field
 # written by name or by shorthand, read, set, set by `op=`, or called on (`.rates.push(..)`), and any call that names one
 # (`mem::take(&mut o.faults)`). A storm that keeps the simulator's own faults writes none (`..Options::default()`).
-FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes"}
+FAULT_FIELDS = {"faults", "rates", "plant", "plant_illegal_steps", "work_between_faults", "cut_shapes",
+                "bucket_cuts_take_a_minority"}
 
 
 def fail(message):
@@ -486,8 +562,9 @@ def copies(tree):
     """What `copies` finds: one line per copy."""
     sim_files = tree.files(SIM, ".rs") + scenario_files(tree)
     prod_files = production_files(tree)
-    if len(sim_files) < 100 or len(prod_files) < 50:
-        fail(f"read {len(sim_files)} simulator files and {len(prod_files)} production files, too few to judge by")
+    read_what_it_must(tree, sim_files, SIM_FILES_NAMED + SCENARIO_FILES_NAMED, "simulator and scenario", (SIM,) + SCENARIO_CODE)
+    if len(prod_files) < 50:
+        fail(f"read {len(prod_files)} production files, too few to judge by")
     found = set()
     production_crates = {n for n in tree.dirs("crates") if n not in NOT_PRODUCTION}
     production_crates |= {"temperd-" + n for n in tree.dirs(VENDOR) if n not in VENDOR_NOT_PRODUCTION}
@@ -558,12 +635,32 @@ def copies(tree):
     return found
 
 
+def read_what_it_must(tree, files, named, what, roots):
+    """Stops unless the walk read the files it must: at BASE as many as it always held, and in the tree as it stands each
+    file `named` lists and every `.rs` git tracks under `roots` that is on disk, outside the folders the walk skips."""
+    if isinstance(tree, AtBase):
+        if len(files) < FILES_AT_BASE:
+            fail(f"read only {len(files)} {what} files at {BASE[:9]}")
+        return
+    missing = [name for name in named if name not in files]
+    if missing:
+        fail(f"read no {', '.join(missing)} among the {what} files, so it read nothing to judge by")
+    listed = subprocess.run(["git", "-C", tree.root, "ls-files", "-z", "--", *roots], capture_output=True)
+    if listed.returncode != 0:
+        fail(f"git can't list the {what} files it tracks, so the walk can't be held to them")
+    skipped = {"target", "tests", "benches", "examples", ".git"}
+    tracked = [p for p in listed.stdout.decode("utf-8", "replace").split("\0") if p.endswith(".rs")
+               and not skipped & set(p.split("/")[:-1]) and os.path.exists(os.path.join(tree.root, p))]
+    unread = sorted(set(tracked) - set(files))
+    if unread:
+        fail(f"read {len(files)} {what} files, and git tracks {len(unread)} more it did not read, first {unread[0]}")
+
+
 def scenario_files(tree):
     files = []
     for directory in SCENARIO_CODE:
         files += tree.files(directory, ".rs")
-    if len(files) < 100:
-        fail(f"read only {len(files)} scenario files")
+    read_what_it_must(tree, files, SCENARIO_FILES_NAMED, "scenario", SCENARIO_CODE)
     return files
 
 
@@ -588,6 +685,9 @@ def fault_free(tree):
         phases_before = sum(1 for key in counts if key[0] == path and key[2] in PHASE_KINDS)
         for i in range(1, len(toks) - 1):
             kind, t, _ = toks[i]
+            # A start that holds the seed's faults, written by its path or named as a value, in any scenario code.
+            if kind == "id" and t in HELD_CALLS and toks[i - 1][1] == "::":
+                note(HELD_CALLS[t], i)
             if suite:
                 # A fault-ending call written by its path (`Sim::quiet(&mut sim, ..)`), or named as a value.
                 if kind == "id" and t in QUIET_CALLS and toks[i - 1][1] == "::":
@@ -709,8 +809,14 @@ def numbers(tree):
         if path.startswith(SIM):
             for name, _, _, first, last in functions:
                 if (name.startswith("weight") or (path == f"{SIM}/lib.rs" and name in RUN_DEFAULTS)
-                        or name in WAIT_BODIES.get(path, ())):
+                        or name in WAIT_BODIES.get(path, ())
+                        or (path == f"{SIM}/lib.rs" and name in HELD_BODIES)):
                     put(f"fn:{name}", pinned_text(toks[first : last + 1]))
+        # The written schedules' start set up before the faults, whose body is pinned as the held start's is, so a
+        # change that lets a caller keep its faults held, a flag among them, needs a row (decision 207).
+        for name, _, _, first, last in functions:
+            if (path, name) in HELD_ORDER:
+                put(f"fn:{name}", pinned_text(toks[first : last + 1]))
     if not found:
         fail("found no number at all")
     return found
@@ -773,6 +879,21 @@ SIM_HANDLES = {"World", "Sim", "NodeView", "Observed"}
 # Words the suite may not write at all, whatever shape it is put in: each names a way to reach code past the rules here
 # (another crate name, a second name for a file, code pulled in, macros, code that runs unasked).
 SUITE_REFUSED_WORDS = {"extern", "cfg_attr", "macro_use", "macro_rules", "include", "Drop"}
+# Where a suite run's options may come from: the simulator's defaults, a run as a node is configured, or a storm seed's
+# drawn faults (decision 191 (a)), each a constructor whose body `numbers` pins (RUN_DEFAULTS, and `weight` names).
+SUITE_OPTIONS_FROM = {"default", "as_a_node_runs", "weighted_for_a_storm"}
+# The storm seed's drawn faults are the storm's alone: only storm.rs names that constructor, by any path.
+STORM_DRAW, SUITE_STORM = "weighted_for_a_storm", f"{SUITE}/storm.rs"
+# The suite's one way past production's shell: front.rs, where the shell meets its node and asks through that node's
+# door (`ShellsNode`). Every caller's request goes in at a node's front, so no other suite file asks the kernel itself
+# (the lead, 11 November, after claims-land's finding that a move sent straight to the door skipped the shell's claims).
+SUITE_FRONT = f"{SUITE}/front.rs"
+# mbt.rs replays the model's own kernel steps and sends no caller's request, so it may send to the cluster; it fails on
+# any step answered as only the shell carries on from (NeedsClaims and the like), naming it (the lead, 11 November).
+SUITE_PAST_THE_SHELL = {SUITE_FRONT, SUITE_MBT}
+# The one client's asks, and the simulator's own sends, each of which reaches the kernel without its shell.
+PAST_THE_SHELL_CALLS = {"ask", "ask_to", "ask_once", "send_now"}
+PAST_THE_SHELL_METHODS = {"call", "send"}
 # Words quiet.rs may not write: it holds functions, and no type of its own or method that another file could call.
 QUIET_REFUSED_WORDS = {"impl", "trait"}
 # The entry's whole tail from its quiet call on, token for token: the call, the invariants' look at the run's end over a
@@ -784,6 +905,141 @@ ENTRY_TAIL = (
 )
 
 
+def before_the_faults(tree, storm, toks, functions):
+    """What the storm runs before its faults begin, walked from its start, its setup, and what each of HELD_BEGINS names before
+    `begin_faults`: storm.rs functions and item-level const and static items, by what each names, to a fixed point. Each
+    function reached must be in BEFORE_ALLOWED; no call in the reach may leave by path into another suite module but by
+    BEFORE_PATHS, nor name a function another suite file defines and storm.rs does not (a `use` of it, or a trait method
+    on the run written elsewhere)."""
+    broken = []
+    defined = {name for name, _, _, _, _ in functions}
+    spans = {}
+    for name, _, _, first, last in functions:
+        spans.setdefault(name, []).append((first, last))
+    for i in range(len(toks) - 2):
+        if (toks[i][1] in ("const", "static") and toks[i + 1][0] == "id" and toks[i + 2][1] == ":"
+                and enclosing(functions, i) == "-"):
+            spans.setdefault(toks[i + 1][1], []).append((i, item_end(toks, i)))
+    reached = {name: name for name in HELD_BEFORE}
+    for begins in HELD_BEGINS:
+        begin = next((i for i in range(len(toks)) if toks[i][1] == "begin_faults" and enclosing(functions, i) == begins),
+                     len(toks))
+        for i in range(begin):
+            if toks[i][0] == "id" and toks[i][1] in spans and enclosing(functions, i) == begins:
+                reached.setdefault(toks[i][1], begins)
+    grew = True
+    while grew:
+        grew = False
+        for name, by in list(reached.items()):
+            for first, last in spans.get(name, ()):
+                for i in range(first, last + 1):
+                    if toks[i][0] == "id" and toks[i][1] in spans and toks[i][1] not in reached:
+                        reached[toks[i][1]] = by
+                        grew = True
+    for name in sorted(n for n in reached if n in defined and n not in BEFORE_ALLOWED):
+        broken.append(f"decision 207: {storm} reaches {name} before the storm's faults begin, by way of {reached[name]}: "
+                      "only the install path, the scheduler's steps and the drain may run then (BEFORE_ALLOWED)")
+    # The suite's modules, as its entry declares them, and the functions the other suite files define.
+    entry = tokens_of(tree.read(f"{SUITE}/mod.rs"))
+    modules = {entry[i + 1][1] for i in range(len(entry) - 1) if entry[i][1] == "mod" and entry[i + 1][0] == "id"}
+    elsewhere = set()
+    for path in tree.files(SUITE, ".rs"):
+        if path != storm:
+            elsewhere.update(name for name, _, _, _, _ in functions_of(tokens_of(tree.read(path))))
+    elsewhere -= defined
+    elsewhere -= {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i][1] == "let" and toks[i + 1][0] == "id"}
+    left = set()
+    for name, by in sorted(reached.items()):
+        for first, last in spans.get(name, ()):
+            for i in range(first, last + 1):
+                k, t, _ = toks[i]
+                if k != "id" or toks[i - 1][1] == "::":
+                    continue
+                # A call by path: `front::said(`, `super::audit::after_the_quiet_phase(`, `crate::suite::x::y(`.
+                j, path = i, [t]
+                while j + 2 <= last and toks[j + 1][1] == "::" and toks[j + 2][0] == "id":
+                    j += 2
+                    path.append(toks[j][1])
+                while path and path[0] in ("super", "crate", "suite", "self"):
+                    path = path[1:]
+                if len(path) > 1 and path[0] in modules and toks[j + 1][1] in ("(", "!", ")", ",", ";"):
+                    if "::".join(path) not in BEFORE_PATHS:
+                        left.add((name, "::".join(path), by))
+                    continue
+                # A bare or method call of a function only another suite file defines.
+                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] != "." and len(path) == 1:
+                    left.add((name, t, by))
+                if t in elsewhere and toks[i + 1][1] == "(" and toks[i - 1][1] == "." and toks[i - 2][1] == "self":
+                    left.add((name, f"self.{t}", by))
+    for name, called, by in sorted(left):
+        broken.append(f"decision 207: before the storm's faults begin, {storm} {name} calls {called}, another suite "
+                      f"module's, by way of {by}: only BEFORE_PATHS may be called from there")
+    return broken
+
+
+def held_pass_rules(tree):
+    """The simulator's side of the install path's mark (decision 207): `HeldPass` derives `Debug` only and no impl but
+    its own gives it a trait (no `Clone`, `Copy` or `Default`), it is made only by `HeldPass::of_the_install_path`, whose
+    body `numbers` pins and which lib.rs names nowhere else; `passes_open` is written only by `with_held_pass`; and
+    `Sim::call`, `Sim::send` and `Sim::before_a_request` each refuse while the faults are held, first, as do the row-move
+    injection (`between_a_turn_and_its_work`) and the scheduler's draw of the workload's own requests, each before the
+    request is handed on."""
+    broken = []
+    lib = f"{SIM}/lib.rs"
+    if lib not in tree.files(SIM, ".rs"):
+        return broken
+    text = tree.read(lib)
+    if "#[derive(Debug)]\npub struct HeldPass(());" not in text:
+        broken.append(f"decision 207: {lib}'s HeldPass is `#[derive(Debug)] pub struct HeldPass(());`, so no one copies or makes one")
+    toks = tokens_of(text)
+    functions = functions_of(toks)
+    for i in range(1, len(toks) - 1):
+        if toks[i][1] == "HeldPass" and toks[i - 1][1] == "for":
+            broken.append(f"decision 207: {lib} gives HeldPass a trait (`impl .. for HeldPass`), which may copy or make one")
+        if toks[i][1] == "HeldPass" and toks[i + 1][1] in ("(", "{") and toks[i - 1][1] not in ("struct", "impl"):
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} makes a HeldPass; only of_the_install_path may")
+        # Its own impl holds its one constructor and nothing else, so no other function of it returns a `Self(())`.
+        if toks[i][1] == "HeldPass" and toks[i - 1][1] == "impl" and toks[i + 1][1] == "{":
+            end = match_close(toks, i + 1)
+            inside = [name for name, _, _, first, _ in functions if i < first < end]
+            if inside != ["of_the_install_path"]:
+                broken.append(f"decision 207: {lib}'s impl HeldPass holds only of_the_install_path; it holds {', '.join(inside) or 'none'}")
+    # The mark's constructor is named in lib.rs by its definition alone, so no wrapper there makes one for another, and
+    # how many marked asks are open is written only where a mark opens one.
+    for i in range(1, len(toks) - 1):
+        if toks[i][1] == "of_the_install_path" and toks[i - 1][1] != "fn":
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} names of_the_install_path, which only the storm's install may")
+        # Named at all, so no write through `&mut` gets by: in its field, where the run is made, where a mark opens a
+        # pass, and in the one predicate that reads it.
+        if toks[i][1] == "passes_open" and enclosing(functions, i) not in ("-", "start", "with_held_pass", "held_without_a_pass"):
+            broken.append(f"decision 207: {lib} {enclosing(functions, i)} names passes_open, which only with_held_pass and "
+                          "held_without_a_pass may")
+    for name in ("call", "send", "before_a_request"):
+        bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
+        if not bodies or not all(toks[first + 1][1] == "self" and toks[first + 3][1] == "refuse_while_held"
+                                 for first, _ in bodies):
+            broken.append(f"decision 207: {lib} Sim::{name} refuses an ask while the faults are held first "
+                          "(`self.refuse_while_held(actor, body)?;`)")
+    # The other ways a request enters a node: what a script held for a row's move, and the workload's own requests the
+    # scheduler draws, each refused while the faults are held, before it is handed on or its step taken.
+    for name, must, before in (("between_a_turn_and_its_work", "refuse_while_held", "handed_on_or_held"),
+                               ("request_steps", "held_without_a_pass", "handed_on_or_held"),
+                               ("request_steps", "held_refused", "handed_on_or_held"),
+                               ("scheduled_step", "held_refused", "take")):
+        bodies = [(first, last) for fname, _, _, first, last in functions if fname == name]
+        def ahead(first, last):
+            at = [k for k in range(first, last) if toks[k][1] == must]
+            then = [k for k in range(first, last) if toks[k][1] == before and toks[k - 1][1] == "."]
+            if name == "scheduled_step":
+                drawn = [k for k in range(first, last) if toks[k][1] == "ordinary_step"]
+                then = [k for k in then if drawn and k > drawn[0]]
+            return bool(at) and (not then or at[0] < then[0])
+        if not bodies or not all(ahead(first, last) for first, last in bodies):
+            broken.append(f"decision 207: {lib} {name} names {must} before {before}, so a request that enters a node by "
+                          "it while the faults are held is refused")
+    return broken
+
+
 def suite_rules(tree, counts):
     """What the suite may not do, so that a suite wait outside quiet.rs is one under the storm's faults, with nothing
     taken on trust (the lead's three rules, 11 November): only quiet.rs leaves a run's faults off; a suite file names
@@ -792,6 +1048,8 @@ def suite_rules(tree, counts):
     of it, no function value."""
     broken = []
     for path, function, kind in sorted(counts):
+        if kind in HELD_CALLS.values() and (path, function) not in HELD_AT:
+            broken.append(f"only {', '.join(' '.join(at) for at in sorted(HELD_AT))} may hold a run's faults until it begins them (decision 207): {path} {function} {kind}")
         if path.startswith(SUITE + "/") and path not in SUITE_PHASE_FILES and kind in PHASE_KINDS:
             broken.append(f"only {', '.join(sorted(SUITE_PHASE_FILES))} may leave a suite run's faults off: {path} {function} {kind}")
         allowed = PHASE_FILE_KINDS.get(path)
@@ -799,6 +1057,41 @@ def suite_rules(tree, counts):
             broken.append(f"{path} may leave faults off only by {', '.join(sorted(allowed))}: {path} {function} {kind}")
         if path == f"{SCENARIO_CODE[1]}/client.rs" and kind in PHASE_KINDS:
             broken.append(f"the one client the suite uses leaves a run's faults off: {path} {function} {kind}")
+    for (path, function), order in sorted(HELD_ORDER.items()):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        seen = [toks[i][1] for i in range(1, len(toks)) if toks[i][0] == "id" and toks[i][1] in order
+                and toks[i - 1][1] != "fn" and enclosing(functions, i) == function]
+        if seen != order:
+            broken.append(f"decision 207: {path} {function} names {', '.join(order)}, each once and in that order; it names {', '.join(seen) or 'none of them'}")
+    # Each end of the held start is named only at its places: the storm's start from the suite's entry, and the begin
+    # of its faults in the storm and in the written schedules' start (decision 207). A definition is no naming.
+    named = {name: [] for name in HELD_ENDS}
+    for path in scenario_files(tree):
+        toks = tokens_of(tree.read(path))
+        functions = functions_of(toks)
+        for i in range(1, len(toks)):
+            k, t, _ = toks[i]
+            if k == "id" and t in named and toks[i - 1][1] != "fn":
+                named[t].append((path, enclosing(functions, i)))
+    for name, at in named.items():
+        if sorted(at) != sorted(HELD_ENDS[name]):
+            want = ', '.join(' '.join(x) for x in sorted(HELD_ENDS[name]))
+            have = ', '.join(' '.join(x) for x in at) or 'nowhere'
+            broken.append(f"decision 207: {name} is named once, at {want}; it is named at {have}")
+    # And they begin right after the setup: in the storm, the first call after its setup is the begin of its faults, so
+    # no step of the storm's own runs with them held.
+    storm = f"{SUITE}/storm.rs"
+    if storm in tree.files(SUITE, ".rs"):
+        toks = tokens_of(tree.read(storm))
+        functions = functions_of(toks)
+        calls = [toks[i][1] for i in range(len(toks) - 1)
+                 if toks[i][0] == "id" and toks[i + 1][1] == "(" and enclosing(functions, i) == "storm"]
+        after = calls[calls.index(HELD_SETUP) + 1:] if HELD_SETUP in calls else []
+        if not after or after[0] != "begin_faults":
+            broken.append(f"decision 207: in {storm} storm, the call after {HELD_SETUP} must be begin_faults; it is {after[0] if after else 'none'}")
+        broken.extend(before_the_faults(tree, storm, toks, functions))
+    broken.extend(held_pass_rules(tree))
     # The file walk skips folders named tests, examples, benches and target, so the suite may have none: a module there
     # would be read by no rule here.
     if isinstance(tree, Disk):
@@ -830,6 +1123,16 @@ def suite_rules(tree, counts):
                             and i + 1 < len(toks) and toks[i + 1][1] == "(")
             if t == "Step" and kind == "id" and i > 0 and (toks[i - 1][1] in ("as", "mod", "struct", "enum", "trait", "type", "fn", "union", "const", "static")):
                 broken.append(f"{path} takes the name Step, which is the harness's, at token {i}")
+            if t == STORM_DRAW and kind == "id" and path != SUITE_STORM:
+                broken.append(f"{path} names {STORM_DRAW}, the storm's own draw of a seed's faults, which only {SUITE_STORM} may, at token {i}")
+            # A run's options come only from the constructors whose bodies are pinned, under the one name `Options`.
+            if t == "Options" and kind == "id":
+                if i + 2 < len(toks) and toks[i + 1][1] == "::" and toks[i + 2][1] not in SUITE_OPTIONS_FROM:
+                    broken.append(f"{path} makes a run's options by Options::{toks[i + 2][1]}, not one of {sorted(SUITE_OPTIONS_FROM)}, at token {i}")
+                if i + 1 < len(toks) and toks[i + 1][1] == "as":
+                    broken.append(f"{path} gives Options a second name, at token {i}")
+                if i > 0 and toks[i - 1][1] == "=" and any(toks[k][1] == "type" for k in range(max(0, i - 6), i)):
+                    broken.append(f"{path} gives Options a second name by a type alias, at token {i}")
             # A raw identifier is the name it spells (`r#Drop` is `Drop`), and would pass every rule here that reads names:
             # the suite writes none.
             if kind == "id" and t.startswith("r#"):
@@ -881,6 +1184,28 @@ def suite_rules(tree, counts):
                 end = owner[-1][4] if owner else len(toks) - 1
                 if [t for _, t, _ in toks[at : end + 1]] != tail:
                     broken.append(f"{path}: the entry's tail from its quiet call is not the one shape it may take (ENTRY_TAIL)")
+        if path not in SUITE_PAST_THE_SHELL:
+            # Each `use` statement, whole, to its `;`: one that names the one client and any of its asks, or all of it.
+            uses_at = [i for i, (kind, t, _) in enumerate(toks) if kind == "id" and t == "use"]
+            for start in uses_at:
+                stop = next((k for k in range(start, len(toks)) if toks[k][1] == ";"), len(toks) - 1)
+                names = [toks[k][1] for k in range(start, stop)]
+                if "client" in names and (PAST_THE_SHELL_CALLS & set(names) or "*" in names):
+                    broken.append(f"{path} brings in the one client's asks ({' '.join(names)}), which reach the kernel past "
+                                  f"production's shell and which only {', '.join(sorted(SUITE_PAST_THE_SHELL))} may name")
+            for i in range(len(toks) - 1):
+                kind, t, _ = toks[i]
+                if kind != "id":
+                    continue
+                before = toks[i - 1][1] if i > 0 else ""
+                # The one client's asks by their path (`client::ask_to`), called or taken as a value.
+                by_its_path = t in PAST_THE_SHELL_CALLS and before == "::" and i > 1 and toks[i - 2][1] == "client"
+                # The simulator's own sends, as a method (`sim.call(..)`) or by a path (`Sim::send`, called or a value).
+                a_send = t in PAST_THE_SHELL_METHODS and (before == "." or (before == "::" and i > 1 and toks[i - 2][0] == "id"))
+                if by_its_path or a_send:
+                    broken.append(f"{path} asks the kernel past production's shell ({t}), which only "
+                                  f"{', '.join(sorted(SUITE_PAST_THE_SHELL))} may, at token {i}: a caller's request goes in at a "
+                                  "node's front (front.rs)")
         for i in range(len(toks) - 2):
             t = toks[i][1]
             if t == "super" and toks[i + 1][1] == "::" and toks[i + 2][1] == "super":

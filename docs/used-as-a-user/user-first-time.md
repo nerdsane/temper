@@ -1,8 +1,10 @@
 # Used as a user: a person's first time
 
+Recorded on 9 November 2026, at the commits named below. "Today" and "now" here mean then, and main has moved since: see `README.md` in this folder.
+
 A person with no help, going from nothing to a working app from `docs/FIRST-RUN.md`, `docs/first-run/spec.qnt` and `tools/first-run/run.sh`, and reading code only after something failed. The app is a shelf of tools people borrow: `Loan`, with `lend`, `renew` and `give_back`, and the rule that a loan is renewed at most twice. It is invented for this, and its four versions are in `user-first-time/apps/`.
 
-All of it ran on `workspace-temper-v2-9`, with real `curl` from another process, a real SeaweedFS in docker (`chrislusf/seaweedfs:latest`, which pulled the digest `docs/FIRST-RUN.md` names), and keys made there for the run and never printed. Findings are numbered as in `docs/DST-FINDINGS.md`.
+All of it ran on `workspace-temper-v2-9`, with `curl` from another process, a SeaweedFS in docker (`chrislusf/seaweedfs:latest`, which pulled the digest `docs/FIRST-RUN.md` names), and keys made there for the run and never printed. Findings are numbered as in `docs/DST-FINDINGS.md`.
 
 ## Run 1, at `1aaa8c75`: nothing could be admitted
 
@@ -25,7 +27,7 @@ This ran from about 16:55 to 17:40 UTC, when the session was cut off. What each 
 
 ### Writing the app
 
-`docs/first-run/spec.qnt` is the only app in `docs/`. It says its marked part is "written by the real generator", and no generator is on main (`docs/NOT-WIRED.md`: `temper-bundle`, on branch `work/bundle-tool`), so a person writes that part by hand, copying the notes app's shape. Nothing in `docs/` says how to write a rule or a guard that refuses with a sentence: `rule(...)` and `require(...)` came from reading the library. That is the first of the gaps in `docs/` listed at the end.
+`docs/first-run/spec.qnt` is the only app in `docs/`. It says a generator writes its marked part, and no generator is on main (`docs/NOT-WIRED.md`: `temper-bundle`, on branch `work/bundle-tool`), so a person writes that part by hand, copying the notes app's shape. Nothing in `docs/` says how to write a rule or a guard that refuses with a sentence: `rule(...)` and `require(...)` came from reading the library. That is the first of the gaps in `docs/` listed at the end.
 
 | The app given to admission | Admission said |
 |---|---|
@@ -36,7 +38,7 @@ This ran from about 16:55 to 17:40 UTC, when the session was cut off. What each 
 | `shelf-no-rule.qnt`: the guard, and no rule | admitted, `46411c69...` |
 | `shelf-no-rule-v2.qnt`: renewed at most three times | admitted, `091119d1...` |
 
-So an app refused for a broken rule could be fixed, and the fixed rule was proven, but no app with a rule can be admitted: the gate stops at a step that hasn't landed. The app served from here on has the guard and no rule.
+So an app refused for a broken rule could be fixed, and the fixed rule was proven, but no app with a rule can be admitted: the install checks stop at a step that hasn't landed. The app served from here on has the guard and no rule.
 
 ### Using it
 
@@ -68,7 +70,7 @@ The node was started again told of the app and `46411c69...`, as `tools/first-ru
 | The same key with another body, another move or another record | 409 each | `KeyConflict` |
 | No credential, and `Bearer nonsense` | 401 each | |
 | `Loan('')/App.lend`, and `GET Loan('')` | 503 each | An empty id reads as an outage. Finding 58 |
-| `Loan('<id>')/App.lend` with ids of 150, 180, 255 and 300 bytes | 200 and 200, then no answer within curl's 120 s for the 255- and 300-byte ids | The node logged `the store gave up on ...: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one. An actor's directory under `--data` is named by its whole name, 73 bytes before the id here, and a real disk's names stop at 255 bytes, while `RECORD_ID` allows 1024. Finding 59, and the simulated disk takes a name of any length, finding 61 |
+| `Loan('<id>')/App.lend` with ids of 150, 180, 255 and 300 bytes | 200 and 200, then no answer within curl's 120 s for the 255- and 300-byte ids | The node logged `the store gave up on ...: File name too long (os error 36)` 270 times for the 255-byte id and 539 for the 300-byte one. An actor's directory under `--data` is named by its whole name, 73 bytes before the id here, and an OS file system's names stop at 255 bytes, while `RECORD_ID` allows 1024. Finding 59, and the simulated disk takes a name of any length, finding 61 |
 | `GET /status` and `GET /status/<app>` as platform | 503 each | The node logged `the door of reports-of-the-nodes could not read what it was asked: MachineError("Malformed { reading: \"a byte\" }")`. Not wired: `docs/NOT-WIRED.md` says only the simulator's shell answers what a status asks of the node, so `temper-serve` sends the ask to its door as if `reports-of-the-nodes` were an actor |
 
 ### A second version, and restarts
@@ -143,4 +145,4 @@ Each of these a person needs, and found only in a script, a crate or the library
 
 What works, at `18c715b1`: making a tenant, an issuer and an app; admission refusing an app whose moves break its rule, with the rule named; admitting an app with no rule; deploying it once; moves, with typed refusals that say what would pass (a guard's sentence, a wrong status, a bad input key, a conflict on a repeated key); a repeat of a move answered as a replay; reading a record and its history; `$metadata` and `openapi.json`; and records surviving `kill -9` and restarts on the same disk and bucket.
 
-What doesn't: an app with a rule can't be admitted, even with the rule proven, since the evolution step hasn't landed; a second version of an app with records can't be deployed (`new_version_not_checked_yet`), while a node told of it on its command line serves it anyway (finding 75); records and apps can't be listed; a move's answer names no chain head (finding 74); an empty id read as an outage (finding 58, fixed by this run's push); an id within `RECORD_ID` can't be stored past about 182 bytes, and the node retries it without end (finding 59); a node told of no verdict retries each actor's start hundreds of times (finding 60); `GET /status` isn't wired on a real node; and on a loaded host a node's start often stops at its bucket probe (finding 62).
+What doesn't: an app with a rule can't be admitted, even with the rule proven, since the evolution step hasn't landed; a second version of an app with records can't be deployed (`new_version_not_checked_yet`), while a node told of it on its command line serves it anyway (finding 75); records and apps can't be listed; a move's answer names no chain head (finding 74); an empty id read as an outage (finding 58, fixed by this run's push); an id within `RECORD_ID` can't be stored past about 182 bytes, and the node retries it without end (finding 59); a node told of no verdict retries each actor's start hundreds of times (finding 60); `GET /status` isn't wired on a production node; and on a loaded host a node's start often stops at its bucket probe (finding 62).

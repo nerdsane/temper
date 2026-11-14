@@ -1,4 +1,5 @@
 check: 40-core-build
+line: crates/temper-step/src/lib.rs names std
 why: the step crate reads the OS clock through std.
 
 diff --git a/crates/temper-step/src/lib.rs b/crates/temper-step/src/lib.rs

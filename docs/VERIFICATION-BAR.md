@@ -5,13 +5,13 @@ accurate existing ones, and faster than fastest existing", and "needs to win acr
 multi core. And obviously they need to be correct first and then fast". He named the tools to beat: Bend for the proof
 checker, and Stateright and TLC, "the typescript version" (`tla-ts`), for the explorer.
 
-**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On one core, against Stateright on the
-same step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses `calls:3:3` by 8%; tpp is faster than both on
-`shop` and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
-`shop` and `calls` to Stateright. On the real apps, admission at 8 threads is no faster than at 1.
+**Where it stands: not met.** On accuracy nothing here found a wrong answer from ours. On one core, against Stateright on the same
+step, main's search wins `registry:8`, `shop:3:3` and `shop:4:2` and loses `calls:3:3` by 8%; tpp is faster than both on `shop`
+and `calls`. At 8 threads, with `explorer-speed`'s many-core search, which is not on main yet, ours wins `registry:8` and loses
+`shop` and `calls` to Stateright. On the private ports, admission at 8 threads is no faster than at 1.
 
-This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those stay
-under `work/`. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
+This file holds public results only. The private ports were measured on the laptop, by app id and counts, and those are kept
+outside this repo. Every number here is from a run on the laptop, under `nice -n 5`, on a machine other agents were loading, so
 a wall time is the least of its runs and two rows from different hours can differ by more than the tools do. Instructions
 do not move with load. A row that did not run says so.
 
@@ -44,7 +44,7 @@ To run them again:
 | `calls:3:3`, with sentences | 6.361 | 5.390 | | 1.8 to 2.0 |
 
 - `calls-plain` is the calls machine with no sentence on a refused send. It's the like for like with Stateright and TLC, which keep no run of a refused send.
-- `calls` with sentences (`journal_only`) has the search keep and replay a run for every one of its 1.41 million refused sends, for the report. Only the explorer's own fixtures set `journal_only`: no app's search does (`docs/NOT-WIRED.md`). So no real app pays that, and the row counts work Stateright doesn't do.
+- `calls` with sentences (`journal_only`) has the search keep and replay a run for every one of its 1.41 million refused sends, for the report. Only the explorer's own fixtures set `journal_only`: no app's search does (`docs/NOT-WIRED.md`). So no app outside those fixtures pays that, and the row counts work Stateright doesn't do.
 - What changed since the table below: the move memo looks up by the records part's number first (`4a51a83de`); the store compares a state with a slice's own equality (`a2e4cc77a`); a working table's shard is picked by the hash's high byte, as its bucket was by the low bits (`5590beaec`); and a move's input is shared (`2de3638aa`). On `shop:3:3` that is 31% fewer instructions per generated state, with every count unchanged.
 - Many cores: the threaded search (`explorer-speed`, merged with main and made to start no threads on a small level) is held for Sesh's words under LANDING.md rule 7, as it changes files under `checks/`.
 
@@ -76,11 +76,11 @@ On one core main's search beats Stateright on `registry:8` by 29%, ties it on `s
 tla-ts on `registry:8` and `calls:3:3` and loses `shop:4:2` to both by 1.7 times; tpp beats it on `registry:8` and both `shop` shapes, by
 4.6 and 5.1 times on `shop`, and ours beats tpp on `calls:3:3`. On many cores tpp wins every shape.
 
-Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth.
-`shop` runs through the real step, with the rule read by the real interpreter, and `registry` and `calls` are step functions
-written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`.
-Stateright drives the same step through the same `offered_moves`. `hand` is Stateright on a model written for it. Ours has no
-many-core search on main, so its 8-thread cells are empty here, and the next table measures `explorer-speed`'s.
+Each row is one search under one rule across records, all reaching the same number of distinct states, by the same depth. `shop`
+runs through the production step, with the rule read by the production interpreter, and `registry` and `calls` are step functions
+written by hand. TLC, tpp and tla-ts read a TLA+ module of their own, and `shop` is read from `shop_exact.tla`. Stateright drives
+the same step through the same `offered_moves`. `hand` is Stateright on a model written for it. Ours has no many-core search on
+main, so its 8-thread cells are empty here, and the next table measures `explorer-speed`'s.
 
 | Shape | States | Ours | ours, renaming | Stateright | hand | tpp | tla-ts | TLC |
 |---|---|---|---|---|---|---|---|---|
@@ -119,27 +119,29 @@ Stateright 1.4 to 2.9. Where ours waits on one thread, measured on `shop:4:2` at
 they made into the store in level order (`take_made`) 0.47 s, and on `calls:3:3` building the refused runs 1.00 s of 2.22 s. Those two
 are what is left to share out.
 
-On the 113 private ports through admission's real path (`judge_rules_on`, wired over that branch), one port at a time on the laptop at
-load 3 to 11: all 342 rules' verdicts and searches the same at 1, 2, 4, 8 and 16 threads, run one search after another or side by side,
-and no faster: all ports' admission 11.0 s at 1 thread one after another, 11.3 to 14.2 s side by side at 1 to 16. Proofs are 6 to 8 s of
-it and run one after another, and a search on more threads got slower, which points at what the searches of one app share.
+On the 113 private ports through admission's production path (`judge_rules_on`, wired over that branch), one port at a time on the
+laptop at load 3 to 11: all 342 rules' verdicts and searches the same at 1, 2, 4, 8 and 16 threads, run one search after another
+or side by side, and no faster: all ports' admission 11.0 s at 1 thread one after another, 11.3 to 14.2 s side by side at 1 to 16.
+Proofs are 6 to 8 s of it and run one after another, and a search on more threads got slower, which points at what the searches of
+one app share.
 
 Ours with the renaming shortcut, which is what admission runs, reaches fewer states: 3,486 of `shop:3:3`, 9,400 of `shop:4:2`
 and 49,970 of `calls:3:3`. On `registry:8` it can't rename 8 records within its limit, so it reaches them all. No other tool here
 ran with symmetry, so that column compares no like with like, and it gave the same answer as ours without it on every rule that
 finished on both.
 
-`calls` is where ours loses most to Stateright, and most of that is work no other tool does: a report keeps a run for each refused send,
-790,560 of them on `calls:3:3`, and shows each real by replaying every move of it through the step. A scratch build with that loop
-skipped took 3,244 instructions per generated state against Stateright's 5,359, and 3.2 s against 4.4 s in the same minutes, so the
-search itself is not what loses there. The loop stays, as a report's run must be real. First each run read what it shares with the
-last one instead of working it out again, 1.67 levels a run instead of 9: 14,807 instructions per generated state to 9,781, with
-every move still replayed. Then, by Sesh's "3 yes" (decision 116), a prefix two runs share replays once, and a run is shown real as
-a copy of a move is that move, which `renamings_are_lawful` asks: 9,781 to 7,186, against Stateright's 5,577. Every one of the
-15,942 refused runs of the search suite and the 9,311 of the follow-ons came out the same, in order, as did each checker defect. A scratch build held each run to one worked out
-from nothing, on at least 15,948 runs of the search suite and 9,311 of the follow-ons, and none differed. The wall times in the table
-above are from before that; on the build after it, in the same minutes on the loaded laptop, ours took 6.8 to 10.9 s and Stateright
-3.3 to 5.8 s on one core.
+`calls` is where ours loses most to Stateright, and most of that is work no other tool does: a report keeps a run for each refused
+send, 790,560 of them on `calls:3:3`, and shows each is an actual run by replaying every move of it through the step. A scratch
+build with that loop skipped took 3,244 instructions per generated state against Stateright's 5,359, and 3.2 s against 4.4 s in
+the same minutes, so the search itself is not what loses there. The loop stays, as a report's run must be an actual run. First
+each run read what it shares with the last one instead of working it out again, 1.67 levels a run instead of 9: 14,807
+instructions per generated state to 9,781, with every move still replayed. Then, by Sesh's "3 yes" (decision 116), a prefix two
+runs share replays once, and a run is shown actual as a copy of a move is that move, which `renamings_are_lawful` asks: 9,781 to
+7,186, against Stateright's 5,577. Every one of the 15,942 refused runs of the search suite and the 9,311 of the follow-ons came
+out the same, in order, as did each checker defect. A scratch build held each run to one worked out from nothing, on at least
+15,948 runs of the search suite and 9,311 of the follow-ons, and none differed. The wall times in the table above are from before
+that; on the build after it, in the same minutes on the loaded laptop, ours took 6.8 to 10.9 s and Stateright 3.3 to 5.8 s on one
+core.
 
 Read by row, on one core and with no renaming:
 
@@ -189,10 +191,10 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
 
 ### Accuracy
 
-- **The same states.** `same_states.rs`, on every gate run: the real step reaches TLC's count of states and depth on
-  `shop_exact.tla`, at 2 and 2, 3 and 2, and 2 and 3 records, and each rule's first bad run is as long as TLC's. By hand on
-  `shop:3:3`, `shop:4:2`, `calls` up to 1,291,266 and `registry:8`, all six tools count the same distinct states, but for
-  ours with renaming and the first-bad-run stops.
+- **The same states.** `same_states.rs`, on every run of the checks: the production step reaches TLC's count of states and depth
+  on `shop_exact.tla`, at 2 and 2, 3 and 2, and 2 and 3 records, and each rule's first bad run is as long as TLC's. By hand on
+  `shop:3:3`, `shop:4:2`, `calls` up to 1,291,266 and `registry:8`, all six tools count the same distinct states, but for ours
+  with renaming and the first-bad-run stops.
 - **`shop.tla` did not show this before.** `checks/explorer/src/compare.rs` compares the search's states with TLC's after
   reading each down to the module's variables, and `shop.tla` leaves out which invoice a refusal came from. So the two
   "agreed" at 1,144 and 664 states. That is no bug in the search, but it was no check of the count either, and `shop_exact.tla` is.
@@ -210,15 +212,15 @@ passed on as a parameter. Ours and Stateright search the Rust model and stop at 
   which is outside those proofs. `same_states.rs` holds each form
   to TLC at the size that finds it, on the same states and first bad run, and at too few, where TLC finds nothing either. The
   number must be a literal: a rule comparing a count with a field or a sum of fields is not followed.
-- **What that cost.** Nothing on real rules: on the private ports, on the laptop, the second step before and after this gave every
-  rule the same verdict, depth, states and moves tried, as none of them compares a count of records with a number. Their counts
-  are in `work/`. On the public sample `lamps` with those two rules, the second step now finds both false, at 3 and at 4 lamps, on
-  249 and 990 states.
-- **Not exercised:** TLC or tla-ts on a real app's rule. No tool here reads an app but through the one step, so what holds real
-  rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps above.
-  The tools not run: Spin, Alloy, FizzBee and P, none pinned here.
+- **What that cost.** Nothing on actual apps' rules: on the private ports, on the laptop, the second step before and after this
+  gave every rule the same verdict, depth, states and moves tried, as none of them compares a count of records with a number.
+  Their counts are kept outside this repo. On the public sample `lamps` with those two rules, the second step now finds both
+  false, at 3 and at 4 lamps, on 249 and 990 states.
+- **Not exercised:** TLC or tla-ts on an actual app's rule. No tool here reads an app but through the one step, so what holds
+  actual apps' rules to an outside reading is Stateright on the same step, which shares that step's meaning, and the small apps
+  above. The tools not run: Spin, Alloy, FizzBee and P, none pinned here.
 
-### Where the real step's instructions went
+### Where the production step's instructions went
 
 `shop:3:2`, instructions per generated state, by the same search and the same states throughout:
 
@@ -242,7 +244,7 @@ worked out again. `checks/47-determinism` allows this crate no thread-local, no 
 of its own, so the tables hash the same on every run and the locks are `temper_io::shared`.
 
 The step reads the move and the records of its own actor and nothing else, and each move of a search has one time and one
-principal, so what it said it says again, and that is the one thing that makes a real move cheap. It runs no second meaning:
+principal, so what it said it says again, and that is the one thing that makes an actual move cheap. It runs no second meaning:
 the step still decides each first time, and `same_states.rs` holds each saved refusal to the step.
 
 What these tables are worth, measured: with the step from before them grafted onto today's main, the same states cost 164,773
@@ -290,8 +292,8 @@ question's own fact `false`, which refutes the question, as `mutation.rs` doesn'
 | Logos, instructions | 6.7 M | 83.7 M | 86.7 M |
 
 Ours runs in process and each of those starts a process. Ethos reads cvc5's rule files each run, and no proof took it under about
-200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are in
-`work/`: there, every proof Ethos accepts ours accepts too.
+200 M instructions. The largest public proof is 528 commands. Of the private ports, the same comparison and its counts are kept
+outside this repo: there, every proof Ethos accepts ours accepts too.
 
 **Bend: the same work, in `checks/checker-bar`.** Bend checks dependent types by reduction and ours checks the steps of a
 refutation, so `checks/checker-bar` writes Bend's own bench, `proofs_<n>`, as questions with the same rewrites, and Temper's

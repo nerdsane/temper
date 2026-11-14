@@ -1,4 +1,5 @@
 check: 49-quint-walks-the-step
+line: press on r0: the Pager at r0 differs: Quint has
 why: S-IR-04: the entry's variant: a move's effects apply in v1's sequential order, so one reads what an earlier one wrote, and the step's result differs from Quint's, whose next state reads the state before the move.
 
 diff --git a/crates/temper-step/src/interpret.rs b/crates/temper-step/src/interpret.rs

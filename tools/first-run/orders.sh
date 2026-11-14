@@ -8,6 +8,9 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
 built=${CARGO_TARGET_DIR:-$root/target}/debug
+# What the crates fill.rs links depend on: under the build directory a runner names (CARGO_BUILD_BUILD_DIR), where cargo
+# keeps every crate's own output, and only each package asked for is copied up beside the target's debug directory.
+deps=${CARGO_BUILD_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}}/debug/deps
 tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 authored=$root/docs/first-run/orders.qnt
@@ -76,7 +79,7 @@ big=123456789012345678901234567890
 place() { printf '{"label":"%s","total":"%s","due":1700000000000}' "$1" "$2"; }
 
 # ---- the author's tool: the marked part, by the real generator ----
-rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" --extern "temper_check=$built/libtemper_check.rlib" \
+rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
 "$base/fill" "$authored" "$spec" "$base/out/read" || exit 1
 echo "\$ fill docs/first-run/orders.qnt  # the loader read: $(cat "$base/out/read")"
@@ -108,6 +111,11 @@ echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 serving=(--app "$prefix_a" "$hash" "$base/stores/$prefix_a/$hash" --app "$prefix_b" "$hash" "$base/stores/$prefix_b/$hash")
 start_node "${serving[@]}"
 wait_for_life 2
+# The platform gives ann the app's `owner` role, as UniKon's control plane gives each installer, through the platform's
+# grant route, which the library's built-in statements permit. On a node told of the app with --app, the version it
+# loaded decides who may propose, and lets an owner (decision 193 (c), B1 read as (b)).
+call platform POST "/tenants/$tenant/apps/$a/grants" "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}"
+call platform POST "/tenants/$tenant/apps/$b/grants" "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}"
 # The bundle's bytes as admission read them, since its hash is over them.
 call ann POST "/apps/$a/bundles" "@$spec"
 call ann POST "/apps/$b/bundles" "@$spec"

@@ -1,11 +1,12 @@
 check: 49-one-loader
+line: one-loader: a bundle with a second rules file beside the spec: it loads
 why: S-IR-01: the loader takes a .toml file beside the spec as a second rules file and keeps its text for the runtime, while the IR the prover reads comes from the spec alone. This is v1's cross-invariants.toml, which replaced the whole spec while verify-ioa never loaded it. A bundle is one spec plus the modules it names, so the file must be refused as not of a bundle.
 
 diff --git a/crates/temper-check/src/loader.rs b/crates/temper-check/src/loader.rs
-index 530427a1..b0b280ca 100644
+index 227c3ee43..804366e10 100644
 --- a/crates/temper-check/src/loader.rs
 +++ b/crates/temper-check/src/loader.rs
-@@ -57,12 +57,15 @@ pub struct Admitted {
+@@ -60,11 +60,14 @@ pub struct Admitted {
      pub module_sources: BTreeSet<Vec<u8>>,
      pub parents: BTreeSet<Vec<u8>>,
      pub templates: Vec<TemplateUse>,
@@ -13,14 +14,13 @@ index 530427a1..b0b280ca 100644
 +    pub rules_file: Option<String>,
  }
  
- /// Reads a bundle's files into the one IR through the one skin, and checks it.
  pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadRefusal> {
      let mut spec: Option<&BundleFile> = None;
      let mut sources: Vec<(&BundleFile, Vec<u8>)> = Vec::new();
 +    let mut rules_file: Option<String> = None;
      for file in files {
          if file.text == temper_quint::library::TEXT {
-             // The library beside a spec, for Quint's tools to read, is what ships with the kernel. It is no
+             continue;
 @@ -78,6 +81,8 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
              spec = Some(file);
          } else if file.path.ends_with(MODULE_SOURCE) {

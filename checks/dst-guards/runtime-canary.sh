@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# The runtime hold's canaries (decision 207), which checks/60-no-phase-without-faults runs after the guard's own. What
+# the guard's walk can't see, the run refuses: while its faults are held, the fronts take no caller not marked as the
+# install path's (scenarios/suite/front.rs `Front::drive`), and a node no ask but under that mark
+# (crates/temper-sim/src/lib.rs `Sim::refuse_while_held`, first in `Sim::call` and `Sim::send`). Each patch in
+# guard-canaries/runtime/ goes into a worktree of HEAD, and storm seed 0 runs there, the scenarios binary as dst runs it
+# (env -i, an empty directory): it must exit 1 with the words its `# expect:` line names. The clean tree's seed 0 must
+# pass. Exit 1 when a canary is not refused so, and 2 when this could not show it (the clean seed failing among that).
+# No canary reaches the row-move entry (`Sim::when_a_row_moves`): it hands a held request on only when a pointer turn
+# moves a row, and at storm seed 0 none does, on any node, while a setup holds the faults, so the request goes after
+# they begin, under them (run/logs/dstp-B/held-entries-runtime-canaries-35025690c.log in the records). Its refusal is
+# held by the guard's order rule alone.
+set -uo pipefail
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
+# A fixed worktree and target for each, so a run after this one builds only what changed.
+base="${CARGO_TARGET_DIR:-$PWD/target}"
+seed0() { # seed0 <tree> <target>: storm seed 0's exit, and its failure line in `said`
+  (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios) || return 2
+  local d rc; d=$(mktemp -d)
+  (cd "$d" && timeout 3600 env -i "$2/debug/temper-scenarios" --run a_storm_holds_every_invariant --seed 0 \
+    < /dev/null > out.txt 2> err.txt); rc=$?
+  said=$(grep -h '^a_storm_holds_every_invariant seed 0: ' "$d/out.txt" "$d/err.txt" | tail -1)
+  rm -rf "$d"
+  return $rc
+}
+seed0 "$PWD" "$base/runtime-clean"; clean=$?
+if [ "$clean" != 0 ]; then
+  echo "runtime canaries: the clean tree's storm seed 0 exits $clean, so no canary can be told from it: ${said:-}" >&2
+  exit 2
+fi
+missed=0
+for patch in guard-canaries/runtime/*.patch; do
+  [ -e "$patch" ] || continue
+  name=$(basename "$patch" .patch)
+  want=$(sed -n 's/^# expect: //p' "$patch")
+  [ -n "$want" ] || { echo "runtime canary $name: names no message by an \`# expect:\` line" >&2; exit 2; }
+  tree="$common/temper-v2/runtime-canary-$name"
+  git worktree remove -f "$tree" 2>/dev/null; rm -rf "$tree"; git worktree prune
+  git worktree add -q --detach "$tree" HEAD || exit 2
+  git -C "$tree" apply "$PWD/$patch" || { echo "runtime canary $name: does not apply to HEAD" >&2; git worktree remove -f "$tree"; exit 2; }
+  seed0 "$tree" "$base/runtime-$name"; planted=$?
+  git worktree remove -f "$tree"
+  if [ "$planted" = 1 ] && [[ "$said" == *"$want"* ]]; then
+    echo "runtime canary $name: caught at run time: ${said#a_storm_holds_every_invariant seed 0: }"
+  else
+    echo "runtime canary $name: MISSED, storm seed 0 exited $planted without \"$want\": ${said:-nothing said}"
+    missed=1
+  fi
+done
+exit $missed

@@ -1,5 +1,9 @@
 # The upload model, held to what the second plant round found, with the sweep chosen
 
+> The first `upload`, which this copy began beside, was retired on 13 November (decision 204 (b)): it modelled the sweep from before decision 164 (f). Where this file names `upload` or `../upload`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), a reading found that `a_commit_names_the_bytes_its_upload_stored` (U-1) holds with every rule in or out: the step stores the same hash it later compares. It stays: it is the only catch of a plant of the second round (`RESULTS.md`). It is caught by planted bugs (round 2), not by a race.
+
 S-READ-08: a file's bytes go first under an unnamed prefix with their upload time, a move names them by hash, the holder moves them to their name as pending work, and a sweep removes what has outlasted the dedup window. `../upload` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS.md`, 10 November, on `work/plant-round-2` until it lands) found three things it can't read, and while its finding F-1 waited for Sesh. C-11's default keeps that model's logic as it is and puts anything new beside it, so this is a copy with those findings, and with both answers to F-1: Sesh's pause and the sweep that was built. It is checked to a stated size and proves nothing for any size.
 
 ## What it is
@@ -20,7 +24,7 @@ One more rule is the host's, and only a pause needs it: `an_up_actor_moves_its_b
 
 The third independent round (`RESULTS-round-3.md`) caught six of its eight plants. Of the two it missed:
 
-- **UR3-1, the once-a-window bound read from the sweep's own bookkeeping.** `at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from the same `last_sweep` its guard reads, so a sweep that records its cutoff as its time ran twice in a window and passed. A ghost `swept_at`, set in `next_state` from the clock at each sweep that runs, and `no_two_sweeps_in_one_window` read it (S-READ-08). It adds no state. The built sweep on `work/files-land` stores the time its go-ahead commits and gates the next on that plus the window (`crates/temper-kernel/src/control.rs` there), so it has no such hole.
+- **UR3-1, the once-a-window bound read from the sweep's own bookkeeping.** `at_most_one_sweep_a_window` reads `swept_early`, which the sweep's step sets from the same `last_sweep` its guard reads, so a sweep that records its cutoff as its time ran twice in a window and passed. A ghost `swept_at`, set in `next_state` from the clock at each sweep that runs, and `no_two_sweeps_in_one_window` read it (S-READ-08). It adds no state. The built sweep on `work/files-land` stores the time its go-ahead commits and holds the next until that time plus the window (`crates/temper-kernel/src/control.rs` there), so it has no such hole.
 - **`a-commit-goes-through-while-the-app-is-held`, outside this model's promises.** S-EVOLVE-15's default refuses moves under a hold, but that is `conversion`'s row (`docs/MODELS.md`), not this one's; the hold is here as the world the sweep runs in, and a commit just under a hold leaves no state one just before it doesn't.
 
 UR3-2 is left as it stands. `unnamed_bytes_do_not_stay_for_good` is read at the size's last tick, so a sweep that takes bytes a tick after their window fails it, which SPEC allows. Excusing an object whose window ends at the last tick would narrow what the property reads, so it waits for Sesh's words.

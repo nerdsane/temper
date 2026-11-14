@@ -1,5 +1,7 @@
 # The pending-work model, held to what the second plant round found
 
+> The first `pending-work`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `pending-work` or `../pending-work`, it means that copy as it stood at main `12d937200`.
+
 S-WORK-17: a logged move can retry, cancel or fail a pending timer, intent, message or outside call, while that work goes on running. `../pending-work` is this model as it stood when the second independent plant round (`../plant-round-2/RESULTS-2.md`, 10 November, on main) found three things it doesn't read. C-11's default keeps that model as it is and puts anything new beside it, so this is a copy with those findings in. It is checked to a stated size and proves nothing for any size.
 
 ## What it is

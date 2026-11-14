@@ -60,14 +60,14 @@ below, as far as it reaches.
 - **What the rules lean on**: the sort check is right (`eval_sorted`), substitution of many variables at
   once means what it should and refuses to capture (`eval_subst`), renaming bound variables keeps a term's
   value (`eval_renamed`), and the normal form keeps it (`normalForm_value`).
-- **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`). The
-  gate's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
+- **Stored proofs have gone through both checkers** (`translate/both.py`, results in `both.out`).
+  Admission's translator wrote cvc5's proofs into the one proof language, kept in `stored/`, and Lean's kernel
   runs Lean's checker on them, on the very text the Rust checker reads:
   - 30 solver proofs and 5 agent's proofs, all the manifest accepts, are accepted by both (`Replay/`).
   - 152 hand-written refused proofs are refused by both (`Replay/RefusedCorpus.lean`), each at the same
     command, but for what "Where the two differ" lists. Of a question it can't read, Lean's side is the
     reader's refusal.
-  - 3 proofs citing a real lemma the Rust checker must not hold, under declarations they can't share or as
+  - 3 proofs citing an accepted lemma the Rust checker must not hold, under declarations they can't share or as
     another checker's, are refused by it. Lean's reader refuses the first kind too and doesn't model the second.
   - 565 cases in `both/steps.txt` hold rows' edges: every shape a review of these proofs found the two treat
     differently, and shapes that a plant in the Rust would otherwise slip past. Each is marked and goes through
@@ -75,7 +75,7 @@ below, as far as it reaches.
     a case or a stored proof, and a bug it doesn't list may still go unseen.
   - 8 whole proofs on a question with no model (`both/whole.txt`), so that a proof reaching `false` is
     seen with a scope open and cut short.
-- **A broken proof is refused** (`Replay/Refused.lean`): a real proof cut short, with a fact removed, with a
+- **A broken proof is refused** (`Replay/Refused.lean`): an accepted proof cut short, with a fact removed, with a
   step edited, with premises swapped, and citing a lemma nobody proved.
 - **Two of them, said with no model or formula in sight** (`Replay/InPlainWords.lean`):
   `counter_stays_in_bound` over integers, and `unique_owner_for_any_number_of_records` over any type of
@@ -83,7 +83,7 @@ below, as far as it reaches.
 - **Accepted proofs mean a rule holds** (`../link/`, which has its own `check.sh`).
   `accepted_proofs_mean_the_rule_holds` joins this proof to the translation's: if the translation asks
   questions of a rule and the checker accepts a proof of each, the rule holds on every run.
-  `Link.Billing.paid_is_never_negative` does it for one real rule: the translation's three questions,
+  `Link.Billing.paid_is_never_negative` does it for one concrete rule: the translation's three questions,
   printed, two proved by cvc5 and one by hand, from when the checker refused cvc5's proof of `open`
   (`../link/README.md`), and all three accepted by both checkers.
 - **Planted bugs each break what they should** (`plants/run.py`, results in `plants.out`): a rule made
@@ -94,7 +94,7 @@ below, as far as it reaches.
   wrote these plants and the proofs: no other agent has tried them yet, as AGENTS.md asks. `plants/rust.py`
   plants bugs in the Rust the same way (`plants_rust.out`): the first 102 are the independent check's, and
   the agent that wrote the cases wrote the rest. With `--gate` it holds them to what `checks/43-small-checker`
-  runs, with no Lean (`plants_gate.out`), along with what only the gate reads, from an audit of it.
+  runs, with no Lean (`plants_gate.out`), along with what only that check reads, from an audit of it.
 
 ## What Verus proves of the Rust
 
@@ -343,7 +343,7 @@ and each keeps only what is Bool-sorted, as `checkedConclusion` does.
 
 ## Where the two differ
 
-C-12 wants Verus to prove the Rust applies exactly these rules, and the gate to fail if they disagree.
+C-12 wants Verus to prove the Rust applies exactly these rules, and the checks to fail if they disagree.
 These are the differences known. `both.py` and the cases find a difference where they reach, and only
 Verus can say there are no others.
 
@@ -371,7 +371,7 @@ Verus can say there are no others.
   has `.app .and []`, and a row of `Singleton` or `List` has no `Row` in Lean: no row of the table writes either but as
   `Lists.lean` does, and that is read off the table, not proved. `is_key` answers for a sort outside the table where Lean
   has no such sort, and `sig_fits` is why a run has none. An independent read of the two, rule by rule, found no other.
-- **The gate runs these only where it has Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
+- **The checks run these only where they have Lean.** `checks/49-lean-checker` runs `check.sh`, and a machine with
   no Lean can't pass it. So `checks/43-small-checker` also holds the Rust checker to every case here, with no
   Lean, though only `check.sh` holds the two to each other.
 - **The two tables are one only where the data is.** `Rows.lean` comes from the Rust table's schema rows,
@@ -399,13 +399,13 @@ Verus can say there are no others.
   With (1) and the second way of (2), each lemma in `known` is one `lean::accepts` took, which
   `accepted_proof_refutes_the_facts` says is refuted, under its own question's declarations: the bullet above says what
   is not modelled of a lemma cited under others.
-- **The gate's mutation corpus doesn't go through Lean.** Only the corpus above does, and the few broken
-  proofs in `Replay/Refused.lean`.
-- **`arith_trichotomy` takes its two literals in one order.** cvc5 writes them in either, and both are sound, but the
-  gate's mutants hold that a proof with a step's premises swapped is broken, and a rule that takes both orders
+- **The mutation corpus `checks/43-small-checker` runs doesn't go through Lean.** Only the corpus above does, and
+  the few broken proofs in `Replay/Refused.lean`.
+- **`arith_trichotomy` takes its two literals in one order.** cvc5 writes them in either, and both are sound, but
+  that check's mutants hold that a proof with a step's premises swapped is broken, and a rule that takes both orders
   accepts that mutant. So the row asks for `=`, `<`, `>` in that order, and a proof written the other way is refused.
-- **The questions are the gate's, written by the kinds SPEC names**, since no app's questions exist yet. A
-  real question may need a rule the table lacks too, and then its proof is refused, never accepted wrongly.
+- **The questions are the manifest's, written by the kinds SPEC names**, since no app's questions exist yet. An
+  app's question may need a rule the table lacks too, and then its proof is refused, never accepted wrongly.
   Nothing here handles `Real`, division, strings or bit-vectors, and neither does the Rust checker.
   cvc5 reasons about integers through real numbers now and then: `arith-int-geq-tighten` and `arith-int-eq-conflict`.
   The translator writes those steps in integers, `int_geq_scaled` and `int_eq_scaled`, where it can read back each step
@@ -427,7 +427,7 @@ python3 -I translate/rows_from_table.py <table.rs>   # writes Rows.lean, RuleTab
 proof-gate translate <question> --cvc5 <path>   # a question's proof, for stored/
 ```
 
-`check.sh` runs Lean in the same memory-limited scope the gate's checks use, since `temper-v2` has no
+`check.sh` runs Lean in the same memory-limited scope the checks use, since `temper-v2` has no
 command for it. `translate/proof_to_lean.py` is untrusted, as every translator is.
 
 ## Where things are
@@ -446,7 +446,7 @@ command for it. `translate/proof_to_lean.py` is untrusted, as every translator i
 | `Checker/Proof.lean` | commands, the checker, and what accepting a proof means |
 | `Checker/Witnesses.lean` | false rows that aren't sound, and which signatures have models |
 | `translate/` | reading the proof language into Lean, and running both checkers |
-| `stored/` | cvc5's proofs of the gate's questions, in the proof language |
+| `stored/` | cvc5's proofs of the manifest's questions, in the proof language |
 | `both/` | the cases each row's edges, whole proofs and signatures go through both on |
 | `Replay/` | what went through both, generated, plus `InPlainWords` and `Refused` |
 | `plants/run.py` | the planted bugs in Lean's rules and meanings |

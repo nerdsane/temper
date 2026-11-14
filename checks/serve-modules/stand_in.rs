@@ -14,10 +14,12 @@ use std::{env, fs};
 
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::hash::bundle_hash;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::kinds::policy::{ActionRef, Decision, Policy, ReadFields, RecordRef, Statement, What, Who};
+use temper_ir::kinds::policy::{
+    ActionRef, AppChange, Decision, Policy, ReadFields, RecordRef, RoleRef, Statement, What, Who,
+};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::kinds::record::{Field, Record};
 use temper_ir::kinds::{App, BundleLimit};
@@ -92,11 +94,11 @@ fn action(called: &str, sources: Sources, input: InputSchema, effects: Vec<Effec
 fn the_app() -> App {
     let statuses = ["Asked", "Answered", "Failed"];
     let any = || Sources::Statuses(statuses.iter().map(|one| name(one)).collect());
-    let paths = || OutcomePaths {
-        applied: Some(name("took_answer")),
-        failed: Some(name("call_failed")),
-        unknown: None,
-        refused: None,
+    let paths = || ModulePaths {
+        applied: vec![name("took_answer")],
+        failed: vec![name("call_failed")],
+        unknown: vec![],
+        refused: vec![],
     };
     let mut actions = vec![
         action(
@@ -127,6 +129,12 @@ fn the_app() -> App {
         what,
         condition: None,
     };
+    let owner = |change: AppChange| Statement {
+        decision: Decision::Permit,
+        who: Who::Role(RoleRef(name("owner"))),
+        what: What::ChangesOfApp(change),
+        condition: None,
+    };
     let zero = || Some(Value::Int(Int::from_i128(0)));
     App {
         records: vec![Record {
@@ -144,8 +152,12 @@ fn the_app() -> App {
         }],
         policy: Policy {
             groups: vec![],
-            roles: vec![],
+            roles: vec![name("owner")],
             statements: vec![
+                owner(AppChange::Propose),
+                owner(AppChange::Deploy),
+                owner(AppChange::GiveGrant),
+                owner(AppChange::TakeGrant),
                 person(What::Moves {
                     record: RecordRef(name("Order")),
                     actions: actions.iter().map(|one| ActionRef(one.name.clone())).collect(),
@@ -211,6 +223,7 @@ fn run(out: &str, program: &str, modules: &str) -> Result<String, String> {
         refused_at: None,
         rules: vec![],
         log_positions: vec![],
+        compared_with: None,
         basis: Basis {
             trusted_base: vec![A_STAND_IN.to_owned()],
             not_yet_proven: vec![A_STAND_IN.to_owned()],

@@ -310,7 +310,9 @@ impl Txn for Rows {
         let under = self.0.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _: &str, _: u64, _: &[u8], _: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -361,6 +363,7 @@ impl<M: ActorMachine> World<M> {
     fn do_move(&mut self, action: &str, who: &str, input: Vec<(String, Value)>) -> Result<Vec<u8>, MachineError> {
         self.keys += 1;
         let asked = MoveRequest {
+            set: name(ORDER),
             action: name(action),
             record: id(ACTOR),
             input,

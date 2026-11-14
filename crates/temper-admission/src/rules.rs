@@ -10,11 +10,12 @@ use std::string::ToString;
 
 use temper_check::checker::basis::{Basis, issue};
 use temper_check::checker::table::this_checker;
-use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, RuleKind, Verdict};
+use temper_check::checker::verdict::{Assumes, Exploration, Facts, ProofOutcome, RefusedAs, Verdict};
 use temper_check::explorer::report::{Ending, Report};
 use temper_check::explorer::{AppReport, Budget, explore_app};
-use temper_check::obligation::{Asking, NoQuestion, obligations_of, reach_of};
+use temper_check::obligation::{Asking, NoQuestion, kind_of, obligations_of, reach_of};
 use temper_ir::kinds::App;
+use temper_ir::kinds::principal::Cause;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::verdict_record::{RuleOutcome, RuleVerdict};
 
@@ -44,13 +45,16 @@ pub struct RuleJudgement {
     pub refused: Option<RefusedProof>,
     /// What would fix it, if it was rejected.
     pub fix: Option<&'static str>,
+    /// The one record's type its search follows, for a record's liveness rule: a state that holds two is read as
+    /// answered, so a run two make is beyond what it searched (S-VERIFY-04's bound, printed).
+    pub follows: Option<String>,
 }
 
 /// What the second step made of an app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RulesJudged {
     pub rules: Vec<RuleJudgement>,
-    /// Each search of sends no rule's search holds, as (what it covers, how it ended).
+    /// Each search of sends no rule's search holds, as (what it covers, how it ended and to what bounds).
     pub sends: Vec<(String, String)>,
     /// Stored states over every search.
     pub states: u64,
@@ -114,13 +118,19 @@ fn no_question_text(why: NoQuestion) -> &'static str {
     }
 }
 
-fn kind_of(rule: &Rule) -> RuleKind {
-    match rule.form {
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
-        RuleForm::SingleRecord { .. }
-        | RuleForm::CrossRecord { .. }
-        | RuleForm::Step { .. }
-        | RuleForm::Policy { .. } => RuleKind::Safety,
+/// What fixes a rule whose search found a send its receiver refuses, where the send names no path for a refusal. A
+/// message or a make may be given one; an intent has none, so only a guard is open to it. A refused send's run always
+/// ends on its delivery (`refuse_send` is the `Deliver` arm's).
+const MESSAGE_FIX: &str = "its search found a message or a make its receiver refuses, where it names no path for a \
+    refusal: guard the move that sends it, or give it a path for a refusal";
+const GUARD_FIX: &str = "its search found an intent its receiver refuses, and an intent has no path for a refusal: \
+    guard the move that asks for it";
+
+/// The fix for a run that ends on this refused send, by what the send is.
+fn send_fix(run: &[AppMove]) -> &'static str {
+    match run.last() {
+        Some(AppMove::Deliver { row, .. }) if row.cause == Cause::Message => MESSAGE_FIX,
+        Some(_) | None => GUARD_FIX,
     }
 }
 
@@ -176,7 +186,10 @@ pub fn judge_rules_under(
     }
     let mut sends = Vec::new();
     for searched in &report.sends {
-        sends.push((searched.rule.clone().unwrap_or_default(), said_by(searched)));
+        // As the vacuity step's line of a search does: how it ended, how far it went and the bounds it searched to.
+        let printed = format!("{searched}");
+        let said: Vec<&str> = printed.lines().map(str::trim).collect();
+        sends.push((searched.rule.clone().unwrap_or_default(), said.join("; ")));
         if matches!(searched.ending, Ending::SendRefused(_)) {
             defect = Some(said_by(searched));
         }
@@ -242,6 +255,11 @@ pub fn judge_rules_under(
             reach: reach_of(app, rule),
             exploration,
             proof: outcome,
+            // Not read from the question: it is what every question asked today assumes, and nothing here computes it.
+            // A record's liveness rule is asked that what it leads to holds at once wherever its condition does, which
+            // assumes nothing of what the kernel does, and any other liveness rule is asked nothing (`obligations_of`),
+            // so the checker's clause on a proven liveness rule holds only as far as that does. A question that asks of
+            // a fair step, or of someone acting, must set this from what it asks.
             assumes: Assumes::OnlyWhatTheKernelDoes,
         };
         let basis = Basis::today(solver.clone(), this_checker(), Vec::new(), Vec::new());
@@ -265,7 +283,20 @@ pub fn judge_rules_under(
             spent,
             not_asked,
             refused,
-            fix: issued.suggested_fix(),
+            // A run that ends on a send its receiver refuses shows the send's claim false, so the fix is the send's.
+            fix: if let Ending::SendRefused(run) = &searched.ending {
+                Some(send_fix(&run.moves))
+            } else {
+                issued.suggested_fix()
+            },
+            follows: match &rule.form {
+                RuleForm::RecordLiveness { record, .. } => Some(record.as_str().to_string()),
+                RuleForm::SingleRecord { .. }
+                | RuleForm::CrossRecord { .. }
+                | RuleForm::Liveness { .. }
+                | RuleForm::Step { .. }
+                | RuleForm::Policy { .. } => None,
+            },
         });
     }
     let explored = report

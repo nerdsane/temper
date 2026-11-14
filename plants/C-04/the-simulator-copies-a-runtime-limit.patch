@@ -1,12 +1,13 @@
 check: 47-sim-runs-production
+line: crates/temper-sim/src/runs.rs STATED_SKEW_MS = 4000 copies
 why: C-04: the simulator states the runtime's STATED_SKEW_MS again as a number of its own, a second copy of one limit, which drifts from the runtime's the day either changes.
 
 diff --git a/crates/temper-sim/src/runs.rs b/crates/temper-sim/src/runs.rs
-index e5a17fd51..ae0aedf43 100644
+index be1114217..974f8dd88 100644
 --- a/crates/temper-sim/src/runs.rs
 +++ b/crates/temper-sim/src/runs.rs
-@@ -172,3 +172,7 @@ impl Runs {
-         })
+@@ -208,3 +208,7 @@ impl Runs {
+         )
      }
  }
 +

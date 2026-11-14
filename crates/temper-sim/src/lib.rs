@@ -26,6 +26,7 @@ mod recording;
 mod roll;
 mod runs;
 mod sustained;
+pub mod vault;
 mod watch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,8 +46,12 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants};
+pub use temper_host::modules::{BesideABundle, ModulesStore};
+use temper_host::modules::{FoundBundles, FoundIn};
 use temper_host::node_task;
-use temper_host::pointers::{BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, waiting_key};
+use temper_host::pointers::{
+    BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
+};
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -64,9 +69,10 @@ use temper_kernel::refusal::TypedRefusal;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::start::{
-    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, app_status_of,
+    AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, actor_report,
+    app_status_of,
 };
-use temper_kernel::status::{ActorReport, Placed};
+use temper_kernel::status::{ActorReport, KernelCommit, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
@@ -76,10 +82,10 @@ use temperd_dst::messaging::MessagingTuning;
 use temperd_dst::net::wake_sent;
 use temperd_dst::replay::parse_file_key;
 use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
-pub use temperd_dst::{IoId, ReadFailed, Schedule, Step};
+pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-use temperd_execution::facts::NodeReads;
+use temperd_execution::facts::{NodeReads, WithFiles};
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
 use temperd_messaging::{NeverRan, SendError};
@@ -87,6 +93,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
+pub use vault::{NodeVault, VaultAt, VaultDraws};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -449,6 +456,10 @@ pub struct Options {
     pub rates: Vec<(FaultKind, u32)>,
     /// The kinds of partition a seed picks from.
     pub cut_shapes: Vec<CutShape>,
+    /// A partition that keeps one side from the bucket takes a minority of the nodes for that side, so most of the
+    /// cluster keeps the store through it (the lead's ruling, 11 November, for the suite's storm). A cut between peers
+    /// alone may take any side, and every node's loss of the bucket stays every node's. Off by default.
+    pub bucket_cuts_take_a_minority: bool,
     /// One ordinary move in this many is the elected scanner's next scan, as if its time had come, so a
     /// run of a few simulated minutes sees wakes. None by default.
     pub scan_every: usize,
@@ -472,6 +483,11 @@ pub struct Options {
     /// held to a host alone as serve holds it (`temper_egress::cluster_api::host_alone`). Each node's egress door refuses
     /// an app's call to any of them, on every hop, as serve's does (S-DOOR-07). None by default, as serve given none.
     pub api_names: Vec<String>,
+    /// The kernel commit each node's operator names (serve's `--kernel-commit`), for a development build. A node says it
+    /// runs the commit a release stamped into it, or else this one, by production's own rule
+    /// (`temper_host::status::kernel_commit`), and with neither it names none, as serve given none (S-CLUSTER-07). The
+    /// scenarios binary is never stamped, so in a run this is the whole of it. None by default.
+    pub kernel_commit: Option<String>,
     /// What the operator states for the overdue timers of each app named here by one of its actors (B-10).
     pub overdue_fires: Vec<(String, StatedOverdue)>,
     /// How many steps go by between two looks at the whole world, by every core's own rules and by the assertion library,
@@ -500,11 +516,19 @@ pub struct Options {
     pub work_between_faults: usize,
     /// The outside world this run's nodes reach. With it, every node up runs its outside work as a node does
     /// (S-WORK-07), and that work takes a turn on every transition, unless its node is stalled. Its node's death
-    /// takes it, and a node that boots starts it again. What a node hears of its actors' commits is the seam's node
-    /// part, so such a run has `seam` on.
+    /// takes it, and a node that boots starts it again. A node tells its work each commit it confirms as a node's program
+    /// is configured (`temperd_execution::Config::of_a_node`'s `tell_commits`), seam or none, so the world turns no seam
+    /// on: a run that wants the seam says so.
     pub outside: Option<OutsideWork>,
     /// What each node finds of each app's modules. A node's outside work runs them, so a run with these has `outside` too.
     pub modules: Vec<ModulesOfApp>,
+    /// The cluster's root key, as each node's program reads it from its configuration (serve's `--root-key`). None by
+    /// default.
+    pub root_key: Option<temper_kernel::seal::KeyBytes>,
+    /// Where each node keeps the key table and the vault, as a node's program is told (`--vault-store`). With it, each
+    /// life of each node keeps the real vault over the world `VaultAt` names under `root_key` ([`Sim::vault`]), so a run
+    /// with it has a root key too. It turns no seam on. None by default.
+    pub vault: Option<VaultAt>,
 }
 
 /// What a node finds of one app's modules, each as a verdict named it: the name of an actor of that app, the app, and for each
@@ -538,8 +562,10 @@ impl Default for Options {
         Self {
             nodes: vec![1, 2, 3],
             steps: 1_500,
-            // Damage to a node's disk has a scenario of its own, since the pinned runtime does not
-            // keep its facts under it.
+            // `DiskCorrupted` is left out of these defaults, and so out of the storm: the pinned runtime lets a
+            // changed byte on a node's disk go unnoticed, and its next snapshot carries the byte to the bucket
+            // (DST-FINDINGS 6, open in the runtime). Until this kind is turned on, C-09's simulator, which "injects
+            // every fault at that boundary", torn writes and other disk faults among them, is not met for it.
             faults: FaultKind::ALL
                 .into_iter()
                 .filter(|kind| *kind != FaultKind::DiskCorrupted)
@@ -552,17 +578,21 @@ impl Default for Options {
             plant: None,
             rates: vec![],
             cut_shapes: CutShape::ALL.to_vec(),
+            bucket_cuts_take_a_minority: false,
             scan_every: 0,
             plant_illegal_steps: None,
             keep_log: false,
             outside: None,
             modules: vec![],
+            root_key: None,
+            vault: None,
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
             store: None,
             operator: OperatorConfig::default(),
             api_names: vec![],
+            kernel_commit: None,
             overdue_fires: vec![],
             steps_between_whole_looks: 1,
             listings_fail: false,
@@ -578,6 +608,71 @@ impl Default for Options {
 }
 
 impl Options {
+    /// A seed's run of the suite's storm (decision 191 (a)): the defaults, with the faults this seed draws, as
+    /// temperd's own storm draws its mix (vendor/temperd/crates/dst/src/scenarios/swarm.rs, `Swarm::draw`). Each
+    /// family of faults is on in about three seeds of four, each family on its own, and an on family's weights are its
+    /// kinds' usual weights times 1, 2 or 4. A seed that drew no fault family on gets one (a roll is none), so no seed
+    /// runs without faults.
+    /// The kinds are `default`'s, and a family that is off has its kinds off and weighed nothing. Only the suite's
+    /// storm and its written schedules run this. temper-sim's own seeds (admission's, the assertion library's report)
+    /// keep `default`'s faults at their usual weights and the seed's rate, and the suite's model replay draws none (its
+    /// row in checks/dst-guards/fault-free.txt).
+    #[must_use]
+    pub fn weighted_for_a_storm(seed: u64) -> Self {
+        // Each kind's family, as temperd's storm groups its own kinds of step (crashes, power loss, pauses, handoffs,
+        // the network, the store's losses, damage, the disk, skew): a match, so every kind has one.
+        let family = |kind: FaultKind| -> usize {
+            match kind {
+                FaultKind::CrashRestart
+                | FaultKind::CrashInCommit
+                | FaultKind::CrashBetweenWrites
+                | FaultKind::NodeLost => 0,
+                FaultKind::TornWrite | FaultKind::LostFsync => 1,
+                FaultKind::StalledHolder | FaultKind::HandlerStalled => 2,
+                FaultKind::Takeover => 3,
+                FaultKind::Partition
+                | FaultKind::MessageLost
+                | FaultKind::MessageDelayed
+                | FaultKind::MessageDuplicated
+                | FaultKind::MessageReordered => 4,
+                FaultKind::StoreReplyLost | FaultKind::StoreRequestTimedOut | FaultKind::AskAnswerLost => 5,
+                FaultKind::UploadCorrupted => 6,
+                FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
+                FaultKind::ClockSkew => 8,
+                FaultKind::StoreConflict => 9,
+                FaultKind::SlowStore | FaultKind::SlowNetwork => 10,
+                FaultKind::RollingUpgrade => 11,
+            }
+        };
+        let families = 12;
+        let mut draw = Schedule::stream(seed, "suite storm faults");
+        let mut on = vec![false; families];
+        let mut times = vec![1; families];
+        for at in 0..families {
+            on[at] = draw.choose(4) != 0;
+            times[at] = [1, 2, 4][draw.choose(3)];
+        }
+        // A roll (the last family) is no fault, so a seed whose fault families are all off gets one of them.
+        let fault_families = families - 1;
+        if !on[..fault_families].contains(&true) {
+            on[draw.choose(fault_families)] = true;
+        }
+        let kinds = Self::default().faults;
+        let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
+        let rates = kinds
+            .iter()
+            .map(|kind| {
+                let at = family(*kind);
+                (*kind, if on[at] { kind.weight() * times[at] } else { 0 })
+            })
+            .collect();
+        Self {
+            faults,
+            rates,
+            bucket_cuts_take_a_minority: true,
+            ..Self::default()
+        }
+    }
     /// A run as a node's program is configured, whatever that is now: DST holds what a node runs.
     #[must_use]
     pub fn as_a_node_runs() -> Self {
@@ -604,10 +699,13 @@ impl Debug for Options {
             .field("plant", &self.plant)
             .field("rates", &self.rates)
             .field("cut_shapes", &self.cut_shapes)
+            .field("bucket_cuts_take_a_minority", &self.bucket_cuts_take_a_minority)
             .field("scan_every", &self.scan_every)
             .field("plant_illegal_steps", &self.plant_illegal_steps.is_some())
             .field("keep_log", &self.keep_log)
             .field("outside", &self.outside.is_some())
+            .field("root_key", &self.root_key.is_some())
+            .field("vault", &self.vault)
             .field("bundle", &self.bundle.is_some())
             .field("apps", &self.apps.len())
             .field("bucket_ceiling", &self.bucket_ceiling)
@@ -683,6 +781,18 @@ fn names_its_actor_whole(request: &Request) -> bool {
     runtime_name(&request.actor) == request.actor
 }
 
+/// How a request's beginning at its node ended (`Sim::before_a_request`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begun {
+    /// Its node's listener handed it on, and the node's asks of its grants before a request have ended.
+    Goes,
+    /// Its node's listener held it to its deadline, so its caller is told the node is not ready
+    /// (`temper_api::http::not_ready`).
+    NotReady,
+    /// Its node was down, or its life ended first and took the request's connection with it.
+    Gone,
+}
+
 /// Something a scenario hears of, as it happens.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -736,12 +846,24 @@ pub enum Event {
         made: Vec<Vec<u8>>,
         sends: Vec<(String, Vec<u8>)>,
     },
+    /// A run's transaction committed on this node, as the run's report to its node says, with `made`, the keys the
+    /// `Committing` before it read that it wrote: which log changed, for an observer that reads each commit once, from
+    /// its node, as it commits (decision 208). Once for each commit. A commit whose node went
+    /// down before its report has none, and neither has one a plant takes as failed (`Plant::RunsTakenAsFailed`,
+    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`.
+    Committed {
+        node: u64,
+        actor: String,
+        made: Vec<Vec<u8>>,
+    },
     /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
-    /// something else, when it began.
+    /// something else, when it began. Once for each rollback its report says: `left` is `None` when the database
+    /// could not be read at the run's start or at its report, so what the rollback left can't be told, and the log is
+    /// still named, for an observer that reads each change to a log from its node (decision 208).
     RolledBack {
         node: u64,
         actor: String,
-        left: Vec<String>,
+        left: Option<Vec<String>>,
     },
     /// A run's transaction ended on this holder, and its outcome waits behind the ownership check.
     /// A message's run has its body.
@@ -801,6 +923,10 @@ pub enum Event {
     Unloaded { node: u64, actor: String },
     /// This actor's start ended on this node, as the release runtime tells whoever runs a node.
     StartEnded { node: u64, actor: String },
+    /// This node's program heard a commit of this actor confirmed, as a real node's program hears each commit its node
+    /// confirms once it runs off its handlers (serve's program: `outside::start`'s `hear_commit`), which a status's hold
+    /// wakes on.
+    CommitConfirmed { node: u64, actor: String },
     /// Storage gave up on this actor on this node, as the release runtime tells whoever runs a node.
     StoreFailed { node: u64, actor: String },
     /// This node's machine is gone, disk and all. If `returns`, a blank one takes its number.
@@ -880,14 +1006,22 @@ pub type Rows = Result<Option<Vec<Row>>, String>;
 /// As [`Rows`], with the storage's own failure, whose kind says whether the disk refused the read.
 pub type RowsOrFailure = Result<Option<Vec<Row>>, ReadFailed>;
 
+/// The name this actor's files sit under in the bucket, whichever machine a run serves (`Sim::bucket_prefix`).
+fn bucket_prefix(actor: &str) -> String {
+    format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+}
+
 /// What checks may read of a cluster, whichever actor it runs.
 trait Peek {
     fn booted(&self, node: u64) -> bool;
+    /// How many times this node has booted: which life of it runs now.
+    fn boots(&self, node: u64) -> u64;
     fn up(&self, node: u64) -> bool;
     fn paused(&self, node: u64) -> bool;
     fn can_serve(&self, node: u64) -> bool;
     fn engine(&self, node: u64) -> Option<&Engine>;
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
+    fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
@@ -902,6 +1036,8 @@ trait Peek {
     fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64>;
     fn ready(&self, node: u64, actor: &str) -> bool;
     fn stored_keys(&self, actor: &str) -> Vec<String>;
+    /// What a restore of this actor would hold, as temperd's own replay rebuilds it from the bucket now (`Sim::rebuilt_rows`).
+    fn rebuilt_rows(&self, actor: &str) -> Rows;
     fn board_rows(&self, node: u64) -> Vec<Row>;
 }
 impl<A: SimActor> Peek for Cluster<A> {
@@ -910,6 +1046,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn booted(&self, node: u64) -> bool {
         Self::booted(self, node)
+    }
+    fn boots(&self, node: u64) -> u64 {
+        Self::boots(self, node)
     }
     /// A process that has stopped serving, and waits only to be replaced, is not up.
     fn up(&self, node: u64) -> bool {
@@ -926,6 +1065,9 @@ impl<A: SimActor> Peek for Cluster<A> {
     }
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows {
         self.committed_rows(node, &runtime_name(actor), prefix)
+    }
+    fn commit_now(&self, node: u64, actor: &str) -> Option<u64> {
+        Self::commit_now(self, node, &runtime_name(actor))
     }
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.committed_rows_or_failure(node, &runtime_name(actor), prefix)
@@ -970,6 +1112,10 @@ impl<A: SimActor> Peek for Cluster<A> {
     fn stored_keys(&self, actor: &str) -> Vec<String> {
         Self::stored_keys(self, &runtime_name(actor))
     }
+    fn rebuilt_rows(&self, actor: &str) -> Rows {
+        let prefix = bucket_prefix(actor);
+        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.stored_objects(&prefix))
+    }
 }
 
 /// One node, as checks inside it see it.
@@ -981,11 +1127,39 @@ pub struct NodeView<'a> {
     reports: &'a [StartReport],
     /// This life's program has begun its outside work and its hearing of the commits it confirms.
     hears_its_commits: bool,
+    kernel_commit: Option<&'a KernelCommit>,
+    /// This life's wall clock when its program began.
+    boot_ms: Option<u64>,
 }
 impl NodeView<'_> {
+    /// The kernel commit this node says it runs, as a real node's status says it (S-CLUSTER-07): what a release stamped
+    /// into it, or else what its operator names (`Options::kernel_commit`). `None` when neither names one, and then a
+    /// real node gives no status.
+    #[must_use]
+    pub const fn kernel_commit(&self) -> Option<&KernelCommit> {
+        self.kernel_commit
+    }
     #[must_use]
     pub const fn id(&self) -> u64 {
         self.id
+    }
+    /// This life of the node's own wall clock when its program began, as serve reads `Node::now_ms` once `Node::start`
+    /// returns: the boot its shell's nonces are derived under (`temper_host::request_nonce`). `None` until this life's
+    /// program has begun.
+    #[must_use]
+    pub const fn boot_ms(&self) -> Option<u64> {
+        self.boot_ms
+    }
+    /// How many processes this node has had, so this one's life is told from an earlier one's, as whatever a process
+    /// holds goes with it.
+    #[must_use]
+    pub fn boots(&self) -> u64 {
+        self.cluster.boots(self.id)
+    }
+    /// This node's own monotonic clock, as what runs on it reads it: `None` for a node that never booted.
+    #[must_use]
+    pub fn mono_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.mono_ms)
     }
     /// This node takes new work, as a caller can tell from its answers: it is not shutting down.
     #[must_use]
@@ -1012,6 +1186,11 @@ impl NodeView<'_> {
             .engine(self.id)
             .and_then(|e| e.execution().view(&runtime_name(actor)));
         view.is_some_and(|v| v.run_open)
+    }
+    /// This node's own wall clock, as what runs on it reads time, skew and all: `None` for a node that never booted.
+    #[must_use]
+    pub fn wall_ms(&self) -> Option<u64> {
+        self.cluster.now_on(self.id).map(|now| now.wall_ms)
     }
     /// This node's holder of the actor has finished its restore.
     #[must_use]
@@ -1043,6 +1222,13 @@ impl NodeView<'_> {
     pub fn rows(&self, actor: &str, prefix: &[u8]) -> Rows {
         self.cluster.rows(self.id, actor, prefix)
     }
+    /// The commit this node's database of this actor stands at, as its writer counts them, read with no read of its
+    /// rows: an observer that reads a log once it changes (decision 208) tells by it that the log moved, whatever moved
+    /// it. `None` while the database is not here.
+    #[must_use]
+    pub fn commit_now(&self, actor: &str) -> Option<u64> {
+        self.cluster.commit_now(self.id, actor)
+    }
     /// As [`Self::rows`], with the storage's own failure if the read fails: an observer can tell from its kind whether
     /// the node's disk refused the read.
     pub fn rows_or_failure(&self, actor: &str, prefix: &[u8]) -> RowsOrFailure {
@@ -1057,20 +1243,25 @@ impl NodeView<'_> {
     pub fn read_by_start(&self, actor: &str) -> Option<StartRead> {
         self.starts?.read_by_start(&runtime_name(actor))
     }
-    /// How this node holds this actor now, and the epoch of its activation here if it has one.
-    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+    /// How this node has a place for this actor, as serve's status says it, by production's own rule
+    /// (`temper_host::status::placed`): `None` for an actor this node has no place for.
+    fn placed(&self, actor: &str, next_due_ms: Option<u64>) -> Option<Placed> {
         let view = self
             .cluster
             .engine(self.id)
-            .and_then(|e| e.execution().view(&runtime_name(actor)));
-        view.map_or((Holding::NotHeld, None), |view| {
-            let holding = match view.epoch() {
-                Some(epoch) if view.serving() => Holding::Serving { epoch },
-                _ if view.in_its_hook() => Holding::InItsHook,
-                _ => Holding::OnItsWay,
-            };
-            (holding, view.epoch())
-        })
+            .and_then(|e| e.execution().view(&runtime_name(actor)))?;
+        let hold = (view.serving(), view.in_its_hook());
+        Some(temper_host::status::placed(
+            runtime_name(actor),
+            view.epoch(),
+            hold,
+            next_due_ms,
+        ))
+    }
+    /// How this node holds this actor now, and the epoch of its activation here if it has one.
+    fn holding(&self, actor: &str) -> (Holding, Option<u64>) {
+        self.placed(actor, None)
+            .map_or((Holding::NotHeld, None), |placed| (placed.holding, placed.epoch))
     }
     /// How this actor's start stands on this node (S-CLUSTER-03, S-TENANT-05).
     #[must_use]
@@ -1092,17 +1283,34 @@ impl NodeView<'_> {
     /// (S-CLUSTER-07).
     #[must_use]
     pub fn actor_reports(&self) -> Vec<ActorReport> {
+        // Each actor this node has a slot for is told as production's rule tells it. One with no view here, which an
+        // execution never lists, would be told as held by no one, as before.
         let placed = self.actors().into_iter().map(|actor| {
-            let (holding, epoch) = self.holding(&actor);
-            Placed {
-                next_due_ms: self.earliest_timer_ms(&actor),
+            let next_due_ms = self.earliest_timer_ms(&actor);
+            self.placed(&actor, next_due_ms).unwrap_or_else(|| Placed {
                 actor: runtime_name(&actor),
-                holding,
-                epoch,
-            }
+                holding: Holding::NotHeld,
+                epoch: None,
+                next_due_ms,
+            })
         });
         self.starts
             .map_or_else(Vec::new, |starts| starts.actor_reports(placed.collect()))
+    }
+    /// What this node says of each actor it has a place for, as a real node's status says it: how its runtime holds each
+    /// one, by production's rule (`temper_host::status::placed`), read against how its latest start here ended
+    /// (`temper_kernel::start::actor_report`). Like a real node's runtime, it names no earliest timer, and no actor it
+    /// has no place for (docs/NOT-WIRED.md).
+    #[must_use]
+    pub fn held_reports(&self) -> Vec<ActorReport> {
+        self.actors()
+            .into_iter()
+            .filter_map(|actor| self.placed(&actor, None))
+            .map(|one| {
+                let ended = self.starts.and_then(|starts| starts.ended(&one.actor));
+                actor_report(one, ended)
+            })
+            .collect()
     }
     /// What this life of this node's starts have said of its configuration (S-CLUSTER-02).
     #[must_use]
@@ -1127,10 +1335,81 @@ pub struct World<'a> {
     fired_in_recovery: u64,
     disks_damaged: &'a BTreeSet<u64>,
     reads_failing: &'a BTreeSet<u64>,
+    panics: &'a [HandlerPanic],
     seam: bool,
     outside: Option<&'a outside::Outside>,
+    kernel_commit: Option<&'a KernelCommit>,
+    vault: Option<&'a VaultAt>,
+    root_key: Option<temper_kernel::seal::KeyBytes>,
+    vaults: &'a vault::Vaults,
+    seed: u64,
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
+    /// the run's clock the cut ends.
+    connections_cut: Option<((u64, u64), u64)>,
+    grants_heard: &'a [GrantsHeard],
+    doors_answered: &'a [DoorAnswered],
+}
+
+/// A request a node's door answered itself, with no run of its actor (`temper_host::door::at_the_door`'s `Answered`):
+/// by the call its answer went as, which life of which node, and when on that node's monotonic clock and at which
+/// transition the door decided it. An observer holds what the door decides under to that time, as it holds a run's.
+#[derive(Clone, Debug)]
+pub struct DoorAnswered {
+    pub call_id: u64,
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+}
+
+/// What came of a node's ask of a control actor's grants, for that life's next turn: the node, the ask, the reply if one
+/// came, and when on the node's monotonic clock and at which transition the ask was sent.
+type GrantReply = (u64, GrantsAsk, Option<Vec<u8>>, (u64, usize));
+
+/// One answer of an app's control actor to a node's ask of its grants, as that node's following heard it
+/// (`NodeGrants::heard`): which life of which node, when on that node's monotonic clock and at which transition, when
+/// and at which transition its ask was sent, of which control actor by its runtime name, and the reply, if one came. An
+/// observer holds what a node decides under to when it asked (S-POLICY-04's window, decision 178, on the node's own
+/// clock, counted from the ask, the lead's ruling on decision 200).
+#[derive(Clone, Debug)]
+pub struct GrantsHeard {
+    pub node: u64,
+    pub life: u64,
+    pub mono_ms: u64,
+    pub transition: usize,
+    pub asked: (u64, usize),
+    pub control: String,
+    pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
+    /// Each answer of a control actor's grants a node's following heard, in the order heard ([`GrantsHeard`]).
+    #[must_use]
+    pub const fn grants_heard(&self) -> &[GrantsHeard] {
+        self.grants_heard
+    }
+    /// Each request a node's door answered itself, in the order answered ([`DoorAnswered`]).
+    #[must_use]
+    pub const fn doors_answered(&self) -> &[DoorAnswered] {
+        self.doors_answered
+    }
+    /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
+    #[must_use]
+    pub const fn keeps_vaults(&self) -> bool {
+        self.vault.is_some()
+    }
+    /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        let (Some(at), Some(root)) = (self.vault, self.root_key) else {
+            return None;
+        };
+        if !self.cluster.booted(node) {
+            return None;
+        }
+        self.vaults
+            .of_a_life((self.seed, node, self.cluster.boots(node)), at, root)
+    }
     /// Every whole request the outside world's services have read so far, in order, as each service's own log would show
     /// it: where it reached, what it named, and its headers and body. A scenario reads what a destination received, or how
     /// many times one idempotency key came, from these (`Heard::header`). Nothing without an outside world.
@@ -1138,11 +1417,30 @@ impl World<'_> {
     pub fn outside_heard(&self) -> Vec<outside::Heard> {
         self.outside.map(outside::Outside::heard).unwrap_or_default()
     }
+    /// What the operator's object stores in the world the run's vault is told of hold, by each object's target, as
+    /// someone with access to a store reads it, taking no step. Nothing without a vault.
+    #[must_use]
+    pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
+        self.vault.map(|at| at.world.objects()).unwrap_or_default()
+    }
+    /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
+    /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
+    #[must_use]
+    pub fn vault_configured(&self) -> Option<(&str, temper_kernel::seal::KeyBytes)> {
+        Some((self.vault?.cluster.as_str(), self.root_key?))
+    }
     /// A drawn `DiskReadsFail` has this node's disk fail its reads now, and its end is not taken yet: the run's own record
     /// of that fault, as `disk_damaged` is of a changed disk.
     #[must_use]
     pub fn reads_failing(&self, node: u64) -> bool {
         self.reads_failing.contains(&node)
+    }
+    /// Each panic of a production handler or start hook so far, in order: the runtime catches it at its poll and fails
+    /// that run alone (`temperd_execution::run::CatchPanic`), and the node goes on, as a real node's operator sees in its
+    /// log.
+    #[must_use]
+    pub fn handler_panics(&self) -> &[HandlerPanic] {
+        self.panics
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
@@ -1158,22 +1456,31 @@ impl World<'_> {
             up.retain(|n| self.cluster.up(*n));
             up.sort_by_key(|n| !self.cluster.can_serve(*n));
         }
-        up.into_iter()
-            .map(|id| NodeView {
-                cluster: self.cluster,
-                id,
-                starts: self.starts.get(&id),
-                reports: self
-                    .programs
-                    .get(&id)
-                    .and_then(|program| program.reports.as_deref())
-                    .unwrap_or_default(),
-                hears_its_commits: self
-                    .programs
-                    .get(&id)
-                    .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
-            })
-            .collect()
+        up.into_iter().filter_map(|id| self.node(id)).collect()
+    }
+    /// This node's view while it has a process, as `nodes` gives each node up: `None` for a node with none, which has no
+    /// clock, door or program to read.
+    fn node(&self, id: u64) -> Option<NodeView<'_>> {
+        self.cluster.booted(id).then(|| NodeView {
+            cluster: self.cluster,
+            id,
+            starts: self.starts.get(&id),
+            reports: self
+                .programs
+                .get(&id)
+                .and_then(|program| program.reports.as_deref())
+                .unwrap_or_default(),
+            hears_its_commits: self
+                .programs
+                .get(&id)
+                .is_some_and(node_work::ProgramOfALife::runs_off_handlers),
+            kernel_commit: self.kernel_commit,
+            boot_ms: self
+                .programs
+                .get(&id)
+                .filter(|program| program.boots == self.cluster.boots(id))
+                .and_then(|program| program.boot_ms),
+        })
     }
     /// The epoch the bucket's owner record names, which a claim moves.
     #[must_use]
@@ -1202,6 +1509,13 @@ impl World<'_> {
     pub fn transition(&self) -> usize {
         self.cluster.transitions()
     }
+    /// The nodes a written schedule's cut keeps one from opening a connection to the other now, `(from, to)`, if one
+    /// does (`Sim::cut_connections`), as an observer of the network sees those opens go unanswered, and when on the run's
+    /// clock that cut ends.
+    #[must_use]
+    pub const fn connections_cut(&self) -> Option<((u64, u64), u64)> {
+        self.connections_cut
+    }
     /// Disk work of this kind that this node could run now.
     #[must_use]
     pub fn job_waiting(&self, node: u64, kind: JobKind) -> Option<u64> {
@@ -1223,6 +1537,16 @@ impl World<'_> {
     #[must_use]
     pub fn entries_contended(&self) -> u64 {
         self.cluster.entries_contended()
+    }
+    /// What a restore of this actor would hold now, as temperd's own replay rebuilds it from the bucket as it stands, an
+    /// independent reader, as [`Sim::rebuilt_rows`] reads it: what a judge reads of what the bucket holds at this step, not
+    /// anything a node or a caller can see. A read mid-run may move SQLite's random generator, as the audit's own reads do,
+    /// so a judge reads it only when it must.
+    ///
+    /// # Errors
+    /// What the replay says of files it can't rebuild or an image it can't read.
+    pub fn rebuilt_rows(&self, actor: &str) -> Rows {
+        self.cluster.rebuilt_rows(actor)
     }
     /// The change files the bucket holds for this actor, in key order.
     #[must_use]
@@ -1277,6 +1601,21 @@ pub trait Scenario {
     /// An install this scenario began has not ended, so faults landing now land during an install.
     fn installing(&self, _world: &World<'_>) -> bool {
         false
+    }
+}
+
+/// What lets an ask enter a node while the run's faults are held (decision 207): the mark of a request of the install
+/// path, which a run's setup makes for each request of that path and nothing else may (the fault-free guard holds its
+/// making to the storm's `install`). It is neither cloned nor copied, so one is the one request's; `Sim::call` and
+/// `Sim::send` refuse any ask while the faults are held but inside `Sim::with_held_pass`.
+#[derive(Debug)]
+pub struct HeldPass(());
+
+impl HeldPass {
+    /// The mark of one request of the install path.
+    #[must_use]
+    pub const fn of_the_install_path() -> Self {
+        Self(())
     }
 }
 
@@ -1355,14 +1694,14 @@ impl PointersOfALife {
 struct OnThisNode<'a, A: SimActor> {
     cluster: &'a Cluster<A>,
     node: u64,
+    /// The node's wall clock as it is made (`Sim::wall_on`), which no step moves while its facts are read.
+    now_ms: u64,
 }
 
 impl<A: SimActor> NodeReads for OnThisNode<'_, A> {
     /// The node's own wall clock, skewed as its machine's is, as serve's turn reads `Node::now_ms`.
     fn now_ms(&self) -> u64 {
-        self.cluster
-            .now_on(self.node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+        self.now_ms
     }
     fn view_of(&self, actor: &str) -> Option<View> {
         self.cluster
@@ -1451,6 +1790,10 @@ pub struct Sim<M: MakesMachine> {
     door_asks: u64,
     /// The listings a node made for itself, its start's, which are no caller's door ask whatever came of them.
     own_listings: BTreeSet<IoId>,
+    /// What each node has seen a file of, by production's rule (`WithFiles`, which `Node::has_files` keeps), in the
+    /// life of the process that saw it: its door's listings and its program's add to it, and each asks it before
+    /// listing.
+    seen_files: BTreeMap<u64, (Process, WithFiles)>,
     /// A scenario has said the next ask of the bucket a door makes is dropped on its way.
     drop_a_doors_next_ask: bool,
     /// How many of the doors' asks of the bucket were dropped on their way, or had their answer lost.
@@ -1495,6 +1838,9 @@ pub struct Sim<M: MakesMachine> {
     kit: conformance::Kit,
     /// The partition in force, if one is.
     partition: Option<sustained::Partition>,
+    /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when on the run's
+    /// clock that cut ends (`Sim::cut_connections`).
+    outbound_cut: Option<((u64, u64), u64)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -1603,22 +1949,35 @@ pub struct Sim<M: MakesMachine> {
     /// What each life of each node follows of its apps' grants, the following a real node's program runs
     /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
     grants: BTreeMap<u64, NodeGrants>,
-    /// The asks of a control actor out now, by call: the node, its life, and the ask.
-    grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk)>,
-    /// What came of those asks, for that life's next turn.
-    grant_replies: Vec<(u64, GrantsAsk, Option<Vec<u8>>)>,
+    /// The asks of a control actor out now, by call: the node, its life, the ask, and when on the node's monotonic clock
+    /// and at which transition it was sent.
+    grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk, (u64, usize))>,
+    /// What came of those asks, for that life's next turn, each with when it was sent.
+    grant_replies: Vec<GrantReply>,
+    /// Each answer of those asks a node's following heard, in the order heard, for an observer (`World::grants_heard`).
+    grants_heard: Vec<GrantsHeard>,
+    /// Each request a node's door answered itself, with no run of its actor, for an observer (`World::doors_answered`).
+    doors_answered: Vec<DoorAnswered>,
     /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
     /// actor it follows is asked of again (`temper_host::grants::NodeGrants::on_commit`), as serve's `hear_grants` asks.
     grants_commits: Vec<(u64, String)>,
     /// What each node runs of each app's modules, as a verdict named them.
     modules: Arc<node_work::HeldModules>,
+    /// What each life of each node has found in the run's store as it ran, which its outside work finds an app's work by
+    /// (`temper_host::modules::FoundBundles`, DST findings 184). A boot starts its node's over.
+    found: BTreeMap<u64, FoundBundles>,
+    /// The engine an app a node found in the run's store has its modules loaded by, in a run with a store and an outside.
+    found_host: Option<Arc<node_work::FoundEngine>>,
+    /// How the run's store reads what admission wrote of each bundle's modules, as a scenario names it
+    /// ([`Sim::reading_modules_in`]).
+    modules_store: Option<ModulesStore>,
     /// What each life of each node keeps of how its actors' starts ended. A boot starts its node's over.
     starts: BTreeMap<u64, NodeStarts>,
     /// Each node's program as it starts, as `temper-serve` runs it (`temper_host::program`), for the life of it named.
     programs: BTreeMap<u64, node_work::ProgramOfALife>,
     /// Each listing of an actor's files a node's program asked for, out now, by its id at the bucket: the node, its life,
-    /// and the program's ticket.
-    program_listings: BTreeMap<IoId, (u64, u64, u64)>,
+    /// the program's ticket and the actor.
+    program_listings: BTreeMap<IoId, (u64, u64, u64, String)>,
     /// Each ask a node's program made, out now, by call: the node, its life, and the program's ticket.
     program_calls: BTreeMap<u64, (u64, u64, u64)>,
     /// The operator's configuration each node's latest life booted on, which its program begins with.
@@ -1639,16 +1998,26 @@ pub struct Sim<M: MakesMachine> {
     log: Vec<String>,
     /// Every node's outside work, if this run gives it any (`Options::outside`).
     outside_work: node_work::NodesWork,
+    /// The vault each node keeps for its life now, if this run tells its nodes of one (`Options::vault`).
+    vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
     outside_apps: Vec<(String, Vec<Door>)>,
     /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
     api_hosts: Vec<String>,
+    /// The kernel commit each node says it runs, as `temper_host::status::kernel_commit` reads the options' at the start.
+    kernel_commit: Option<KernelCommit>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
     /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
     kinds_on: Vec<FaultKind>,
+    /// The seed's faults while a run started with them held has not begun them ([`Self::start_with_faults_held`]).
+    held_faults: Option<Vec<FaultKind>>,
+    /// How many asks under the install path's mark are entering a node now (`with_held_pass`).
+    passes_open: usize,
+    /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
+    held_refused: Option<(String, usize)>,
 }
 
 /// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
@@ -1730,11 +2099,76 @@ fn open_store_ops<A: SimActor>(cluster: &Cluster<A>) -> impl Iterator<Item = (Io
 }
 
 impl<M: MakesMachine> Sim<M> {
+    /// Boot the nodes and let them take their leases, as [`Self::start`] does, with the seed's faults held: each step
+    /// draws none of them until [`Self::begin_faults`], and the kinds it was given stay its coverage. For a run that
+    /// installs its apps before any fault, as temperd's own storm starts from ready actors
+    /// (vendor/temperd/crates/dst/src/scenarios/mod.rs `storm`; decision 207); what it installs under no faults is no
+    /// part of what its faults test, and installs under faults are the written schedules' setups'.
+    pub fn start_with_faults_held(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+        let mut options = options;
+        let held = std::mem::take(&mut options.faults);
+        // The outside world's own seeded failures are held with them: its far sides answer as scripted until then.
+        if let Some(outside) = &options.outside {
+            outside.world.end_seeded_faults();
+        }
+        let mut sim = Self::start(seed, options, scenario)?;
+        sim.kinds_on.clone_from(&held);
+        sim.held_faults = Some(held);
+        Ok(sim)
+    }
+
+    /// The held faults begin: from the next step on, the run draws the seed's faults by the rates it was started with,
+    /// and its outside world fails by the seed again. An error if the run held none, or has begun them already.
+    pub fn begin_faults(&mut self) -> Result<(), String> {
+        let held = self
+            .held_faults
+            .take()
+            .ok_or_else(|| "begin_faults: this run holds no faults to begin".to_owned())?;
+        self.options.faults = held;
+        if let Some(outside) = &self.options.outside {
+            outside.world.resume_seeded_faults();
+        }
+        Ok(())
+    }
+
+    /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
+    /// [`Self::begin_faults`]. What a run may do before its faults begin is read from this, the one place they are held.
+    #[must_use]
+    pub const fn faults_held(&self) -> bool {
+        self.held_faults.is_some()
+    }
+
+    /// An ask of the install path, under its mark: while the faults are held, `call` and `send` take an ask only in here.
+    pub fn with_held_pass<R>(&mut self, _pass: &HeldPass, ask: impl FnOnce(&mut Self) -> R) -> R {
+        self.passes_open = self.passes_open.saturating_add(1);
+        let asked = ask(self);
+        self.passes_open = self.passes_open.saturating_sub(1);
+        asked
+    }
+
+    /// Whether the run's faults are held and no ask under the install path's mark is entering a node now: what every way
+    /// a request enters a node refuses while it holds (decision 207).
+    const fn held_without_a_pass(&self) -> bool {
+        self.faults_held() && self.passes_open == 0
+    }
+
+    /// Decision 207: while the run's faults are held, an ask enters a node only under the install path's mark, whatever
+    /// way the code sent it; any other fails the run, naming it.
+    fn refuse_while_held(&self, way: &str, actor: &str, body: &[u8]) -> Result<(), Failure> {
+        if self.held_without_a_pass() {
+            return Err(self.failure(format!(
+                "an ask entered a node before the faults began, by {way}: {actor}, {} bytes, not under the install \
+                 path's mark (decision 207)",
+                body.len()
+            )));
+        }
+        Ok(())
+    }
+
     /// Boot the nodes, and let them take their leases.
-    pub fn start(seed: u64, mut options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
+    pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
         // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
         temperd_dst::forbid_clocks_outside_a_node();
-        options.seam |= options.outside.is_some();
         let mut sim = Self {
             cluster: Cluster::of_actor(),
             seed,
@@ -1750,6 +2184,7 @@ impl<M: MakesMachine> Sim<M> {
             next_call: 0,
             door_asks: 0,
             own_listings: BTreeSet::new(),
+            seen_files: BTreeMap::new(),
             drop_a_doors_next_ask: false,
             door_asks_lost: 0,
             calls: BTreeMap::new(),
@@ -1770,6 +2205,7 @@ impl<M: MakesMachine> Sim<M> {
             nodes_that_ran: BTreeSet::new(),
             kit: conformance::Kit::new(seed),
             partition: None,
+            outbound_cut: None,
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
@@ -1808,8 +2244,10 @@ impl<M: MakesMachine> Sim<M> {
             plant_fired: false,
             log: vec![],
             outside_work: node_work::NodesWork::default(),
+            vaults: vault::Vaults::default(),
             outside_apps: vec![],
             api_hosts: vec![],
+            kernel_commit: None,
             confirmed_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -1845,8 +2283,16 @@ impl<M: MakesMachine> Sim<M> {
             grant_calls: BTreeMap::new(),
             grants_commits: vec![],
             grant_replies: vec![],
+            grants_heard: vec![],
+            doors_answered: vec![],
             modules: Arc::default(),
+            found: BTreeMap::new(),
+            found_host: None,
+            modules_store: None,
             kinds_on: vec![],
+            held_faults: None,
+            passes_open: 0,
+            held_refused: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
@@ -1902,6 +2348,14 @@ impl<M: MakesMachine> Sim<M> {
             }
         }
         sim.outside_apps = sim.apps_with_outside_work(&modules);
+        // A node told of a vault it can't make one from does not serve, as serve's `vault_of` refuses to start it.
+        if let Some(at) = &sim.options.vault {
+            let made = match sim.options.root_key {
+                Some(root) => vault::can_be_made(at, root),
+                None => Err("a run with a vault has no root key"),
+            };
+            made.map_err(|why| sim.failure(why.to_owned()))?;
+        }
         // Each name of the cluster's API as serve takes `--api-name`: a host alone, or no node starts.
         for name in &sim.options.api_names {
             let Some(host) = host_alone(name) else {
@@ -1911,7 +2365,17 @@ impl<M: MakesMachine> Sim<M> {
             };
             sim.api_hosts.push(host);
         }
+        // The kernel commit each node says it runs, as serve reads its stamp or its `--kernel-commit`: a malformed one,
+        // and no node starts.
+        let Ok(commit) = temper_host::status::kernel_commit(sim.options.kernel_commit.as_deref()) else {
+            return Err(sim.failure("no node would start: --kernel-commit takes a commit in lower-case hex".to_owned()));
+        };
+        sim.kernel_commit = commit;
         sim.modules = Arc::new(node_work::HeldModules(modules));
+        if sim.options.store.is_some() && sim.options.outside.is_some() {
+            let host = ModuleHost::new().map_err(|refused| sim.failure(format!("no module engine: {refused:?}")))?;
+            sim.found_host = Some(Arc::new(node_work::FoundEngine(host)));
+        }
         let mut held = Given::from(held);
         if let Some(store) = sim.options.store.clone() {
             held = held.finding_others_in(store);
@@ -2049,6 +2513,12 @@ impl<M: MakesMachine> Sim<M> {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
+        if let Some((actor, bytes)) = self.held_refused.take() {
+            return Err(self.failure(format!(
+                "an ask entered a node before the faults began, by the scheduler's draw of the workload: {actor}, {bytes} \
+                 bytes, not under the install path's mark (decision 207)"
+            )));
+        }
         self.take(step, scenario)?;
         if let Some((node, holder)) = self.creep_wanted.take() {
             self.creep(node, holder, scenario)?;
@@ -2205,10 +2675,15 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a task was still going after {DRIVE_STEPS} steps")))
     }
 
-    /// Send a message now, from this node. A node that has stalled takes it once it runs again, as a stalled process's
-    /// listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
-    /// from the first node up.
-    pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    /// Send a message now, from this node, straight to its actor, as a node's shell asks a log past its door (serve's
+    /// `ask_the_log`, `Node::ask`): nothing is asked of the node's grants first, as serve's shell asks them once for the
+    /// whole request (`before_a_request`). For the suite's front, whose request began at its node (`before_a_request`),
+    /// the hold here is a second look that passes at once within that life of the node. A node that has stalled takes
+    /// it once it runs again, as a stalled process's listener does, and the seed's schedule goes on meanwhile. A node lost for good has no callers left, so they call
+    /// from the first node up. Says the call's id, which its end carries (`Event::Answered`'s `call`), so its caller
+    /// knows its own end from another caller's of the same bytes.
+    pub fn send(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        self.refuse_while_held("Sim::send", actor, body)?;
         let up = self.up().first().copied();
         let from = up.filter(|_| self.gone.contains(&from)).unwrap_or(from);
         self.until_it_runs(from, scenario)?;
@@ -2219,21 +2694,44 @@ impl<M: MakesMachine> Sim<M> {
         if held != Some(Held::Goes) {
             return self.told_while_held(from, (actor, body), held, scenario);
         }
-        if !self.asks_before_a_request(from, actor, scenario)? {
-            return self.told_while_held(from, (actor, body), None, scenario);
-        }
         self.handed_to_the_actor(from, actor, body, scenario)
     }
 
+    /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
+    /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
+    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04): how that ended.
+    /// The request came to the node in `life` (its count of processes then, `None` if it had none): a later life of the
+    /// node never had its connection, so it is gone.
+    pub fn before_a_request(
+        &mut self,
+        node: u64,
+        life: Option<u64>,
+        scenario: &mut impl Scenario,
+    ) -> Result<Begun, Failure> {
+        self.refuse_while_held("Sim::before_a_request", &format!("node {node}'s front"), &[])?;
+        self.until_it_runs(node, scenario)?;
+        if !self.cluster.booted(node) || Some(self.cluster.boots(node)) != life {
+            return Ok(Begun::Gone);
+        }
+        match self.held_at_its_node(node, scenario)? {
+            None => return Ok(Begun::Gone),
+            Some(Held::NeverRuns) => return Ok(Begun::NotReady),
+            Some(Held::Goes) => {}
+        }
+        let asked = self.asks_of_the_grants(node, |grants, now_ms| grants.before_a_request(now_ms), scenario)?;
+        Ok(if asked { Begun::Goes } else { Begun::Gone })
+    }
+
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
-    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on.
+    /// node's door sends it to the actor. A node whose life ended meanwhile has no connection left to answer on. Says
+    /// the call's id.
     fn handed_to_the_actor(
         &mut self,
         from: u64,
         actor: &str,
         body: &[u8],
         scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
+    ) -> Result<u64, Failure> {
         self.until_it_runs(from, scenario)?;
         if !self.cluster.booted(from) {
             return self.refused(from, actor, body, scenario);
@@ -2242,30 +2740,39 @@ impl<M: MakesMachine> Sim<M> {
             actor: actor.to_owned(),
             body: body.to_vec(),
         };
-        let step = self.send_step(from, self.next_call + 1, request);
-        self.take(step, scenario)
+        let call = self.next_call + 1;
+        let step = self.send_step(from, call, request);
+        self.take(step, scenario).map(|()| call)
     }
 
-    /// What a node's shell asks before it answers a request, as serve's does (`temper_host::grants::NodeGrants::before_a_request`,
-    /// S-POLICY-04): each ask a node's own, a step under the seed's faults, its reply adopted as any grants reply is, and
-    /// the request waits for their ends, the seed's schedule going on meanwhile. Says whether the node's life lasted
-    /// through it: one that ended took the request and its connection with it.
-    fn asks_before_a_request(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<bool, Failure> {
+    /// What a node's shell asks of its grants, as serve's does (`temper_host::grants::NodeGrants`, S-POLICY-04), by what
+    /// `which` says this node's following asks now: once before a request (`before_a_request`), or before an ask of one
+    /// actor through the door (`before_asking`). Each ask is a node's own, a step under the seed's faults, its reply
+    /// adopted as any grants reply is, and the request waits for their ends, the seed's schedule going on meanwhile. Says
+    /// whether the node's life lasted through it: one that ended took the request and its connection with it.
+    fn asks_of_the_grants(
+        &mut self,
+        node: u64,
+        which: impl Fn(&NodeGrants, u64) -> Vec<GrantsAsk>,
+        scenario: &mut impl Scenario,
+    ) -> Result<bool, Failure> {
         let life = self.cluster.boots(node);
-        let now_ms = self.wall_on(node);
-        let asks = self.grants.get(&node).map_or_else(Vec::new, |grants| {
-            let mut asks = grants.before_a_request(now_ms);
-            if let Ok(running) = mint_running(&runtime_name(actor)) {
-                asks.extend(grants.before_asking(&running, now_ms));
-            }
-            asks
-        });
+        // A node with no process by now has ended the life that took the request, and the request went with it.
+        let Some(now_ms) = self.wall_on(node) else {
+            return Ok(false);
+        };
+        let asks = self
+            .grants
+            .get(&node)
+            .map_or_else(Vec::new, |grants| which(grants, now_ms));
         let mut out = vec![];
         for ask in asks {
             self.next_call += 1;
             let call = self.next_call;
             let step = self.node_ask(node, call, (ask.control.clone(), ask.body.clone()));
-            self.grant_calls.insert(call, (node, self.cluster.boots(node), ask));
+            let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
+            self.grant_calls
+                .insert(call, (node, self.cluster.boots(node), ask, sent));
             out.push(call);
             self.take(step, scenario)?;
         }
@@ -2326,16 +2833,18 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// What a caller whose request its node's listener held, and did not hand on, hears: what a caller of a node that
     /// died hears, if its node's life ended (`None`), or that it never ran, as a real listener's caller hears
-    /// `temper_api::http::not_ready` at its deadline, and may ask again.
+    /// `temper_api::http::not_ready` at its deadline, and may ask again. Says the call's id.
     fn told_while_held(
         &mut self,
         node: u64,
         (actor, body): (&str, &[u8]),
         held: Option<Held>,
         scenario: &mut impl Scenario,
-    ) -> Result<(), Failure> {
+    ) -> Result<u64, Failure> {
         self.next_call += 1;
-        self.told_while_held_as(self.next_call, node, (actor, body), held, scenario)
+        let call = self.next_call;
+        self.told_while_held_as(call, node, (actor, body), held, scenario)
+            .map(|()| call)
     }
     /// The same, for a request that took its client ID as it was drawn.
     fn told_while_held_as(
@@ -2364,13 +2873,14 @@ impl<M: MakesMachine> Sim<M> {
         said.map_err(|message| self.failure(message))
     }
 
-    /// A caller of a node that is down hears what a connection refused says. Nothing ran.
-    fn refused(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<(), Failure> {
+    /// A caller of a node that is down hears what a connection refused says. Nothing ran. Says the call's id.
+    fn refused(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         self.next_call += 1;
+        let call = self.next_call;
         let told = SendError::NeverRan(NeverRan::NoConnection);
         let event = Event::NotAnswered {
             node: from,
-            call: self.next_call,
+            call,
             actor: actor.to_owned(),
             body: body.to_vec(),
             may_have_run: false,
@@ -2379,19 +2889,22 @@ impl<M: MakesMachine> Sim<M> {
         };
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
-        said.map_err(|message| self.failure(message))
+        said.map_err(|message| self.failure(message)).map(|()| call)
     }
 
     /// A caller's request as a node's door takes it, through what a real node's door runs: `temperd_storage::names::Listing`
     /// asks the bucket and [`at_the_door`] says what comes of that (S-CLUSTER-02). Only the bucket is the simulator's, so
-    /// whatever the seed does to a request it does to a listing. A real node keeps which actors it has seen a file of, to
-    /// pay for no second listing, and this lists every time, which only costs more. A caller of a node that is down hears
-    /// what a connection refused says, and so does one whose node died with its listing out.
+    /// whatever the seed does to a request it does to a listing. As production's `Node::has_files`, it lists no actor
+    /// this life of the node has seen a file of (`door_has_files`). A caller of a node that is down hears what a
+    /// connection refused says, and so does one whose node died with its listing out.
     ///
-    /// Says whose door took the call. That is the node asked, unless it is lost for good and a node is up: then the
-    /// first node up takes it, as a caller whose node's machine is gone asks another, and what the caller hears is that
-    /// node's door's.
+    /// The node asked takes the call, unless it is lost for good and a node is up: then the first node up takes it, as
+    /// a caller whose node's machine is gone asks another, and what the caller hears is that node's door's. Says the
+    /// call's id, which its end carries (`Event::Answered`'s `call`), so its caller knows its own end from another
+    /// caller's of the same bytes. For the suite's front, whose requests began at the node (`before_a_request`), the hold
+    /// here is a second look that passes at once within that life of the node.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
+        self.refuse_while_held("Sim::call", actor, body)?;
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -2399,24 +2912,52 @@ impl<M: MakesMachine> Sim<M> {
         if self.cluster.booted(from) {
             let held = self.held_at_its_node(from, scenario)?;
             if held != Some(Held::Goes) {
-                return self.told_while_held(from, (actor, body), held, scenario).map(|()| from);
+                return self.told_while_held(from, (actor, body), held, scenario);
             }
-            if !self.asks_before_a_request(from, actor, scenario)? {
-                return self.told_while_held(from, (actor, body), None, scenario).map(|()| from);
+            // As serve's `Shell::ask`: this actor's app's grants first, if this life's following says to.
+            let running = mint_running(&runtime_name(actor)).ok();
+            let before_asking = |grants: &NodeGrants, now_ms| {
+                let ask = running
+                    .as_ref()
+                    .and_then(|running| grants.before_asking(running, now_ms));
+                ask.into_iter().collect::<Vec<_>>()
+            };
+            if !self.asks_of_the_grants(from, before_asking, scenario)? {
+                return self.told_while_held(from, (actor, body), None, scenario);
             }
         }
         let name = runtime_name(actor);
-        let has_files = self.door_lists(from, &name, scenario)?;
-        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's.
-        let now_ms = self.wall_on(from);
-        let on_board = |key: &[u8]| self.cluster.board_get(from, key);
-        // The door is the node's, so what it decides under is what that life of the node was started with.
-        let given = self.cluster.given_of(from);
-        let told = match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, now_ms) {
-            AtTheDoor::ToTheActor => return self.handed_to_the_actor(from, actor, body, scenario).map(|()| from),
-            AtTheDoor::Answered(reply) => Ok(reply),
-            AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
-            AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+        let has_files = self.door_has_files(from, &name, scenario)?;
+        // The door reads its node's own clock, as a real node's reads `Node::now_ms` and a handler here reads its node's. A
+        // node whose process is gone by now decides nothing: its caller hears the connection go, as one whose node died
+        // with its listing out does.
+        let told = match self.wall_on(from) {
+            None => Err(SendError::NeverRan(NeverRan::NoConnection)),
+            Some(now_ms) => {
+                let on_board = |key: &[u8]| self.cluster.board_get(from, key);
+                // The door is the node's, so what it decides under is what that life of the node was started with.
+                let given = self.cluster.given_of(from);
+                let at = (now_ms, self.cluster.mono_ms(from));
+                match at_the_door::<M>(given.as_ref(), mint_running(&name), (has_files, on_board), body, at) {
+                    AtTheDoor::ToTheActor => {
+                        return self.handed_to_the_actor(from, actor, body, scenario);
+                    }
+                    AtTheDoor::Answered(reply) => {
+                        let (life, transition) = (self.cluster.boots(from), self.cluster.transitions());
+                        let call = self.next_call.saturating_add(1);
+                        self.doors_answered.push(DoorAnswered {
+                            call_id: call,
+                            node: from,
+                            life,
+                            mono_ms: at.1,
+                            transition,
+                        });
+                        Ok(reply)
+                    }
+                    AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),
+                    AtTheDoor::Unreadable(why) => Err(SendError::Handler(why.0)),
+                }
+            }
         };
         self.next_call += 1;
         let (call, actor, body) = (self.next_call, actor.to_owned(), body.to_vec());
@@ -2442,12 +2983,17 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&event);
         let said = scenario.heard(&event, &self.world());
         said.map_err(|message| self.failure(message))?;
-        Ok(from)
+        Ok(call)
     }
 
-    /// What this node's door finds of this actor's files, each page a real request of the bucket while the seed's schedule
-    /// goes on: `None` if the listing failed, or if the process that asked is gone before it ended.
-    fn door_lists(&mut self, node: u64, actor: &str, scenario: &mut impl Scenario) -> Result<Option<bool>, Failure> {
+    /// What this node's door finds of this actor's files, by `Node::has_files`'s rule: files, with no listing, if this
+    /// life of the node has seen a file of it (`WithFiles`), and else what a listing finds, which that life keeps.
+    fn door_has_files(
+        &mut self,
+        node: u64,
+        actor: &str,
+        scenario: &mut impl Scenario,
+    ) -> Result<Option<bool>, Failure> {
         // A stalled node asks nothing until it runs again, as any code on it.
         for _ in 0..DRIVE_STEPS {
             if !self.cluster.paused(node) {
@@ -2458,6 +3004,49 @@ impl<M: MakesMachine> Sim<M> {
         let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
             return Ok(None);
         };
+        if self.seen_files_of(process, actor) {
+            return Ok(Some(true));
+        }
+        let listed = self.door_lists(process, actor, scenario)?;
+        if let Some(any) = listed {
+            self.listed_on(process, actor, any);
+        }
+        Ok(listed)
+    }
+
+    /// This life of a node has seen a file of this actor, by its door's listing or its program's.
+    fn seen_files_of(&self, process: Process, actor: &str) -> bool {
+        self.seen_files
+            .get(&process.node)
+            .is_some_and(|(life, seen)| *life == process && seen.seen(actor))
+    }
+
+    /// A listing this life of a node made of this actor ended, finding a file of it or none, which that life keeps, if
+    /// its process still runs: a node's memory goes with its process.
+    fn listed_on(&mut self, process: Process, actor: &str, any: bool) {
+        let running = self.cluster.engine(process.node).map(|engine| engine.node().process());
+        if running != Some(process) {
+            return;
+        }
+        let kept = self
+            .seen_files
+            .entry(process.node)
+            .or_insert_with(|| (process, WithFiles::default()));
+        if kept.0 != process {
+            *kept = (process, WithFiles::default());
+        }
+        kept.1.listed(actor, any);
+    }
+
+    /// What this node's door finds of this actor's files, each page a request of the bucket while the seed's schedule
+    /// goes on: `None` if the listing failed, or if the process that asked is gone before it ended.
+    fn door_lists(
+        &mut self,
+        process: Process,
+        actor: &str,
+        scenario: &mut impl Scenario,
+    ) -> Result<Option<bool>, Failure> {
+        let node = process.node;
         self.door_asks += 1;
         let sequence = self.door_asks;
         let actor = actor.to_owned();
@@ -2866,6 +3455,16 @@ impl<M: MakesMachine> Sim<M> {
         self.outside_work.runs()
     }
 
+    /// How many calls of this actor's app's modules the nodes ran, by that app's module host's own count, which no
+    /// record of this run's keeps beside it.
+    #[must_use]
+    pub fn module_calls_of(&self, actor: &str) -> u64 {
+        match mint_running(&runtime_name(actor)) {
+            Ok(RunningScope::Actor(actor)) => self.modules.0.get(&actor.app()).map_or(0, AppModules::calls),
+            _ => 0,
+        }
+    }
+
     /// The seed this run was started with.
     #[must_use]
     pub const fn seed(&self) -> u64 {
@@ -3070,13 +3669,12 @@ impl<M: MakesMachine> Sim<M> {
     /// # Errors
     /// What the replay says of files it can't rebuild or an image it can't read.
     pub fn rebuilt_rows(&self, actor: &str) -> Rows {
-        let prefix = Self::bucket_prefix(actor);
-        temperd_dst::replay::restorable_rows(prefix.trim_end_matches('/'), self.cluster.stored_objects(&prefix))
+        Peek::rebuilt_rows(&self.cluster, actor)
     }
     /// The name this actor's files sit under in the bucket.
     #[must_use]
     pub fn bucket_prefix(actor: &str) -> String {
-        format!("{}/", temperd_ownership::actor_prefix(&runtime_name(actor)))
+        bucket_prefix(actor)
     }
     /// The name the runtime holds this actor under, as a step that names an actor whole takes it (`Step::Load`), for a
     /// named schedule that loads an actor with no one asking, as a host does on a wake.
@@ -3084,6 +3682,20 @@ impl<M: MakesMachine> Sim<M> {
     pub fn runtime_actor(actor: &str) -> String {
         runtime_name(actor)
     }
+    /// From here on each node's outside work reads what admission wrote of a bundle's modules in the run's store by these,
+    /// as serve's reads its `--stores` (`temper_host::modules::ModulesStore`): what a node finds there of an app it was not
+    /// started with is then that app's work on that node, by the node's program's rule (DST findings 184).
+    pub fn reading_modules_in(&mut self, modules: ModulesStore) {
+        self.modules_store = Some(modules);
+    }
+
+    /// The vault this node keeps for its life now, as its program made it (`World::vault`): none if the run keeps none or
+    /// the node is down.
+    #[must_use]
+    pub fn vault(&self, node: u64) -> Option<NodeVault> {
+        self.world().vault(node)
+    }
+
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
@@ -3096,8 +3708,17 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
+            connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
+            doors_answered: &self.doors_answered,
         }
     }
 
@@ -3372,14 +3993,25 @@ impl<M: MakesMachine> Sim<M> {
         }
     }
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
-    /// real waker does not fire, so a wait does not read as work to do.
+    /// real waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not woken
+    /// while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its start's
+    /// actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own end, which
+    /// takes out its own alone: so a start here goes on just when serve's would be woken.
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
         steps.retain(|step| match step {
             Step::Wake(on, work) => {
                 let actor = self.cluster.task_actor(*on, *work).unwrap_or_default();
+                let unwoken = || {
+                    let grants = self.grants.get(on);
+                    let running = mint_running(&actor).ok();
+                    grants
+                        .zip(running)
+                        .is_some_and(|(grants, running)| grants.holds_a_start_of(&running))
+                };
                 !self.cluster.board_has(*on, &waiting_key(&actor))
+                    && !(self.cluster.board_has(*on, &unheard_key(&actor)) && unwoken())
             }
             // A handler a fault holds keeps its thread until its time.
             Step::Unblock(on, work) => {
@@ -3551,6 +4183,11 @@ impl<M: MakesMachine> Sim<M> {
         let Some(request) = scenario.next_request(&mut self.work) else {
             return vec![];
         };
+        // Decision 207: while the faults are held, a request of the workload's own is refused, at the step that drew it.
+        if self.held_without_a_pass() {
+            self.held_refused = Some((request.actor, request.body.len()));
+            return vec![];
+        }
         // A node whose clock creeps ahead is the one that can take an actor from a live holder.
         let creeping = self.later.iter().find_map(|(_, step)| match step {
             Step::ClockAhead(node, _) if from.contains(node) => Some(*node),
@@ -4164,6 +4801,7 @@ impl<M: MakesMachine> Sim<M> {
         // What a script held for this moment comes to the node's listener, which holds it as any caller's until the node is
         // ready, and the turn goes on meanwhile.
         for (_, actor, body) in held {
+            self.refuse_while_held("a script's request held for a row's move", &actor, &body)?;
             if let Some(step) = self.handed_on_or_held(node, Request { actor, body }) {
                 self.take(step, scenario)?;
             }
@@ -4236,11 +4874,16 @@ impl<M: MakesMachine> Sim<M> {
             if self.cluster.mono_ms(node) < life.next_turn_ms {
                 return Ok(false);
             }
+            // A node with no process takes no turn.
+            let Some(now_ms) = self.wall_on(node) else {
+                return Ok(false);
+            };
             life.turn_open = true;
             let board = self.cluster.board_rows(node);
             let facts = OnThisNode {
                 cluster: &self.cluster,
                 node,
+                now_ms,
             };
             let begun = life.turns.begin(&board, &FactsOf(&facts));
             begun.map_err(|why| self.failure(format!("a node's pointers: {why:?}")))?;
@@ -4299,11 +4942,29 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
+                    let finding = match (
+                        self.found.get(&node),
+                        &self.options.store,
+                        &self.modules_store,
+                        &self.found_host,
+                    ) {
+                        (Some(found), Some(store), Some(modules), Some(host)) => {
+                            let found_in = FoundIn {
+                                store: store.clone(),
+                                modules: *modules,
+                            };
+                            Some((found_in, found.clone(), host))
+                        }
+                        _ => None,
+                    };
+                    let vault = self.vault(node);
                     let reach = node_work::Reach {
                         world: &outside.world,
                         apps: &self.outside_apps,
                         modules: &self.modules,
                         api_names: &self.api_hosts,
+                        finding,
+                        vault,
                     };
                     self.outside_work.heard((node, self.seed), &reach, &actor, epoch);
                 }
@@ -4312,9 +4973,14 @@ impl<M: MakesMachine> Sim<M> {
             for node in self.options.nodes.clone() {
                 // A node's outside work begins once its program runs it off its handlers (`temper_host::program`).
                 if self.cluster.booted(node) && !self.cluster.paused(node) && self.runs_off_handlers(node) {
-                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads.
+                    // What the node's work reads of time itself is its node's clock, as anything a node runs reads. A
+                    // node with no clock now has no process, so its work takes no turn, as its program takes none.
+                    let Some(wall_ms) = self.wall_on(node) else {
+                        continue;
+                    };
+                    let mono_ms = self.cluster.mono_ms(node);
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
-                    let asks = cluster.on_its_clock(node, || work.turn(node, cluster.elapsed_ms()));
+                    let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms, wall_ms)));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
                     for (actor, keep) in self.outside_work.kept(node) {
@@ -4411,6 +5077,9 @@ impl<M: MakesMachine> Sim<M> {
         if let Some(work) = &self.options.outside {
             work.world.tell_time(self.cluster.elapsed_ms());
         }
+        if let Some(at) = &self.options.vault {
+            at.world.tell_time(self.cluster.elapsed_ms());
+        }
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
@@ -4423,6 +5092,10 @@ impl<M: MakesMachine> Sim<M> {
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));
+                self.news.push(Event::CommitConfirmed {
+                    node: *node,
+                    actor: scenario_name(&activation.actor),
+                });
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
@@ -4487,14 +5160,18 @@ impl<M: MakesMachine> Sim<M> {
         went
     }
     fn a_program_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        let out: Vec<(IoId, (u64, u64, u64))> = self.program_listings.iter().map(|(id, on)| (*id, *on)).collect();
-        for (id, (node, life, ticket)) in out {
+        let out: Vec<(IoId, (u64, u64, u64, String))> =
+            self.program_listings.iter().map(|(id, on)| (*id, on.clone())).collect();
+        for (id, (node, life, ticket, actor)) in out {
             if !self.cluster.booted(node) || self.cluster.boots(node) != life {
                 self.program_listings.remove(&id);
                 continue;
             }
             if let Some(has_files) = self.cluster.listing_ended(id) {
                 self.program_listings.remove(&id);
+                if let Some(any) = has_files {
+                    self.listed_on(id.process(), &actor, any);
+                }
                 if let Some(program) = self.programs.get(&node) {
                     program.listed(ticket, has_files);
                 }
@@ -4504,7 +5181,11 @@ impl<M: MakesMachine> Sim<M> {
         for node in self.up() {
             let boots = self.cluster.boots(node);
             self.program_of_this_life(node);
-            let (wall_ms, mono_ms) = (self.wall_on(node), self.cluster.mono_ms(node));
+            // A node that lost its process in an earlier node's turn takes none.
+            let Some(wall_ms) = self.wall_on(node) else {
+                continue;
+            };
+            let mono_ms = self.cluster.mono_ms(node);
             let Some(asked) = self
                 .programs
                 .get_mut(&node)
@@ -4521,10 +5202,18 @@ impl<M: MakesMachine> Sim<M> {
                 let Some(process) = self.cluster.engine(node).map(|engine| engine.node().process()) else {
                     continue;
                 };
+                // As a node's program asks `Node::has_files` in production, which lists no actor its life has seen a
+                // file of.
+                if self.seen_files_of(process, &actor) {
+                    if let Some(program) = self.programs.get(&node) {
+                        program.listed(ticket, Some(true));
+                    }
+                    continue;
+                }
                 self.door_asks += 1;
                 let sequence = self.door_asks;
                 let id = IoId::Door(RequestId { process, sequence });
-                self.program_listings.insert(id, (node, boots, ticket));
+                self.program_listings.insert(id, (node, boots, ticket, actor.clone()));
                 self.own_listings.insert(id);
                 self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
             }
@@ -4546,7 +5235,9 @@ impl<M: MakesMachine> Sim<M> {
         if self.programs.get(&node).is_none_or(|program| program.boots != boots) {
             let followed = self.grants.get(&node).map(NodeGrants::started).unwrap_or_default();
             let config = self.booted_on.get(&node).unwrap_or(&self.options.operator).clone();
-            let program = node_work::ProgramOfALife::begins(boots, config, followed);
+            // Its node's clock as its program begins, as serve reads `Node::now_ms` once `Node::start` returns.
+            let boot_ms = self.wall_on(node);
+            let program = node_work::ProgramOfALife::begins((boots, boot_ms), config, followed);
             self.programs.insert(node, program);
         }
     }
@@ -4627,36 +5318,47 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).following_grants_by(grants.follower());
+        self.found.remove(&node);
         if let Some(store) = self.options.store.clone() {
-            held = held.finding_others_in(store);
-            if let Some(follower) = grants.follower() {
-                held = held.following_grants_by(follower);
-            }
+            let found = FoundBundles::default();
+            held = held.finding_others_in(store).keeping_what_it_finds_in(found.clone());
+            self.found.insert(node, found);
         }
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
     }
     /// This node's own wall clock, skewed as its machine's is, which what a real node runs reads as `Node::now_ms`: its
-    /// door, its start's asks and its following of grants. A node with no process has none, and the cluster's stands in.
-    fn wall_on(&self, node: u64) -> u64 {
-        self.cluster
-            .now_on(node)
-            .map_or_else(|| self.cluster.elapsed_ms(), |now| now.wall_ms)
+    /// door, its start's asks, its following of grants and its pointer turns. It is the node's view's
+    /// (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
+    fn wall_on(&self, node: u64) -> Option<u64> {
+        self.world().node(node).and_then(|view| view.wall_ms())
     }
 
     /// Each node's turn at following its apps' grants, as a real node's program does (`temper_host::grants::NodeGrants`):
     /// what came of each ask; what each commit of a control actor it confirms asks again, as serve's `hear_grants` asks;
     /// what a machine left wanting, asked something with none adopted; each by the same steps as a caller's. Nothing asks on a clock alone (S-WORK-04, decision 177): what a caller asks
-    /// is asked before at the shell (`asks_before_a_request`).
+    /// is asked before at the shell (`before_a_request`, and `asks_of_the_grants` before a door's ask).
     fn a_grants_turn_on_each_node(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         if self.grants.is_empty() {
             self.grants_commits.clear();
             return Ok(());
         }
-        for (node, ask, reply) in std::mem::take(&mut self.grant_replies) {
+        for (node, ask, reply, (asked_ms, asked_at)) in std::mem::take(&mut self.grant_replies) {
             if let Some(grants) = self.grants.get(&node) {
-                grants.heard(&ask, reply.as_deref());
+                let (mono_ms, transition) = (self.cluster.mono_ms(node), self.cluster.transitions());
+                grants.heard(&ask, reply.as_deref(), asked_ms);
+                let life = self.cluster.boots(node);
+                let (control, reply) = (ask.control, reply);
+                self.grants_heard.push(GrantsHeard {
+                    node,
+                    life,
+                    mono_ms,
+                    transition,
+                    asked: (asked_ms, asked_at),
+                    control,
+                    reply,
+                });
             }
         }
         let mut asks: Vec<(u64, GrantsAsk)> = vec![];
@@ -4670,16 +5372,26 @@ impl<M: MakesMachine> Sim<M> {
         // each turn of its pointers (DST-FINDINGS 161): an app the node found as it ran among them, looked for among the
         // actors it holds, each by the runtime's own name, as serve's program lists them.
         for (node, grants) in &self.grants {
-            if self.cluster.booted(*node) && !self.cluster.paused(*node) {
+            if let Some(now_ms) = self.wall_on(*node)
+                && !self.cluster.paused(*node)
+            {
                 let facts = OnThisNode {
                     cluster: &self.cluster,
                     node: *node,
+                    now_ms,
                 };
                 let held = || {
                     let held = FactsOf(&facts).held_under("");
                     held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
                 };
-                asks.extend(grants.wanted(held).into_iter().map(|ask| (*node, ask)));
+                let waiting = || {
+                    let rows = facts.cluster.board_rows(facts.node);
+                    waits_for_grants(&rows)
+                        .filter_map(|name| mint_running(name).ok())
+                        .collect()
+                };
+                let wanted = grants.wanted(self.cluster.mono_ms(*node), held, waiting);
+                asks.extend(wanted.into_iter().map(|ask| (*node, ask)));
             }
         }
         for (node, ask) in asks {
@@ -4688,8 +5400,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             self.next_call += 1;
             let step = self.node_ask(node, self.next_call, (ask.control.clone(), ask.body.clone()));
+            let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
             self.grant_calls
-                .insert(self.next_call, (node, self.cluster.boots(node), ask));
+                .insert(self.next_call, (node, self.cluster.boots(node), ask, sent));
             self.take(step, scenario)?;
         }
         Ok(())
@@ -4751,8 +5464,17 @@ impl<M: MakesMachine> Sim<M> {
             fired_in_recovery: self.cluster.landed.iter().filter(|record| record.recovering).count() as u64,
             disks_damaged: &self.disks_damaged,
             reads_failing: &self.reads_failing,
+            panics: &self.cluster.panics,
             seam: self.options.seam,
             outside: self.options.outside.as_ref().map(|work| &work.world),
+            kernel_commit: self.kernel_commit.as_ref(),
+            vault: self.options.vault.as_ref(),
+            root_key: self.options.root_key,
+            vaults: &self.vaults,
+            seed: self.seed,
+            connections_cut: self.cut_now(),
+            grants_heard: &self.grants_heard,
+            doors_answered: &self.doors_answered,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.
@@ -4789,9 +5511,9 @@ impl<M: MakesMachine> Sim<M> {
         }
         self.outside_work
             .answered(call, reply.as_deref().ok_or(node_task::AskFailed));
-        if let Some((on, life, ask)) = self.grant_calls.remove(&call) {
+        if let Some((on, life, ask, sent)) = self.grant_calls.remove(&call) {
             if life == self.cluster.boots(on) {
-                self.grant_replies.push((on, ask, reply));
+                self.grant_replies.push((on, ask, reply, sent));
             }
             return true;
         }

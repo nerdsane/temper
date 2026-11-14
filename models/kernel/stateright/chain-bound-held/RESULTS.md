@@ -1,6 +1,8 @@
 # Results of the chain-bound model, held
 
-Run on workspace-temper-v2-5 through `run/ws-run`, 10 November 2026, at `1dc934e6`, 09:01 to 09:09 UTC, under a 12 to 14 GB address-space cap: the searches, the races and the plants. Every search below ran to its end. The seconds are a shared machine's, only a guide. Nothing here is a proof, and no gate runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
+> The first `chain-bound`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `chain-bound` or `../chain-bound`, it means that copy as it stood at main `12d937200`.
+
+Run on workspace-temper-v2-5 through `run/ws-run`, 10 November 2026, at `1dc934e6`, 09:01 to 09:09 UTC, under a 12 to 14 GB address-space cap: the searches, the races and the plants. Every search below ran to its end. The seconds are a shared machine's, only a guide. Nothing here is a proof, and no check runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
 
 An earlier run, at `35a45c890` and `11cf88283` (08:15 to 08:37 UTC), had CB-2's property read the receiver's dedup index as well as the history, so `restart-forgets-the-dedup-index` failed it too (3 steps), though what that plant breaks is the dedup, not a follow-on's journaled end. The property now reads only the history as what is committed; everything below is from the run after that change.
 

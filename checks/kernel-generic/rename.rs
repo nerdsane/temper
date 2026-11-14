@@ -475,6 +475,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
         steps.push(Step {
             cause,
             request: MoveRequest {
+                set: action.record.clone(),
                 action: action.name.clone(),
                 record: OpaqueId::new(format!("r{}", walker.below(3))),
                 input,
@@ -499,6 +500,7 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
         renamed.push(Step {
             cause: step.cause,
             request: MoveRequest {
+                set: renaming.name(&step.request.set)?,
                 action: renaming.name(&step.request.action)?,
                 record: step.request.record.clone(),
                 input,
@@ -608,8 +610,9 @@ impl Txn for Rows<'_> {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         self.said.push(format!("send {} {id} {}", word_by_word(to, self.names), bag_of_words(&body, self.names)));
+        Ok(())
     }
 
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
@@ -777,6 +780,7 @@ fn show_reply(reply: &MoveReply, turn: &dyn Fn(&str) -> String) -> String {
         MoveReply::Applied { position } => format!("applied at {position}"),
         MoveReply::Replayed { position } => format!("replayed {position}"),
         MoveReply::Refused { reason } => format!("refused {}", show_refusal(reason, turn)),
+        MoveReply::BeforeItsKey { why } => format!("before its key: {why}"),
     }
 }
 
@@ -835,6 +839,7 @@ fn armed_in_the_log(one: &MoveRequest, rows: &mut Rows<'_>) -> Result<MoveReques
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     let row = arming.to_row().map_err(|why| format!("{why:?}"))?;
     // It stands in for the commit that armed it, so the next commit's reading its head is a read of what this log wrote.

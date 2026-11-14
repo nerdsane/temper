@@ -15,7 +15,6 @@
 //! This is thin, and `docs/NOT-WIRED.md` says how: `HeldBundle::of` takes the `App` itself, and `HeldBundle::of_stored` the
 //! bytes a verdict holds of it, read through the IR's one decoder (S-EVOLVE-08).
 
-use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -28,7 +27,7 @@ use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
 use crate::control::{ByDoors, ControlRequest, NoDoor, NodeHolds, is_control_actor, run_control, serving_of_row};
-use crate::grants::{HeldGrants, reads_grants};
+use crate::grants::{AdoptedGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
 use crate::policy::MakesDoors;
 use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
@@ -42,8 +41,8 @@ pub struct HeldBundle {
     serving: Serving,
     /// The other bundles of this app this node holds, with their modules compiled.
     also: Vec<AlsoHeld>,
-    /// What this life of the node has adopted of the app's grants, if its program follows them.
-    grants: Option<Box<dyn HeldGrants>>,
+    /// Its node's program follows the app's grants, and hands what it holds of them to each machine before each run.
+    grants: bool,
 }
 
 /// Another bundle of an app a node holds, under its hash.
@@ -64,7 +63,7 @@ impl HeldBundle {
             table: Ok(TransitionTable::new(app)),
             serving,
             also: Vec::new(),
-            grants: None,
+            grants: false,
         }
     }
 
@@ -75,7 +74,7 @@ impl HeldBundle {
             table: read_stored(stored).map(TransitionTable::new),
             serving,
             also: Vec::new(),
-            grants: None,
+            grants: false,
         }
     }
 
@@ -86,7 +85,7 @@ impl HeldBundle {
             table: Err(BundleUnreadable::Malformed),
             serving,
             also: Vec::new(),
-            grants: None,
+            grants: false,
         }
     }
 
@@ -102,15 +101,16 @@ impl HeldBundle {
     }
 
     /// Does what this bundle serves say anything by a grant? If so a node's program follows its app's grants, and hands
-    /// what it holds of them to [`HeldBundle::deciding_under`].
+    /// what it holds of them to each machine of the app's actors before each run ([`FindsTables::grants_of`]).
     pub fn reads_grants(&self) -> bool {
         self.table.as_ref().is_ok_and(|table| reads_grants(&table.app().policy))
     }
 
-    /// The moves of this app's actors on this node are decided under what this holds (S-POLICY-04).
+    /// The moves of this app's actors on this node are decided under what its node's program holds of its grants, as
+    /// each run is handed it (S-POLICY-04).
     #[must_use]
-    pub fn deciding_under(mut self, grants: Box<dyn HeldGrants>) -> Self {
-        self.grants = Some(grants);
+    pub fn deciding_by_its_grants(mut self) -> Self {
+        self.grants = true;
         self
     }
 
@@ -147,10 +147,20 @@ pub trait FindsTables {
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool;
     /// The table of this bundle of this app, if this node can find it, or why what it found is none.
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>>;
-    /// Where this life of the node keeps what it has adopted of this app's grants, for an app it found as it ran and was
-    /// not started with, if it follows them (S-POLICY-04). An app it was started with has its own, in what it holds.
-    fn grants_of(&self, _app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
+    /// What this life of the node holds by now of this app's grants, if it follows them (S-POLICY-04): `Some(None)` until
+    /// it has adopted any. A machine asks before each run, so what it decides under is what its node held as the run
+    /// began, a value and no handle (decision 157 (13)); its node keeps where, and when to ask the control actor again.
+    /// When the run `wants` them, as one that is to decide does, and its node has adopted none, its program asks for them
+    /// at its next turn (DST-FINDINGS 161).
+    fn grants_of(&self, _app: &ScopeHandle<AppScope>, _wants: bool) -> Option<Option<AdoptedGrants>> {
         None
+    }
+    /// Whether the ask of the answer of this app's grants this life adopted was sent within S-POLICY-04's window
+    /// (decision 178; counted from that ask, decision 210), by its node's own monotonic clock, at
+    /// the time a run is decided: a caller's request is decided under them only while it was. Read before
+    /// [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
+    fn grants_in_their_window(&self, _app: &ScopeHandle<AppScope>) -> bool {
+        true
     }
 }
 
@@ -226,6 +236,36 @@ impl NodeBundles {
     }
 }
 
+struct WithItsOwn<'a> {
+    given: &'a dyn FindsTables,
+    own: Option<&'a MoveMachine>,
+}
+
+impl FindsTables for WithItsOwn<'_> {
+    fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
+        self.given.held(app)
+    }
+
+    fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.given.follows(app)
+    }
+
+    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+        match self.own {
+            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
+            Some(_) | None => self.given.table_of(app, bundle),
+        }
+    }
+
+    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        self.given.grants_of(app, wants)
+    }
+
+    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
+        self.given.grants_in_their_window(app)
+    }
+}
+
 impl FindsTables for NodeBundles {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
         self.of_app(app)
@@ -240,6 +280,9 @@ impl FindsTables for NodeBundles {
     }
 }
 
+/// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
+const PAST_ITS_WINDOW: &str = "this node last asked for its app's grants more than their window ago";
+
 /// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
 /// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
 /// other request to a [`MoveMachine`].
@@ -253,10 +296,18 @@ pub struct ServedMachine {
     control_read: Option<Result<ReadAnswer, StartFailure>>,
     /// Its app has more than one bundle it can serve on this node, so it runs under what its node adopts of the pointer.
     follows: bool,
-    /// What its node has adopted of its app's grants, if its program follows them.
-    grants: Option<Box<dyn HeldGrants>>,
+    /// What its node held of its app's grants as this run began, if its program follows them: `Some(None)` until it has
+    /// adopted any. Its host hands it in before each run (`hand_in`).
+    grants: Option<Option<AdoptedGrants>>,
+    /// Its node sent the ask of the grants it adopted more than their window ago, as its host hands it in with them at
+    /// the run's time ([`FindsTables::grants_in_their_window`]), so it decides no caller's request under them.
+    past_window: bool,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
+    /// Its start is under way, which asks `can_serve` first: its wait for its app's grants, not its following of the
+    /// pointer, marks that it wants them, once the row that names it to its node is written (`hears_its_grants`). The
+    /// first look takes it, and the start's end (`recovered`) does if no look came.
+    starting: bool,
 }
 
 impl ServedMachine {
@@ -269,7 +320,9 @@ impl ServedMachine {
             control_read: None,
             follows: false,
             grants: None,
+            past_window: false,
             overdue: None,
+            starting: false,
         }
     }
 
@@ -291,7 +344,9 @@ impl ServedMachine {
             control_read: None,
             follows: false,
             grants: None,
+            past_window: false,
             overdue: None,
+            starting: false,
         }
     }
 
@@ -302,8 +357,7 @@ impl ServedMachine {
         let Some(grants) = &self.grants else {
             return Ok(());
         };
-        let Some(adopted) = grants.adopted() else {
-            grants.need();
+        let Some(adopted) = grants else {
             return Err(MachineError(String::from(
                 "this node has not yet heard what this app's control actor holds of its grants",
             )));
@@ -313,6 +367,28 @@ impl ServedMachine {
             moves.decides_under(authority);
         }
         Ok(())
+    }
+
+    /// What its node holds by now of its app's grants, as `given` says before a run, if it decides by them: a value, so
+    /// the run decides under what its node held as it began. With none adopted, a run that is to decide (`wants`) tells
+    /// its node, whose program asks the control actor for them at its next turn (DST-FINDINGS 161): any actor's run but
+    /// the control actor's, whose requests its log answers, and the control actor's own read of a range. A start tells it
+    /// from its wait, once that wait's row is written (`hears_its_grants`), and not as it follows the pointer.
+    fn hand_in(&mut self, given: &impl FindsTables, running: Option<&RunningScope>, wants: bool) {
+        let (Some(RunningScope::Actor(actor)), true) = (running, self.grants.is_some()) else {
+            return;
+        };
+        self.past_window = !given.grants_in_their_window(&actor.app());
+        self.grants = Some(given.grants_of(&actor.app(), wants).flatten());
+    }
+
+    /// Why its node may not decide this caller's request under the grants it holds: the ask they answered was sent more
+    /// than their window ago (S-POLICY-04, decision 178). A message, an answer, a claim's own steps and the kernel's own moves are
+    /// no caller's, and go under the grants it last heard, as S-POLICY-04's Status says.
+    fn past_its_window(&self, request: &[u8]) -> Option<MachineError> {
+        let past = matches!(self.grants, Some(Some(_))) && self.past_window;
+        let callers = !matches!(request.first(), Some(b'd' | b'o' | b'k' | b'u' | b'q' | b'v' | b'e'));
+        (past && callers).then(|| MachineError(String::from(PAST_ITS_WINDOW)))
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -338,7 +414,7 @@ impl ActorMachine for ServedMachine {
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
             self.moves = loaded.ok();
-            self.grants.clone_from(&bundle.grants);
+            self.grants = bundle.grants.then(|| given.grants_of(&app, false).flatten());
         }
     }
 
@@ -348,6 +424,7 @@ impl ActorMachine for ServedMachine {
     /// bundle than one it was already written under (DST findings 170). The node asks once for every actor of the app
     /// that waits.
     fn can_serve(&mut self, txn: &mut impl OnNode) -> bool {
+        self.starting = true;
         if !self.follows || !matches!(txn.running(), Some(RunningScope::Actor(_))) || is_control_actor(txn.running()) {
             return true;
         }
@@ -363,6 +440,22 @@ impl ActorMachine for ServedMachine {
         false
     }
 
+    /// A machine that decides under its app's grants serves nothing on a node that has adopted none, wherever the request
+    /// came in: its start waits, its row on the board names it to its node, and whatever adopts them wakes it, which its
+    /// host keeps. Each look is at what its node holds as `given` says then. Its first look marks its need (DST-FINDINGS
+    /// 161's mark), after the row, so a turn that takes the mark finds the row; its node asks once for this start however
+    /// often it is looked at. A control actor decides under none, and its own start is what an ask for them waits on.
+    fn hears_its_grants(&mut self, given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
+        let first_look = core::mem::take(&mut self.starting);
+        self.hand_in(given, txn.running(), false);
+        if !matches!(self.grants, Some(None)) || is_control_actor(txn.running()) {
+            return true;
+        }
+        txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        self.hand_in(given, txn.running(), first_look);
+        false
+    }
+
     /// From here on this runs under what its node has adopted, before it decides anything. A bundle its node can't find,
     /// or that reads as no bundle, fails this app's actors alone, typed (S-TENANT-05), and never goes on under the last.
     fn follow_the_pointer(
@@ -372,6 +465,7 @@ impl ActorMachine for ServedMachine {
         doors: &impl MakesDoors,
         running: Option<&RunningScope>,
     ) -> Result<(), MachineError> {
+        self.hand_in(given, running, !self.starting && !is_control_actor(running));
         let (Some(running), true) = (running, self.follows && !is_control_actor(running)) else {
             return Ok(());
         };
@@ -392,7 +486,8 @@ impl ActorMachine for ServedMachine {
             && self.grants.is_none()
             && reads_grants(&table.app().policy)
         {
-            self.grants = given.grants_of(&actor.app());
+            self.past_window = !given.grants_in_their_window(&actor.app());
+            self.grants = given.grants_of(&actor.app(), !self.starting);
         }
         match (found, &mut self.moves) {
             (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
@@ -420,15 +515,20 @@ impl ActorMachine for ServedMachine {
         doors: &impl MakesDoors,
         txn: &mut impl OnNode,
     ) -> Option<Result<Vec<u8>, MachineError>> {
-        // An owner's read of a range is any actor's.
+        // An owner's read of a range is any actor's, the control actor's too, and decides under its node's grants.
         if request.first() == Some(&b'G') {
+            self.hand_in(given, txn.running(), true);
             return None;
         }
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
+        let finds = WithItsOwn {
+            given,
+            own: self.moves.as_ref(),
+        };
         self.control_read
-            .map(|_| run_control(holds, (given, follows), &ByDoors(doors), request, txn))
+            .map(|_| run_control(holds, (&finds, follows), &ByDoors(doors), request, txn))
     }
 
     fn keeps_overdue_to(&mut self, pace: OverduePace) {
@@ -446,6 +546,8 @@ impl ActorMachine for ServedMachine {
     }
 
     fn recovered(&mut self, running: Option<&RunningScope>, txn: &mut impl Txn) -> Result<(), NotRecovered> {
+        // Its start ends here, so a start that never looked for its grants leaves none of its runs' marks held back.
+        self.starting = false;
         // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
         if self.unreadable.is_some() {
             return Err(StartFailure::MalformedBundle.into());
@@ -505,17 +607,19 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(holds, (&NodeBundles::default(), false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        if let Some(grants) = self.grants.as_ref().filter(|grants| grants.adopted().is_none()) {
-            grants.need();
+        if matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
             return Ok(None);
         }
         self.decide_under_the_grants(now_ms)?;
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
-    /// A caller's write that stops here, on grants its node hasn't heard or a bundle it doesn't hold, stopped before its
-    /// key was looked up, and is answered so (DST findings 185).
+    /// A caller's write that stops here, on grants its node hasn't heard, or last heard past their window (DST-FINDINGS
+    /// 209), or a bundle it doesn't hold, stopped before its key was looked up, and is answered so (DST findings 185).
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        if let Some(why) = self.past_its_window(request) {
+            return MoveMachine::before_its_key(request, why);
+        }
         if let Err(why) = self.decide_under_the_grants(txn.now()) {
             return MoveMachine::before_its_key(request, why);
         }

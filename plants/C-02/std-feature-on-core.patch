@@ -1,4 +1,5 @@
 check: 40-core-build
+line: temper-step declares the feature std
 why: a core crate declares a std feature that a release build could turn on.
 
 diff --git a/crates/temper-step/Cargo.toml b/crates/temper-step/Cargo.toml

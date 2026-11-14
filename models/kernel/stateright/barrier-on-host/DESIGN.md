@@ -18,7 +18,7 @@ On this host a store can't refuse a late writer. A node may store a file in its 
 - A reply or a send leaves only after one read of the actor's owner record, begun after the write was stored, finds the writer still named there. This is the **reply check**.
 - A new owner stores a snapshot as the first record of its epoch, before its first reply. A restore takes the newest epoch that has a snapshot, so once that snapshot is stored, every older area is out of every restore.
 
-The barrier model ran the protocol under this choice (`../barrier/RESULTS.md`, P4, and 4.9). It found two ways to break BR-1:
+The barrier model ran the protocol under this choice (`../barrier/RESULTS.md` at main `12d937200`, P4, and 4.9; that model, of the store that fences at the append, was retired on 13 November). It found two ways to break BR-1:
 
 1. **A change can drop out of history after nodes acted on it.** A replaced control holder stores a change while the next holder's snapshot is on its way. Nodes adopt it and ack it, the snapshot lands without it, and a later change is answered from those old acks.
 2. **A replaced owner's late record can come back.** If the next owner fails before storing its snapshot, a restore still reads the old area, late record included.
@@ -35,14 +35,14 @@ The first is about what a node may adopt. The second is about what the barrier m
 
 The model reaches both unreplied ends (`a_written_unreplied_move_is_open_after_the_answer`, `a_written_unreplied_move_is_dropped`).
 
-**If it commits, it counts from the moment it was written, not from the reply.** That is what the first promise judges. This is honest because no reply can have shown the actor moving on without it. Until its fate is settled, any reply that would come after it is held: the old owner's later replies need a check that covers the write, and the new owner serves only after its snapshot. So no reader can tell it apart from a move that committed when written and whose reply was lost, which the protocol has always allowed.
+**If it commits, it counts from the moment it was written, not from the reply.** That is what the first promise judges. This is sound because no reply can have shown the actor moving on without it. Until its fate is settled, any reply that would come after it is held: the old owner's later replies need a check that covers the write, and the new owner serves only after its snapshot. So no reader can tell it apart from a move that committed when written and whose reply was lost, which the protocol has always allowed.
 
 The two simpler answers are both wrong on this host:
 
 - **"Committed when written."** A later snapshot can drop it.
 - **"Committed when replied to."** A restore can carry a move with no reply, and later replies build on it.
 
-The first promise therefore reads: **no move written after the answer under the old rules ever commits.** It is the same as `../barrier`'s BR-1 stated over `restore(a)`, and as the SPEC's reason line "must not land after a change that replaced its rules is answered" (S-LOG-01).
+The first promise therefore reads: **no move written after the answer under the old rules ever commits.** It is the same as the retired `barrier` model's BR-1 stated over `restore(a)`, and as the SPEC's reason line "must not land after a change that replaced its rules is answered" (S-LOG-01).
 
 **One stricter reading is left for Sesh.** S-CLUSTER-01 says no such move "becomes visible after the answer". A move written before the answer, never replied to and carried by a snapshot after the answer does become visible after it. No reader can tell the difference, for the reason above, so the pick doesn't pay for it. If Sesh wants the strict form, it costs one rule: an ack also waits until a later snapshot has settled each of that node's fenced writes, which adds one read of the actor's epochs per fenced write, repeated until a later snapshot shows up. The model checks that form (`SETTLE_FENCED_WRITES`, section 7). The witness above is then never reached, and all the other properties still hold.
 
@@ -61,7 +61,7 @@ The first promise therefore reads: **no move written after the answer under the 
 | Every change is eventually answered | kept | **kept** | kept | kept, with nothing to wait for |
 | Work in flight at a change | carries on | **carries on, and the ack waits** | carries on | every older move and read on the way is fenced and ends unknown |
 
-A flag or version read can run beside the owner read, so it need not add a round trip, but a reply then waits for the slower of two reads. That has not been measured, and the 50 ms commit target has not been measured on this host either. These counts are read from the host's code and design, not measured on a bucket: as far as the notes on it say, the host has not run against a real one yet.
+A flag or version read can run beside the owner read, so it need not add a round trip, but a reply then waits for the slower of two reads. That has not been measured, and the 50 ms commit target has not been measured on this host either. These counts are read from the host's code and design, not measured on a bucket: as far as the notes on it say, the host has not run against one yet.
 
 **Why (b) and (c) fail the first promise.** Their shortest runs are 10 and 7 steps at `small`. A node decides a move under the old rules and its write is delayed. The change commits, the pointer moves, and the node is flagged (or, under (c), not waited for). The control actor answers. The write then lands in the node's own area, which is still the newest with a snapshot, so the next restore carries it. The flag and the version check stop that node's reply, but the move still takes effect.
 
@@ -94,7 +94,7 @@ If a node doesn't ack, because it is dead or stuck:
 
 **How the holder knows every node.** It lists the node records, after the pointer has moved. A node that joins after the list reads the pointer on every claim, so it is safe without being counted. A restart is a new life: the host gives each boot its own identity, and the model treats each as its own node. The older life has not acked, so its actors go through steps 6 and 7.
 
-**What the design leaves out on purpose.** There is no G-REVOKE, G-LATER, G-CATCHUP, or wait of twice the skew: those carried the read half when no fence stopped a read. Barrier needs no G-RECHECK of its own: the model allows a replaced holder to answer, and every property holds, because it can only repeat what a passed check already made final (the host's gate will check it anyway). If reads ever skip the reply check to save the read, the read half rests on clocks again, and 4.5's read rules come back with it.
+**What the design leaves out on purpose.** There is no G-REVOKE, G-LATER, G-CATCHUP, or wait of twice the skew: those carried the read half when no fence stopped a read. Barrier needs no G-RECHECK of its own: the model allows a replaced holder to answer, and every property holds, because it can only repeat what a passed check already made final (the host's reply check covers it anyway). If reads ever skip the reply check to save the read, the read half rests on clocks again, and 4.5's read rules come back with it.
 
 ## 5. One node
 
@@ -210,7 +210,7 @@ These are readings for the lead to take to Sesh. Nothing outside this folder was
 - **Sizes.** No result goes past the sizes in section 7. Only a Verus proof would, and none is written for this design.
 - **Forgetting a node.** A crashed life's record stays, so each later change scans K owner records until something removes it. Removing it is not safe as it stands: a stalled life could land a claim after being forgotten, and no later barrier would wait for it. One way to fix this is for a node to read its own record after every claim, along with the pointer (argued, not modelled). The model never forgets a node. Clean stops don't have this problem.
 - **Not modelled.** Messages between actors and their G-CP, claims and grants, timers, later snapshots inside an epoch, compaction, deleting old areas, and two apps sharing a node. A fire or a message decided on a node is a move decided under its adopted change, and its sends are held behind the reply check, so these should follow (argued).
-- **The bucket.** The model assumes conditional writes work, a read after a write sees it, and a listing shows every file stored before it began. None of that has been tried on a real bucket.
+- **The bucket.** The model assumes conditional writes work, a read after a write sees it, and a listing shows every file stored before it began. None of that has been tried on an object store's bucket.
 - **Time.** The model has no clocks, so it can't say how long an answer takes. With a node lost, that is the wait for its lease plus the takeover of what it held. Unmeasured.
 - **Candidates' failures are clock-free.** (a) by lease record fails the read promise only without clocks; under the skew bound it would hold as 4.5 argues. Its failure on the first promise needs no clock.
 

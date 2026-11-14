@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # C-11's tie between the program and the design: "the protocol is checked against the simulator's traces
 # of the production program ... so a protocol step the program takes and the protocol forbids fails the
-# gate." It runs the two halves of that. The trace check's copy of the protocol is compiled with the log
+# checks." It runs the two halves of that. The trace check's copy of the protocol is compiled with the log
 # model's own source and walked against it, so the two cannot drift. Then the real program runs under it.
 # A log QA leaves goes through the same copy. C-11's row is not met by this: promises/held.txt keeps it
 # open until the models' own checks, which are the rest of its route, have landed.
 # covers = ["C-11"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["models/trace-tie", "models/kernel/stateright/log", "crate:temper-scenarios", "scenarios", "tracked::(glob)**/RED.md", ".cargo"]
+# reads = ["models/trace-tie", "models/kernel/stateright/log", "crate:temper-scenarios", "scenarios", "tracked::(glob)**/RED.md", ".cargo", "checks/admission-binary/app.qnt"]
 set -euo pipefail
 
 root="$PWD"
@@ -42,11 +42,14 @@ if said="$("$tie" replay "$root/models/trace-tie/samples/illegal.log")"; then
     exit 1
 fi
 
-# The real program under the check. Only the trace check's own word counts here: any other failure is
-# a crash of this check, and catches no plant.
+# The program under the check: the suite's storm, production's machine on every node under the seed's
+# faults, which the trace check judges at every step (decision 204 (a) took the trace check's own sample-actor
+# scenario, every_protocol_step_is_judged, away with the old scenarios). Only the trace check's own word counts
+# here: any other failure, another of the storm's invariants breaking first included, is a crash of this check,
+# and catches no plant.
 cd "$root"
 code=0
-said="$(cargo run -q --locked -p temper-v2 -- dst every_protocol_step_is_judged --seeds 4 2>&1)" || code=$?
+said="$(cargo run -q --locked -p temper-v2 -- dst a_storm_holds_every_invariant --seeds 4 2>&1)" || code=$?
 if [ "$code" -ne 0 ]; then
     tail -n 5 <<<"$said" | cut -c1-300
     grep -qF "trace check:" <<<"$said" && exit 1

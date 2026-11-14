@@ -1,42 +1,14 @@
-//! A check's answer kept for its inputs, Sesh's decision 116: "Per commit we check very light only what the commit
-//! touches". A script names what it reads in a line `reads = ["path", "crate:<name>", "spec"]`, in a comment or not: a
-//! path in the tree, a crate of the workspace with every crate of it that one links and the pinned runtime, or the SPEC
-//! this tool is told of. `tracked:<pathspec>` names every tracked file a git pathspec matches, as `tracked:*.qnt`, by
-//! its blob. `version:<tool>` names a tool outside the tree by what `<tool> --version` says, and
-//! `outside:<absolute path>` or `outside:$VARIABLE` a file or directory outside it by each file's path, size and
-//! modification time. A pass on a commit is kept under the hash of what the check reads as that commit has it, and a
-//! later commit whose inputs hash the same takes that pass without running the check. A failure is never kept, so a
-//! check that failed runs again on every commit. A script with no `reads` line runs on every commit, and so does every
-//! check under `TEMPER_V2_FRESH`.
-//!
-//! Besides what it names, a check reads only what it can be seen to: its own script; the runner that starts it, as
-//! `RUNNER` and the variables it passes say; this tool's code, if the script runs this tool; and, if it builds Rust
-//! (it, or a file of its own under `checks/` that it names, runs cargo, rustc or this tool, or it names a crate), the
-//! cargo settings, the toolchain file, the compiler as `rustc -vV` names it, every member's manifest, since cargo loads
-//! them all for a build of any one, and `Cargo.lock`, all of which `--locked` holds a build of any crate to. So a
-//! change to this tool's code keeps the passes of checks that don't run it, and a check that builds no Rust keeps its
-//! pass through a change to the build's settings.
-//!
-//! The passes are kept for the machine, not for one tree, in `~/.temper-v2/kept/<check>/<key>` or in `TEMPER_V2_KEPT`,
-//! so every tree on it with the same inputs takes the pass one of them earned. Only this tree's own build of the tool
-//! takes or keeps one, so a tool built elsewhere, whose code the key would not name, keeps nothing. A gate machine runs
-//! only the gate's trees, so what agents' trees keep on theirs never reaches it.
-
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::{git, structure};
+use crate::{git, git_paths, structure};
 
-/// What every build of Rust in the tree reads, whatever it builds.
 const BUILD: [&str; 3] = [".cargo", "Cargo.toml", "rust-toolchain.toml"];
-/// A script with one of these in it runs this tool, so it reads the tool's code.
 const RUNS_THE_TOOL: [&str; 3] = ["-p temper-v2", "temper-v2 --", "target/debug/temper-v2"];
-/// This tool's code, and its crate.
 const TOOL: (&str, &str) = ("tools/temper-v2", "temper-v2");
-/// Where a crate of the workspace may link the pinned runtime from.
 const PINNED: &str = "vendor";
 
 pub struct Kept {
@@ -45,8 +17,6 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// Keeps this commit's pass. Failing to write it only means the check runs again. Trees beside this one may read
-    /// it as it is written, so it is written whole beside and then moved into place.
     pub fn record(&self, commit: &str) {
         let Some(dir) = self.file.parent() else { return };
         fs::create_dir_all(dir).ok();
@@ -57,7 +27,6 @@ impl Kept {
     }
 }
 
-/// The paths of a `reads` line, or none if the script has none.
 pub fn reads_of(text: &str) -> Option<Vec<String>> {
     let line = text.lines().find(|line| {
         let words = line.trim_start_matches(['#', '/', ' ']);
@@ -68,7 +37,6 @@ pub fn reads_of(text: &str) -> Option<Vec<String>> {
     Some(names.filter(|name| !name.is_empty()).collect())
 }
 
-/// What a script's answer is kept under at this commit, and the commit it passed at with the same inputs, if one did.
 pub fn lookup(tree: &Path, commit: &str, name: &str, script: &Path) -> Option<Kept> {
     if env::var_os("TEMPER_V2_FRESH").is_some() {
         return None;
@@ -84,7 +52,6 @@ pub fn lookup(tree: &Path, commit: &str, name: &str, script: &Path) -> Option<Ke
     Some(Kept { file, passed_at })
 }
 
-/// Where this machine keeps its passes.
 fn store() -> Option<PathBuf> {
     if let Some(dir) = env::var_os("TEMPER_V2_KEPT") {
         return Some(PathBuf::from(dir));
@@ -92,7 +59,6 @@ fn store() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("HOME")?).join(".temper-v2").join("kept"))
 }
 
-/// Whether the running `temper-v2` is this tree's own build, in its `target` or in `CARGO_TARGET_DIR`.
 fn own_build(tree: &Path) -> bool {
     let Ok(exe) = env::current_exe().and_then(|exe| exe.canonicalize()) else {
         return false;
@@ -101,16 +67,14 @@ fn own_build(tree: &Path) -> bool {
     target.canonicalize().is_ok_and(|target| exe.starts_with(target))
 }
 
-/// What a check's key holds at a commit: the paths in the tree, what it holds beside them, and what the guard added.
 struct Held {
     paths: Vec<String>,
     text: String,
     added: Vec<String>,
 }
 
-/// The hash of everything the check reads at this commit. Anything it can't name makes it run.
 fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) -> Option<String> {
-    let Held { paths, mut text, added } = held(tree, commit, name, script, reads, false)?;
+    let Held { paths, mut text, added } = held(tree, commit, name, script, reads, false, false)?;
     if !added.is_empty() {
         println!(
             "  ({name}: its kept pass also reads {}, which its reads line does not name)",
@@ -124,13 +88,9 @@ fn key(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String]) ->
     hash(tree, text.as_bytes())
 }
 
-/// What a check with a reads line reads at a commit, as its key holds it.
 pub enum Inputs {
-    /// Its script has no reads line, so it runs on every commit.
     NoLine,
-    /// Its line names something this can't hash, so it runs on every commit.
     Unnamed,
-    /// The paths in the tree its key holds, each with all under it.
     Paths(Vec<String>),
 }
 
@@ -138,22 +98,54 @@ pub fn inputs(tree: &Path, commit: &str, name: &str, script: &Path) -> Inputs {
     let Ok(text) = fs::read_to_string(script) else {
         return Inputs::Unnamed;
     };
-    let Some(reads) = reads_of(&text) else {
+    inputs_of(tree, commit, name, &text, false)
+}
+
+/// What `checks/<name>` reads as `commit` holds it: its script and its helpers from `commit`, not from `tree`'s files,
+/// and a crate graph only while `tree`'s manifests are `commit`'s, since `cargo metadata` reads the files.
+pub fn inputs_at(tree: &Path, commit: &str, name: &str) -> Inputs {
+    let Ok(text) = git(tree, &["show", &format!("{commit}:checks/{name}")]) else {
+        return Inputs::Unnamed;
+    };
+    inputs_of(tree, commit, name, &text, true)
+}
+
+fn inputs_of(tree: &Path, commit: &str, name: &str, text: &str, from_commit: bool) -> Inputs {
+    let Some(reads) = reads_of(text) else {
         return Inputs::NoLine;
     };
-    match held(tree, commit, name, &text, &reads, true) {
+    match held(tree, commit, name, text, &reads, true, from_commit) {
         Some(held) => Inputs::Paths(held.paths),
         None => Inputs::Unnamed,
     }
 }
 
-/// With `paths_only`, what lies outside the tree (a tool's version, a file outside it, the SPEC, the compiler) is
-/// left out, so the paths come out on a machine that has none of those.
-fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], paths_only: bool) -> Option<Held> {
+fn manifests_are(tree: &Path, commit: &str) -> bool {
+    let specs = [
+        ":(glob)**/Cargo.toml",
+        ":(glob)**/Cargo.lock",
+        ":(glob)**/.cargo/**",
+        ":(glob)**/rust-toolchain*",
+    ];
+    let none = |args: [&str; 4]| {
+        let args: Vec<&str> = args.into_iter().chain(specs).collect();
+        git(tree, &args).is_ok_and(|said| said.is_empty())
+    };
+    none(["diff", "--name-only", commit, "--"]) && none(["ls-files", "--others", "--exclude-standard", "--"])
+}
+
+fn held(
+    tree: &Path,
+    commit: &str,
+    name: &str,
+    script: &str,
+    reads: &[String],
+    paths_only: bool,
+    from_commit: bool,
+) -> Option<Held> {
     let mut paths: Vec<String> = vec![format!("checks/{name}")];
     let mut text = format!("runner {} {:?}\n", crate::RUNNER, crate::INHERITED);
     let runs_tool = RUNS_THE_TOOL.iter().any(|word| script.contains(word));
-    // A check builds Rust if it, or a file of its own under checks/ that it names, runs cargo or rustc.
     let own: Vec<&str> = reads
         .iter()
         .map(String::as_str)
@@ -170,6 +162,9 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
         || reads.iter().any(|read| read.starts_with("crate:"))
         || helper_builds();
     let members = if builds {
+        if from_commit && !manifests_are(tree, commit) {
+            return None;
+        }
         structure::members(tree).ok()?.0
     } else {
         Vec::new()
@@ -183,14 +178,18 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
         if let Some(krate) = read.strip_prefix("crate:") {
             linked(tree, &members, &root, krate, &mut paths)?;
         } else if let Some(spec) = read.strip_prefix("tracked:") {
-            // Every tracked file a git pathspec matches, as `*.qnt` or `:(glob)**/RED.md` says, by its blob: what no
-            // path can name, a kind of file anywhere in the tree. A pass is kept only for a tree that is its commit,
-            // so the index git lists here is that commit's.
-            let mut listed: Vec<String> = git(tree, &["ls-files", "-s", "--", spec])
-                .ok()?
-                .lines()
-                .map(str::to_string)
-                .collect();
+            let mut listed: Vec<String> = if from_commit {
+                let empty = git(tree, &["hash-object", "-t", "tree", "/dev/null"]).ok()?;
+                let args = ["diff", "--name-only", empty.as_str(), commit, "--", spec];
+                let named = git_paths(tree, &args).ok()?;
+                named.iter().map(|path| format!("{commit}\t{path}")).collect()
+            } else {
+                git(tree, &["ls-files", "-s", "--", spec])
+                    .ok()?
+                    .lines()
+                    .map(str::to_string)
+                    .collect()
+            };
             listed.sort();
             text.push_str(&format!(
                 "tracked {spec} {}\n",
@@ -206,7 +205,6 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
         } else if paths_only && (read.starts_with("version:") || read.starts_with("outside:") || read == "spec") {
             continue;
         } else if let Some(tool) = read.strip_prefix("version:") {
-            // A tool outside the tree, by what it says of its own version.
             let said = Command::new(tool).arg("--version").current_dir(tree).output().ok()?;
             if !said.status.success() {
                 return None;
@@ -217,8 +215,6 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
                 String::from_utf8_lossy(&said.stderr)
             ));
         } else if let Some(place) = read.strip_prefix("outside:") {
-            // A file or a directory outside the tree, by an absolute path or `$VARIABLE`: each file's path, size and
-            // modification time, as `find` lists them, which is what installing or replacing a tool there changes.
             let place = match place.strip_prefix('$') {
                 Some(name) => PathBuf::from(env::var_os(name)?),
                 None => PathBuf::from(place),
@@ -261,11 +257,9 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
         if script.contains("clippy") {
             paths.push("clippy.toml".to_string());
         }
-        // Cargo loads every member's manifest for a build of any one, so a slip in one outside the crate fails it.
         for member in &members {
             paths.push(format!("{}/Cargo.toml", dir_of(&root, member)?));
         }
-        // All of it: with `--locked`, cargo holds the whole workspace's resolve to the lock for a build of any crate.
         paths.push("Cargo.lock".to_string());
         if !paths_only {
             let rustc = Command::new("rustc").arg("-vV").current_dir(tree).output().ok()?;
@@ -277,9 +271,7 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
     }
     paths.sort();
     paths.dedup();
-    // A line that misses what the script plainly uses would keep a pass that a change there could break, so the key
-    // takes that in too, and says so, since the line is what a reader trusts.
-    let added = uncovered(tree, commit, name, script, &paths, &members)?;
+    let added = uncovered(tree, commit, name, script, &paths, &members, from_commit)?;
     for miss in &added {
         match miss.strip_prefix("crate:") {
             Some(krate) => linked(tree, &members, &root, krate, &mut paths)?,
@@ -291,9 +283,6 @@ fn held(tree: &Path, commit: &str, name: &str, script: &str, reads: &[String], p
     Some(Held { paths, text, added })
 }
 
-/// What the script, or a file of its own under `checks/` that it names, plainly uses and its key does not cover yet: a
-/// path in the tree it names outside a comment, and a workspace crate it builds with `-p`. The paths are what the key
-/// holds: a path covers itself and all under it. A path named only in a message makes the key hold one file more.
 fn uncovered(
     tree: &Path,
     commit: &str,
@@ -301,6 +290,7 @@ fn uncovered(
     script: &str,
     paths: &[String],
     members: &[structure::Member],
+    from_commit: bool,
 ) -> Option<Vec<String>> {
     let files = tracked(tree, commit)?;
     let covered = |path: &str| {
@@ -320,11 +310,15 @@ fn uncovered(
             named.extend(rust_brings_in(file, &text.0, &files));
         }
         for path in named {
-            // A helper of its own, or a Rust file it compiles, is read for what it names and brings in in turn.
             if (path.starts_with("checks/") || path.ends_with(".rs")) && !seen.contains(&path) && files.contains(&path)
             {
                 seen.push(path.clone());
-                if let Ok(helper) = fs::read_to_string(tree.join(&path)) {
+                let helper = if from_commit {
+                    git(tree, &["show", &format!("{commit}:{path}")])
+                } else {
+                    fs::read_to_string(tree.join(&path)).map_err(|e| e.to_string())
+                };
+                if let Ok(helper) = helper {
                     texts.push((helper, path.ends_with(".rs").then(|| path.clone())));
                 }
             }
@@ -346,7 +340,6 @@ fn uncovered(
     Some(missed)
 }
 
-/// Every path git tracks at this commit, with each directory above one, read once a run.
 fn tracked(tree: &Path, commit: &str) -> Option<std::sync::Arc<std::collections::BTreeSet<String>>> {
     type Listed = std::sync::Mutex<Option<(String, std::sync::Arc<std::collections::BTreeSet<String>>)>>;
     static LISTED: std::sync::OnceLock<Listed> = std::sync::OnceLock::new();
@@ -373,8 +366,6 @@ fn tracked(tree: &Path, commit: &str) -> Option<std::sync::Arc<std::collections:
     Some(files)
 }
 
-/// The paths in the tree a text names outside its comments: each run of path characters that starts a top directory
-/// of the tree and goes on below it, cut back to the longest part of it git tracks.
 fn named_paths(text: &str, files: &std::collections::BTreeSet<String>) -> Vec<String> {
     let path_char = |c: char| c.is_ascii_alphanumeric() || "_./-".contains(c);
     let mut found = Vec::new();
@@ -401,7 +392,6 @@ fn named_paths(text: &str, files: &std::collections::BTreeSet<String>) -> Vec<St
             if !files.contains(top) || word.split('/').any(|part| part.is_empty() || part == "..") {
                 continue;
             }
-            // The longest part of it that git tracks, below the top directory.
             let mut path = word.to_string();
             while !files.contains(&path) {
                 match path.rsplit_once('/') {
@@ -417,8 +407,6 @@ fn named_paths(text: &str, files: &std::collections::BTreeSet<String>) -> Vec<St
     found
 }
 
-/// What a Rust file brings in from beside it when it is compiled: `#[path]` modules, a module's file by its name, and
-/// `include!`, `include_str!` and `include_bytes!`, each a tracked path from the tree's root.
 fn rust_brings_in(file: &str, text: &str, files: &std::collections::BTreeSet<String>) -> Vec<String> {
     let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
     let stem = file
@@ -483,7 +471,6 @@ fn rust_brings_in(file: &str, text: &str, files: &std::collections::BTreeSet<Str
     found
 }
 
-/// The crates a text builds by name, each after `-p` or `--package`.
 fn built_crates(text: &str) -> Vec<String> {
     let words: Vec<String> = text
         .lines()
@@ -502,13 +489,10 @@ fn built_crates(text: &str) -> Vec<String> {
     found
 }
 
-/// A member's directory, from the tree's root.
 fn dir_of(root: &Path, member: &structure::Member) -> Option<String> {
     Some(member.dir.strip_prefix(root).ok()?.to_string_lossy().to_string())
 }
 
-/// A workspace crate a check reads: its directory and those of every crate of the workspace it links, and the pinned
-/// runtime it may link from.
 fn linked(tree: &Path, members: &[structure::Member], root: &Path, krate: &str, paths: &mut Vec<String>) -> Option<()> {
     if !members.iter().any(|member| member.name == krate) {
         return None;
@@ -521,7 +505,6 @@ fn linked(tree: &Path, members: &[structure::Member], root: &Path, krate: &str, 
     Some(())
 }
 
-/// Git's hash of these bytes.
 fn hash(tree: &Path, bytes: &[u8]) -> Option<String> {
     let mut child = Command::new("git")
         .args(["hash-object", "--stdin"])

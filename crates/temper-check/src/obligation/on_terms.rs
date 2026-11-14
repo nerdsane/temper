@@ -1,16 +1,3 @@
-//! The step over solver terms (S-VERIFY-05): [`OnTerms`] is what the prover passes the one step, and
-//! [`move_over_terms`] runs that step over it, the generated rule checks included.
-//!
-//! A value is one term of the sort `Held`, since the step's operations say nothing of a value's type. Truth and
-//! numbers are the solver's own: a guard's arithmetic is `+` and `<=` on `Int` under `of_number` and `number_of`, and a
-//! choice is `ite`. Everything else is a function [`SIGNATURE`] declares, so a term says what happened and computes
-//! nothing. What each of those functions means is the evaluator's to say, on a move's concrete values, and a solver's
-//! once a question gives it the facts about them.
-//!
-//! A condition does not stop a run here. It is noted, in order, and the run goes on, so the formula is the conditions
-//! and what the move leaves if they hold. What can't be built where a run goes on, in a branch that may never be taken,
-//! is a term that stops if it is ever read.
-
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -28,17 +15,14 @@ use temper_step::terms::{BOOL, INT, NameId, Node, Op, Quantifier, SortId, TermEr
 use temper_step::value_side::{Step, StepError, ValueSide};
 use temper_step::{Move, TransitionTable};
 
-/// A function's parameters and result, as [`SIGNATURE`] says them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
     Truth,
     Number,
     Held,
-    /// A name: a field's, a variant's, a record type's.
     Word,
 }
 
-/// Every function a step over solver terms can call, and its sorts.
 pub const SIGNATURE: &[(&str, &[Of], Of)] = &[
     ("of_truth", &[Of::Truth], Of::Held),
     ("truth_of", &[Of::Held], Of::Truth),
@@ -81,17 +65,16 @@ pub const SIGNATURE: &[(&str, &[Of], Of)] = &[
     ("id_of", &[Of::Word, Of::Held], Of::Held),
     ("id_named", &[Of::Word, Of::Held], Of::Held),
     ("person_of", &[Of::Held], Of::Held),
+    ("parent_of", &[Of::Held], Of::Held),
     ("format", &[Of::Held, Of::Held], Of::Held),
     ("cron_next", &[Of::Held, Of::Held, Of::Held], Of::Held),
     ("digest", &[Of::Held], Of::Held),
     ("calendar", &[Of::Word, Of::Held], Of::Held),
 ];
 
-/// How a function's name says it is a literal, with the literal after it.
 pub const TEXT_PREFIX: &str = "text:";
 pub const WORD_PREFIX: &str = "word:";
 
-/// The calendar's parts, by the word a term names each with.
 pub const CALENDAR_PARTS: [(&str, CalendarPart); 7] = [
     ("year", CalendarPart::Year),
     ("month", CalendarPart::Month),
@@ -102,14 +85,12 @@ pub const CALENDAR_PARTS: [(&str, CalendarPart); 7] = [
     ("weekday", CalendarPart::Weekday),
 ];
 
-/// What a variable of the formula stands for, of what the kernel hands a move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fact {
     Input(Name),
     Now,
     Principal,
     ActingFor,
-    /// The record whose message the move takes (decision 191 (j)).
     Sender,
     CausedBy(Cause),
     CallerIs(CallerKind),
@@ -117,8 +98,6 @@ pub enum Fact {
 }
 
 impl Fact {
-    /// Its value on this move, handed this sender if a message caused it, if it has one there: an input not given, a
-    /// person nobody acts for and the sender of a move no message caused have none.
     pub fn on(&self, one: &Move, sender: Option<&Value>) -> Option<Value> {
         match self {
             Fact::Sender => sender.cloned(),
@@ -133,7 +112,6 @@ impl Fact {
     }
 }
 
-/// What a `filter`, a `transform` or a `fold` runs for each item, which the term that calls it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     Filter,
@@ -141,18 +119,14 @@ pub enum Way {
     Fold,
 }
 
-/// One function the step's run over a collection declared: its first argument is the collection, a fold's second what
-/// it starts from, and the rest are what its body reads, so that a solver sees what the function depends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Definition {
     pub way: Way,
     pub item: TermId,
-    /// What a fold holds so far.
     pub total: Option<TermId>,
     pub body: TermId,
 }
 
-/// A number as a term can hold it, if it can.
 pub fn small_number(number: &Int) -> Option<i128> {
     if number.magnitude().len() > size_of::<u128>() {
         return None;
@@ -183,14 +157,11 @@ fn stopped_by(error: TermError) -> StepError {
     }
 }
 
-/// The step over solver terms, for one move.
 pub struct OnTerms {
     terms: Terms,
     held: SortId,
     word: SortId,
     conditions: Vec<TermId>,
-    /// The condition of each follow-on that happens only on one, in the order the step met them. A run keeps every
-    /// such follow-on, and its reading on a move's values leaves out each whose condition is false there.
     follow_on_conditions: Vec<TermId>,
     facts: Vec<(TermId, Fact)>,
     definitions: BTreeMap<NameId, Definition>,
@@ -232,17 +203,14 @@ impl OnTerms {
         &self.terms
     }
 
-    /// The conditions of the move, in the order the step noted them.
     pub fn conditions(&self) -> &[TermId] {
         &self.conditions
     }
 
-    /// The condition of each follow-on that happens only on one, in the order the run kept them.
     pub fn follow_on_conditions(&self) -> &[TermId] {
         &self.follow_on_conditions
     }
 
-    /// The variables of what the kernel hands a move that this run read.
     pub fn facts(&self) -> &[(TermId, Fact)] {
         &self.facts
     }
@@ -251,7 +219,6 @@ impl OnTerms {
         &self.definitions
     }
 
-    /// Did a term of this move grow past what a term may be? What a move's term can't hold says nothing of the move.
     pub fn went_past_a_limit(&self) -> bool {
         self.past_a_limit
     }
@@ -272,7 +239,6 @@ impl OnTerms {
         self.noting_a_limit(made)
     }
 
-    /// What `outer` was built from, if it is one of these functions of one thing.
     fn inside(&self, outer: TermId, functions: &[&str]) -> Option<TermId> {
         let Node::Call { symbol, args } = self.terms.node(outer).ok()? else {
             return None;
@@ -297,7 +263,6 @@ impl OnTerms {
         }
     }
 
-    /// A number of the kind `kind_of` is.
     fn number_like(&mut self, kind_of: TermId, number: TermId) -> Step<TermId> {
         if self.inside(kind_of, &["of_number"]).is_some() {
             return self.apply("of_number", vec![number]);
@@ -350,7 +315,6 @@ impl OnTerms {
         self.terms.var(&format!("item_{}", self.made), sort)
     }
 
-    /// A variable of what the kernel hands a move, one for each thing it is asked for.
     fn fact(&mut self, name: &str, sort: SortId, fact: Fact) -> TermId {
         let var = self.terms.var(name, sort);
         if !self.facts.iter().any(|(known, _)| *known == var) {
@@ -359,7 +323,6 @@ impl OnTerms {
         var
     }
 
-    /// What a body gives, or if it can't be built, the term that stops if it is ever read.
     fn or_stop(&mut self, body: impl FnOnce(&mut Self) -> Step<TermId>) -> Step<TermId> {
         match body(self) {
             Ok(term) => Ok(term),
@@ -375,7 +338,6 @@ impl OnTerms {
         self.of_truth(holds)
     }
 
-    /// The function a `filter`, `transform` or `fold` is: a new name for each, over what its body reads.
     fn defined(&mut self, definition: Definition, over: TermId, start: Option<TermId>) -> Step<TermId> {
         let reads: Vec<TermId> = self
             .terms
@@ -402,7 +364,6 @@ impl OnTerms {
         self.terms.call(symbol, args).map_err(stopped_by)
     }
 
-    /// A value the spec writes, as what the step's own operations would have made it from.
     fn literal_at(&mut self, value: &Value, depth: DepthLeft) -> Step<TermId> {
         let below = depth.deeper().map_err(StepError::Limit)?;
         match value {
@@ -774,8 +735,6 @@ impl ValueSide for OnTerms {
         self.of_truth(has)
     }
 
-    /// Reading what the map was just given under this key is that value. Each effect reads and writes one row, so without
-    /// this a move's term doubles with each effect it has.
     fn get(&mut self, map: &TermId, key: &TermId) -> Step<TermId> {
         if let Ok(Node::Call { symbol, args }) = self.terms.node(*map)
             && let [_, written, value] = args.as_slice()
@@ -856,6 +815,10 @@ impl ValueSide for OnTerms {
         self.apply("person_of", vec![*principal])
     }
 
+    fn parent_of(&mut self, child: &TermId) -> Step<TermId> {
+        self.apply("parent_of", vec![*child])
+    }
+
     fn format(&mut self, template: &Text, values: Vec<TermId>) -> Step<TermId> {
         let template = self.text(template.as_str())?;
         let values = self.make_list(values)?;
@@ -879,18 +842,13 @@ impl ValueSide for OnTerms {
     }
 }
 
-/// One action's move over solver terms, with what it read and what it came to.
 pub struct OverTerms {
     pub side: OnTerms,
-    /// The variable of each record type's table before the move.
     pub tables: BTreeMap<Name, TermId>,
-    /// The variable of the id the move names.
     pub id: TermId,
-    /// What the step gave: where it stopped being able to go on counts as a stop after the conditions it noted.
     pub decided: Step<Decided<TermId>>,
 }
 
-/// The one step, then every generated rule check on the next records it computed, as [`temper_step::step`] runs them.
 fn checked_transition(
     side: &mut OnTerms,
     table: &TransitionTable,
@@ -911,7 +869,6 @@ fn checked_transition(
     Ok(Decided::Applied(moved))
 }
 
-/// Runs the one step over solver terms, its generated rule checks included, on these record types' tables.
 pub fn move_over_terms<'t>(
     table: &TransitionTable,
     action: &Action,

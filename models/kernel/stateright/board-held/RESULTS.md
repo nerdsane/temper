@@ -1,6 +1,8 @@
 # Results of the board model, held
 
-Run on workspace-temper-v2-4, 10 November 2026, 03:30 to 03:36 UTC, by plain ssh with a 10 GB address-space cap and `nice` (the workspace's run slots were taken), at commit `df5a919a7`, whose model source is this folder's. The machine was shared, so the seconds are only a guide. Every search below ran to its end. No gate check runs this model yet: its rows for `checks/79-models-of-the-rest` (`default`, `restart`, `restart` at RESTARTS=2, `two-from-one-base`, `two-asks` and `races`, with these words and counts) are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as a change to `checks/` does.
+> The first `board`, which this copy began beside, was retired on 13 November (decision 204 (b)): it failed two properties at RESTARTS=2 with no plant, and the ties now walk this copy. Where this file names `board` or `../board`, it means that copy as it stood at main `12d937200`.
+
+Run on workspace-temper-v2-4, 10 November 2026, 03:30 to 03:36 UTC, by plain ssh with a 10 GB address-space cap and `nice` (the workspace's run slots were taken), at commit `df5a919a7`, whose model source is this folder's. The machine was shared, so the seconds are only a guide. Every search below ran to its end. When these ran no check ran this model; `checks/79-models-of-the-rest` has run it since. At the time: its rows for `checks/79-models-of-the-rest` (`default`, `restart`, `restart` at RESTARTS=2, `two-from-one-base`, `two-asks` and `races`, with these words and counts) are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as a change to `checks/` does.
 
 ## Searches
 

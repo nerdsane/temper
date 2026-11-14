@@ -96,12 +96,16 @@ echo "exit ${PIPESTATUS[0]}"
 hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\):.*/\1/p' "$base/out/admission")
 [ -n "$hash" ] || { kill -9 "$pid"; exit 1; }
 echo "\$ the verdict's module lines and review"
-grep -E '^(module|review-answer|step-not-run) |^bound seed checks' "$store/$hash"/*.verdict
+grep -E '^(module|review-answer|step-not-run) |^bound seeds: seed ' "$store/$hash"/*.verdict
 
 serving=(--app "$prefix" "$hash" "$store/$hash")
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 start_node "${serving[@]}"
 wait_for_life 2
+# The platform gives ann the app's `owner` role, as UniKon's control plane gives each installer, through the platform's
+# grant route, which the library's built-in statements permit. On a node told of the app with --app, the version it
+# loaded decides who may propose, and lets an owner (decision 193 (c), B1 read as (b)).
+call platform POST "/tenants/$tenant/apps/$app/grants" "$(body "{\"issuer\":\"$site\",\"subject\":\"subject-ann\",\"role\":\"owner\"}")"
 call ann POST "/apps/$app/bundles" "$bundle"
 failed=0
 

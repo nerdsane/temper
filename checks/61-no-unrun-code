@@ -19,6 +19,13 @@
 # below runs counts for nothing, a closure or an async block inside a function that ran counts as run
 # though it never did, and a build script or a proc macro carries no counters, since it runs in the compiler
 # and is no kernel code.
+#
+# What it costs, and how it has gone, as of 13 November. A run is the coverage build, then every scenario on seeds
+# 1, 2 and 3 and every script but those named below, and each of those runs is one thread, so it takes at least the
+# build plus its slowest run: 5,141 s, about 86 minutes, on one 4-core slot at 4ce5bbd19, and longer beside other work.
+# It has never passed on main: every run of the background checks' continuous lane failed, 16 of 16. And while a
+# script it runs is red, a function that seems not to have run ends it in exit 2, not 1, unless it finds something else
+# (`cannot_tell` at its end), so with other checks red on main an unrun function can't fail it on a finding.
 # covers = ["C-14"]
 # route = "structure"
 set -uo pipefail
@@ -34,9 +41,9 @@ run_no_kernel_code=(
     81-lines-and-packages 49-lean-translation 49-messages-between-actors
 )
 # Scripts that do run kernel code, on no real path: what only these reach has not run. Sesh, decision 109, shown "'Run' in
-# 61-no-unrun-code means run on a real path" among a table: "all yes". Each still runs on its own on the gate, for what it
+# 61-no-unrun-code means run on a real path" among a table: "all yes". Each still runs on its own in the background checks, for what it
 # asserts, and what nothing else reaches is on the list below and in docs/NOT-WIRED.md, with the unit that owes its caller.
-run_on_no_real_path=(49-paths-nothing-else-runs)
+run_on_no_real_path=(49-paths-nothing-else-runs 43-rule-reach)
 seeds="1 2 3"
 list=checks/no-unrun-code/not-yet-run.txt
 # The list only shrinks from this commit's version of it on.
@@ -54,7 +61,7 @@ if [ ! -x "$tools/llvm-cov" ] || [ ! -x "$tools/llvm-profdata" ]; then
     rustup component add llvm-tools >&2 || cannot_tell "llvm-tools can't be had"
 fi
 
-# Nothing is kept between runs, so every program and library found below is this tree's.
+# Nothing is kept between runs but how long each part took, so every program and library found below is this tree's.
 parent="${CARGO_TARGET_DIR:-$root/target}"
 mkdir -p "$parent" || cannot_tell "no place to build"
 work="$(mktemp -d -p "$(cd "$parent" && pwd -P)" no-unrun-code.XXXXXX)" || cannot_tell "no place to build"
@@ -108,6 +115,28 @@ export PATH="$work/bin:$PATH" RUSTC="$work/bin/rustc" CARGO_TARGET_DIR="$work/ta
 
 cargo build -q --locked --workspace || cannot_tell "the tree did not build with coverage on"
 
+# The scripts' builds share one build directory, as the runner gives every check outside this one (TEMPER_V2_SHARED_BUILD),
+# so a crate under one set of features compiles once here and not once a script. It starts as a copy of this build, of
+# hard links, and it is not this build: nothing below reads it, and what a script builds there counts only by the
+# programs kept as they compile, as when each built in a copy of its own.
+cp -al "$work/target" "$work/shared" && rm -f "$work/shared"/*/.cargo-lock || cannot_tell "no place to build"
+
+# How long each run and each script took the last time this ran beside this target, so the longest start first, and one
+# it doesn't name before them. It changes when each starts and nothing else: each run and each script is the same, and
+# sees the same, in any order.
+times="$parent/no-unrun-code.times"
+longest_first() {
+    awk -v kind="$1" -v last="$times" '
+        BEGIN {
+            while ((getline line <last) > 0) {
+                split(line, word, " ")
+                if (word[2] == kind) took[substr(line, length(word[1] word[2]) + 3)] = word[1]
+            }
+        }
+        { print ($0 in took ? took[$0] : "inf"), $0 }
+    ' | LC_ALL=C sort -s -k1,1gr | cut -d' ' -f2-
+}
+
 # The scenarios as dst runs them: no environment, in an empty directory.
 # Whether one passes is 60-dst's to say, and what it ran before it failed still ran.
 scenarios="$CARGO_TARGET_DIR/debug/temper-scenarios"
@@ -116,35 +145,77 @@ while read -r name; do
     for seed in $seeds; do
         echo "$name --seed $seed"
     done
-done <"$work/scenarios" >"$work/runs"
-(cd "$work/empty" && xargs -P "$(nproc)" -L 1 env -i "$scenarios" --run <"$work/runs" >/dev/null 2>&1)
+done <"$work/scenarios" | longest_first run | awk '{ print NR, $0 }' >"$work/runs"
+# A run's profile is merged as it ends into one of its own that holds only what ran, which is all the merge below reads of
+# it, so the disk holds that and not each run's whole set of counters. One that doesn't merge is left for the merge
+# below, which says so. It is moved to a name of its own first, and read under the lock the profile runtime takes to
+# write one, so a later process given the same pid writes a file of its own and none into this one. A run starts in
+# the foreground, as from xargs before, and says its own number before it starts.
+cat >"$work/run-one" <<ONE
+#!/usr/bin/env bash
+[ "\$1" != "$(wc -l <"$work/runs")" ] || : >"$work/runs-started"
+shift
+began="\$(date +%s%N)"
+(echo "\$BASHPID" >"$work/pid-\$\$"; exec env -i "$scenarios" --run "\$@") >/dev/null 2>&1
+run="\$(cat "$work/pid-\$\$" 2>/dev/null)"
+rm -f "$work/pid-\$\$"
+for raw in "$work/profiles/\$run-"*.profraw; do
+    [ -f "\$raw" ] || continue
+    own="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profraw)" || continue
+    mv -f "\$raw" "\$own" || { rm -f "\$own"; continue; }
+    merged="\$(mktemp -p "$work/profiles" run-XXXXXXXX.profdata)" || continue
+    flock "\$own" "$tools/llvm-profdata" merge -sparse "\$own" -o "\$merged" 2>/dev/null && rm -f "\$own" || rm -f "\$merged"
+done
+echo "\$(((\$(date +%s%N) - began) / 1000000)) run \$*" >>"$work/took"
+ONE
+chmod +x "$work/run-one" || cannot_tell "no place to build"
+run_scenarios() {
+    (cd "$work/empty" && xargs -P "$(nproc)" -L 1 "$work/run-one" <"$work/runs" >/dev/null 2>&1)
+    : >"$work/runs-ended"
+}
 
 # Whether each passes is its own result, and what it ran before it failed still ran. But what looks unrun
 # below may be what a failed one would have run.
 #
-# The scripts run side by side, and each finds this build and does not build it again. But each has a copy
-# of the directory of its own, of hard links, as cargo's lock covers no more than one build: one script's
-# build puts its own files at the names above deps/, where another that has just finished building reads
-# a library, a program or the MIR beside it. What a script builds goes with its copy, and its programs are
-# kept.
+# The scripts run side by side, and each finds this build and does not build it again. Each has a target
+# directory of its own, a copy of this one of hard links, for the names above deps/: one script's build puts
+# its own files there, where another that has just finished building would read a library, a program or the
+# MIR beside it. What a script builds goes with its copy or into the build directory they share, and its
+# programs are kept. They start once the last run has started, as a core is free from then on, beside the runs
+# still going: the two sides of one pipe, so each starts as it would alone.
 run_script() {
     local script="$(basename "$1")"
-    local target="$work/scripts/$script"
+    local target="$work/scripts/$script" began
     cp -al "$work/target" "$target" && rm -f "$target"/*/.cargo-lock ||
         { echo "checks/$script: no place to build" >>"$work/did-not-pass"; return; }
-    CARGO_TARGET_DIR="$target" TEMPER_V2_CHECK_LIBS="$target" "$1" >"$work/said-$script" 2>&1 ||
+    began="$(date +%s%N)"
+    TEMPER_V2_SHARED_BUILD="$work/shared" CARGO_TARGET_DIR="$target" TEMPER_V2_CHECK_LIBS="$target" "$1" \
+        >"$work/said-$script" 2>&1 ||
         echo "checks/$script: $(tail -n 1 "$work/said-$script")" >>"$work/did-not-pass"
+    echo "$((($(date +%s%N) - began) / 1000000)) script $script" >>"$work/took"
     rm -rf "$target"
 }
 export -f run_script
 export work
-for path in checks/*; do
-    script="$(basename "$path")"
-    if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
-        continue
-    fi
-    printf '%s\0' "$path"
-done | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _
+scripts_in_order() {
+    until [ -e "$work/runs-started" ] || [ -e "$work/runs-ended" ]; do
+        sleep 1
+    done
+    for path in checks/*; do
+        script="$(basename "$path")"
+        if [ ! -f "$path" ] || [ ! -x "$path" ] || [[ " ${run_no_kernel_code[*]} ${run_on_no_real_path[*]} " == *" $script "* ]]; then
+            continue
+        fi
+        echo "$script"
+    done | longest_first script | while read -r script; do
+        printf '%s\0' "checks/$script"
+    done
+}
+run_scenarios | { scripts_in_order | xargs -0 -n 1 -P "$(($(nproc) / 3 + 1))" bash -c 'run_script "$1"' _; }
+rm -rf "$work/shared"
+if [ -s "$work/took" ]; then
+    LC_ALL=C sort -k1,1nr "$work/took" >"$work/took-sorted" && mv "$work/took-sorted" "$times"
+fi
 did_not_pass=()
 if [ -f "$work/did-not-pass" ]; then
     mapfile -t did_not_pass <"$work/did-not-pass"
@@ -172,7 +243,7 @@ while IFS= read -r -d '' object; do
 done < <(find "$work/objects" -type f -name '*.o' -print0
     find "$work/kept" -type f -print0)
 
-find "$work/profiles" -type f -name '*.profraw' >"$work/profile-list"
+find "$work/profiles" -type f \( -name '*.profraw' -o -name '*.profdata' \) >"$work/profile-list"
 "$tools/llvm-profdata" merge -sparse -f "$work/profile-list" -o "$work/merged.profdata" 2>"$work/said" || {
     tail -n 5 "$work/said" >&2
     cannot_tell "the profiles did not merge"

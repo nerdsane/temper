@@ -1,8 +1,3 @@
-//! One spec's modules and what each declares: the index every later stage reads a name through.
-//!
-//! A module sees its own names, what it imports and Quint's builtins, as Quint's name resolution has it.
-//! A name is looked up here and nowhere else, and text is never split to read one (S-IR-05).
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -14,23 +9,19 @@ use temper_quint_parser::{
 
 use crate::refusal::{Reason, Refusal};
 
-/// A file and its tree.
 #[derive(Clone, Copy)]
 pub struct Source<'a> {
     pub text: &'a str,
     pub spec: &'a Spec<'a>,
-    /// Is this the library the file imports? A skin's refusals are for the authored file alone.
     pub is_library: bool,
 }
 
-/// What a `type` declares.
 #[derive(Clone, Copy)]
 pub enum TypeDeclared<'a> {
     Alias {
         head: &'a TypeHead<'a>,
         aliased: &'a Type<'a>,
     },
-    /// `type T = B`, an alias of the name `B`.
     Bare {
         head: &'a TypeHead<'a>,
         target: &'a temper_quint_parser::Name<'a>,
@@ -42,14 +33,12 @@ pub enum TypeDeclared<'a> {
     Abstract,
 }
 
-/// One constructor of a sum type.
 #[derive(Clone, Copy)]
 pub struct Constructor<'a> {
     pub type_name: &'a str,
     pub variant: &'a SumVariant<'a>,
 }
 
-/// One module and what it declares, by name.
 pub struct Indexed<'a> {
     pub name: &'a str,
     pub text: &'a str,
@@ -60,15 +49,11 @@ pub struct Indexed<'a> {
     pub constants: BTreeMap<&'a str, &'a Type<'a>>,
     pub types: BTreeMap<&'a str, TypeDeclared<'a>>,
     pub constructors: BTreeMap<&'a str, Constructor<'a>>,
-    /// `import m as a`, or `import m` as `m`: the module behind each qualifier.
     pub qualifiers: BTreeMap<&'a str, usize>,
-    /// `import m.*`.
     pub everything_of: Vec<usize>,
-    /// `import m.x`.
     pub members: BTreeMap<&'a str, usize>,
 }
 
-/// What a name in a module is.
 #[derive(Clone, Copy)]
 pub enum Found<'a> {
     Definition {
@@ -89,7 +74,6 @@ pub enum Found<'a> {
     },
 }
 
-/// Every module of a spec, the library's first and each after what it imports.
 pub struct Program<'a> {
     pub modules: Vec<Indexed<'a>>,
 }
@@ -106,13 +90,10 @@ fn binder_name<'a>(binder: &Binder<'a>) -> Option<&'a str> {
 }
 
 impl<'a> Program<'a> {
-    /// Indexes each file's modules in order. Quint keeps its builtins' names, and a module its own names
-    /// once each.
     pub fn index(sources: &[Source<'a>], builtin: &dyn Fn(&str) -> bool) -> Result<Self, Refusal> {
         let mut modules: Vec<Indexed<'a>> = Vec::new();
         for source in sources {
             for module in &source.spec.modules {
-                // The builtins' own module is what keeps these names.
                 let keeps_names = name_of(&module.name) == crate::BUILTIN_MODULE;
                 let indexed = if keeps_names {
                     index_module(source, module, &modules, &|_| false)?
@@ -137,30 +118,34 @@ impl<'a> Program<'a> {
         self.modules.iter().position(|module| module.name == name)
     }
 
-    /// What this name means in this module, if it means anything but a binder or a builtin.
     pub fn find_value(&self, from: usize, name: &QualifiedName<'a>) -> Option<Found<'a>> {
+        self.find_by(from, name, |index, name| self.own_value(index, name))
+    }
+
+    /// What this name, as written in this module, is by `own`, which says what one module itself declares under a name:
+    /// a qualified name in the module its qualifier names, a plain one as [`Self::find_plain_by`] finds it.
+    fn find_by<T>(&self, from: usize, name: &QualifiedName<'a>, own: impl Fn(usize, &str) -> Option<T>) -> Option<T> {
         let module = self.module(from)?;
         match name.as_plain() {
-            Some(plain) => self.find_plain_value(from, plain.text),
+            Some(plain) => self.find_plain_by(from, plain.text, own),
             None => {
                 let behind = *module.qualifiers.get(name.first.text)?;
-                self.own_value(behind, name_of(name))
+                own(behind, name_of(name))
             }
         }
     }
 
-    fn find_plain_value(&self, from: usize, name: &str) -> Option<Found<'a>> {
-        if let Some(found) = self.own_value(from, name) {
+    /// What this plain name is in this module by `own`: its own declaration, then the one a member import names, then
+    /// the first of the modules it imports everything of.
+    fn find_plain_by<T>(&self, from: usize, name: &str, own: impl Fn(usize, &str) -> Option<T>) -> Option<T> {
+        if let Some(found) = own(from, name) {
             return Some(found);
         }
         let module = self.module(from)?;
         if let Some(behind) = module.members.get(name) {
-            return self.own_value(*behind, name);
+            return own(*behind, name);
         }
-        module
-            .everything_of
-            .iter()
-            .find_map(|behind| self.own_value(*behind, name))
+        module.everything_of.iter().find_map(|behind| own(*behind, name))
     }
 
     fn own_value(&self, index: usize, name: &str) -> Option<Found<'a>> {
@@ -189,31 +174,12 @@ impl<'a> Program<'a> {
         })
     }
 
-    /// The type this name means in this module, and the module that declares it.
     pub fn find_type(&self, from: usize, name: &QualifiedName<'a>) -> Option<(usize, TypeDeclared<'a>)> {
-        let module = self.module(from)?;
-        match name.as_plain() {
-            Some(plain) => self.find_plain_type(from, plain.text),
-            None => {
-                let behind = *module.qualifiers.get(name.first.text)?;
-                self.own_type(behind, name_of(name))
-            }
-        }
+        self.find_by(from, name, |index, name| self.own_type(index, name))
     }
 
-    /// The type this plain name means in this module.
     pub fn find_plain_type(&self, from: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {
-        if let Some(found) = self.own_type(from, name) {
-            return Some(found);
-        }
-        let module = self.module(from)?;
-        if let Some(behind) = module.members.get(name) {
-            return self.own_type(*behind, name);
-        }
-        module
-            .everything_of
-            .iter()
-            .find_map(|behind| self.own_type(*behind, name))
+        self.find_plain_by(from, name, |index, name| self.own_type(index, name))
     }
 
     fn own_type(&self, index: usize, name: &str) -> Option<(usize, TypeDeclared<'a>)> {
@@ -221,7 +187,6 @@ impl<'a> Program<'a> {
         Some((index, *declared))
     }
 
-    /// The modules a module's plain names can reach, itself first: for a generated name's module.
     pub fn is_from_library(&self, index: usize) -> bool {
         self.module(index).is_some_and(|module| module.is_library)
     }
@@ -321,8 +286,6 @@ fn index_declaration<'a>(
             declare_type(text, span, into, type_name, TypeDeclared::Sum { head, variants })?;
             for variant in variants {
                 value_name(into, variant.label.text)?;
-                // The library's constructors are in every module that imports it, and the IR reads what its
-                // optional type's two mean (S-IR-06), so an app's own of that name would be keyed on (C-05).
                 let the_librarys =
                     |module: &Indexed<'a>| module.is_library && module.constructors.contains_key(variant.label.text);
                 if !source.is_library && earlier.iter().any(the_librarys) {
@@ -352,7 +315,6 @@ fn declare_type<'a>(
     Ok(())
 }
 
-/// No parameter takes a builtin's name.
 fn check_parameters(
     text: &str,
     definition: &OperatorDefinition<'_>,
@@ -366,7 +328,6 @@ fn check_parameters(
     Ok(())
 }
 
-/// Each parameter's name, or none for a hole.
 pub fn parameter_names<'a>(definition: &OperatorDefinition<'a>) -> Vec<Option<&'a str>> {
     match &definition.signature {
         Signature::Plain { parameters, .. } => parameters.iter().map(binder_name).collect(),
@@ -386,7 +347,6 @@ fn index_import<'a>(
 ) -> Result<(), Refusal> {
     let module_name = name_of(&import.module);
     let Some(behind) = earlier.iter().position(|module| module.name == module_name) else {
-        // A loader's sources hold the library and this file, and nothing resolves a path to anything else.
         let reason = if import.source.is_some() {
             Reason::ImportFromOutsideTheBundle
         } else {
@@ -407,20 +367,15 @@ fn index_import<'a>(
     Ok(())
 }
 
-// ---- walking an expression ----
-
-/// What a visitor is told of a place in an expression: the node, and the binders around it.
 pub struct At<'s, 'a> {
     pub expr: &'a Expr<'a>,
     pub binders: &'s [&'a str],
 }
 
-/// Is this name one of the binders around it?
 pub fn is_bound(binders: &[&str], name: &QualifiedName<'_>) -> bool {
     name.as_plain().is_some_and(|plain| binders.contains(&plain.text))
 }
 
-/// Visits an expression and everything inside it, outermost first, with the binders each place sits under.
 pub fn walk<'a, F>(
     expr: &'a Expr<'a>,
     binders: &mut Vec<&'a str>,
@@ -545,7 +500,6 @@ fn with_binders<'a, T>(added: Vec<&'a str>, binders: &mut Vec<&'a str>, run: imp
     result
 }
 
-/// The names a destructuring takes.
 pub fn pattern_names<'a>(pattern: &Pattern<'a>) -> Vec<&'a str> {
     match pattern {
         Pattern::Tuple(binders) => binders.iter().filter_map(binder_name).collect(),

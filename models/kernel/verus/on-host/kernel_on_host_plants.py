@@ -129,7 +129,7 @@ PLANTS = [
     ("request_with_a_fresh_key", "G-KEY: an attempt carries a key that is not the call's", [
         ("Some(Item::CallRequest { dest: e.dest, call, attempt })", "Some(Item::CallRequest { dest: e.dest, call: work_id(h.actor, h.position), attempt })"),
     ]),
-    ("request_sent_again_from_the_gate", "the gate keeps a request after letting it out, so an attempt is sent twice, E-4", [
+    ("request_sent_again_from_the_gate", "the recheck keeps a request after letting it out, so an attempt is sent twice, E-4", [
         ("work: actor.work.insert(generation, Work { waiting: work.waiting.remove(sent), ..work }) }),", "work: actor.work }),"),
     ]),
     # A move's scope.

@@ -18,7 +18,7 @@
 //! What this can't see: the simulator charges only the store for time, so a burst slows nothing by using up a real
 //! machine, and "other moves" reads how long a move waits behind the fires and the store. The confirming-bucket profile
 //! has no charge until a real run sets one (B-03), so only the slow drive is measured. Quarantine doesn't exist yet
-//! (S-EVOLVE-15), so nothing here is held on a quarantined record. Each actor here holds several timers, because a gate run
+//! (S-EVOLVE-15), so nothing here is held on a quarantined record. Each actor here holds several timers, because a run of the checks
 //! can't afford a simulated actor per timer: it wakes fewer actors than production's records would be, so the backlog is
 //! measured over a few of the runtime's scans and not as many as a real one would take.
 //!
@@ -75,7 +75,7 @@ const SEED: u64 = 1;
 const NODES: [u64; 3] = [1, 2, 3];
 /// What production held on 24 October, which the backlog is measured with at least as many of.
 const BACKLOG: usize = 15_894;
-/// How many actors hold it, and how many timers each holds, so that a gate run can pay for it. This many actors is more
+/// How many actors hold it, and how many timers each holds, so that a run of the checks can pay for it. This many actors is more
 /// than one of the runtime's scans wakes.
 const BACKLOG_ACTORS: usize = 2_000;
 const TIMERS: [&str; 8] = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
@@ -239,6 +239,7 @@ type Machine = MachineFrom<Fixture>;
 /// A move of this action on this record, under this key.
 fn move_of(called: &str, record: &str, key: &str) -> Vec<u8> {
     MoveRequest {
+        set: name("Ticket"),
         action: name(called),
         record: OpaqueId::new(record.to_owned()),
         input: vec![],
@@ -541,7 +542,7 @@ fn note(
     }
     watching.moves_out.insert(ticket.actor.clone(), sim.world().elapsed_ms());
     let body = move_of("Note", &ticket.record, &format!("note-{key}"));
-    sim.send(node, &ticket.actor, &body, watching)
+    sim.send(node, &ticket.actor, &body, watching).map(drop)
 }
 
 /// What the runs of the backlog came to, on each node.
@@ -798,7 +799,7 @@ fn run(broken: &mut Vec<String>, actors: usize) -> Result<(), Failure> {
 }
 
 fn main() -> ExitCode {
-    // By hand, a smaller backlog says sooner what a change does. The gate names none, and so measures all of it.
+    // By hand, a smaller backlog says sooner what a change does. The checks name none, and so measure all of it.
     let actors = std::env::args().nth(1).and_then(|actors| actors.parse().ok()).unwrap_or(BACKLOG_ACTORS);
     let timers = actors * TIMERS.len();
     let mut broken = vec![];

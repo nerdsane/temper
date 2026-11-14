@@ -19,8 +19,8 @@ module order_record {
     { name: "call_failed", from: Statuses([Asked]) },
     { name: "call_refused", from: Statuses([Asked]) },
   ]
-  pure val doubles_paths: Paths = {
-    applied: Some("took"), failed: Some("call_failed"), unknown: None, refused: Some("call_refused"),
+  pure val doubles_paths: ModulePaths = {
+    applied: ["took"], failed: ["call_failed"], unknown: [], refused: ["call_refused"],
   }
 
   pure def ask_guard(i: AskIn, c: Ctx): bool = true
@@ -47,7 +47,12 @@ module orders {
   pure val modules: List[ModuleDecl] = [
     { name: "doubles", source_hash: "71138b697d3b367b54f550643ccedac359554c0e6e2d182eaa62ebd4080b4c2b", form: PureModule, input: "DoubleIn", answer: "DoubleOut", constraints: [] },
   ]
+  pure val roles: List[str] = ["owner"]
   pure val statements: List[Statement] = [
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppPropose), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppDeploy), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppTakeGrant), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Order", moves: ["ask", "took", "call_failed", "call_refused"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Order", fields: AllFields }), when: Always },
   ]

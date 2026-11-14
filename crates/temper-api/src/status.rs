@@ -1,15 +1,3 @@
-//! What the platform reads of the cluster (S-CLUSTER-07): `GET /status` for every app, each node and whether the cluster
-//! is durable, and `GET /status/<app>` for one app, each with a `version`. With `?after=<version>` it answers once what
-//! it says is no longer that, so nothing has to poll. An app has no other health answer.
-//!
-//! It reads the platform logs for which apps there are, and asks the node what each node holds, so reading it wakes no
-//! app. One tenant's log that can't answer costs only that tenant's apps, and the answer names it (S-TENANT-05).
-//!
-//! The node's two asks come as [`Turn::Ask`], since all a shell does with a turn is move what it asks, and
-//! [`Asking::of_the_node`](crate::Asking::of_the_node) says when what it asks of is the node that runs it. A shell holds
-//! a wait until [`Asking::moved_by`](crate::Asking::moved_by) says what it heard can have moved it, and only then does it
-//! go on, so a wait on what nothing moves costs no commit, no read and no wake-up (S-WORK-04).
-
 use std::collections::BTreeMap;
 
 use temper_ir::hash::sha256;
@@ -17,41 +5,83 @@ use temper_ir::scope::{AppId, TenantId};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Name, Value};
 use temper_kernel::caller::platform_read;
+use temper_kernel::commit::Serving;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
-use temper_kernel::status::{AppReading, AppState, NodeCommit, NodeReport, cluster_is_durable, reading_of};
+use temper_kernel::status::{
+    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
+};
 
 use crate::json::{object, quoted};
 use crate::refusal::{Status, answer, of_platform, unavailable};
 use crate::{ApiAnswer, ApiRequest, At, Turn, asking, done};
 
-/// What an ask the node answers says of who it asks, which no actor is called.
 const REPORTS_OF_THE_NODES: &str = "reports-of-the-nodes";
 const CHANGE_OF_THE_STATUS: &str = "change-of-the-status";
 
-/// What an ask asks of the node that runs this API, rather than of an actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeAsk {
-    /// What each node says of itself, which goes to [`Api::reported`](crate::Api::reported).
     Reports,
-    /// To be told when what a status says may have moved, which goes to [`Api::changed`](crate::Api::changed).
     Change,
 }
 
-/// What a node hears that a wait may care about, as whoever runs the node is told it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NodeHeard<'a> {
-    /// This actor began to load, its start ended, its store gave up on it, it unloaded, or it was handed off.
     Start(&'a str),
-    /// A commit of this actor is confirmed.
     Commit(&'a str),
-    /// This node's program now serves the app whose actors' names start with this under another position of its control
-    /// log: it adopted a deploy, or the pointer it read of one (S-EVOLVE-03).
     Adopted(&'a str),
-    /// A node stopped or was lost, whatever it held going with it.
     NodeWent,
 }
 
-/// What a status's request asks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusMoved {
+    Start(String),
+    Commit(String),
+    Adopted(String),
+}
+
+impl StatusMoved {
+    #[must_use]
+    pub fn as_heard(&self) -> NodeHeard<'_> {
+        match self {
+            Self::Start(actor) => NodeHeard::Start(actor),
+            Self::Commit(actor) => NodeHeard::Commit(actor),
+            Self::Adopted(actors) => NodeHeard::Adopted(actors),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusHeard {
+    heard: u64,
+    latest: Option<StatusMoved>,
+}
+
+impl StatusHeard {
+    pub fn tell(&mut self, moved: StatusMoved) {
+        self.heard = self.heard.saturating_add(1);
+        self.latest = Some(moved);
+    }
+
+    #[must_use]
+    pub const fn count(&self) -> u64 {
+        self.heard
+    }
+
+    #[must_use]
+    pub fn still_holds(&self, looked: u64, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> Option<u64> {
+        let missed = self.heard > looked.saturating_add(1);
+        let latest_moves = self.heard > looked && self.latest.as_ref().is_some_and(|one| moved(&one.as_heard()));
+        (!missed && !latest_moves).then_some(self.heard)
+    }
+}
+
+pub fn newly_served<'a>(before: &'a [AppServed], now: &'a [AppServed]) -> impl Iterator<Item = StatusMoved> + 'a {
+    now.iter()
+        .filter(|app| !before.contains(app))
+        .map(|app| StatusMoved::Adopted(app.actors.clone()))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusAsked {
     pub app: Option<AppId>,
@@ -59,7 +89,6 @@ pub struct StatusAsked {
     pub request: ApiRequest,
 }
 
-/// One app, as its tenant's log lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListedApp {
     tenant: TenantId,
@@ -69,84 +98,77 @@ struct ListedApp {
     actors: String,
 }
 
-/// A tenant, as the cluster's log lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ListedTenant {
     tenant: TenantId,
     log: String,
 }
 
-/// How far a status has read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
     asked: StatusAsked,
-    /// The tenants still to read, the next one last.
     left: Vec<ListedTenant>,
     apps: Vec<ListedApp>,
-    /// The tenants whose logs could not answer.
     unread: Vec<TenantId>,
-    /// Every platform log it asked.
     logs: Vec<String>,
 }
 
 impl Reading {
-    /// What each app it read starts the names of its actors with.
     pub(crate) fn app_prefixes(&self) -> Vec<String> {
         self.apps.iter().map(|app| app.actors.clone()).collect()
     }
 }
 
-/// A tenant whose log has been asked, with how far the status has read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TenantAsked {
     tenant: ListedTenant,
     reading: Box<Reading>,
 }
 
-/// A status that has not moved, waiting for what can move it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     pub(crate) request: ApiRequest,
-    /// What the names of the actors of each app it says start with.
     apps: Vec<String>,
-    /// The platform logs that say which apps there are.
     logs: Vec<String>,
 }
 
 impl Waiting {
-    /// Only an app's actors move a status by starting and unloading: a read loads platform logs, so a wait hearing those
-    /// would wake itself for ever.
     pub fn moved_by_start_of(&self, actor: &str) -> bool {
         self.apps.iter().any(|prefix| actor.starts_with(prefix.as_str()))
     }
 
-    /// A commit moves the next due time of an actor of one of its apps, or says which apps there are.
     pub fn moved_by_commit_of(&self, actor: &str) -> bool {
         self.moved_by_start_of(actor) || self.logs.iter().any(|log| log == actor)
     }
 
-    /// A node's adoption of one of its apps' pointers moves the bundle it serves and what every node has adopted.
     pub fn moved_by_adoption_of(&self, actors: &str) -> bool {
         self.apps.iter().any(|prefix| prefix == actors)
     }
 }
 
-/// What a status's next reply goes on from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pointing {
+    reading: Box<Reading>,
+    nodes: Vec<NodeReport>,
+    pointers: Vec<(String, Serving)>,
+    left: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StatusAt {
     Tenants(StatusAsked),
     AppsOf(TenantAsked),
     Reports(Box<Reading>),
+    Pointers(Box<Pointing>),
     Change(Waiting),
 }
 
 impl StatusAt {
-    /// What this ask asks of the node, if it asks the node.
     pub const fn of_the_node(&self) -> Option<NodeAsk> {
         match self {
             Self::Reports(_) => Some(NodeAsk::Reports),
             Self::Change(_) => Some(NodeAsk::Change),
-            Self::Tenants(_) | Self::AppsOf(_) => None,
+            Self::Tenants(_) | Self::AppsOf(_) | Self::Pointers(_) => None,
         }
     }
 }
@@ -155,7 +177,6 @@ fn status_ask(actor: &str, body: Vec<u8>, at: StatusAt) -> Turn {
     asking(actor.to_owned(), body, At::Status(at))
 }
 
-/// Who is asking may: the first thing to read is which tenants there are.
 pub fn first_ask(asked: StatusAsked) -> Turn {
     match platform_read(PlatformAction::ReadTenants, Vec::new()) {
         Some(body) => status_ask(CLUSTER_LOG, body, StatusAt::Tenants(asked)),
@@ -163,7 +184,6 @@ pub fn first_ask(asked: StatusAsked) -> Turn {
     }
 }
 
-/// The record of this name's fields, listed under this word of a read's fact.
 fn listed<T>(
     fact: &BTreeMap<Name, Value>,
     word: &str,
@@ -194,7 +214,6 @@ fn text_in(fields: &SortedMap<Name, Value>, word: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-/// The tenants' logs, then the node.
 fn next_ask(mut reading: Box<Reading>) -> Turn {
     let Some(tenant) = reading.left.pop() else {
         return status_ask(REPORTS_OF_THE_NODES, Vec::new(), StatusAt::Reports(reading));
@@ -206,17 +225,27 @@ fn next_ask(mut reading: Box<Reading>) -> Turn {
     }
 }
 
-fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
-    let Some(PlatformReply::Found { fact, .. }) = reply else {
-        return done(unavailable());
-    };
-    let tenants = listed(&fact, field::TENANTS, |fields| {
+pub(crate) fn log_of_tenant(fact: &BTreeMap<Name, Value>, tenant: TenantId) -> Option<String> {
+    tenants_of(fact)?
+        .into_iter()
+        .find(|listed| listed.tenant == tenant)
+        .map(|listed| listed.log)
+}
+
+fn tenants_of(fact: &BTreeMap<Name, Value>) -> Option<Vec<ListedTenant>> {
+    listed(fact, field::TENANTS, |fields| {
         Some(ListedTenant {
             tenant: tenant_in(value_of(fields, field::TENANT)?)?,
             log: text_in(fields, field::LOG)?,
         })
-    });
-    let Some(mut left) = tenants else {
+    })
+}
+
+fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
+    let Some(PlatformReply::Found { fact, .. }) = reply else {
+        return done(unavailable());
+    };
+    let Some(mut left) = tenants_of(&fact) else {
         return done(unavailable());
     };
     left.reverse();
@@ -229,7 +258,6 @@ fn heard_tenants(asked: StatusAsked, reply: Option<PlatformReply>) -> Turn {
     }))
 }
 
-/// A tenant that has been deleted has no apps and no status. One whose log can't say is named as that.
 fn heard_apps(mut at: TenantAsked, reply: Option<PlatformReply>) -> Turn {
     let ListedTenant { tenant, log } = at.tenant;
     let apps = match reply {
@@ -256,14 +284,42 @@ fn heard_apps(mut at: TenantAsked, reply: Option<PlatformReply>) -> Turn {
     next_ask(at.reading)
 }
 
-/// What came of a platform log's read.
 pub fn heard(at: StatusAt, reply: Option<&[u8]>) -> Turn {
+    if let StatusAt::Pointers(pointing) = at {
+        return heard_pointer(pointing, reply.and_then(|bytes| ControlReply::from_bytes(bytes).ok()));
+    }
     let reply = reply.and_then(|bytes| PlatformReply::from_bytes(bytes).ok());
     match at {
         StatusAt::Tenants(asked) => heard_tenants(asked, reply),
         StatusAt::AppsOf(at) => heard_apps(at, reply),
-        StatusAt::Reports(_) | StatusAt::Change(_) => done(unavailable()),
+        StatusAt::Reports(_) | StatusAt::Pointers(_) | StatusAt::Change(_) => done(unavailable()),
     }
+}
+
+fn heard_pointer(mut pointing: Box<Pointing>, reply: Option<ControlReply>) -> Turn {
+    let asked = pointing.left.pop();
+    match (asked, reply) {
+        (Some(actors), Some(ControlReply::Pointer { bundle, position })) => {
+            let adopted = Serving {
+                bundle,
+                control_position: position,
+            };
+            pointing.pointers.push((actors, adopted));
+        }
+        _ => return done(unavailable()),
+    }
+    next_pointer(pointing)
+}
+
+fn next_pointer(pointing: Box<Pointing>) -> Turn {
+    let Some(actors) = pointing.left.last() else {
+        return answered(&pointing.reading, &pointing.nodes, &pointing.pointers);
+    };
+    let Ok(body) = ControlRequest::Adopted.to_bytes() else {
+        return done(unavailable());
+    };
+    let control = format!("{actors}{CONTROL_ACTOR}");
+    status_ask(&control, body, StatusAt::Pointers(pointing))
 }
 
 fn list_of(items: impl IntoIterator<Item = String>) -> String {
@@ -310,9 +366,14 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     fields
 }
 
-/// This status's fields, or what stands in their place.
-fn fields_of_status(reading: &Reading, nodes: &[NodeReport]) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
-    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes));
+fn fields_of_status(
+    reading: &Reading,
+    nodes: &[NodeReport],
+    pointers: &[(String, Serving)],
+) -> Result<Vec<(&'static str, String)>, ApiAnswer> {
+    let named = |app: &ListedApp| pointers.iter().find(|(actors, _)| *actors == app.actors);
+    let pointer_of = |app: &ListedApp| named(app).map(|(_, adopted)| adopted);
+    let read = |app: &ListedApp| app_fields(app, &reading_of(&app.actors, nodes, pointer_of(app)));
     if let Some(wanted) = reading.asked.app {
         return match reading.apps.iter().find(|app| app.app == wanted) {
             Some(app) => Ok(read(app)),
@@ -336,7 +397,6 @@ fn fields_of_status(reading: &Reading, nodes: &[NodeReport]) -> Result<Vec<(&'st
     ])
 }
 
-/// What can move what this status reads: for one app, that app and its tenant's log, and for the list, everything it read.
 fn waiting_on(reading: &Reading) -> Waiting {
     let request = reading.asked.request.clone();
     if let Some(app) = reading.apps.iter().find(|app| Some(app.app) == reading.asked.app) {
@@ -353,12 +413,23 @@ fn waiting_on(reading: &Reading) -> Waiting {
     }
 }
 
-/// What the status comes to, now that each node has spoken. It holds nothing that moves unless something it says has,
-/// so its version says what changed and what did not.
 pub fn reported(reading: &Reading, nodes: &[NodeReport]) -> Turn {
     let mut nodes = nodes.to_vec();
     nodes.sort_by_key(|node| node.node);
-    let mut fields = match fields_of_status(reading, &nodes) {
+    let read = |app: &&ListedApp| reading.asked.app.is_none_or(|wanted| app.app == wanted);
+    let held_by_none = |app: &&ListedApp| !nodes.iter().any(|node| holds_any_of(node, &app.actors));
+    let unheld = reading.apps.iter().filter(read).filter(held_by_none);
+    let left = unheld.map(|app| app.actors.clone()).collect();
+    next_pointer(Box::new(Pointing {
+        reading: Box::new(reading.clone()),
+        nodes,
+        pointers: Vec::new(),
+        left,
+    }))
+}
+
+fn answered(reading: &Reading, nodes: &[NodeReport], pointers: &[(String, Serving)]) -> Turn {
+    let mut fields = match fields_of_status(reading, nodes, pointers) {
         Ok(fields) => fields,
         Err(refused) => return done(refused),
     };

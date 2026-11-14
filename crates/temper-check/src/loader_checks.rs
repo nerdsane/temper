@@ -1,15 +1,3 @@
-//! The loader's checks of one app's IR, each kind in its turn (S-IR-04, S-IR-06).
-//!
-//! These only read the IR's typed lists. They compute no next record and no obligation, which is the
-//! step's and the obligation builder's work. A bundle that fails any of them is refused at the first
-//! such error with a typed reason, with no warning and no lenient mode. Line and column in the authored
-//! file are the skin's to add (S-IR-02).
-//!
-//! What this can't see: whole records compared without a field being named, in a rule that reads text
-//! the format function built. The IR's expressions carry no inferred types, and the skin's typechecker
-//! holds those. Reads a reference makes at run time are the step's too: the types here say only that a
-//! guard or effect can't name a record type outside its action's entity group (S-READ-01).
-
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
@@ -35,8 +23,9 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::connective_parts;
-use temper_step::interpret::reads_and_writes::follow_on_exprs;
+use temper_step::interpret::reads_and_writes::is_own_child_id;
+use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
+use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
 
@@ -44,15 +33,11 @@ pub mod raising;
 
 pub mod sheet_reads;
 
-/// What the host allows, handed in by whatever runs the loader, since each limit is read from one
-/// place and a loader that kept its own would be a second copy (C-04).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ceilings {
-    /// How long a destination may declare its calls take.
     pub destination_deadline: Milliseconds,
 }
 
-/// Why a bundle is refused: the kind whose check refused it, the declaration, and what is wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoaderRefusal {
     pub kind: Kind,
@@ -62,156 +47,82 @@ pub struct LoaderRefusal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
-    /// Two declarations share this name.
     Repeated(Name),
-    /// This is named here and declared nowhere.
     Undeclared(Name),
-    /// A field takes the name of a time the kernel keeps on every record.
     FieldTakesStampName(Name),
-    /// A record takes the name of the type the kernel journals its outside changes under.
     RecordTakesKernelName(Name),
-    /// A declaration takes a name only the kernel writes or knows.
     DeclaresKernelName(Name),
-    /// A declaration names a hook or a type of the platform's (S-AUTH-03).
     NamesPlatform(Name),
-    /// A route claims a prefix reserved for the platform (S-AUTH-03).
     ClaimsReservedRoute(Name),
-    /// A record's status mark names a field that is not a payload-free sum.
     StatusNotPayloadFree(Name),
-    /// A personal field names an owner that is not a user field.
     PersonalOwnerNotAUser(Name),
-    /// A personal field's type does not include the library's erased value (S-LOG-08).
     PersonalFieldCannotBeErased(Name),
-    /// A field that keeps a text form holds no number, the only values the JSON table gives one to.
     TextFormOnNoNumber(Name),
-    /// A statement about a part of the app, or about a change to it, holds a condition, and it has no record to read one
-    /// against.
     ConditionOnAppPart,
-    /// A list's element owners are not a list of users, or the field they own is no list.
     ElementOwnersNotListsOfUsers(Name),
-    /// A sealed field names nothing that can destroy its key.
     NothingDestroysItsKey(Name),
-    /// An alternate id with no field.
     EmptyAlternateId(Name),
-    /// A record type owns itself, by any number of steps.
     OwnershipCycle(Name),
-    /// A field's initial value is not of its type.
     InitialNotOfItsType(Name),
-    /// A blob field's size budget names a field that is not a blob.
     SizeBudgetOnNonBlob(Name),
-    /// An action on an existing record lists no status it may start from.
     NoSourceStatus,
-    /// A key a caller gives holds a value only the kernel knows.
     CallerKeyHoldsServerValue(Name),
-    /// A key a caller gives takes the name of a server-derived field.
     CallerKeyNamesServerField(Name),
-    /// A server-derived key's source can't give its declared type.
     ServerSourceNotOfItsType(Name),
-    /// A guard or a rule has no sentence.
     NoSentence,
-    /// This record type or action is outside the actor's entity group.
     OutsideItsActor(Name),
-    /// The records after the move are read outside a step rule.
     NextStateOutsideAStepRule(Name),
-    /// `This` is read where there is no one record to read.
     NoRecordHere,
-    /// What the kernel hands a move is read outside a move.
     ContextOutsideAMove,
-    /// A move's own id is read other than in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), a message's input
-    /// included, whose receiver reads its sender instead (decision 191 (j)).
     OwnIdOutsideAMakesId,
-    /// A make of the sender's own type under the sender's own id, which names the sender itself: the sender's own id
-    /// names a record of another type (S-WORK-05, decision 164 (s)).
+    /// A child's parent's id anywhere but the key of a lookup of its parent's table or an intent's target, in a move of
+    /// the child's type (decision 204 (c)).
+    ParentIdOutsideALookup,
     MakesItselfUnderItsOwnId(Name),
-    /// A make of this record type under an id that is not the maker's own, `Expr::OwnId` as it is: an id a field or the
-    /// input holds, or one built from text, which the step would have to parse at run time. A make's id is typed, the
-    /// maker's own or one the kernel mints (S-IR-02, S-IR-05, S-WORK-05, decision 191 (p)).
     MadeIdNotOwnOrMinted(Name),
-    /// A move's sender is read other than in a move a message caused, after the guard's `by_message` link: by a move
-    /// that is no message's receiver, by one a request, a timer, an intent or how a message ended could start, by a
-    /// published action, which another app may message, or outside a move (S-IR-02, S-WORK-05, decision 191 (j)).
     SenderOutsideAMessage,
-    /// A message to the move's sender runs an action of this record type, and a record of another type sends this move
-    /// its message, so the answer would name an action its sender has none of (decision 191 (j)).
     AnswersItsSenderAsAnotherType(Name),
-    /// A guard or a statement's condition reads this agent kind where its being true stops a move or could. It reads
-    /// false for a caller whose kind is unknown, so that caller would get past what stops one of this kind.
     AgentKindReadStops(Name),
-    /// No binder holds this name.
     Unbound(Name),
-    /// A rule reads what one of the library's opaque functions built: format's text, a digest or a
-    /// calendar part.
     RuleReadsFormatText,
-    /// A rule counts records outside the closed set of aggregate forms. See [`Problem::suggestion`].
     CountOutsideTheAggregateForms,
-    /// An action declared opening runs from the type's blank record, and this field has no initial value.
     OpeningWithNoBlankValue(Name),
-    /// A follow-on gives a server-derived key of what it starts.
     FollowOnGivesServerKey(Name),
-    /// A follow-on leaves out a key the caller gives of what it starts.
     FollowOnLeavesKeyOut(Name),
-    /// A server-derived field takes a value a caller could choose.
     ServerFieldFromCaller(Name),
-    /// A new record's move leaves this field with no value and no initial value.
     FieldLeftUnset(Name),
-    /// An effect spawns a type no parent owns.
+    /// A spawn of a type with no parent, or under an id that is not `child_id(v.id, part)` of the record whose child type
+    /// it is (S-COMMIT-04).
     SpawnsNonChild(Name),
-    /// A leads-to outline on a rule that is not a liveness rule.
     OutlineOutsideLiveness,
-    /// A destination's deadline is zero.
     NoDeadline,
-    /// A destination's deadline is over the host's ceiling.
     DeadlineOverCeiling,
-    /// A destination says how long its target keeps keys it does not honour.
     KeepsKeysItDoesNotHonour,
-    /// A destination does not fix its host.
     HostNotFixed,
-    /// A destination's path prefix is not a plain absolute path.
     PathPrefixNotFixed,
-    /// A route's path is not a plain absolute path.
     RoutePathNotPlain,
-    /// Two routes share one path, so what reaches it could run under either's verifier and action. This names
-    /// the first.
     TwoRoutesOnOnePath(Name),
-    /// This name is a key handle's and not what it is used as, or the other way round.
     WrongKindOfDoor(Name),
-    /// A move hands this personal field's value to this door, whose destination is not declared to carry personal data
-    /// (S-LOG-08).
-    PersonalValueByAnUndeclaredDoor { action: Name, field: Name },
-    /// A calling module's contract names a streamed destination (S-DOOR-13).
+    PersonalValueByAnUndeclaredDoor {
+        action: Name,
+        field: Name,
+    },
     StreamedInCallingContract(Name),
-    /// A spec writes a value only the kernel knows.
     SpecWritesKernelValue,
-    /// A statement names an action of another record type.
     ActionOfAnotherRecord(Name),
-    /// A make names this, which is no root record type: a child is spawned in its group (S-COMMIT-01, decision 146).
     MakesNoRootRecord(Name),
-    /// A make's action is this, which is no initial action of the type it makes, an opening one included.
     MakesByNoInitialAction(Name),
-    /// A follow-on's statuses stand last, or right before more of them, so no follow-on is theirs (S-IR-04).
     StatusesBeforeNoFollowOn,
-    /// A follow-on's statuses are none, out of their order, or repeated, so they are no one set (S-IR-04).
     StatusesNotOneSet,
-    /// A condition on what a value holds stands before no message to the record that variant's payload names, read by
-    /// a match on that same value with that one arm, so no message if any is its own (S-IR-04, decision 146).
     HoldsBeforeNoMessage,
-    /// A timer is declared on a status of this child type, whose records share their parent's actor and its timers, and
-    /// whose status a parent's move may change (S-WORK-01).
     StatusTimerOnAChild(Name),
-    /// A timer on a status fires this move, which can't start in that status, so its fire would always be refused.
     FiresFromAnotherStatus(Name),
-    /// A follow-on arms or cancels this timer, which is declared on a status, so only the step arms and cancels it
-    /// (S-WORK-01, decision 191 (p) item 4).
     ArmsATimerOnAStatus(Name),
-    /// A converter writes this, the status of a record type with a timer on a status: a conversion leaves nothing for
-    /// later, so a record it moved into or out of that status would keep the wrong timers (S-EVOLVE-03, S-WORK-01).
     ConvertsATimedStatus(Name),
-    /// A declaration nests past the limit.
     Limit(LimitReached),
 }
 
 impl Problem {
-    /// What to do instead, where a refusal has one thing to suggest (S-VERIFY-03).
     pub const fn suggestion(&self) -> Option<&'static str> {
         if matches!(self, Problem::CountOutsideTheAggregateForms) {
             return Some("keep a count by message, or read it from an index");
@@ -220,8 +131,6 @@ impl Problem {
     }
 }
 
-/// Reads every kind in its turn. A later kind's check may rest on an earlier one's: an action's on its
-/// record type having a status field and no ownership cycle.
 pub fn check_app(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     for kind in KINDS {
         check_kind(app, kind, ceilings)?;
@@ -269,6 +178,49 @@ fn no_repeats<'a>(kind: Kind, names: impl Iterator<Item = &'a Name>) -> Result<(
     Ok(())
 }
 
+fn action_of<'a>(
+    app: &'a App,
+    kind: Kind,
+    within: &Name,
+    record: &Name,
+    name: &Name,
+) -> Result<&'a Action, LoaderRefusal> {
+    if let Some(declared) = app.action(record, name) {
+        return Ok(declared);
+    }
+    let elsewhere = app.actions.iter().any(|one| one.name == *name);
+    refuse(
+        kind,
+        within,
+        if elsewhere {
+            Problem::ActionOfAnotherRecord(name.clone())
+        } else {
+            Problem::Undeclared(name.clone())
+        },
+    )
+}
+
+fn action_in_actor<'a>(
+    app: &'a App,
+    kind: Kind,
+    within: &Name,
+    (from, record): (&Name, &Name),
+    name: &Name,
+) -> Result<&'a Action, LoaderRefusal> {
+    if let Some(declared) = app.action(record, name) {
+        return Ok(declared);
+    }
+    let named = || app.actions.iter().filter(|one| one.name == *name);
+    let problem = if named().next().is_none() {
+        Problem::Undeclared(name.clone())
+    } else if named().all(|one| !app.same_group(from, &one.record)) {
+        Problem::OutsideItsActor(name.clone())
+    } else {
+        Problem::ActionOfAnotherRecord(name.clone())
+    };
+    refuse(kind, within, problem)
+}
+
 fn must_declare(found: bool, kind: Kind, within: &Name, name: &Name) -> Result<(), LoaderRefusal> {
     refuse_if(!found, kind, within, Problem::Undeclared(name.clone()))
 }
@@ -277,7 +229,6 @@ fn must_have_sentence(blank: bool, kind: Kind, within: &Name) -> Result<(), Load
     refuse_if(blank, kind, within, Problem::NoSentence)
 }
 
-/// A type names only record types and imports this bundle declares.
 fn check_type(app: &App, ty: &Type, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     for part in ty.with_every_part() {
         if let Type::Id(record) = part {
@@ -290,19 +241,13 @@ fn check_type(app: &App, ty: &Type, kind: Kind, within: &Name) -> Result<(), Loa
     Ok(())
 }
 
-// ---- expressions ----
-
-/// Which tables an expression may read.
 #[derive(Clone, Copy)]
 enum Tables<'a> {
     None,
-    /// The entity group of this record type: a guard or effect sees only its own actor.
     GroupOf(&'a Name),
-    /// Any: a rule that is a pure value over the generated tables.
     Any,
 }
 
-/// Where an expression sits, which says what it may read.
 #[derive(Clone, Copy)]
 struct Site<'a> {
     app: &'a App,
@@ -313,14 +258,12 @@ struct Site<'a> {
     next_tables: bool,
     input: Option<&'a InputSchema>,
     context: bool,
-    /// In a make's id, the one place a move's own id may be read.
     own_id: bool,
-    /// In a move a message caused, past its guard's `by_message` link, the one place its sender may be read.
     sender: bool,
-    /// In a rule: what the format function's text reached, which a rule may not read.
     format_text: Option<&'a FormatText<'a>>,
-    /// In a converter: field reads name the old version's fields.
     reads_old_version: bool,
+    /// The parent type of the child whose move this is, whose record its parent's id names (decision 204 (c)).
+    parent: Option<&'a Name>,
 }
 
 impl<'a> Site<'a> {
@@ -338,6 +281,7 @@ impl<'a> Site<'a> {
             sender: false,
             format_text: None,
             reads_old_version: false,
+            parent: None,
         }
     }
 
@@ -362,8 +306,6 @@ impl<'a> Site<'a> {
         }
     }
 
-    /// A field read is held to the same actor as a table read, since a reference can hold a record of
-    /// any type. Where no table is in reach, only the one record `This` reads is.
     fn check_field(&self, record: &Name, field: &Name) -> Result<(), LoaderRefusal> {
         let declared = self.app.record(record);
         must_declare(declared.is_some(), self.kind, self.within, record)?;
@@ -386,18 +328,28 @@ impl<'a> Site<'a> {
         walk(expr, self, &mut Vec::new(), DepthLeft::of(RECURSION))
     }
 
+    fn parent_table(&self, table: &Expr) -> bool {
+        matches!(table, Expr::Table(record) if self.parent == Some(record))
+    }
+
+    fn parent_target(&self, follow_on: &FollowOn) -> bool {
+        matches!(follow_on, FollowOn::Intent { on: Target::Child { record, .. }, .. } if self.parent == Some(record))
+    }
+
     fn check_with_bound(&self, expr: &Expr, bound: &Name) -> Result<(), LoaderRefusal> {
         walk(expr, self, &mut alloc::vec![bound], DepthLeft::of(RECURSION))
     }
 }
 
-/// Checks one expression and everything inside it against what its site may read.
 fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: DepthLeft) -> Result<(), LoaderRefusal> {
     let below = match depth.deeper() {
         Ok(below) => below,
         Err(reached) => return site.refuse(Problem::Limit(reached)),
     };
     match expr {
+        // A child's parent's id only as the key of a lookup of its parent's table, which is in its group (decision 204 (c)).
+        Expr::Binary(op, of, key) if is_lookup(*op) && is_the_parent_id(key) && site.parent_table(of) => return Ok(()),
+        Expr::Unary(op, _) if is_parent_of(*op) => return site.refuse(Problem::ParentIdOutsideALookup),
         Expr::Bound(name) => {
             if !scope.contains(&name) {
                 return site.refuse(Problem::Unbound(name.clone()));
@@ -408,7 +360,6 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
                 return site.refuse(Problem::NoRecordHere);
             }
         }
-        // A first move's own id is the one it makes its record under, so a first move may read it too.
         Expr::OwnId => {
             if !site.own_id {
                 return site.refuse(Problem::OwnIdOutsideAMakesId);
@@ -498,8 +449,6 @@ fn walk<'e>(expr: &'e Expr, site: &Site<'_>, scope: &mut Vec<&'e Name>, depth: D
     Ok(())
 }
 
-/// Every expression an app's declarations hold, with the declaration that holds it, for what holds of
-/// each whatever site it sits in.
 fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
     let mut found: Vec<(&Name, &Expr)> = Vec::new();
     for action in &app.actions {
@@ -550,7 +499,6 @@ fn every_expression(app: &App) -> Vec<(&Name, &Expr)> {
     found
 }
 
-/// The record a statement is about, if it is about one: only such a statement can hold a condition.
 fn statement_record(statement: &Statement) -> Option<&Name> {
     match &statement.what {
         What::Moves { record, .. } | What::Reads { record, .. } => Some(&record.0),
@@ -571,11 +519,10 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
         RuleForm::SingleRecord { holds, .. } | RuleForm::CrossRecord { holds } | RuleForm::Step { holds, .. } => {
             found.push(holds);
         }
-        RuleForm::Liveness { when, leads_to } => {
+        RuleForm::Liveness { when, leads_to } | RuleForm::RecordLiveness { when, leads_to, .. } => {
             found.push(when);
             found.push(leads_to);
         }
-        // It says who may do what in the policy's own typed terms, and holds no expression.
         RuleForm::Policy { .. } => {}
     }
     found.extend(rule.helper_facts.iter().map(|fact| &fact.holds));
@@ -584,19 +531,13 @@ fn rule_expressions(rule: &Rule) -> Vec<&Expr> {
     found
 }
 
-// ---- format's text ----
-
-/// Where text the library's format function built can reach, through effects, follow-on inputs and
-/// converters: the fields that may hold it, by type and name, and the inputs, by action and key. This
-/// errs on the side of refusal: an expression that reads such text at all counts as holding it.
 #[derive(Default)]
 struct FormatText<'a> {
     fields: BTreeSet<(&'a Name, &'a Name)>,
-    inputs: BTreeSet<(&'a Name, &'a Name)>,
+    inputs: BTreeSet<(&'a Name, &'a Name, &'a Name)>,
 }
 
 impl<'a> FormatText<'a> {
-    /// Each pass can only add, and there are only so many fields and keys.
     fn of(app: &'a App) -> Self {
         let mut found = Self::default();
         loop {
@@ -617,13 +558,13 @@ impl<'a> FormatText<'a> {
         for effect in &action.effects {
             match effect {
                 Effect::Set { on, field, value } => {
-                    if self.holds_text(&action.name, value) {
-                        self.fields.insert((target_record(action, on), field));
+                    if self.holds_text(Some((&action.record, &action.name)), value) {
+                        self.fields.insert((on_record(action, on), field));
                     }
                 }
                 Effect::Spawn { record, fields, .. } => {
                     for (field, value) in fields {
-                        if self.holds_text(&action.name, value) {
+                        if self.holds_text(Some((&action.record, &action.name)), value) {
                             self.fields.insert((record, field));
                         }
                     }
@@ -632,11 +573,20 @@ impl<'a> FormatText<'a> {
         }
         for follow_on in &action.follow_ons {
             let reached = match follow_on {
-                FollowOn::Intent { action, input, .. }
-                | FollowOn::Message { action, input, .. }
-                | FollowOn::Make { action, input, .. } => Some((action, input)),
-                FollowOn::ArmTimer { timer, input } => app.timer(timer).map(|timer| (&timer.fires, input)),
-                // What leaves the app, and what comes back from outside it, is not this app's format text.
+                FollowOn::Intent {
+                    action: target,
+                    on,
+                    input,
+                } => Some(((on_record(action, on), target), input)),
+                FollowOn::Message {
+                    record, action, input, ..
+                }
+                | FollowOn::Make {
+                    record, action, input, ..
+                } => Some(((record, action), input)),
+                FollowOn::ArmTimer { timer, input } => {
+                    app.timer(timer).map(|timer| ((&timer.record, &timer.fires), input))
+                }
                 FollowOn::ToOtherApp(_)
                 | FollowOn::CancelTimer { .. }
                 | FollowOn::OutsideCall { .. }
@@ -645,26 +595,26 @@ impl<'a> FormatText<'a> {
                 | FollowOn::WhenLeft { .. }
                 | FollowOn::WhenHolds { .. } => None,
             };
-            let Some((target, input)) = reached else { continue };
+            let Some(((target_type, target), input)) = reached else {
+                continue;
+            };
             for (key, value) in input {
-                if self.holds_text(&action.name, value) {
-                    self.inputs.insert((target, key));
+                if self.holds_text(Some((&action.record, &action.name)), value) {
+                    self.inputs.insert((target_type, target, key));
                 }
             }
         }
     }
 
-    /// What a converter writes is a stored record's field like any other. It reads the old version's
-    /// fields, which go by name, so a name that held such text there counts here too, and it has no input.
     fn follow_converter(&mut self, converter: &'a Converter) {
         for (field, value) in &converter.fields {
-            if self.holds_text(&converter.record, value) {
+            if self.holds_text(None, value) {
                 self.fields.insert((&converter.record, field));
             }
         }
     }
 
-    fn holds_text(&self, action: &Name, expr: &Expr) -> bool {
+    fn holds_text(&self, action: Option<(&Name, &Name)>, expr: &Expr) -> bool {
         let mut pending = alloc::vec![expr];
         while let Some(current) = pending.pop() {
             if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
@@ -676,7 +626,8 @@ impl<'a> FormatText<'a> {
                 return true;
             }
             if let Expr::Input(key) = current
-                && self.inputs.contains(&(action, key))
+                && let Some((record, name)) = action
+                && self.inputs.contains(&(record, name, key))
             {
                 return true;
             }
@@ -685,15 +636,6 @@ impl<'a> FormatText<'a> {
         false
     }
 }
-
-fn target_record<'a>(action: &'a Action, on: &'a Target) -> &'a Name {
-    match on {
-        Target::This => &action.record,
-        Target::Child { record, .. } => record,
-    }
-}
-
-// ---- Record ----
 
 fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
@@ -739,6 +681,19 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
+/// The field this names as a value's owner is one of the record's own, and holds a user.
+fn owned_by_a_user(record: &Record, owner: &Name, kind: Kind) -> Result<(), LoaderRefusal> {
+    let Some(owner_field) = record.field(owner) else {
+        return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
+    };
+    refuse_if(
+        owner_field.ty != Type::User,
+        kind,
+        &record.name,
+        Problem::PersonalOwnerNotAUser(owner.clone()),
+    )
+}
+
 fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     refuse_if(
@@ -749,15 +704,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
     )?;
     check_type(app, &field.ty, kind, &record.name)?;
     if let Some(owner) = &field.personal_to {
-        let Some(owner_field) = record.field(owner) else {
-            return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-        };
-        refuse_if(
-            owner_field.ty != Type::User,
-            kind,
-            &record.name,
-            Problem::PersonalOwnerNotAUser(owner.clone()),
-        )?;
+        owned_by_a_user(record, owner, kind)?;
         refuse_if(
             !field.ty.includes_erased_value(),
             kind,
@@ -787,15 +734,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
             &third_party.destroyed_by,
         )?;
         if let Some(owner) = &third_party.owner {
-            let Some(owner_field) = record.field(owner) else {
-                return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
-            };
-            refuse_if(
-                owner_field.ty != Type::User,
-                kind,
-                &record.name,
-                Problem::PersonalOwnerNotAUser(owner.clone()),
-            )?;
+            owned_by_a_user(record, owner, kind)?;
         }
     }
     if let Some(short_lived) = &field.short_lived {
@@ -816,7 +755,6 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
     Ok(())
 }
 
-/// A sealed field's key has something that destroys it, and a move that does is one of this record's.
 fn check_destroyed_by(
     app: &App,
     record: &Record,
@@ -833,15 +771,7 @@ fn check_destroyed_by(
             Problem::NothingDestroysItsKey(field.name.clone()),
         );
     };
-    let Some(declared) = app.action(action) else {
-        return refuse(kind, &record.name, Problem::Undeclared(action.clone()));
-    };
-    refuse_if(
-        declared.record != record.name,
-        kind,
-        &record.name,
-        Problem::ActionOfAnotherRecord(action.clone()),
-    )
+    action_of(app, kind, &record.name, &record.name, action).map(drop)
 }
 
 fn check_status(record: &Record) -> Result<(), LoaderRefusal> {
@@ -869,7 +799,6 @@ fn check_owner(app: &App, record: &Record) -> Result<(), LoaderRefusal> {
         return Ok(());
     };
     must_declare(app.record(parent).is_some(), kind, &record.name, parent)?;
-    // A walk up from here that has met every type and still has an owner has gone round.
     let mut current = parent;
     for _ in &app.records {
         match app.record(current).and_then(|found| found.parent.as_ref()) {
@@ -896,11 +825,24 @@ fn check_blob_size(app: &App, record: &Name, field: &Name) -> Result<(), LoaderR
     )
 }
 
-// ---- Action ----
-
 fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    no_repeats(kind, app.actions.iter().map(|action| &action.name))?;
+    let mut seen = BTreeSet::new();
+    for action in &app.actions {
+        if !seen.insert((&action.record, &action.name)) {
+            return refuse(kind, &action.name, Problem::Repeated(action.name.clone()));
+        }
+    }
+    no_repeats(
+        kind,
+        app.actions
+            .iter()
+            .filter(|action| action.published)
+            .map(|action| &action.name),
+    )?;
+    for action in &app.actions {
+        must_declare(app.record(&action.record).is_some(), kind, &action.name, &action.record)?;
+    }
     for action in &app.actions {
         let Some(record) = app.record(&action.record) else {
             return refuse(kind, &action.name, Problem::Undeclared(action.record.clone()));
@@ -910,7 +852,6 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         }
         check_sources(action, record)?;
         check_input_schema(app, action, record)?;
-        // A first move's record does not exist yet, so there is nothing for `This` to read.
         let this = match &action.sources {
             Sources::Absent => None,
             Sources::Statuses(_) | Sources::Opening(_) => Some(&action.record),
@@ -920,9 +861,9 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             tables: Tables::GroupOf(&action.record),
             input: Some(&action.input),
             context: true,
+            parent: record.parent.as_ref(),
             ..Site::new(app, kind, &action.name)
         };
-        // Only a move a message caused has a sender, so the guard reads it only past the link that says the move is one.
         let by_message = link_saying_a_message_caused_it(app, action);
         for (at, require) in action.guard.iter().enumerate() {
             must_have_sentence(require.sentence.is_blank(), kind, &action.name)?;
@@ -946,32 +887,19 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// Where this action's guard first says that a message caused its move, if every move of it is one a message of this app
-/// caused (decision 191 (j)): a link that is `by_message` alone stops a request, a timer, an intent, a module's or an
-/// effect's answer, and no follow-on of the app takes this action as a path, since how a message ended runs as a message
-/// too and was sent by none. A published action may be messaged by another app, whose record no id of this one names,
-/// and an action no message of this app names is no message's receiver.
 fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> {
     if action.published {
         return None;
     }
     let mut messaged = false;
-    for one in app.actions.iter().flat_map(|sender| &sender.follow_ons) {
-        match one {
-            FollowOn::Message { action: target, .. } | FollowOn::Make { action: target, .. } => {
-                messaged |= *target == action.name;
-            }
-            FollowOn::Intent { .. }
-            | FollowOn::ToOtherApp(_)
-            | FollowOn::ArmTimer { .. }
-            | FollowOn::CancelTimer { .. }
-            | FollowOn::OutsideCall { .. }
-            | FollowOn::ModuleCall { .. }
-            | FollowOn::Grant(_)
-            | FollowOn::WhenLeft { .. }
-            | FollowOn::WhenHolds { .. } => {}
-        }
-        if paths_of(one).is_some_and(|paths| paths.named().any(|path| *path == action.name)) {
+    for (sender, one) in app
+        .actions
+        .iter()
+        .flat_map(|sender| sender.follow_ons.iter().map(move |one| (sender, one)))
+    {
+        messaged |= sends_to(one, action);
+        let a_path = sender.record == action.record;
+        if a_path && names_a_path(one, &action.name) {
             return None;
         }
     }
@@ -984,24 +912,42 @@ fn link_saying_a_message_caused_it(app: &App, action: &Action) -> Option<usize> 
         .position(|link| link.condition == Expr::CausedBy(Cause::Message))
 }
 
-/// The paths a follow-on's outcome goes on to, if it has any.
-fn paths_of(follow_on: &FollowOn) -> Option<&OutcomePaths> {
+/// Whether this follow-on is a message or a make that runs this action, on its own record type.
+fn sends_to(follow_on: &FollowOn, action: &Action) -> bool {
     match follow_on {
-        FollowOn::Message { paths, .. }
-        | FollowOn::OutsideCall { paths, .. }
-        | FollowOn::ModuleCall { paths, .. }
-        | FollowOn::Make { paths, .. } => Some(paths),
-        FollowOn::ToOtherApp(message) => Some(&message.paths),
-        FollowOn::Grant(change) => Some(&change.paths),
+        FollowOn::Message {
+            record, action: target, ..
+        }
+        | FollowOn::Make {
+            record, action: target, ..
+        } => *record == action.record && *target == action.name,
+        FollowOn::Intent { .. }
+        | FollowOn::ToOtherApp(_)
+        | FollowOn::ArmTimer { .. }
+        | FollowOn::CancelTimer { .. }
+        | FollowOn::OutsideCall { .. }
+        | FollowOn::ModuleCall { .. }
+        | FollowOn::Grant(_)
+        | FollowOn::WhenLeft { .. }
+        | FollowOn::WhenHolds { .. } => false,
+    }
+}
+
+fn names_a_path(follow_on: &FollowOn, action: &Name) -> bool {
+    let paths = match follow_on {
+        FollowOn::ModuleCall { paths, .. } => return paths.named().any(|path| path == action),
+        FollowOn::Message { paths, .. } | FollowOn::OutsideCall { paths, .. } | FollowOn::Make { paths, .. } => paths,
+        FollowOn::ToOtherApp(message) => &message.paths,
+        FollowOn::Grant(change) => &change.paths,
         FollowOn::Intent { .. }
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => None,
-    }
+        | FollowOn::WhenHolds { .. } => return false,
+    };
+    paths.named().any(|path| path == action)
 }
 
-/// Does this expression read the move's sender anywhere inside it?
 fn reads_the_sender(expr: &Expr) -> bool {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
@@ -1013,29 +959,13 @@ fn reads_the_sender(expr: &Expr) -> bool {
     false
 }
 
-/// The record types whose moves message this action, by a message or a make, each of which is a sender it may have.
-fn sender_types<'a>(app: &'a App, action: &Name) -> impl Iterator<Item = &'a Name> {
+fn sender_types<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a Name> {
     app.actions.iter().filter_map(move |sender| {
-        let sends = sender.follow_ons.iter().any(|one| match one {
-            FollowOn::Message { action: target, .. } | FollowOn::Make { action: target, .. } => target == action,
-            FollowOn::Intent { .. }
-            | FollowOn::ToOtherApp(_)
-            | FollowOn::ArmTimer { .. }
-            | FollowOn::CancelTimer { .. }
-            | FollowOn::OutsideCall { .. }
-            | FollowOn::ModuleCall { .. }
-            | FollowOn::Grant(_)
-            | FollowOn::WhenLeft { .. }
-            | FollowOn::WhenHolds { .. } => false,
-        });
+        let sends = sender.follow_ons.iter().any(|one| sends_to(one, action));
         sends.then_some(&sender.record)
     })
 }
 
-/// Each condition on a follow-on stands right before the follow-on it is for, which is no condition itself, so a
-/// follow-on stands under one at most (S-IR-04, S-WORK-01): a `WhenLeft` names its record's statuses, as one set in
-/// their order, and a `WhenHolds` stands before a message whose receiver is the payload of that variant of that same
-/// value, read by a match with that one arm, so the message is read only where the condition holds.
 fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     for (at, follow_on) in action.follow_ons.iter().enumerate() {
@@ -1081,8 +1011,6 @@ fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusa
     Ok(())
 }
 
-/// Whether this follow-on is a message to the record the payload of this variant of this value names: its receiver
-/// a match on that same value with one arm, of that variant, giving what it binds. Any other follow-on is none.
 fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool {
     let one_arm = |arms: &[MatchArm]| {
         arms.len() == 1
@@ -1123,9 +1051,6 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
     Ok(())
 }
 
-/// The schema is closed by its type. What the loader adds is what a declared key may be: a caller gives
-/// no stored bytes' hash, no principal and no server-derived field's value, and a server-derived key
-/// has the type its source gives (S-IR-06).
 fn check_input_schema(app: &App, action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     no_repeats(kind, action.input.keys.iter().map(|key| &key.name))?;
@@ -1167,7 +1092,6 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 let Some(declared) = written.field(field) else {
                     return refuse(kind, &action.name, Problem::Undeclared(field.clone()));
                 };
-                // Every effect reads the state before the move, so one field has one value.
                 refuse_if(
                     set_here.contains(&(on, field)),
                     kind,
@@ -1183,8 +1107,8 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 id,
                 fields,
             } => {
-                check_spawn(app, action, spawned, fields)?;
                 site.check(id)?;
+                check_spawn(app, action, spawned, id, fields)?;
                 for value in fields.values() {
                     site.check(value)?;
                 }
@@ -1202,8 +1126,6 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
     Ok(())
 }
 
-/// A target is the move's own record or a child type of its entity group, and says which record type
-/// is written.
 fn check_target<'a>(app: &'a App, action: &Action, on: &Target, site: &Site<'_>) -> Result<&'a Record, LoaderRefusal> {
     let kind = Kind::Action;
     let written = match on {
@@ -1229,6 +1151,7 @@ fn check_spawn(
     app: &App,
     action: &Action,
     spawned: &Name,
+    id: &Expr,
     fields: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
@@ -1247,6 +1170,15 @@ fn check_spawn(
         &action.name,
         Problem::OutsideItsActor(spawned.clone()),
     )?;
+    // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
+    // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
+    let own = is_own_child_id(id);
+    refuse_if(
+        !own || record.parent.as_ref() != Some(&action.record),
+        kind,
+        &action.name,
+        Problem::SpawnsNonChild(spawned.clone()),
+    )?;
     for (name, value) in fields {
         let Some(field) = record.field(name) else {
             return refuse(kind, &action.name, Problem::Undeclared(name.clone()));
@@ -1264,9 +1196,6 @@ fn check_spawn(
     Ok(())
 }
 
-/// A server-derived field takes its value only from the verified principal, the commit's time, the
-/// spec or stored bytes, so nothing a caller could choose may reach it: no key a caller gives, and no
-/// field a caller's key could have reached (S-IR-06).
 fn check_field_value(app: &App, action: &Action, field: &Field, value: &Expr) -> Result<(), LoaderRefusal> {
     if !field.server_derived {
         return Ok(());
@@ -1305,31 +1234,29 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             on,
             input,
         } => {
-            check_same_actor_action(app, action, target)?;
-            let on_type = app
-                .action(target)
-                .is_some_and(|found| found.record == *target_record(action, on));
+            let on = on_record(action, on);
+            action_in_actor(app, kind, &action.name, (&action.record, on), target)?;
             refuse_if(
-                !on_type,
+                !app.same_group(&action.record, on),
                 kind,
                 &action.name,
-                Problem::ActionOfAnotherRecord(target.clone()),
+                Problem::OutsideItsActor(target.clone()),
             )?;
-            check_action_input(app, action, target, input)?;
+            check_action_input(app, action, (on, target), input)?;
         }
         FollowOn::Message {
+            record,
             action: target,
             to,
             input,
             paths,
         } => {
-            check_action_input(app, action, target, input)?;
+            must_declare(app.record(record).is_some(), kind, &action.name, record)?;
+            action_of(app, kind, &action.name, record, target)?;
+            check_action_input(app, action, (record, target), input)?;
             check_paths(app, action, paths)?;
-            // An answer to the sender runs an action of the sender's own type, whichever record sent this move its message,
-            // however the receiver is read: the sender itself, or a branch or an option that may hold it.
             if reads_the_sender(to) {
-                let answers = app.action(target).map(|found| &found.record);
-                let other = sender_types(app, &action.name).find(|sender| Some(*sender) != answers);
+                let other = sender_types(app, action).find(|sender| *sender != record);
                 refuse_if(
                     other.is_some(),
                     kind,
@@ -1355,7 +1282,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 &action.name,
                 Problem::OutsideItsActor(timer.clone()),
             )?;
-            check_action_input(app, action, &declared.fires, input)?;
+            check_action_input(app, action, (&declared.record, &declared.fires), input)?;
         }
         FollowOn::CancelTimer { timer } => {
             must_declare(app.timer(timer).is_some(), kind, &action.name, timer)?;
@@ -1373,7 +1300,9 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         FollowOn::ModuleCall { module, paths, .. } => {
             let declared = app.module_contracts.iter().any(|contract| contract.name == *module);
             must_declare(declared, kind, &action.name, module)?;
-            check_paths(app, action, paths)?;
+            for path in paths.named() {
+                action_in_actor(app, Kind::Action, &action.name, (&action.record, &action.record), path)?;
+            }
         }
         FollowOn::Grant(change) => check_grant(app, action, change)?,
         FollowOn::Make {
@@ -1393,58 +1322,56 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 &action.name,
                 Problem::MakesNoRootRecord(record.clone()),
             )?;
-            refuse_if(
-                !is_the_own_id(id),
-                kind,
-                &action.name,
-                Problem::MadeIdNotOwnOrMinted(record.clone()),
-            )?;
-            refuse_if(
-                *record == action.record,
-                kind,
-                &action.name,
-                Problem::MakesItselfUnderItsOwnId(record.clone()),
-            )?;
-            let Some(first) = app.action(target) else {
-                return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
-            };
-            refuse_if(
-                first.record != *record,
-                kind,
-                &action.name,
-                Problem::ActionOfAnotherRecord(target.clone()),
-            )?;
+            if let Some(id) = id {
+                refuse_if(
+                    !is_the_own_id(id),
+                    kind,
+                    &action.name,
+                    Problem::MadeIdNotOwnOrMinted(record.clone()),
+                )?;
+                refuse_if(
+                    *record == action.record,
+                    kind,
+                    &action.name,
+                    Problem::MakesItselfUnderItsOwnId(record.clone()),
+                )?;
+            }
+            let first = action_of(app, kind, &action.name, record, target)?;
             refuse_if(
                 !matches!(first.sources, Sources::Absent),
                 kind,
                 &action.name,
                 Problem::MakesByNoInitialAction(target.clone()),
             )?;
-            check_action_input(app, action, target, input)?;
+            check_action_input(app, action, (record, target), input)?;
             check_paths(app, action, paths)?;
         }
-        // A condition is the action's to check, with the follow-on it is for, and what it reads is checked below.
         FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. } => {}
     }
-    // A move reads its own id only in a make's id (S-IR-02, S-WORK-05, decision 164 (s)), and never in a message's input,
-    // whose receiver reads its sender from the kernel (decision 191 (j)).
-    let made_under = match follow_on {
-        FollowOn::Make { id, .. } => Some(id),
+    // A made record's id, a module call's input and a child intent's target are each the first of `follow_on_exprs`.
+    let (made_under, module_input) = match follow_on {
+        FollowOn::Make { id, .. } => (id.is_some(), false),
+        FollowOn::ModuleCall { .. } => (false, true),
         FollowOn::Message { .. }
         | FollowOn::Intent { .. }
         | FollowOn::ToOtherApp(_)
         | FollowOn::ArmTimer { .. }
         | FollowOn::CancelTimer { .. }
         | FollowOn::OutsideCall { .. }
-        | FollowOn::ModuleCall { .. }
         | FollowOn::Grant(_)
         | FollowOn::WhenLeft { .. }
-        | FollowOn::WhenHolds { .. } => None,
+        | FollowOn::WhenHolds { .. } => (false, false),
     };
     let own = Site { own_id: true, ..*site };
-    for expr in follow_on_exprs(follow_on) {
-        if made_under.is_some_and(|id| core::ptr::eq(id, expr)) {
+    for (at, expr) in follow_on_exprs(follow_on).into_iter().enumerate() {
+        // A child's intent on its parent names it by the parent's id, which only the kernel reads (decision 204 (c)).
+        if at == 0 && is_the_parent_id(expr) && site.parent_target(follow_on) {
+            continue;
+        }
+        if at == 0 && made_under {
             own.check(expr)?;
+        } else if at == 0 && module_input {
+            check_module_input(site, &own, expr)?;
         } else {
             site.check(expr)?;
         }
@@ -1452,34 +1379,37 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
     Ok(())
 }
 
-/// Is this the move's own id, as the move reads it, and nothing more: no text of it, and no expression around it?
 const fn is_the_own_id(expr: &Expr) -> bool {
     matches!(expr, Expr::OwnId)
 }
 
-fn check_same_actor_action(app: &App, action: &Action, target: &Name) -> Result<(), LoaderRefusal> {
-    let kind = Kind::Action;
-    let Some(declared) = app.action(target) else {
-        return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
-    };
-    refuse_if(
-        !app.same_group(&action.record, &declared.record),
-        kind,
-        &action.name,
-        Problem::OutsideItsActor(target.clone()),
-    )
+fn check_module_input<'s>(site: &Site<'s>, own: &Site<'s>, input: &Expr) -> Result<(), LoaderRefusal> {
+    if is_the_own_id(input) {
+        return own.check(input);
+    }
+    if let Expr::MakeRecord(fields) = input {
+        let below = match DepthLeft::of(RECURSION).deeper() {
+            Ok(below) => below,
+            Err(reached) => return site.refuse(Problem::Limit(reached)),
+        };
+        let mut scope = Vec::new();
+        for value in fields.values() {
+            let at = if is_the_own_id(value) { own } else { site };
+            walk(value, at, &mut scope, below.child())?;
+        }
+        return Ok(());
+    }
+    site.check(input)
 }
 
-/// A follow-on gives exactly the keys a caller would, so it may leave out an optional one: its target's
-/// schema is as closed for it.
 fn check_action_input(
     app: &App,
     action: &Action,
-    target: &Name,
+    (record, target): (&Name, &Name),
     input: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    let Some(declared) = app.action(target) else {
+    let Some(declared) = app.action(record, target) else {
         return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
     };
     for key in input.keys() {
@@ -1508,7 +1438,7 @@ fn check_action_input(
 
 fn check_paths(app: &App, action: &Action, paths: &OutcomePaths) -> Result<(), LoaderRefusal> {
     for path in paths.named() {
-        check_same_actor_action(app, action, path)?;
+        action_in_actor(app, Kind::Action, &action.name, (&action.record, &action.record), path)?;
     }
     Ok(())
 }
@@ -1542,8 +1472,6 @@ fn check_destination_named(app: &App, kind: Kind, within: &Name, name: &Name) ->
     }
 }
 
-// ---- Rule ----
-
 fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Rule;
     no_repeats(kind, app.rules.iter().map(|rule| &rule.name))?;
@@ -1555,7 +1483,7 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             ..Site::new(app, kind, &rule.name)
         };
         let site = match &rule.form {
-            RuleForm::SingleRecord { record, .. } => {
+            RuleForm::SingleRecord { record, .. } | RuleForm::RecordLiveness { record, .. } => {
                 must_declare(app.record(record).is_some(), kind, &rule.name, record)?;
                 Site {
                     this: Some(record),
@@ -1580,7 +1508,8 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             }
         };
         refuse_if(
-            !rule.leads_to_outline.is_empty() && !matches!(rule.form, RuleForm::Liveness { .. }),
+            !rule.leads_to_outline.is_empty()
+                && !matches!(rule.form, RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. }),
             kind,
             &rule.name,
             Problem::OutlineOutsideLiveness,
@@ -1601,8 +1530,6 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// A rule counts records only through the closed aggregate forms (S-IR-04, S-VERIFY-03). Inside a form, a
-/// condition's own reads are held to the same.
 fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
@@ -1617,8 +1544,6 @@ fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-// ---- Timer ----
-
 fn check_timers(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     no_repeats(kind, app.timers.iter().map(|timer| &timer.name))?;
@@ -1631,15 +1556,10 @@ fn check_timers(app: &App) -> Result<(), LoaderRefusal> {
 fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     must_declare(app.record(&timer.record).is_some(), kind, &timer.name, &timer.record)?;
-    let Some(fires) = app.action(&timer.fires) else {
-        return refuse(kind, &timer.name, Problem::Undeclared(timer.fires.clone()));
-    };
-    refuse_if(
-        !app.same_group(&timer.record, &fires.record),
-        kind,
-        &timer.name,
-        Problem::OutsideItsActor(timer.fires.clone()),
-    )?;
+    if let TimerWhen::WhileIn { status, .. } = &timer.when {
+        status_timer_is_placed(app, timer, status)?;
+    }
+    let fires = action_in_actor(app, kind, &timer.name, (&timer.record, &timer.record), &timer.fires)?;
     match &timer.when {
         TimerWhen::Wait { after } => Site {
             this: Some(&timer.record),
@@ -1662,9 +1582,7 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
     }
 }
 
-/// A timer on a status is one of a root record type's own statuses, and fires a move of that type that may start there
-/// and is given nothing, since the step that arms it has nothing to give (S-WORK-01).
-fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
+fn status_timer_is_placed(app: &App, timer: &Timer, status: &Name) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
     let Some(record) = app.record(&timer.record) else {
         return refuse(kind, &timer.name, Problem::Undeclared(timer.record.clone()));
@@ -1676,7 +1594,12 @@ fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -
         Problem::StatusTimerOnAChild(timer.record.clone()),
     )?;
     let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
-    must_declare(declared, kind, &timer.name, status)?;
+    must_declare(declared, kind, &timer.name, status)
+}
+
+fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
+    let kind = Kind::Timer;
+    status_timer_is_placed(app, timer, status)?;
     refuse_if(
         fires.record != timer.record,
         kind,
@@ -1704,13 +1627,10 @@ fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -
     Ok(())
 }
 
-/// Whether this timer is declared on a status, so that only the step arms and cancels it.
 fn is_on_a_status(app: &App, timer: &Name) -> bool {
     app.timer(timer)
         .is_some_and(|declared| matches!(declared.when, TimerWhen::WhileIn { .. }))
 }
-
-// ---- Message to another app ----
 
 fn check_messages(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Message;
@@ -1734,7 +1654,6 @@ fn check_messages(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// A send is checked against its import's pinned contract, at the sender's admission (S-WORK-06).
 fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result<(), LoaderRefusal> {
     let kind = Kind::Message;
     let Some(import) = app.import(&message.alias) else {
@@ -1763,8 +1682,6 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
     Ok(())
 }
 
-// ---- Door ----
-
 fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     no_repeats(Kind::Door, app.doors.iter().filter_map(Door::name))?;
     no_repeats(Kind::Door, app.doors.iter().filter_map(reply_mark_of))?;
@@ -1780,7 +1697,6 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     check_personal_flows(app)
 }
 
-/// A personal value goes out only through a door whose destination is declared to carry it (S-LOG-08, S-DOOR-07).
 fn check_personal_flows(app: &App) -> Result<(), LoaderRefusal> {
     let declared = |named: &Name| {
         app.doors.iter().any(|door| {
@@ -1800,7 +1716,6 @@ fn check_personal_flows(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// Whether a route's path, read as a path is, falls under a prefix reserved for the platform (S-AUTH-03).
 fn claims_reserved_prefix(path: &str) -> bool {
     let mut segments: Vec<&str> = Vec::new();
     for segment in path.split('/').filter(|segment| !segment.is_empty() && *segment != ".") {
@@ -1817,7 +1732,6 @@ fn claims_reserved_prefix(path: &str) -> bool {
     })
 }
 
-/// What a short-lived reply's mark names, if this door is one.
 fn reply_mark_of(door: &Door) -> Option<&Name> {
     match door {
         Door::Mark(DoorMark::ShortLivedReply { of, .. }) => Some(of),
@@ -1825,8 +1739,6 @@ fn reply_mark_of(door: &Door) -> Option<&Name> {
     }
 }
 
-/// A mark names something declared: a text form, a number field; a short-lived reply, a destination or a
-/// module, whose key has something that destroys it, as a short-lived field's has.
 fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
     match mark {
@@ -1849,7 +1761,9 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
             let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
             must_declare(is_destination || is_module, kind, of, of)?;
             if let Some(action) = &mark.destroyed_by {
-                must_declare(app.action(action).is_some(), kind, of, action)?;
+                let named = app.actions.iter().filter(|one| one.name == *action).count();
+                must_declare(named > 0, kind, of, action)?;
+                refuse_if(named > 1, kind, of, Problem::Repeated(action.clone()))?;
             }
             refuse_if(
                 mark.destroyed_by.is_none() && mark.expires_after.is_none(),
@@ -1861,7 +1775,6 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
     }
 }
 
-/// One path, one route. Two spellings of one path are one path, since a slash more or less names nothing else.
 fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
     let mut seen: BTreeMap<Vec<&str>, &Name> = BTreeMap::new();
     for door in &app.doors {
@@ -1883,7 +1796,13 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         &route.name,
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
-    must_declare(app.action(&route.action).is_some(), kind, &route.name, &route.action)?;
+    must_declare(app.record(&route.record).is_some(), kind, &route.name, &route.record)?;
+    must_declare(
+        app.action(&route.record, &route.action).is_some(),
+        kind,
+        &route.name,
+        &route.action,
+    )?;
     refuse_if(
         !is_plain_path(&route.path),
         kind,
@@ -1899,7 +1818,6 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     }
 }
 
-/// The destination a key goes to is one this bundle declares (S-DOOR-10).
 fn check_key_handle(app: &App, handle: &KeyHandle) -> Result<(), LoaderRefusal> {
     let Some(destination) = handle.place.destination() else {
         return Ok(());
@@ -1940,7 +1858,6 @@ fn check_destination(destination: &Destination, ceilings: &Ceilings) -> Result<(
     }
 }
 
-/// A path that starts at the root and says nothing but a path.
 fn is_plain_path(path: &str) -> bool {
     path.starts_with('/')
         && !path.contains(['?', '#', '\\'])
@@ -1962,8 +1879,6 @@ fn check_endpoint(name: &Name, endpoint: &Endpoint) -> Result<(), LoaderRefusal>
         Problem::PathPrefixNotFixed,
     )
 }
-
-// ---- Module contract ----
 
 fn check_module_contracts(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::ModuleContract;
@@ -2016,8 +1931,6 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
     Ok(())
 }
 
-// ---- Converter ----
-
 fn check_converters(app: &App) -> Result<(), LoaderRefusal> {
     let mut seen = BTreeSet::new();
     for converter in &app.converters {
@@ -2059,8 +1972,6 @@ fn check_converter(app: &App, converter: &Converter) -> Result<(), LoaderRefusal
     Ok(())
 }
 
-// ---- Policy ----
-
 fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
     no_repeats(kind, app.policy.groups.iter())?;
@@ -2071,7 +1982,6 @@ fn check_policy(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// A statement that names anything the bundle does not declare is refused (S-POLICY-02).
 fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal> {
     let kind = Kind::Policy;
     if let What::ReadsOfApp(part) = &statement.what {
@@ -2102,17 +2012,14 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
     Ok(())
 }
 
-/// What a condition's being true does to the moves it is about.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Leaning {
     LetsThrough,
     Stops,
-    /// Its being true can do either, or something a condition reads in another way.
     Either,
 }
 
 impl Leaning {
-    /// What the same condition does when it is what is denied.
     const fn denied(self) -> Self {
         match self {
             Self::LetsThrough => Self::Stops,
@@ -2122,8 +2029,6 @@ impl Leaning {
     }
 }
 
-/// A caller whose kind is unknown reads false for every kind, so a read of a kind may stand only where its being
-/// true lets more through. Then such a caller gets no further than one of any kind (S-AUTH-08).
 fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
     let mut pending = alloc::vec![(expr, leaning)];
     while let Some((one, leaning)) = pending.pop() {
@@ -2184,22 +2089,12 @@ fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Na
     Ok(())
 }
 
-/// Everything a statement or a rule about the policy names is declared. Gives what it is about: a record type,
-/// or a part of the app.
 fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<Name, LoaderRefusal> {
     let record = match what {
         What::Moves { record, actions } => {
             must_declare(app.record(&record.0).is_some(), kind, &record.0, &record.0)?;
             for action in actions {
-                let Some(declared) = app.action(&action.0) else {
-                    return refuse(kind, &record.0, Problem::Undeclared(action.0.clone()));
-                };
-                refuse_if(
-                    declared.record != record.0,
-                    kind,
-                    &record.0,
-                    Problem::ActionOfAnotherRecord(action.0.clone()),
-                )?;
+                action_of(app, kind, &record.0, &record.0, &action.0)?;
             }
             record.0.clone()
         }
@@ -2229,8 +2124,6 @@ fn check_policy_names(app: &App, kind: Kind, who: &Who, what: &What) -> Result<N
     Ok(record)
 }
 
-/// A statement's condition reads the record and the move, and the input of each action it covers, so a key it
-/// reads must be declared on every one of them (S-POLICY-02, S-AUTH-04).
 fn check_statement_condition(
     app: &App,
     statement: &Statement,
@@ -2242,22 +2135,16 @@ fn check_statement_condition(
         context: true,
         ..Site::new(app, Kind::Policy, record)
     };
-    let What::Moves { actions, .. } = &statement.what else {
+    let What::Moves { record: of, actions } = &statement.what else {
         return site.check(condition);
     };
     for action in actions {
-        let input = app.action(&action.0).map(|declared| &declared.input);
+        let input = app.action(&of.0, &action.0).map(|declared| &declared.input);
         Site { input, ..site }.check(condition)?;
     }
     Ok(())
 }
 
-// ---- Principal and cause ----
-
-/// The names only the kernel writes or knows, so that nothing an app declares can read as the kernel's own: what
-/// a kernel commit's action says, the type its outside changes go under and that type's two fields, each record's
-/// two times, the two variants of the library's optional type, and the library's erased value. `checks/49-kernel-generic`
-/// holds this list as `NO_APP_DECLARES`.
 const NO_APP_DECLARES: [&str; 9] = [
     KERNEL_COMMIT_ACTION,
     OUTSIDE_CHANGE_RECORD,
@@ -2270,8 +2157,6 @@ const NO_APP_DECLARES: [&str; 9] = [
     ERASED_VALUE,
 ];
 
-/// Every name inside a type: a record's fields and a sum's variants, but for the library's optional type, whose
-/// two variants are the library's and no app's, and the erased value of a personal type's.
 fn names_in_type(ty: &Type) -> Vec<&Name> {
     let mut names = Vec::new();
     for part in ty.with_every_part() {
@@ -2303,7 +2188,6 @@ fn names_in_type(ty: &Type) -> Vec<&Name> {
     names
 }
 
-/// The shape of the library's `Personal[a]`: a value that holds something, or the erased value, which holds nothing.
 fn is_personal(ty: &Type) -> bool {
     let variants = match ty {
         Type::Sum(variants) => variants,
@@ -2327,7 +2211,6 @@ fn is_personal(ty: &Type) -> bool {
     ty.includes_erased_value() && holds_something && others.next().is_none()
 }
 
-/// Every name this app declares, with the kind that declares it, and none it only refers to.
 fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
     let mut found: Vec<(Kind, &Name)> = Vec::new();
     for record in &app.records {
@@ -2364,7 +2247,6 @@ fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
     found
 }
 
-/// No app declares a name only the kernel writes or knows (C-05).
 fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
     for (kind, name) in declared_names(app) {
         refuse_if(
@@ -2386,8 +2268,6 @@ fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
     Ok(())
 }
 
-/// Only the kernel builds a principal, a user, stored bytes' hash and size or an id in another app, so
-/// no literal, initial value or spec-given key in a bundle may hold one (S-IR-04, S-IR-06).
 fn check_no_kernel_value_in_spec(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::PrincipalAndCause;
     let problem = || Problem::SpecWritesKernelValue;

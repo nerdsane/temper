@@ -1,6 +1,8 @@
 # Results of the upload-held model
 
-10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches, races and shortest runs ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the four gate rows.
+> The first `upload`, which this copy began beside, was retired on 13 November (decision 204 (b)): it modelled the sweep from before decision 164 (f). Where this file names `upload` or `../upload`, it means that copy as it stood at main `12d937200`.
+
+10 November 2026, one thread for each search, under a 10G address-space cap, by plain ssh since every run slot in the pool was taken. The searches, races and shortest runs ran on workspace temper-v2-10 at `0d1207904`, and the plants on temper-v2-4 at `af2f8242e`, which has the same model source. Every search below ran to its end. "holds" means the search finished with the property holding at that size; nothing here is a proof. `checks/79-models-of-the-rest` pins each word and each state count of the four check rows.
 
 ## Which sweep holds the promise
 

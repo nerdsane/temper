@@ -15,7 +15,7 @@ With G-POS out a part lands again each time it is taken, and nothing bounds an a
 
 The round's MF-3 is two plants it could not say. One can be said now: a new owner serving before its Snap is stored made the original panic because R18 forgot an area its holder still viewed, and here R18 keeps an area while a node views it, so `serves-before-its-snap-is-stored` runs and fails M-1 to M-4 and S-2m. The other, a confirm before the store, still can't, since a view here is a prefix of what is stored (R3): it panics, as in the round, and stays explained, the defect caught by the log model and, at Deliver, by `delivers-from-the-part-on-its-way`. Each plant the round explained stays explained, and `RESULTS.md` says so.
 
-With G-POS out no full search ends, even at `reply-c3` with an area bounded at eight records (hundreds of millions of states): each G-POS plant is caught by a failure found before the search stopped, and the shortest is 7 steps. A gate row can pin G-RECHECK's removal, whose search at `reply-o0` ends (1,759,994 states), and not G-POS's.
+With G-POS out no full search ends, even at `reply-c3` with an area bounded at eight records (hundreds of millions of states): each G-POS plant is caught by a failure found before the search stopped, and the shortest is 7 steps. A check row can pin G-RECHECK's removal, whose search at `reply-o0` ends (1,759,994 states), and not G-POS's.
 
 ## Races
 
@@ -23,7 +23,7 @@ With G-POS out no full search ends, even at `reply-c3` with an area bounded at e
 
 ## Runs
 
-`RESULTS.md` has what each run found. No check runs this model yet: its rows for `checks/models-on-host-beside/results.txt` wait for Sesh's words, on branch `work/models-held-c-mc-pins`. On a workspace, never on the laptop, from this folder:
+`RESULTS.md` has what each run found. `checks/75` and `49-messages-between-actors` run this model, at the sizes its results file pins. On a workspace, never on the laptop, from this folder:
 
 ```sh
 cargo run --release --offline --locked -- check --mode=dfs --sym                       # reply-slice, check 75's row

@@ -283,14 +283,6 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
-/// How many times a bundle route asks whether the node has what it just deployed, before it answers that the node has not
-/// said so yet.
-pub const DEPLOY_ANSWER_ASKS: Limit<Count> = Limit::new(
-    "asks whether a node has a deploy, from one request",
-    Count(40),
-    Reason::Resource("a request holds its connection while it asks, and a deploy stands whatever it hears"),
-);
-
 /// How long a node waits to ask an app's control actor for its pointer again, when asking failed.
 pub const POINTER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask a control actor for its pointer again",
@@ -319,13 +311,6 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     "a wait between a node's turns at its apps' pointers",
     Milliseconds(50),
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
-);
-
-/// How long a bundle route waits to ask again whether the node has what it just deployed.
-pub const DEPLOY_ANSWER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
-    "a wait to ask again whether a node has a deploy",
-    Milliseconds(250),
-    Reason::Resource("each ask is one message to the app's control actor, and a node takes up a deploy in moments"),
 );
 
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
@@ -440,6 +425,14 @@ pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
+/// The most bytes of one door call's reply a calling module's journal holds, and hands the module. A longer reply is a typed
+/// failure, and none of it is journaled (S-MODULE-11).
+pub const MODULE_REPLY_JOURNALED: Limit<Bytes> = Limit::new(
+    "bytes of one door call's reply a calling module's journal holds",
+    Bytes(1_048_576),
+    Reason::Resource("an actor's log, which holds each reply of a run until its final outcome commits"),
+);
+
 /// The most table elements one module call may hold, which its memory limit does not count (S-MODULE-09).
 pub const MODULE_CALL_TABLE_CEILING: Limit<Count> = Limit::new(
     "table elements one module call holds",
@@ -460,6 +453,23 @@ pub const MODULE_TOOL_SAID_CHARACTERS: Limit<Count> = Limit::new(
     "characters of what a module's tools said, in its verdict",
     Count(2_000),
     Reason::Attack("a module whose errors fill a verdict record, which every node reads"),
+);
+
+/// The most times admission runs Verus over one module (S-MODULE-08, decision 197 (a)): each run past the first gives it
+/// at least one more stand-in of core's or alloc's it declared, and a module's calls of theirs are all named by the first
+/// run but those of what the stand-ins themselves take and give.
+pub const MODULE_VERUS_RUNS: Limit<Count> = Limit::new(
+    "runs of Verus over one module, each with more stand-ins of core's and alloc's",
+    Count(8),
+    Reason::Resource("each a whole run of Verus, where the first names every call the source makes of core and alloc"),
+);
+
+/// The most lines of what Verus said that admission reads as one stand-in it declares for an item of core's or alloc's
+/// (S-MODULE-08): its attributes, its signature and its bounds, up to the `;` that ends it.
+pub const STAND_IN_LINES: Limit<Count> = Limit::new(
+    "lines of one stand-in Verus declares for an item of core's or alloc's",
+    Count(32),
+    Reason::Resource("one declaration as Verus prints it: its attributes, its signature and its bounds"),
 );
 
 /// The most bytes one debug message may hold, checked before any byte is copied (S-MODULE-09).
@@ -841,6 +851,14 @@ pub const SEEDS_AT_ADMISSION: Limit<Count> = Limit::new(
     Reason::Spec("S-VERIFY-10: a failing seed in a fixed simulator seed set refuses a bundle"),
 );
 
+/// How many seeds past the set admission may run, one at a time, for a bundle whose set passed but did not reach every
+/// kind of fault it must, until its runs reach them (Sesh, decision 202). Each must pass too.
+pub const SEEDS_PAST_THE_SET: Limit<Count> = Limit::new(
+    "seeds a bundle may run past the set, for a kind of fault the set did not reach",
+    Count(8),
+    Reason::Spec("S-VERIFY-10: a fixed seed set, which a set that misses a kind of fault extends (decision 202)"),
+);
+
 /// How many states one rule's search may explore.
 pub const EXPLORED_STATES_PER_RULE: Limit<Count> = Limit::new(
     "explored states per rule",
@@ -898,7 +916,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(11),
+    Count(17),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -1026,10 +1044,11 @@ pub const EFFECT_LONGEST_WAIT: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-07: an effect is resent at a stated backoff, so a long outage costs few attempts"),
 );
 
-/// How long after its commit an effect may begin an attempt, three days, well inside the dedup window, so no attempt
-/// outlives v2's record of its key, and with its waits that is some 25 attempts.
+/// How long after its commit an effect may begin a resend, three days, well inside the dedup window, so no resend
+/// outlives v2's record of its key, and with its waits that is some 25 attempts. A first attempt is not held to it,
+/// since nothing was sent before it (S-DOOR-12).
 pub const EFFECT_RETRY_WINDOW: Limit<Milliseconds> = Limit::new(
-    "how long after its commit an effect's attempts may begin",
+    "how long after its commit an effect's resends may begin",
     Milliseconds(259_200_000),
     Reason::Spec("S-WORK-07: retries stop at a stated bound inside the dedup window, and then the effect ends unknown"),
 );

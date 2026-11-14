@@ -1,13 +1,13 @@
-//! `platform-tie walk`: seeded walks of the platform model's steps, each asked of the real platform logs too: the cluster's log
-//! and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the seam (`Txn`),
-//! asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must agree at each
-//! step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a vault's
-//! compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's handed,
-//! as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
+//! `platform-tie walk`: seeded walks of the platform model's steps, each asked of the production platform logs too: the
+//! cluster's log and each tenant's, each on the one machine a host runs for it (`PlatformMachine`), over rows in memory at the
+//! seam (`Txn`), asked as the door asks them, and a node's first start as `NodeStarts` asks it. The model and the machine must
+//! agree at each step on whether it wrote, which tenant holds the pair and which has it bound, whether an id is new, what a
+//! vault's compare-and-set says, whether the platform issuer is recorded, and the position a read names. Then each rule it's
+//! handed, as `checks/models-of-the-rest/walks.txt` names them, is taken out of the model in turn, and some walk must differ.
 //! `README.md` says what this reaches and what it doesn't.
-#[path = "../../kernel/stateright/platform/src/model.rs"]
+#[path = "../../kernel/stateright/platform-held/src/model.rs"]
 mod model;
-#[path = "../../kernel/stateright/platform/src/props.rs"]
+#[path = "../../kernel/stateright/platform-held/src/props.rs"]
 mod props;
 
 use model::{Platform, State, Step};
@@ -71,7 +71,9 @@ impl Txn for Rows {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -112,7 +114,7 @@ fn platform() -> Principal {
     Principal::verified(CallerKind::Platform, OpaqueId::new("platform".to_owned()), None)
 }
 
-/// A person, as the door verifies one under a tenant's binding that signs people in: who makes an app and writes a vault.
+/// A person, as the door verifies one under a tenant's binding that signs people in: who makes an app.
 fn a_person() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("person-1".to_owned()), None)
 }
@@ -130,8 +132,8 @@ fn read_of(reply: &PlatformReply) -> &[LogPosition] {
     }
 }
 
-/// One platform log: the real machine a host runs for it, on what its holder has landed. Each commit here lands as it's
-/// made, as each lands in one step of the model.
+/// One platform log: the production machine a host runs for it, on what its holder has landed. Each commit here lands
+/// as it's made, as each lands in one step of the model.
 struct Log {
     name: String,
     machine: PlatformMachine,
@@ -185,10 +187,13 @@ struct Tenant {
     vault_app: Value,
     /// The version each of the model's vault versions is in this log: 0 before any write.
     versions: Vec<u64>,
+    /// How many writes the vault app's control actor has decided. That actor isn't part of this tie, so each write it carries
+    /// names the next position of that actor's log as the one it was decided at (C1, S-DOOR-03).
+    decided: u64,
     deleted: bool,
 }
 
-/// The real platform logs, and what the model's steps have done with them.
+/// The production platform logs, and what the model's steps have done with them.
 struct Real {
     cluster: Log,
     /// The model's tenants, by its numbers, and one more where its apps go once those are deleted.
@@ -201,7 +206,6 @@ struct Real {
     apps: BTreeMap<u8, String>,
     key: u64,
     made: u64,
-    boots: u64,
 }
 
 impl Real {
@@ -214,7 +218,6 @@ impl Real {
             apps: BTreeMap::new(),
             key: 0,
             made: 0,
-            boots: 0,
         };
         for index in 0..=tenants {
             let tenant = real.made_tenant(index)?;
@@ -261,7 +264,7 @@ impl Real {
         }
         let (app, vault_app) = new_app(&mut self.key, &mut self.made, &mut tenant_log, &site)?;
         self.fresh(app, "the app a vault is written in")?;
-        Ok(Tenant { id, log: tenant_log, site, vault_app, versions: vec![0], deleted: false })
+        Ok(Tenant { id, log: tenant_log, site, vault_app, versions: vec![0], decided: 0, deleted: false })
     }
 }
 
@@ -416,18 +419,16 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             let wrote_model = next.as_ref().is_some_and(|n| n.first_start_records > s.first_start_records);
             let configured = ConfiguredIssuer { issuer: PLATFORM_ISSUER.to_owned(), keys: keys(0)? };
             let mut node = NodeStarts::booted_on(&OperatorConfig { platform_issuer: Some(configured) });
-            real.boots += 1;
-            let now = 1_000 * real.boots;
             let mut wrote = false;
             let mut asks = 0;
-            while let Some(ask) = node.next_ask(now) {
+            while let Some(ask) = node.next_ask() {
                 asks += 1;
                 if asks > 8 {
                     return Err(said("a node's first start asked on and on".to_owned()));
                 }
                 let (reply, wrote_one) = real.cluster.ask_bytes(&ask).map_err(failed)?;
                 wrote |= wrote_one;
-                node.heard(Some(&reply), now);
+                node.heard(Some(&reply));
             }
             sides(wrote_model, wrote)?;
             if !node.reports().is_empty() {
@@ -436,18 +437,22 @@ fn step_both(m: &Platform, s: &State, step: Step, real: &mut Real, reached: &mut
             reached.first_records += usize::from(wrote);
             reached.later_boots += usize::from(s.first_start_records > 0);
         }
-        // A person writes the tenant's vault key against the version the model's write read.
+        // A person's write of the tenant's vault key against the version the model's write read. Its app's control actor
+        // decides it, and the platform carries it here (C1, decision 191 (p)), so the tenant's log takes it from the platform.
         Step::VaultWrite { tenant, read }
             if read <= s.tenants[tenant as usize].vault_version && s.tenants[tenant as usize].vault_writes < m.size.vault_writes =>
         {
             let wrote_model = next.is_some();
             let t = &mut real.tenants[tenant as usize];
+            t.decided += 1;
             let input = vec![
                 (field::APP.to_owned(), t.vault_app.clone()),
                 (field::HANDLE.to_owned(), text(HANDLE)),
                 (field::EXPECTED.to_owned(), number(t.versions[read as usize])),
+                // The position of the control actor's move that decided it, which the tenant's log takes it on.
+                (field::DECIDED_AT.to_owned(), number(t.decided)),
             ];
-            let request = asked(&mut real.key, PlatformAction::WriteVaultKey, input, a_person(), Some(&t.site));
+            let request = asked(&mut real.key, PlatformAction::WriteVaultKey, input, platform(), None);
             let (reply, wrote) = t.log.ask(&request).map_err(failed)?;
             sides(wrote_model, wrote)?;
             let now_at = t.versions[s.tenants[tenant as usize].vault_version as usize];

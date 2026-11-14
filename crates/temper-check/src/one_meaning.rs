@@ -1,6 +1,3 @@
-//! One meaning (S-VERIFY-05): the step over solver terms, its result evaluated on a move's concrete values by
-//! this crate's one small evaluator, against the step over values; and a list of moves walked through the step.
-
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -14,20 +11,14 @@ use crate::evaluator::{Evaluator, NotRead};
 use crate::explorer::report::Defect;
 use crate::obligation::on_terms::{OverTerms, move_over_terms};
 
-/// Where the two readings of one move part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Disagreement {
-    /// The step over solver terms came to no answer on this move, which never counts as agreeing.
     NoAnswer,
-    /// One reading applied the move and the other refused it.
     Decision { applied_over_values: bool },
-    /// Both applied it, and this record type's next records differ.
     NextRecords { record: Name },
-    /// Both applied it, and what it leaves for after its commit differs.
     FollowOns,
 }
 
-/// What the formula comes to on one move: refused, or these next tables and follow-ons.
 type Read = Option<(Tables<Value>, Vec<Planned<Value>>)>;
 
 fn read_all(reader: &mut Evaluator<'_>, input: &BTreeMap<Name, TermId>) -> Result<BTreeMap<Name, Value>, NotRead> {
@@ -116,6 +107,19 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
             paths: paths.clone(),
             if_missing: *if_missing,
         },
+        Planned::MakeMinted {
+            record,
+            action,
+            input,
+            paths,
+            if_missing,
+        } => Planned::MakeMinted {
+            record: record.clone(),
+            action: action.clone(),
+            input: read_all(reader, input)?,
+            paths: paths.clone(),
+            if_missing: *if_missing,
+        },
         Planned::Grant {
             gives,
             holder,
@@ -136,8 +140,6 @@ fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Resu
     })
 }
 
-/// What the formula's variables hold on this move: the records before it, its id and what the kernel handed it. No
-/// message caused it, so it has no sender: a move a message caused is [`values_of_the_message_move`]'s.
 pub fn values_of_the_move(
     over_terms: &OverTerms,
     tables: &Tables<Value>,
@@ -145,16 +147,6 @@ pub fn values_of_the_move(
     id: Value,
 ) -> BTreeMap<TermId, Value> {
     values_handed(over_terms, tables, one, id, None)
-}
-
-/// The same of a move a message caused, the kernel having handed it this sender (decision 191 (j)).
-pub fn values_of_the_message_move(
-    over_terms: &OverTerms,
-    tables: &Tables<Value>,
-    (one, sender): (&Move, &Value),
-    id: Value,
-) -> BTreeMap<TermId, Value> {
-    values_handed(over_terms, tables, one, id, Some(sender))
 }
 
 fn values_handed(
@@ -179,10 +171,6 @@ fn values_handed(
     assigned
 }
 
-/// Reads the formula on a move's values: its conditions in order, then what it leaves. A run over terms keeps every
-/// follow-on that happens only on a condition, with that condition beside it, so each whose condition is false on
-/// these values is left out, as the step over values leaves it out; each arming and cancel the step works out for a
-/// timer on a status is on a condition of its own, after those of the declared follow-ons.
 fn read_on_values(
     over_terms: &OverTerms,
     action: &Action,
@@ -225,7 +213,6 @@ fn read_on_values(
             follow_ons.push(read_follow_on(&mut reader, planned)?);
         }
     }
-    // What the step leaves of a timer on a status follows what the action declares, each plan on its own condition.
     for planned in &moved.status_timers {
         let condition = conditions.next().ok_or(NotRead::NoAnswer)?;
         if reader.holds(*condition)? {
@@ -238,8 +225,6 @@ fn read_on_values(
     Ok(Some((next, follow_ons)))
 }
 
-/// Does the step over solver terms, evaluated on this move's concrete values, come to what the step over
-/// values did from these records? No message caused it: a move a message caused is [`compare_message_move`]'s.
 pub fn compare_move(
     table: &TransitionTable,
     before: &ActorRecords,
@@ -249,7 +234,6 @@ pub fn compare_move(
     compare_handed(table, before, (one, None), over_values)
 }
 
-/// The same of a move a message caused, which the kernel handed this sender (decision 191 (j)).
 pub fn compare_message_move(
     table: &TransitionTable,
     before: &ActorRecords,
@@ -266,8 +250,7 @@ fn compare_handed(
     over_values: &StepOutcome,
 ) -> Result<(), Disagreement> {
     let app = table.app();
-    let read = match app.action(&one.action) {
-        // No action, no step to run: both readings refuse it.
+    let read = match app.action(&one.set, &one.action) {
         None => None,
         Some(action) => {
             let tables = before.tables_for_group(app, &action.record);
@@ -292,7 +275,7 @@ fn compare_handed(
             applied_over_values: false,
         }),
         (Some((next, follow_ons)), StepOutcome::Applied(moved)) => {
-            let action = app.action(&one.action).ok_or(Disagreement::NoAnswer)?;
+            let action = app.action(&one.set, &one.action).ok_or(Disagreement::NoAnswer)?;
             let over_values = moved.next_records().tables_for_group(app, &action.record);
             for (record, table) in &next {
                 if over_values.get(record) != Some(table) {
@@ -312,20 +295,12 @@ fn compare_handed(
     }
 }
 
-/// What one move came to through the explorer's replay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Replayed {
-    /// It happened, and left the record it names with these fields, its stamps among them.
     Applied { next: BTreeMap<Name, Value> },
-    /// The step refused it, and nothing changed.
     Refused,
 }
 
-/// Runs these moves in order from an actor with no records, as the explorer's replay walks a run: each move through
-/// the one step from what the last one left, and one the step refuses leaves the state as it found it. A list of moves
-/// holds no follow-on to offer and no input to pick, so this is the walk without the search's `ExploreStep`, which a
-/// core crate can't implement for a real app (`temper_admission::explore_app` does); `checks/49-one-meaning` runs that
-/// one's replay on the same list.
 pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Replayed>, Defect> {
     let mut state = ActorRecords::new();
     let mut replayed = Vec::new();
@@ -334,7 +309,7 @@ pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Repla
             StepOutcome::Applied(moved) => {
                 let fields = table
                     .app()
-                    .action(&one.action)
+                    .action(&one.set, &one.action)
                     .and_then(|action| moved.next_records().record(&action.record, &one.record));
                 let fields = fields.ok_or(Defect::DoesNotReplay {
                     move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),

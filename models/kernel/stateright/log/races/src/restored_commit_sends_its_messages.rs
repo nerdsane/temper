@@ -1,5 +1,5 @@
 //! The seam's "atomic writes and sends", against a fence at the reply. A handler's write and its
-//! send are one transaction, and the send leaves only through the gate. A replaced holder's gate
+//! send are one transaction, and the send leaves only through the recheck. A replaced holder's recheck
 //! refuses, so its send is dropped, yet the write can land before the next owner's load and be
 //! restored. So the new holder sends what its restored commits hold (`out` in the fold, 4.3).
 //! Removed: the host's send is the only send, and the write is visible with its message lost.

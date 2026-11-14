@@ -1,13 +1,4 @@
-//! The promise ledger: one row per SPEC ID, computed from git and the check results on main.
-//!
-//! A row counts as met only under docs/VERIFICATION.md's rule. Nothing here reads an agent's
-//! report, and everything but the history of red and green is read at one commit alone, the last on
-//! main with a green gate. A check that names an ID but never ran counts for nothing,
-//! and so does a `RED.md` line that entered history after green, whose commit the simulator was never
-//! seen failing at, whose seed does not pass at the tip, or whose scenario changed or whose code did
-//! not between red and green.
-
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::env;
 use std::fs;
@@ -21,14 +12,11 @@ use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
     Record, Result, all_records, cargo, check_scripts, git, git_opt, git_paths, git_raw, is_ancestor, is_executable,
-    repo_root,
+    kept, repo_root, stale_by, starts_otherwise, state_dir, write_part,
 };
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
-/// Where a check may declare what it covers: a script in its own text, a scenario in its own source.
 const DECLARED_IN: [&str; 2] = ["checks", "scenarios"];
-/// Everywhere but these, a covers line would claim a check it is not part of. These speak of covers
-/// lines without being one: the rules, the tool that reads them, and patches of plants that plant one.
 const MAY_MENTION_COVERS: [&str; 7] = [
     ".",
     ":(exclude)checks",
@@ -38,17 +26,12 @@ const MAY_MENTION_COVERS: [&str; 7] = [
     ":(exclude)AGENTS.md",
     ":(exclude)docs/VERIFICATION.md",
 ];
-/// The code behind a scenario is what lies here, apart from the scenarios crate itself.
 const CODE: [&str; 2] = ["crates", "vendor"];
 const SCENARIO_CRATE: &str = "crates/temper-scenarios/";
-/// Where the scenarios binary lists each unit's scenarios: a new unit only gains lines here.
 const SCENARIO_MAIN: &str = "crates/temper-scenarios/src/main.rs";
 const SCENARIO_BINARY: &str = "temper-scenarios";
 const COVERS_LINE: &str = r"(^|[^A-Za-z0-9_])covers[[:space:]]*=[[:space:]]*\[";
 
-// ---- reading a tree ----
-
-/// Where to read from: a commit, or the working tree with its uncommitted changes.
 pub enum Tree {
     At(String),
     Work,
@@ -73,7 +56,6 @@ impl Tree {
         listing.unwrap_or_default()
     }
 
-    /// The files under `paths` holding a line that matches `pattern`.
     fn grep(&self, root: &Path, pattern: &str, paths: &[&str]) -> Vec<String> {
         let mut args = vec!["grep", "-l", "-I", "-E", pattern];
         let prefix = match self {
@@ -96,28 +78,18 @@ impl Tree {
     }
 }
 
-// ---- covers lines ----
-
-/// One `covers = ["S-..."]` line, with the route beside it, and the name of the check it declares:
-/// a `check = "..."` beside it, or else the file's stem. Under `scenarios/suite/` it may also name the invariant that
-/// holds those IDs (`invariant = "..."`): one of the storm's invariants, by the name its failure gives it, which
-/// `temper-v2 dst all` holds to the invariant's `covers()`. Such an ID counts on a plant that invariant catches, never
-/// on a red, since an invariant written over code that already exists has no red to show.
 pub struct Decl {
     pub file: String,
     pub check: String,
     pub route: String,
     pub ids: Vec<String>,
     pub invariant: Option<String>,
-    /// Who owns the invariant, `owner = "<stream>"` beside it: no plant of its owner's counts for it.
     pub owner: Option<String>,
 }
 
-/// Where the suite's invariants are declared.
 pub const SUITE: &str = "scenarios/suite/";
 
-/// The names the suite's own registry gives its scenarios: each `name: "..."` in `scenarios/suite/mod.rs`.
-fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
+pub fn suite_scenarios(root: &Path, tree: &Tree) -> Vec<String> {
     let text = tree.read(root, &format!("{SUITE}mod.rs")).unwrap_or_default();
     let named = text.lines().filter_map(|line| line.trim().strip_prefix("name:"));
     named
@@ -146,8 +118,6 @@ fn quoted(value: &str) -> Option<&str> {
     value.strip_prefix('"')?.split('"').next()
 }
 
-/// A declaration is its covers line and the lines around it, up to two away, with no blank line
-/// or other covers line between.
 pub fn parse_decls(file: &str, text: &str) -> Vec<Decl> {
     let lines: Vec<&str> = text.lines().collect();
     let ends_block = |line: &str| !line.chars().any(char::is_alphanumeric) || field(line, "covers").is_some();
@@ -187,10 +157,6 @@ pub fn decls(root: &Path, tree: &Tree) -> Vec<Decl> {
     read.flat_map(|(f, text)| parse_decls(f, &text)).collect()
 }
 
-// ---- RED.md ----
-
-/// A line `scenario=<name> seed=<n> commit=<sha> assertion=<text>` in a `RED.md`, as `temper-v2 dst`
-/// prints it.
 struct Red {
     scenario: String,
     seed: u64,
@@ -210,8 +176,6 @@ fn parse_red(line: &str) -> Option<Red> {
 }
 
 impl Red {
-    /// Results are kept under full commit ids. A commit git doesn't know stays as written and matches
-    /// nothing, so it can't count.
     fn with_full_commit(mut self, root: &Path) -> Red {
         let commit = format!("{}^{{commit}}", self.commit);
         if let Some(full) = git_opt(root, &["rev-parse", "--verify", "--quiet", &commit]) {
@@ -221,7 +185,6 @@ impl Red {
     }
 }
 
-/// The lines of every `RED.md` that say which scenario they are about.
 fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     let files = tree.grep(root, "scenario=", &[":(glob)**/RED.md"]);
     let texts = files.iter().filter_map(|f| tree.read(root, f));
@@ -229,25 +192,18 @@ fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     lines.filter(|l| l.contains("scenario=")).collect()
 }
 
-/// Every scenario and seed that a `RED.md` in the working tree names. Green must pass these too: a
-/// scenario that fails only on a seed no run tries has shown nothing.
 pub fn red_seeds(root: &Path) -> Vec<(String, u64)> {
     let lines = red_lines(root, &Tree::Work);
     let reds = lines.iter().filter_map(|line| parse_red(line));
     reds.map(|red| (red.scenario, red.seed)).collect()
 }
 
-// ---- the IDs ----
-
-/// SPEC lives outside this repo, at the path in `TEMPER_V2_SPEC`. A check that can't read it can't
-/// answer, so a missing path is an error.
 fn spec_path() -> Result<PathBuf> {
     env::var_os("TEMPER_V2_SPEC")
         .map(PathBuf::from)
         .ok_or_else(|| "TEMPER_V2_SPEC does not say where SPEC.md is".to_string())
 }
 
-/// Each `### <ID> <title>` heading in SPEC with its `- Route:` word, in SPEC's order.
 fn spec_entries(path: &Path) -> Result<Vec<(String, String)>> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let is_id = |word: &&str| {
@@ -287,8 +243,6 @@ fn list_lines(text: &str) -> Vec<String> {
     lines.map(str::to_string).collect()
 }
 
-/// `temper-v2 ids [--routes] [SPEC.md]`: prints the lists, to regenerate `promises/ids.txt` and
-/// `promises/routes.txt`.
 pub fn ids_cmd(args: &[String]) -> Result<bool> {
     let routes = args.iter().any(|a| a == "--routes");
     let path = args.iter().find(|a| *a != "--routes").map(PathBuf::from);
@@ -303,7 +257,6 @@ pub fn ids_cmd(args: &[String]) -> Result<bool> {
     Ok(true)
 }
 
-/// `ID route` lines as a map, for SPEC's rows and the rows beyond them.
 fn routes_in(root: &Path, tree: &Tree) -> HashMap<String, String> {
     let mut lines = list_lines(&tree.read(root, "promises/routes.txt").unwrap_or_default());
     lines.extend(list_lines(&tree.read(root, "promises/extra.txt").unwrap_or_default()));
@@ -311,22 +264,17 @@ fn routes_in(root: &Path, tree: &Tree) -> HashMap<String, String> {
     pairs.map(|(id, route)| (id.to_string(), route.to_string())).collect()
 }
 
-/// The rows that are promises but no SPEC entry yet: `promises/extra.txt`, `ID route` per line.
 fn extra_ids(root: &Path, tree: &Tree) -> Vec<String> {
     let lines = list_lines(&tree.read(root, "promises/extra.txt").unwrap_or_default());
     let ids = lines.iter().map(|l| l.split(' ').next().unwrap_or_default());
     ids.map(str::to_string).collect()
 }
 
-/// `promises/held.txt`: rows that can't count yet, `ID why` per line. The check of a held row may
-/// pass; it does not yet do what SPEC's entry says, so the number must not say so.
 fn held_rows(root: &Path, tree: &Tree) -> HashMap<String, String> {
     let lines = list_lines(&tree.read(root, "promises/held.txt").unwrap_or_default());
     let pairs = lines.iter().map(|l| l.split_once(' ').unwrap_or((l, "")));
     pairs.map(|(id, why)| (id.to_string(), why.to_string())).collect()
 }
-
-// ---- ledger-check: the tree's lists agree with each other and with SPEC ----
 
 pub fn check_cmd() -> Result<bool> {
     let root = repo_root()?;
@@ -382,12 +330,17 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("{at}: {id} is not a SPEC ID"));
         }
         if decl.file.starts_with("checks/") {
-            // A script speaks for itself and for nothing else.
             if decl.file != format!("checks/{}", decl.check) {
                 broken.push(format!("{at}: a script's covers line names the script itself"));
             }
             if decl.route == "dst" {
                 broken.push(format!("{at}: a dst check must be a scenario, not a script"));
+            }
+            if decl.route == "qa" {
+                broken.push(format!(
+                    "{at}: qa is agents using a live v2 as users (SPEC section 0), and a script is not: name the route \
+                     it runs"
+                ));
             }
             if !is_executable(&root.join(&decl.file)) {
                 broken.push(format!("{at}: it is not executable"));
@@ -445,11 +398,11 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("{at}: {} is not a SPEC ID", plant.id));
         }
         let route = route_of.get(&plant.id);
+        // No script is qa (above), so a qa row's plant stands against the script that covers its ID by the route it
+        // runs: it shows that script can fail, and the row still has no check by its route to meet it.
+        let by_route = |d: &Decl| Some(&d.route) == route || route.is_some_and(|r| r == "qa");
         let covering = |d: &Decl| {
-            d.check == plant.check
-                && d.invariant == plant.invariant
-                && d.ids.contains(&plant.id)
-                && Some(&d.route) == route
+            d.check == plant.check && d.invariant == plant.invariant && d.ids.contains(&plant.id) && by_route(d)
         };
         if plant.invariant.is_some() {
             match &plant.by {
@@ -514,12 +467,13 @@ pub fn check_cmd() -> Result<bool> {
             ));
         }
     }
-    // Whatever a macro builds, the compiler still lists it.
     for test in structure::compiled_unit_tests(&root)? {
         broken.push(format!("a unit test names no ID and does not land: {test}"));
     }
     let red_cases = red_cases()?;
     broken.extend(red_cases.broken.iter().cloned());
+    let (answer_cases, broken_answers) = answer_cases()?;
+    broken.extend(broken_answers);
     let (sample_cases, broken_sample) = dst::sample_cases()?;
     broken.extend(broken_sample);
     let (suite_cases, broken_suite) = suite_cases();
@@ -532,15 +486,18 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_lists);
     let (approval_cases, broken_approvals) = push::approval_cases();
     broken.extend(broken_approvals);
+    let (touched_cases, broken_touched) = crate::touched_cases();
+    broken.extend(broken_touched);
 
     for line in &broken {
         println!("ledger-check: {line}");
     }
     if broken.is_empty() {
         println!(
-            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {sample_cases} of a sample, \
-             {suite_cases} of the suite's invariants, {plant_cases} of the plant runner's, {invariant_cases} of dst's \
-             lists, {list_cases} of push's lists, {approval_cases} of push's approvals)",
+            "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
+             count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
+             runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
+             approvals, {touched_cases} of check's touched-by)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -549,19 +506,9 @@ pub fn check_cmd() -> Result<bool> {
     Ok(broken.is_empty())
 }
 
-/// Whether a list lost and changed no line, and each run of lines it gained is whole declarations in their place, for
-/// push and the rules of red. In `main.rs` a unit's `#[path = "../../../scenarios/<area>[/<unit>]/mod.rs"]` over its
-/// `mod <name>;`, and its `.chain(<name>::SCENARIOS)` in the list, or a crate file's `mod <name>;` alone under a name
-/// new to it (the lead, about 6:40 pm). In another `mod.rs` a `mod` or `pub mod`, alone or
-/// under a `#[path]` in its folder, and its `Entry { name: "<name>", run: <name>::run }` in its `SCENARIOS`. A module
-/// line sits at the line's start beside the others and under no attribute, so none is split, re-aimed or put in a
-/// body. A judging list (push's `LISTS_THAT_JUDGE`) gains nothing. A new module's file is new code no one reviewed, as
-/// a new file always was: an `impl Drop` or a method that wins over a trait's can change what code already there does.
-/// A name listed twice is refused by `temper-v2 dst` (`listed_twice`).
 pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> bool {
     let main = path == SCENARIO_MAIN;
     let list = path.ends_with("/mod.rs") && !push::LISTS_THAT_JUDGE.contains(&path);
-    // A file git reads as binary has no lines in a diff, and `only_adds_lines` refuses it.
     if !(main || list) || !only_adds_lines(root, path, from, to) {
         return false;
     }
@@ -585,8 +532,6 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     let Some(gained) = runs.iter().map(gained).collect::<Option<Vec<_>>>() else {
         return false;
     };
-    // In `main.rs` a lone `mod` brings in a crate file, code no one reviewed as any new file is, and is never a unit.
-    // Its name is new to `main.rs`, or the module would stand in for a crate or item `main.rs` already names.
     let exists = |path: String| git(root, &["cat-file", "-e", &format!("{to}:{path}")]).is_ok();
     let named = git_raw(root, &["show", &format!("{from}:{path}")]).map(|text| scan(&text).tokens);
     let new_name = |name: &str| {
@@ -606,12 +551,10 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     let units = units.filter(|&(_, at_a_path)| at_a_path || !main);
     let declared: Vec<&str> = units.map(|(name, _)| name).collect();
     runs.iter().zip(&gained).all(|(&(start, count), run)| {
-        // The lines above and below the run in the file as it now stands.
         let above = start.checked_sub(1).and_then(|i| lines.get(i)).copied();
         let below = lines.get(start.saturating_add(count)).copied();
         let among_modules = above.is_some_and(|line| module_named(line).is_some())
             || below.is_some_and(|line| module_named(line).is_some() || line.starts_with("#[path = \""));
-        // What comes before the run, read as the compiler reads it: an attribute ends in `]`, past any comment.
         let before = scan(&lines.get(..start).unwrap_or_default().join("\n"));
         let under_an_attribute = before.unterminated || before.tokens.last().is_some_and(|token| token == "]");
         let whole = modules_declared(main, run).is_some_and(|names| {
@@ -634,13 +577,10 @@ pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> 
     })
 }
 
-/// The crate's `main.rs` and every `mod.rs`: what they gain is held by `adds_only_declarations`, and holding another
-/// scenario's covers line never frees one (the lead, about 6:33 pm).
 fn is_a_list(path: &str) -> bool {
     path == SCENARIO_MAIN || path.ends_with("/mod.rs")
 }
 
-/// A hunk's header, `-<a>,0 +<c>[,<d>] @@`: where its added lines start in the later file, from 0, and how many.
 fn added_run(header: &str) -> Option<(usize, usize)> {
     let later = header.split(' ').nth(1)?.strip_prefix('+')?;
     let (start, count) = later.split_once(',').unwrap_or((later, "1"));
@@ -648,7 +588,6 @@ fn added_run(header: &str) -> Option<(usize, usize)> {
     Some((start.checked_sub(1)?, count))
 }
 
-/// The module a line at the line's start declares from a file: `mod <name>;` or `pub mod <name>;`.
 fn module_named(line: &str) -> Option<&str> {
     let rest = line.strip_prefix("pub mod ").or_else(|| line.strip_prefix("mod "))?;
     let name = rest.strip_suffix(';')?;
@@ -656,9 +595,6 @@ fn module_named(line: &str) -> Option<&str> {
     plain.then_some(name)
 }
 
-/// The names a run of lines declares, and whether each is under a `#[path]`, if it is only whole module declarations:
-/// in `main.rs` a unit's `#[path]` over its `mod`, or a crate file's `mod <name>;` alone, and in any other list a `mod`
-/// alone or under a `#[path]` that stays in the list's folder.
 fn modules_declared<'a>(main: bool, run: &[&'a str]) -> Option<Vec<(&'a str, bool)>> {
     let mut names = Vec::new();
     let mut rest = run;
@@ -686,7 +622,6 @@ fn modules_declared<'a>(main: bool, run: &[&'a str]) -> Option<Vec<(&'a str, boo
     (!names.is_empty()).then_some(names)
 }
 
-/// `../../../scenarios/<area>[/<unit>]/mod.rs`, as `main.rs` names a unit.
 fn is_a_unit(path: &str) -> bool {
     let folder = path
         .strip_prefix("../../../scenarios/")
@@ -694,13 +629,11 @@ fn is_a_unit(path: &str) -> bool {
     folder.is_some_and(|folder| folder.split('/').count() <= 2 && folder.split('/').all(is_plain_name))
 }
 
-/// A Rust file at or under the list's own folder, by plain names.
 fn stays_in_its_folder(path: &str) -> bool {
     path.strip_suffix(".rs")
         .is_some_and(|path| path.split('/').all(is_plain_name))
 }
 
-/// A line of `main.rs`'s list of scenarios that joins one unit's: `.chain(<name>::SCENARIOS)`.
 fn chained(line: &str) -> Option<&str> {
     line.trim()
         .strip_prefix(".chain(")
@@ -711,8 +644,6 @@ fn chains_a_list(line: &str) -> bool {
     chained(line).is_some()
 }
 
-/// The scenarios a run of lines lists, if it is only whole entries of the one shape
-/// `Entry { name: "<name>", run: <name>::run }`, as rustfmt writes it.
 fn entries_named<'a>(run: &[&'a str]) -> Option<Vec<&'a str>> {
     if run.is_empty() || !run.len().is_multiple_of(4) {
         return None;
@@ -727,7 +658,6 @@ fn entries_named<'a>(run: &[&'a str]) -> Option<Vec<&'a str>> {
         .collect()
 }
 
-/// Whether lines added at `start` sit among the entries of the list's `SCENARIOS`, and not of another list.
 fn in_the_scenarios(lines: &[&str], start: usize, below: Option<&str>) -> bool {
     let opener = lines.get(..start).and_then(|before| {
         before
@@ -739,8 +669,6 @@ fn in_the_scenarios(lines: &[&str], start: usize, below: Option<&str>) -> bool {
     opens_the_scenarios && below.is_some_and(|line| matches!(line.trim(), "Entry {" | "];"))
 }
 
-// ---- the rules of red, on a history of their own ----
-
 const OWN_FILE: &str = "scenarios/area/unit/it.rs";
 const OWN_RED: &str = "scenarios/area/unit/RED.md";
 const OWN_LIST: &str = "scenarios/area/unit/mod.rs";
@@ -748,13 +676,10 @@ const OWN_README: &str = "scenarios/area/unit/README.md";
 const OWN_MANIFEST: &str = "scenarios/area/unit/Cargo.toml";
 const OWN_NEIGHBOUR: &str = "scenarios/area/unit/neighbour.rs";
 const SHARED: &str = "scenarios/area/unit/shared.rs";
-/// Its name ends as a `mod.rs` does, and it is not one.
 const NAMED_LIKE_A_LIST: &str = "scenarios/area/unit/listmod.rs";
-/// Its name ends the way the scenarios binary's `main.rs` does, and it is not that file.
 const NAMED_LIKE_MAIN: &str = "scenarios/area/unit/domain.rs";
 const CRATE_MANIFEST: &str = "crates/temper-scenarios/Cargo.toml";
 const CRATE_HELPER: &str = "crates/temper-scenarios/src/helper.rs";
-/// A crate file a case adds beside `main.rs`.
 const FRESH: &str = "crates/temper-scenarios/src/fresh.rs";
 const OTHER_README: &str = "scenarios/area/other/README.md";
 const OTHER_LIST: &str = "scenarios/area/other/mod.rs";
@@ -763,7 +688,6 @@ const OTHER_SCENARIO: &str = "scenarios/area/other/another.rs";
 const OTHER_RUST: &str = "scenarios/area/other/helper.rs";
 const USED_RUST: &str = "scenarios/area/used/helper.rs";
 const USED_LIST: &str = "scenarios/area/used/mod.rs";
-/// A list whose lines judge (push's `LISTS_THAT_JUDGE`).
 const JUDGING_LIST: &str = "scenarios/suite/mod.rs";
 const DEEPER_RUST: &str = "scenarios/area/deeper/helper.rs";
 const CODE_FILE: &str = "crates/code/src/lib.rs";
@@ -784,7 +708,6 @@ fn every_scenario() { area_unit::SCENARIOS; area_other::SCENARIOS; area_used::SC
 fn main() {}
 ";
 
-/// The tree each case starts from.
 const FIRST_TREE: [(&str, &str); 19] = [
     (OWN_FILE, "fn scenario() {}\n"),
     (OWN_LIST, RUST),
@@ -807,7 +730,6 @@ const FIRST_TREE: [(&str, &str); 19] = [
     (CODE_FILE, "pub fn code() {}\n"),
 ];
 
-/// What happens to the last line of a file.
 #[derive(Clone, Copy)]
 enum Edit {
     Gains,
@@ -834,7 +756,6 @@ impl Edit {
     }
 }
 
-/// One file edited between red and green, and whether the red must still count.
 const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     ("main.rs", SCENARIO_MAIN, Edit::Gains, false),
     ("main.rs", SCENARIO_MAIN, Edit::Loses, false),
@@ -882,8 +803,6 @@ const BETWEEN_RED_AND_GREEN: [(&str, &str, Edit, bool); 24] = [
     ("a Rust file in a unit it doesn't use", USED_RUST, Edit::Changes, true),
 ];
 
-/// With these files as they stand at red, a line of another unit's Rust changes before green. Does the red
-/// still count? Only if what the files say doesn't reach it.
 const ACROSS_FOLDERS: [(&str, &str, &str, &str, bool); 13] = [
     (
         "a use of its module names it",
@@ -978,14 +897,11 @@ const ACROSS_FOLDERS: [(&str, &str, &str, &str, bool); 13] = [
     ),
 ];
 
-/// A throwaway repository, and what the simulator is said to have done in it, held in memory. Nothing
-/// here reads or writes the results of any gate.
 struct RedCases {
     history: History,
     made: usize,
     ran: usize,
     broken: Vec<String>,
-    /// What the last case found.
     covering: Option<Covering>,
 }
 
@@ -996,8 +912,8 @@ impl Drop for RedCases {
 }
 
 impl RedCases {
-    fn new() -> Result<RedCases> {
-        let root = env::temp_dir().join(format!("temper-v2-red-cases-{}", std::process::id()));
+    fn new(name: &str) -> Result<RedCases> {
+        let root = env::temp_dir().join(format!("temper-v2-{name}-{}", std::process::id()));
         fs::remove_dir_all(&root).ok();
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         git(&root, &["init", "--quiet"])?;
@@ -1005,11 +921,13 @@ impl RedCases {
             history: History {
                 root,
                 commits: Vec::new(),
-                gates: HashMap::new(),
+                line: Vec::new(),
+                records: HashMap::new(),
                 dst: HashMap::new(),
-                plants: Vec::new(),
+                plants: HashMap::new(),
                 seeds_needed: 1,
                 twice_first: None,
+                stale: RefCell::new(HashMap::new()),
             },
             made: 0,
             ran: 0,
@@ -1018,7 +936,6 @@ impl RedCases {
         })
     }
 
-    /// Each commit's message is its own, so that no two cases can make one commit between them.
     fn commit(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let root = &self.history.root;
         for (path, text) in files {
@@ -1045,15 +962,13 @@ impl RedCases {
         git(&self.history.root, &["reset", "--quiet", "--hard", commit]).map(|_| ())
     }
 
-    /// The simulator ran seed 1 at this commit.
     fn ran_at(&mut self, commit: &str, failed: bool) {
         let assertion = if failed { "1" } else { "" };
-        let line = format!("scenario=it first=1 seeds=1 also= twice=true assertion={assertion} crash= mismatch=");
+        let line = format!("scenario=it first=1 seeds=1 also= twice=true assertion={assertion} fresh=true");
         let lines = self.history.dst.entry(commit.to_string()).or_default();
         lines.extend(DstLine::parse(&line));
     }
 
-    /// A line in `RED.md` naming this commit, in a commit of its own.
     fn says_red(&mut self, commit: &str) -> Result<()> {
         let path = self.history.root.join(OWN_RED);
         let before = fs::read_to_string(path).unwrap_or_default();
@@ -1061,7 +976,6 @@ impl RedCases {
         self.commit(&[(OWN_RED, &text)]).map(|_| ())
     }
 
-    /// A red the simulator saw, with these files as they now stand.
     fn red(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let failed = self.commit(files)?;
         self.ran_at(&failed, true);
@@ -1069,7 +983,6 @@ impl RedCases {
         Ok(failed)
     }
 
-    /// The code changes by more than a comment, and the scenario passes.
     fn builds(&mut self) -> Result<String> {
         let text = format!("pub fn code() {{ built_at({}); }}\n", self.made);
         let green = self.commit(&[(CODE_FILE, &text)])?;
@@ -1077,27 +990,25 @@ impl RedCases {
         Ok(green)
     }
 
-    /// The scenario passes with these files as they now stand, and no code changed.
     fn passes(&mut self, files: &[(&str, &str)]) -> Result<String> {
         let green = self.commit(files)?;
         self.ran_at(&green, false);
         Ok(green)
     }
 
-    /// With a green gate here, does the scenario count?
-    fn expect(&mut self, what: &str, counts: bool) -> Result<()> {
+    fn at_tip(&mut self) -> Result<()> {
         let root = &self.history.root;
         let tip = git(root, &["rev-parse", "HEAD"])?;
         let commits = git(root, &["rev-list", &tip])?;
         self.history.commits = commits.lines().map(str::to_string).collect();
-        let record = Record {
-            commit: tip.clone(),
-            time: 0,
-            ok: true,
-            gate: true,
-            checks: Vec::new(),
-        };
-        self.history.gates = HashMap::from([(tip, record)]);
+        let line = git(root, &["rev-list", "--first-parent", &tip])?;
+        self.history.line = line.lines().map(str::to_string).collect();
+        self.ran = self.ran.saturating_add(1);
+        Ok(())
+    }
+
+    fn scenario_at_tip(&mut self) -> Result<Covering> {
+        self.at_tip()?;
         let decl = Decl {
             file: OWN_FILE.to_string(),
             check: "it".to_string(),
@@ -1106,8 +1017,11 @@ impl RedCases {
             invariant: None,
             owner: None,
         };
-        self.ran = self.ran.saturating_add(1);
-        let covering = self.history.scenario(&decl);
+        Ok(self.history.scenario(&decl))
+    }
+
+    fn expect(&mut self, what: &str, counts: bool) -> Result<()> {
+        let covering = self.scenario_at_tip()?;
         if covering.counts != counts {
             let verdict = if counts {
                 "must count, and did not"
@@ -1120,10 +1034,95 @@ impl RedCases {
         self.covering = Some(covering);
         Ok(())
     }
+
+    fn answered(&mut self, commit: &str, check: &str, ok: bool) {
+        let time = self.history.records.values().map(Vec::len).sum::<usize>();
+        let records = self.history.records.entry(commit.to_string()).or_default();
+        records.push(Record {
+            commit: commit.to_string(),
+            time: u64::try_from(time).unwrap_or(u64::MAX),
+            ok,
+            checks: vec![(check.to_string(), ok, 0.0)],
+        });
+    }
+
+    fn seeds_ran(&mut self, commit: &str, seeds: &str) {
+        let line = format!("scenario=it first=1 {seeds}");
+        let lines = self.history.dst.entry(commit.to_string()).or_default();
+        lines.extend(DstLine::parse(&line));
+    }
+
+    fn verdict(&mut self, commit: &str, verdict: &str) {
+        let lines = self.history.plants.entry(commit.to_string()).or_default();
+        lines.extend(PlantLine::parse(&format!("S-X-01/a-bug 49-reads {verdict} 0 0")));
+    }
+
+    fn expect_answer(&mut self, what: &str, (counts, stale): (bool, bool), wanted: (bool, bool)) {
+        if (counts, stale) != wanted {
+            self.broken.push(format!(
+                "how answers count: when {what}, it counts: {counts}, and is stale: {stale}; it must be {wanted:?}"
+            ));
+        }
+    }
+
+    fn expect_check(&mut self, what: &str, name: &str, counts: bool, stale: bool) -> Result<()> {
+        self.at_tip()?;
+        let decl = Decl {
+            file: format!("checks/{name}"),
+            check: name.to_string(),
+            route: "structure".to_string(),
+            ids: Vec::new(),
+            invariant: None,
+            owner: None,
+        };
+        let covering = self.history.script(&decl);
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, stale));
+        Ok(())
+    }
+
+    fn expect_scenario(&mut self, what: &str, counts: bool, stale: bool) -> Result<()> {
+        let covering = self.scenario_at_tip()?;
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, stale));
+        Ok(())
+    }
+
+    /// A suite invariant of the scenario `it`, as its covers line declares one, counts as the rules say.
+    fn expect_invariant(&mut self, what: &str, counts: bool) -> Result<()> {
+        self.at_tip()?;
+        let decl = Decl {
+            file: OWN_FILE.to_string(),
+            check: "it".to_string(),
+            route: "dst".to_string(),
+            ids: vec!["S-X-01".to_string()],
+            invariant: Some("it_judges".to_string()),
+            owner: Some("t2".to_string()),
+        };
+        let covering = self.history.scenario(&decl);
+        self.expect_answer(what, (covering.counts, covering.stale), (counts, false));
+        Ok(())
+    }
+
+    fn expect_plant(&mut self, what: &str, caught: bool, stale: bool) -> Result<()> {
+        self.expect_plant_of(what, Some("its line"), (caught, stale))
+    }
+
+    fn expect_plant_of(&mut self, what: &str, line: Option<&str>, (caught, stale): (bool, bool)) -> Result<()> {
+        self.at_tip()?;
+        let plant = plant::Plant {
+            id: "S-X-01".to_string(),
+            name: "a-bug".to_string(),
+            file: "plants/S-X-01/a-bug.patch".to_string(),
+            check: "49-reads".to_string(),
+            invariant: None,
+            line: line.map(str::to_string),
+            by: None,
+        };
+        let found = self.history.plant(&plant);
+        self.expect_answer(what, (found.caught(), found.stale), (caught, stale));
+        Ok(())
+    }
 }
 
-/// `checks/60-dst` asks for this sample, on 200 seeds, and this ran at green. Does the scenario count, and
-/// how many seeds must its row say were repeated, if that isn't all of them?
 type SampleAtGreen = (&'static str, Option<u64>, &'static str, bool, Option<u64>);
 const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
     (
@@ -1177,10 +1176,241 @@ const SAMPLE_AT_GREEN: [SampleAtGreen; 7] = [
     ),
 ];
 
-/// What the rule of red allows, each beside what it still refuses, run through the same code as
-/// `status`. A case that can't be set up is an error, so it can't pass for a finding.
+const READ: &str = "docs/read.md";
+const DST_RS: &str = "tools/temper-v2/src/dst.rs";
+const UNREAD: &str = "docs/unread.md";
+const READS_ONE: &str = "#!/bin/sh\n# reads = [\"docs/read.md\"]\ntest -f docs/read.md\n";
+const NO_READS: &str = "#!/bin/sh\ntrue\n";
+const STARTED: &str = "pub(crate) const RUNNER: &str = \"1\";\npub(crate) const INHERITED: [&str; 0] = [];\n";
+const ANSWER_TREE: [(&str, &str); 7] = [
+    ("tools/temper-v2/src/main.rs", STARTED),
+    ("checks/49-reads", READS_ONE),
+    ("checks/49-no-reads", NO_READS),
+    ("checks/60-dst", NO_READS),
+    ("checks/70-plants", NO_READS),
+    (READ, WORDS),
+    (UNREAD, WORDS),
+];
+
+/// On a small history of its own: a newer answer replaces an older one, and an older pass counts only while nothing it
+/// reads has changed since.
+fn answer_cases() -> Result<(usize, Vec<String>)> {
+    let mut cases = RedCases::new("answer-cases")?;
+    cases.red(&FIRST_TREE)?;
+    cases.commit(&ANSWER_TREE)?;
+    let base = cases.builds()?;
+    cases.answered(&base, "49-reads", true);
+    cases.answered(&base, "49-no-reads", true);
+    cases.verdict(&base, "caught");
+    cases.expect_check("a check passed at main's tip", "49-reads", true, false)?;
+    cases.expect_scenario("a scenario passed at main's tip", true, false)?;
+    cases.expect_plant("a plant was caught at main's tip", true, false)?;
+    cases.expect_plant_of("a record says caught of a plant with no line", None, (false, false))?;
+
+    let unread = cases.commit(&[(UNREAD, EDITED)])?;
+    cases.expect_check("nothing a check reads changed since its pass", "49-reads", true, false)?;
+    cases.expect_scenario("nothing the scenarios are built from changed since a pass", true, false)?;
+    cases.expect_check(
+        "a check with no reads line passed before a change",
+        "49-no-reads",
+        false,
+        true,
+    )?;
+    cases.expect_plant(
+        "anything changed since a catch, and 70-plants has no reads line",
+        false,
+        true,
+    )?;
+    cases.answered(&unread, "49-reads", false);
+    cases.ran_at(&unread, true);
+    cases.verdict(&unread, "missed");
+    cases.expect_check("a newer red replaces an older pass", "49-reads", false, false)?;
+    cases.expect_scenario("a scenario's newer red replaces an older pass", false, false)?;
+    cases.expect_plant("a newer miss replaces an older catch", false, false)?;
+    let fixed = cases.commit(&[(UNREAD, EDITED_AGAIN)])?;
+    cases.answered(&fixed, "49-reads", true);
+    cases.expect_check("a newer pass replaces an older red", "49-reads", true, false)?;
+    cases.answered(&fixed, "49-reads", false);
+    cases.expect_check(
+        "a newer record at one commit replaces an older one",
+        "49-reads",
+        false,
+        false,
+    )?;
+
+    let started = STARTED.replace("\"1\"", "\"2\"");
+    let check_edited = READS_ONE.replace("-f", "-s");
+    let since = [
+        ("what a check reads changed since its pass", READ, EDITED),
+        (
+            "the check itself changed since its pass",
+            "checks/49-reads",
+            check_edited.as_str(),
+        ),
+        (
+            "how a check is started changed since its pass",
+            "tools/temper-v2/src/main.rs",
+            started.as_str(),
+        ),
+    ];
+    for (what, path, text) in since {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, text)])?;
+        cases.expect_check(what, "49-reads", false, true)?;
+    }
+    for (what, path, text) in [
+        (
+            "what the scenarios are built from changed since a pass",
+            CODE_FILE,
+            EDITED,
+        ),
+        ("checks/60-dst changed since a pass", "checks/60-dst", WORDS),
+        ("the tool 60-dst runs changed since a pass", DST_RS, WORDS),
+    ] {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, text)])?;
+        cases.expect_scenario(what, false, true)?;
+    }
+
+    let reads_unread = READS_ONE.replace(READ, UNREAD);
+    for (what, path, counts) in [
+        ("the tip's reads line names the change, the file not", READ, false),
+        ("the file's reads line names the change, the tip not", UNREAD, true),
+    ] {
+        cases.back_to(&base)?;
+        cases.commit(&[(path, EDITED)])?;
+        let script = cases.history.root.join("checks/49-reads");
+        fs::write(script, &reads_unread).map_err(|e| e.to_string())?;
+        cases.expect_check(what, "49-reads", counts, !counts)?;
+    }
+
+    cases.back_to(&base)?;
+    let further = cases.commit(&[(UNREAD, "further\n")])?;
+    cases.seeds_ran(&further, "seeds=200 also= twice=true assertion=150 fresh=true");
+    let few = cases.commit(&[(UNREAD, "few\n")])?;
+    cases.seeds_ran(&few, "seeds=3 also= twice=true fresh=true");
+    cases.expect_scenario("a 3-seed pass ran none of an older red's seeds", false, false)?;
+    let again = cases.commit(&[(UNREAD, "again\n")])?;
+    cases.seeds_ran(&again, "seeds=3 also=150 twice=true fresh=true");
+    cases.expect_scenario("that further seed passes at a newer commit", true, false)?;
+
+    // A suite invariant's seeds count for its covers only where it said it judged one or more events.
+    for (what, judged, counts) in [
+        (
+            "a suite invariant judged on each of its seeds",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
+        ("a suite invariant judged on one of them", " judged=it_judges:2", true),
+        (
+            "a suite invariant judged nothing on its seeds",
+            " judged=it_judges:",
+            false,
+        ),
+        ("a suite invariant said nothing of what it judged", "", false),
+        (
+            "only another invariant judged on its seeds",
+            " judged=another:1,2,3",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed not its line's own",
+            " judged=it_judges:7",
+            false,
+        ),
+        (
+            "a suite invariant judged only on a seed that failed",
+            " judged=it_judges:2 assertion=2",
+            false,
+        ),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
+    // Where 60-dst asks for three seeds, each of the three must be judged on, each once however often it is named.
+    let needed = cases.history.seeds_needed;
+    cases.history.seeds_needed = 3;
+    for (what, judged, counts) in [
+        (
+            "a suite invariant judged on 1 of 3 seeds needed",
+            " judged=it_judges:2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 1 of 3 seeds needed, named thrice",
+            " judged=it_judges:2,2,2",
+            false,
+        ),
+        (
+            "a suite invariant judged on 3 of 3 seeds needed",
+            " judged=it_judges:1,2,3",
+            true,
+        ),
+    ] {
+        cases.back_to(&base)?;
+        let ran = cases.commit(&[(UNREAD, "judged of three\n")])?;
+        cases.seeds_ran(&ran, &format!("seeds=3 also= twice=true fresh=true{judged}"));
+        cases.expect_invariant(what, counts)?;
+    }
+    cases.history.seeds_needed = needed;
+
+    cases.history.twice_first = Some(1);
+    cases.back_to(&base)?;
+    let mismatched = cases.commit(&[(UNREAD, "mismatched\n")])?;
+    cases.seeds_ran(&mismatched, "seeds=200 twice=true mismatch=2 fresh=true");
+    let once = cases.commit(&[(UNREAD, "once\n")])?;
+    cases.seeds_ran(&once, "seeds=3 twice=false repeated=1 twice_on=1 fresh=true");
+    cases.expect_scenario("a newer line ran a mismatched seed once", false, false)?;
+    let compared = cases.commit(&[(UNREAD, "compared\n")])?;
+    cases.seeds_ran(&compared, "seeds=3 twice=false repeated=2 twice_on=1,2 fresh=true");
+    cases.expect_scenario("a newer line ran it twice and compared", true, false)?;
+    cases.history.twice_first = None;
+    for (what, marked) in [("kept from before", " fresh=false"), ("not marked fresh", "")] {
+        cases.back_to(&base)?;
+        let red = cases.commit(&[(UNREAD, "red\n")])?;
+        cases.seeds_ran(&red, "seeds=3 twice=true assertion=2 fresh=true");
+        let after = cases.commit(&[(UNREAD, "after\n")])?;
+        cases.seeds_ran(&after, &format!("seeds=3 twice=true{marked}"));
+        cases.expect_scenario(&format!("a red seed's newer pass is {what}"), false, false)?;
+    }
+
+    cases.back_to(&base)?;
+    let tracked = "#!/bin/sh\n# reads = [\"tracked:*.qnt\"]\ntrue\n";
+    let with_one = cases.commit(&[("checks/49-tracked", tracked), ("models/a.qnt", WORDS)])?;
+    cases.answered(&with_one, "49-tracked", true);
+    cases.commit(&[("models/b.qnt", WORDS)])?;
+    git(&cases.history.root, &["rm", "--cached", "--quiet", "models/b.qnt"])?;
+    cases.expect_check("a file the tip's tracked: read adds", "49-tracked", false, true)?;
+    let added = cases.history.root.join("models/b.qnt");
+    fs::remove_file(added).map_err(|e| e.to_string())?;
+
+    cases.back_to(&base)?;
+    let parted = cases.commit(&[(UNREAD, "parted\n")])?;
+    let state = state_dir(&cases.history.root)?;
+    let part = |commit: &str, check: &str, ok: bool, time: u64| Record {
+        commit: commit.to_string(),
+        time,
+        ok,
+        checks: vec![(check.to_string(), ok, 0.0)],
+    };
+    write_part(&state, &base, &part(&base, "49-reads", true, 1), "only:it")?;
+    write_part(&state, &parted, &part(&parted, "49-reads", false, 2), "only:it")?;
+    write_part(&state, &parted, &part(&parted, "49-no-reads", true, 3), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a later part run at it ran other checks", "49-reads", false, false)?;
+    write_part(&state, &parted, &part(&parted, "49-reads", true, 2), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a part passes in the second one failed", "49-reads", false, false)?;
+    write_part(&state, &parted, &part(&parted, "49-reads", true, 4), "only:it")?;
+    cases.history.records = records_by_commit(&state);
+    cases.expect_check("a part passes after one failed", "49-reads", true, false)?;
+    Ok((cases.ran, cases.broken.clone()))
+}
+
 fn red_cases() -> Result<RedCases> {
-    let mut cases = RedCases::new()?;
+    let mut cases = RedCases::new("red-cases")?;
     cases.red(&FIRST_TREE)?;
     let said_red = git(&cases.history.root, &["rev-parse", "HEAD"])?;
     cases.builds()?;
@@ -1200,7 +1430,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("across folders, {what}"), counts)?;
     }
 
-    // `main.rs` may gain another unit, whole and in its place, and only that.
     let listed = format!(
         "{MAIN}fn listed() -> usize {{\n    area_unit::SCENARIOS\n        \
                           .chain(area_other::SCENARIOS)\n}} // l\n"
@@ -1286,7 +1515,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("main.rs {what}"), counts)?;
     }
 
-    // A list it uses may gain a module, but not one whose lines judge, and a file only named like a list is none.
     let names_the_suite = format!("{MAIN}#[path = \"../../../scenarios/suite/mod.rs\"]\nmod suite;\n");
     let uses_both = "use crate::area_used::helper::thing;\nuse crate::suite::invariant;\n";
     let helper = "mod helper;\n";
@@ -1308,7 +1536,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("{list}, which it uses, gains a module"), counts)?;
     }
 
-    // A unit's mod.rs may gain whole modules and their scenarios' entries in their place, and only that.
     let list = "//! A unit.\nmod it;\nmod neighbour;\n\nfn helper() {\n    one();\n}\n\npub const OTHERS: &[Entry] = &[\n];\n\n\
                 pub const SCENARIOS: &[Entry] = &[\n    Entry {\n        name: \"it\",\n        run: it::run,\n    },\n];\n// e\n";
     let entry =
@@ -1340,7 +1567,6 @@ fn red_cases() -> Result<RedCases> {
         cases.expect(&format!("a unit's mod.rs {what}"), counts)?;
     }
 
-    // A list, or a file of the crate, that holds another scenario's covers line is not freed by it.
     for (file, what) in [(OWN_LIST, "a mod.rs"), (CRATE_HELPER, "a Rust file of the crate")] {
         cases.back_to(&said_red)?;
         cases.red(&[(file, DECLARES)])?;
@@ -1352,7 +1578,6 @@ fn red_cases() -> Result<RedCases> {
         )?;
     }
 
-    // The chain is followed: this unit uses one that uses another.
     cases.back_to(&said_red)?;
     let first = "use crate::area_used::helper::thing;\n";
     let second = "use crate::area_deeper::helper::thing;\n";
@@ -1364,21 +1589,18 @@ fn red_cases() -> Result<RedCases> {
         false,
     )?;
 
-    // A line of `main.rs` that shares a unit reaches it from every scenario.
     cases.back_to(&said_red)?;
     cases.red(&[(SCENARIO_MAIN, &format!("{MAIN}pub use area_used::helper;\n"))])?;
     cases.edits(USED_RUST, Edit::Changes)?;
     cases.builds()?;
     cases.expect("main.rs shares a unit whose Rust changes", false)?;
 
-    // Only the later end uses it: a new file, which may arrive, names it.
     cases.back_to(&said_red)?;
     cases.commit(&[("scenarios/area/unit/new.rs", first)])?;
     cases.edits(USED_RUST, Edit::Changes)?;
     cases.builds()?;
     cases.expect("a new file starts to use Rust across folders, which changes", false)?;
 
-    // The compiler reads through a link, and git sees no change in it.
     cases.back_to(&said_red)?;
     let link = cases.history.root.join("scenarios/area/unit/linked.rs");
     std::os::unix::fs::symlink("../used/helper.rs", link).map_err(|e| e.to_string())?;
@@ -1387,13 +1609,11 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("a symlink in its own folder points at Rust that changes", false)?;
 
-    // Edited to pass: the only red is of the file before the edit.
     cases.back_to(&said_red)?;
     cases.commit(&[(OWN_FILE, EDITED)])?;
     cases.builds()?;
     cases.expect("the scenario is edited between its red and its first pass", false)?;
 
-    // From here it has passed once, on the file as it first stood.
     cases.back_to(&said_red)?;
     let first_pass = cases.builds()?;
 
@@ -1436,12 +1656,11 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("an edit's new red is no ancestor of its green", false)?;
 
-    // Only a run the script at this commit asks for answers, and its row says which it was.
     cases.history.seeds_needed = 200;
     for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
         cases.back_to(&said_red)?;
         let green = cases.commit(&[(CODE_FILE, &format!("pub fn code() {{ sampled({}); }}\n", cases.made))])?;
-        let line = format!("scenario=it first=1 {ran} assertion= crash= mismatch=");
+        let line = format!("scenario=it first=1 {ran} fresh=true");
         cases
             .history
             .dst
@@ -1459,9 +1678,6 @@ fn red_cases() -> Result<RedCases> {
     Ok(cases)
 }
 
-/// A scenario counts only as what the binary really runs, so a covers line must sit in a file the
-/// compiler read for it, and the binary's code must call the simulator: linking it is not running it.
-/// Whether each scenario's run goes through the simulator, no check here can say: that is the audit's.
 fn scenarios_not_compiled(root: &Path, decls: &[Decl], members: &[structure::Member]) -> Result<Vec<String>> {
     let scenarios: Vec<&Decl> = decls.iter().filter(|d| d.file.starts_with("scenarios/")).collect();
     let Some(binary) = members.iter().find(|m| m.name == SCENARIO_BINARY) else {
@@ -1493,32 +1709,30 @@ fn scenarios_not_compiled(root: &Path, decls: &[Decl], members: &[structure::Mem
     Ok(broken)
 }
 
-/// Any attribute that names `test`, by any path, and under any `cfg`.
 fn declares_unit_test(tokens: &[String]) -> bool {
     attributes(tokens)
         .iter()
         .any(|attribute| attribute.iter().any(|t| t == "test"))
 }
 
-// ---- status ----
-
+/// The rows at main's tip. Each check counts by its answer, its newest result, a whole run's or a part's, at a commit
+/// on main's line at or before the tip, and a pass there only while nothing it reads has changed since (decision 197).
 pub struct Ledger {
     rows: Vec<Row>,
     must_have: (usize, usize),
     apps: (usize, usize, usize),
     all: (usize, usize),
-    /// There is a green gate for these rows to stand on.
-    green: bool,
+    main: bool,
 }
 
 impl Ledger {
-    fn no_rows(green: bool) -> Ledger {
+    fn no_rows(main: bool) -> Ledger {
         Ledger {
             rows: Vec::new(),
             must_have: (0, 0),
             apps: (0, 0, 0),
             all: (0, 0),
-            green,
+            main,
         }
     }
 }
@@ -1527,30 +1741,29 @@ struct Row {
     id: String,
     route: String,
     must_have: bool,
-    /// Why this row can't count yet, from `promises/held.txt`.
     held: Option<String>,
     checks: Vec<Covering>,
     plants: Vec<PlantState>,
     met: bool,
 }
 
-/// One check that covers a row, and whether it counts.
 struct Covering {
     name: String,
-    /// The suite invariant it is, if it is one: it counts for an ID only on a plant of that ID it caught.
     invariant: Option<String>,
-    /// That invariant's owner, as its covers line names it.
     owner: Option<String>,
     route: String,
     ran: bool,
-    /// It ran at the tip, and failed: a scenario still red, as it may be until its machine exists.
     failing: bool,
     counts: bool,
     last_pass: Option<String>,
+    answer: Option<String>,
+    stale: bool,
+    seed_red: Option<(u64, String)>,
     seeds: Option<u64>,
-    /// When the run that answers repeated only some of its seeds, how many: the rest ran once.
+    /// For a suite invariant, how many of its answer's seeds passed with it saying it judged one or more events: only
+    /// those count for its covers (`DstLine::judged_on`).
+    judged_on: Option<u64>,
     twice_only_on: Option<u64>,
-    /// The commit the scenario was seen failing at, when that came before `green`.
     red: Option<String>,
     green: Option<String>,
 }
@@ -1562,20 +1775,37 @@ struct PlantState {
     by: Option<String>,
     verdict: String,
     commit: Option<String>,
+    stale: bool,
 }
 
-/// Everything recorded at a commit on main and its history, newest first.
+impl PlantState {
+    fn caught(&self) -> bool {
+        self.verdict == "caught" && !self.stale
+    }
+}
+
 struct History {
     root: PathBuf,
     commits: Vec<String>,
-    /// Gates only: a `check` run proves nothing about how main got here.
-    gates: HashMap<String, Record>,
+    line: Vec<String>,
+    records: HashMap<String, Vec<Record>>,
     dst: HashMap<String, Vec<DstLine>>,
-    /// The plant verdicts at the tip. An older verdict says nothing about this tree.
-    plants: Vec<PlantLine>,
+    plants: HashMap<String, Vec<PlantLine>>,
     seeds_needed: u64,
-    /// The sample `checks/60-dst` asks for at this commit, if it asks for one.
     twice_first: Option<u64>,
+    stale: RefCell<HashMap<String, bool>>,
+}
+
+fn records_by_commit(state: &Path) -> HashMap<String, Vec<Record>> {
+    let mut records: HashMap<String, Vec<Record>> = HashMap::new();
+    for record in all_records(state) {
+        records.entry(record.commit.clone()).or_default().push(record);
+    }
+    records
+}
+
+fn failed(line: &DstLine, seed: u64) -> bool {
+    line.assertion.contains(&seed) || line.crash.contains(&seed) || line.mismatch.contains(&seed)
 }
 
 fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
@@ -1583,8 +1813,6 @@ fn read_lines<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Vec<T> {
     text.lines().filter_map(parse).collect()
 }
 
-/// `scenarios/<area>/<unit>`, for a file in that folder. A file nearer the top stands for the folder it
-/// is in, so a scenario there shares all that lies under it.
 fn unit_folder(path: &str) -> String {
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
     dir.split('/').take(3).collect::<Vec<_>>().join("/")
@@ -1594,8 +1822,6 @@ fn in_folder(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// What `main.rs` calls each unit, and the unit's folder: `#[path = ".../scenarios/<area>/<unit>/mod.rs"]`
-/// over `mod <name>;`.
 fn units_in(tokens: &[String]) -> Vec<(String, String)> {
     let mut units = Vec::new();
     for (i, words) in tokens.windows(3).enumerate() {
@@ -1609,8 +1835,6 @@ fn units_in(tokens: &[String]) -> Vec<(String, String)> {
     units
 }
 
-/// `main.rs` names every unit to declare it and to list its scenarios. A unit it names any other way, all
-/// of the crate can reach through it.
 fn main_shares(tokens: &[String], unit: &str) -> bool {
     let word = |i: usize| tokens.get(i).map_or("", String::as_str);
     (0..tokens.len()).any(|i| {
@@ -1621,8 +1845,6 @@ fn main_shares(tokens: &[String], unit: &str) -> bool {
     })
 }
 
-/// Does this literal stay in the folder of the file that wrote it? One that isn't plainly written can't
-/// be said to.
 fn climbs(written: Option<&String>) -> bool {
     written.is_none_or(|text| {
         let path = text.trim_start_matches(['r', '#', '"']);
@@ -1654,22 +1876,28 @@ impl History {
             let commit = entry.file_name().to_string_lossy().to_string();
             dst.insert(commit, read_lines(&entry.path(), DstLine::parse));
         }
-        let commits: Vec<String> = if main.is_empty() {
-            Vec::new()
-        } else {
-            git(root, &["rev-list", main])?.lines().map(str::to_string).collect()
-        };
-        let mut gates = HashMap::new();
-        for record in all_records(state).into_iter().filter(|r| r.gate) {
-            gates.insert(record.commit.clone(), record);
+        let mut plants = HashMap::new();
+        for entry in fs::read_dir(state.join("plants"))
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+        {
+            let commit = entry.file_name().to_string_lossy().to_string();
+            plants.insert(commit, read_lines(&entry.path(), PlantLine::parse));
         }
+        let behind = |args: &[&str]| -> Result<Vec<String>> {
+            if main.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(git(root, args)?.lines().map(str::to_string).collect())
+        };
         Ok(History {
             root: root.to_path_buf(),
-            commits,
-            gates,
+            commits: behind(&["rev-list", main])?,
+            line: behind(&["rev-list", "--first-parent", main])?,
+            records: records_by_commit(state),
             dst,
-            plants: read_lines(&state.join("plants").join(main), PlantLine::parse),
-            // The count checks/60-dst runs, decision 115, and checks/dst-seeds where it names none.
+            plants,
             seeds_needed: at_main
                 .read(root, "checks/60-dst")
                 .as_deref()
@@ -1682,56 +1910,124 @@ impl History {
                 .filter(|seeds| *seeds > 0)
                 .unwrap_or(u64::MAX),
             twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
+            stale: RefCell::new(HashMap::new()),
         })
     }
 
-    /// The gate of this commit, and only of this commit.
-    fn tip_gate(&self) -> Option<&Record> {
-        self.gates.get(self.commits.first()?)
+    /// A check's answer: the commit of its newest result on main's line at or before the tip, and whether it passed.
+    /// Of two results at one commit the later one is the answer, and of two in one second the red one.
+    fn answer(&self, name: &str) -> Option<(&String, bool)> {
+        let said = |r: &Record| r.checks.iter().find(|c| c.0 == name).map(|c| (r.time, !c.1));
+        let mut line = self.line.iter();
+        line.find_map(|commit| Some((commit, !self.records.get(commit)?.iter().filter_map(said).max()?.1)))
     }
 
-    /// A script counts only if the gate of this commit shows it passed.
+    fn counts(&self, name: &str) -> bool {
+        let answer = self.answer(name);
+        answer.is_some_and(|(at, ok)| ok && !self.stale_since(name, at))
+    }
+
+    /// Whether what this check reads, as `check --touched-by` judges it at the tip, changed from `since` to the tip.
+    fn stale_since(&self, name: &str, since: &str) -> bool {
+        let Some(tip) = self.line.first().filter(|tip| *tip != since) else {
+            return false;
+        };
+        let key = format!("{name} {since} {tip}");
+        if let Some(stale) = self.stale.borrow().get(&key) {
+            return *stale;
+        }
+        let stale = match git_paths(&self.root, &["diff", "--name-only", "--no-renames", since, tip]) {
+            Ok(changed) if changed.is_empty() => false,
+            Ok(changed) => {
+                let inputs = kept::inputs_at(&self.root, tip, name);
+                let everything = starts_otherwise(&self.root, since, tip, &changed);
+                stale_by(name, &inputs, &changed, everything)
+            }
+            Err(_) => true,
+        };
+        self.stale.borrow_mut().insert(key, stale);
+        stale
+    }
+
     fn script(&self, decl: &Decl) -> Covering {
         let passed = |record: &Record| record.checks.iter().any(|c| c.0 == decl.check && c.1);
-        let ran = self.tip_gate().is_some_and(passed);
-        let last_pass = self.commits.iter().find(|c| self.gates.get(*c).is_some_and(passed));
+        let answer = self.answer(&decl.check);
+        let ran = answer.is_some_and(|(_, ok)| ok);
+        let stale = answer.is_some_and(|(at, _)| self.stale_since(&decl.check, at));
+        let last_pass = self
+            .line
+            .iter()
+            .find(|c| self.records.get(*c).is_some_and(|rs| rs.iter().any(passed)));
         Covering {
             name: decl.check.clone(),
             invariant: None,
             owner: None,
             route: decl.route.clone(),
             ran,
-            failing: false,
-            counts: ran,
+            failing: answer.is_some_and(|(_, ok)| !ok),
+            counts: ran && !stale,
             last_pass: last_pass.cloned(),
+            answer: answer.map(|(at, _)| at.clone()),
+            stale,
+            seed_red: None,
             seeds: None,
+            judged_on: None,
             twice_only_on: None,
             red: None,
             green: None,
         }
     }
 
-    /// What ran at this commit.
     fn passed_at(&self, name: &str, commit: &str) -> bool {
         let lines = self.dst.get(commit).into_iter().flatten();
         let mut lines = lines.filter(|l| l.scenario == name).peekable();
         lines.peek().is_some() && lines.all(DstLine::clean)
     }
 
-    /// A scenario counts if the results at this commit show it passing on the set number of seeds,
-    /// each run twice or as many of them as `checks/60-dst` at this commit asks, after a red that meets
-    /// `red_before` at a commit before its green one. Its green
-    /// is the oldest pass of its file as it stands at the tip: a pass of an older file says nothing
-    /// about this one, so a scenario edited after its first pass needs a new red, and may have one.
     fn scenario(&self, decl: &Decl) -> Covering {
         let name = decl.check.as_str();
-        // A commit with no green gate has no results that count, whatever was run at it.
-        let tip = self.commits.first().filter(|_| self.tip_gate().is_some());
-        let lines = tip.and_then(|tip| self.dst.get(tip)).into_iter().flatten();
-        let at_tip: Vec<&DstLine> = lines.filter(|l| l.scenario == name).collect();
-        let ran = !at_tip.is_empty() && at_tip.iter().all(|l| l.clean());
-        // The run on the most seeds answers, and at one count a run that repeated them all says more.
-        let repeated = at_tip.iter().filter(|l| l.repeated_enough(self.twice_first));
+        let along: Vec<(&String, Vec<&DstLine>)> = self
+            .line
+            .iter()
+            .filter_map(|commit| {
+                let lines = self.dst.get(commit)?.iter().filter(|l| l.scenario == name);
+                let lines: Vec<&DstLine> = lines.collect();
+                (!lines.is_empty()).then_some((commit, lines))
+            })
+            .collect();
+        // A seed's answer is its own newest. A red one stays until a newer line clears it: one whose seeds ran for it,
+        // not kept from an older pass, and for a mismatch one that ran that seed twice and compared.
+        let seed_answer = |seed: u64| {
+            let (mut passed, mut fresh, mut compared) = (None, false, false);
+            for (at, lines) in &along {
+                let ran: Vec<&&DstLine> = lines.iter().filter(|l| l.ran(seed) || failed(l, seed)).collect();
+                if ran.iter().any(|l| failed(l, seed)) {
+                    let mismatch = ran.iter().any(|l| l.mismatch.contains(&seed));
+                    let other = ran
+                        .iter()
+                        .any(|l| l.assertion.contains(&seed) || l.crash.contains(&seed));
+                    if (mismatch && !compared) || (other && !fresh) {
+                        return Some((*at, false));
+                    }
+                } else if !ran.is_empty() {
+                    passed = passed.or(Some(*at));
+                    fresh |= ran.iter().any(|l| l.fresh);
+                    compared |= ran.iter().any(|l| l.fresh && l.compared(seed));
+                }
+            }
+            passed.map(|at| (at, true))
+        };
+        let lines_along = along.iter().flat_map(|(_, lines)| lines.iter());
+        let mut failed_seeds = lines_along.flat_map(|l| l.assertion.iter().chain(&l.crash).chain(&l.mismatch));
+        let seed_red = failed_seeds.find_map(|&seed| match seed_answer(seed) {
+            Some((at, false)) => Some((seed, at.clone())),
+            _ => None,
+        });
+        let (answer, at_answer) = along.first().cloned().unzip();
+        let at_answer = at_answer.unwrap_or_default();
+        let stale = answer.is_some_and(|at| self.stale_since("60-dst", at));
+        let ran = !at_answer.is_empty() && seed_red.is_none();
+        let repeated = at_answer.iter().filter(|l| l.repeated_enough(self.twice_first));
         let answers = repeated.max_by_key(|l| (l.seeds, l.twice));
         let seeds = answers.map(|l| l.seeds);
         let as_it_stands = |c: &String| {
@@ -1741,39 +2037,43 @@ impl History {
         };
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
-        let red = green.and_then(|green| self.red_before(name, &decl.file, green, &at_tip));
-        // A suite invariant has no red to show: it counts on its seeds here, and for each ID only on a plant of that ID
-        // it caught (`counts_for`).
+        let fresh_pass = |(at, ok): (&String, bool)| ok && !self.stale_since("60-dst", at);
+        let passes_now = |seed: u64| seed_answer(seed).is_some_and(fresh_pass);
+        let red = green.and_then(|green| self.red_before(name, &decl.file, green, passes_now));
         let shown = decl.invariant.is_some() || red.is_some();
+        // A suite invariant counts for its covers only on the seeds where it said it judged one or more events: a pass
+        // on which it judged nothing is no evidence of what it covers.
+        let judged_on = decl
+            .invariant
+            .as_ref()
+            .map(|invariant| answers.map_or(0, |l| l.judged_on(invariant)));
+        let enough = |n: u64| n >= self.seeds_needed;
         Covering {
             name: name.to_string(),
             invariant: decl.invariant.clone(),
             owner: decl.owner.clone(),
             route: decl.route.clone(),
             ran,
-            failing: !at_tip.is_empty() && !ran,
-            counts: ran && shown && seeds.is_some_and(|n| n >= self.seeds_needed),
+            failing: seed_red.is_some(),
+            counts: ran && !stale && shown && seeds.is_some_and(enough) && judged_on.is_none_or(enough),
             last_pass: self.commits.iter().find(|c| self.passed_at(name, c)).cloned(),
+            answer: answer.cloned(),
+            stale,
+            seed_red,
             seeds,
+            judged_on,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
             green: green.cloned(),
         }
     }
 
-    /// The red that makes this green count. Its `RED.md` line must already be in history before
-    /// green, the simulator must have seen that seed fail, and that seed must now pass at the tip.
-    /// Between red and green the scenario and all it shares must be the same and the code behind it
-    /// must have changed, and its own file must still be the same at the tip: a scenario that passes
-    /// without its unit's code, that passes because it was edited, or that was widened after its
-    /// green, proves nothing.
-    fn red_before(&self, name: &str, file: &str, green: &str, at_tip: &[&DstLine]) -> Option<String> {
+    fn red_before(&self, name: &str, file: &str, green: &str, passes_now: impl Fn(u64) -> bool) -> Option<String> {
         let tip = self.commits.first()?;
         let parent = git_opt(&self.root, &["rev-parse", "--verify", "--quiet", &format!("{green}^")])?;
         let lines = red_lines(&self.root, &Tree::At(parent));
         let reds = lines.iter().filter_map(|line| parse_red(line));
         let reds = reds.map(|red| red.with_full_commit(&self.root));
-        let passes_now = |seed: u64| at_tip.iter().any(|l| l.clean() && l.ran(seed));
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
             let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
@@ -1783,14 +2083,6 @@ impl History {
         })
     }
 
-    /// Is this the scenario that ran at `from`? Its own file must not have changed, and neither may
-    /// the Rust it shares: the scenarios crate, its own folder, and any folder its code reaches. Rust in
-    /// another unit's folder that it doesn't reach says nothing about it. New files may arrive, and
-    /// another scenario's file beside it may change. A `Cargo.toml` may gain lines, and may not lose or
-    /// change one. A `mod.rs` and the crate's `main.rs` may gain only whole declarations in their place
-    /// (`adds_only_declarations`), and a `mod.rs` whose lines decide what runs or how it is judged not even
-    /// those. Only a file in its own folder that is no list is freed by holding another scenario's covers line. Any
-    /// other file that isn't Rust may change: a `RED.md` grows, and a README is not the scenario.
     fn same_scenario(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
         if !self.same_file(file, from, to) {
             return false;
@@ -1801,7 +2093,6 @@ impl History {
             return false;
         };
         let own = unit_folder(file);
-        // Asked only if something elsewhere changed, and then once. It reads every file it reaches.
         let reached = OnceCell::new();
         let reaches = |path: &str| {
             let folders = reached.get_or_init(|| self.reached_from(&own, from).zip(self.reached_from(&own, to)));
@@ -1823,12 +2114,6 @@ impl History {
         })
     }
 
-    /// The folders of `scenarios/` that code in `own` can use at `commit`, following what compiles and
-    /// not where it sits. Every unit builds into one binary, so one uses another by the name `main.rs`
-    /// gives its module, however the path to it is spelled, and so does the crate's shared code. What
-    /// can't be followed from the source answers `None`, which reaches everything: a macro that crosses
-    /// needs no module's name, a `#[path]` or an `include!` that climbs out may name any file, and the
-    /// compiler reads through a symlink.
     fn reached_from(&self, own: &str, commit: &str) -> Option<BTreeSet<String>> {
         let tree = Tree::At(commit.to_string());
         let crossing_macro = tree.grep(&self.root, "macro_export|macro_use", &["scenarios", SCENARIO_CRATE]);
@@ -1884,8 +2169,6 @@ impl History {
         !found.is_empty() && found.iter().all(|decl| decl.check != name)
     }
 
-    /// Did the code behind a scenario change? A comment is no change, and the scenarios crate is the
-    /// scenario. The simulator is code here: the DST audit, not this, reads each change to it.
     fn code_changed(&self, from: &str, to: &str) -> bool {
         let mut args = vec!["diff", "--name-only", "--no-renames", from, to, "--"];
         args.extend(CODE);
@@ -1898,7 +2181,6 @@ impl History {
         code.any(|path| !path.ends_with(".rs") || tokens(from, path) != tokens(to, path))
     }
 
-    /// A `RED.md` line alone is only text: the simulator must have failed this seed at this commit.
     fn seen_failing(&self, red: &Red) -> bool {
         let lines = self.dst.get(&red.commit).into_iter().flatten();
         lines
@@ -1906,24 +2188,29 @@ impl History {
             .any(|l| l.assertion.contains(&red.seed))
     }
 
-    /// The verdict for a plant at this commit, by the check its header names now. With no gate there is none.
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
-        let verdicts = self.plants.iter().rev().filter(|_| self.tip_gate().is_some());
-        let found = verdicts.into_iter().find(|l| l.key == key && l.check == plant.check);
+        let is_it = |l: &&PlantLine| l.key == key && l.check == plant.check;
+        let mut line = self.line.iter();
+        let found = line.find_map(|commit| Some((commit, self.plants.get(commit)?.iter().rev().find(is_it)?)));
+        // A record from before UNCONFIRMED said "caught" of such a plant on any exit 1.
+        let unconfirmed = plant.line.is_none() && plant.invariant.is_none();
+        let said = |line: &PlantLine| match line.verdict.as_str() {
+            "caught" if unconfirmed => plant::UNCONFIRMED.to_string(),
+            verdict => verdict.to_string(),
+        };
         PlantState {
             name: plant.name.clone(),
             check: plant.check.clone(),
             invariant: plant.invariant.clone(),
             by: plant.by.clone(),
-            verdict: found.map_or("not run".to_string(), |line| line.verdict.clone()),
-            commit: found.and(self.commits.first().cloned()),
+            verdict: found.map_or("not run".to_string(), |(_, line)| said(line)),
+            commit: found.map(|(commit, _)| commit.clone()),
+            stale: found.is_some_and(|(commit, _)| self.stale_since("70-plants", commit)),
         }
     }
 }
 
-/// The rule for a suite invariant, on checks and plants made up for it: it counts for an ID on a plant of that ID it
-/// caught, and on nothing else.
 fn suite_cases() -> (usize, Vec<String>) {
     let check = |invariant: Option<&str>, counts: bool| Covering {
         name: "a_storm_holds_every_invariant".to_string(),
@@ -1934,7 +2221,11 @@ fn suite_cases() -> (usize, Vec<String>) {
         failing: false,
         counts,
         last_pass: None,
+        answer: None,
+        stale: false,
+        seed_red: None,
         seeds: None,
+        judged_on: None,
         twice_only_on: None,
         red: None,
         green: None,
@@ -1946,6 +2237,7 @@ fn suite_cases() -> (usize, Vec<String>) {
         by: by.map(str::to_string),
         verdict: verdict.to_string(),
         commit: None,
+        stale: false,
     };
     let it = Some("one_holder_at_a_position");
     let other = Some("a_log_has_no_gap");
@@ -2021,9 +2313,6 @@ fn suite_cases() -> (usize, Vec<String>) {
     (cases.len(), broken)
 }
 
-/// Whether a check counts for the ID these plants are of. A suite invariant counts only when one of those plants was
-/// filed against it and it caught that plant: the plant runner calls a plant caught by an invariant only when that
-/// invariant is the one that broke (`plant::judged`). Any other check counts as its own rules say.
 fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
     let against = |p: &&PlantState| {
         p.check == check.name
@@ -2032,7 +2321,7 @@ fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
             && check.owner.is_some()
             && p.by != check.owner
     };
-    check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(|p| p.verdict == "caught"))
+    check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(PlantState::caught))
 }
 
 pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
@@ -2064,10 +2353,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
             .collect();
         let of_id = plants.iter().filter(|p| p.id == id);
         let plants: Vec<PlantState> = of_id.map(|p| on_main.plant(p)).collect();
-        // Met: a check by the route SPEC gives this ID that counts, and every planted bug caught by
-        // one. Other checks may cover the ID too, but a route of one's own choosing proves nothing.
         let route = route_of.get(&id).cloned().unwrap_or_default();
-        // What a check's `counts` says, in the printout and the JSON, is whether it counts for this row.
         let counted: Vec<bool> = checks.iter().map(|c| counts_for(c, &plants)).collect();
         let mut checks = checks;
         for (check, counts) in checks.iter_mut().zip(counted) {
@@ -2075,7 +2361,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         }
         let by_route = |c: &&Covering| c.route == route && c.counts;
         let caught = |p: &PlantState| {
-            p.verdict == "caught"
+            p.caught()
                 && checks
                     .iter()
                     .filter(by_route)
@@ -2095,12 +2381,7 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
     }
 
     let apps = list_lines(&tree.read(root, "promises/apps.txt").unwrap_or_default());
-    let passed = |prefix: &str, app: &String| {
-        let name = format!("{prefix}-{app}");
-        on_main
-            .tip_gate()
-            .is_some_and(|r| r.checks.iter().any(|c| c.0 == name && c.1))
-    };
+    let passed = |prefix: &str, app: &String| on_main.counts(&format!("{prefix}-{app}"));
     let admitted = apps.iter().filter(|app| passed("admit", app)).count();
     let parity = apps.iter().filter(|app| passed("parity", app)).count();
     let must_met = rows.iter().filter(|r| r.must_have && r.met).count();
@@ -2109,13 +2390,28 @@ pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
         must_have: (must_met, must_have.len()),
         apps: (admitted, parity, apps.len()),
         all: (met, rows.len()),
-        green: true,
+        main: true,
         rows,
     })
 }
 
 fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
+}
+
+fn red_seed(red: Option<&(u64, String)>) -> String {
+    match red {
+        Some((seed, at)) => format!("{{\"seed\":{seed},\"at\":{}}}", quote(at)),
+        None => "null".to_string(),
+    }
+}
+
+fn answered(commit: Option<&str>, stale: bool) -> String {
+    match commit {
+        Some(commit) if stale => format!(", stale since {}", short(commit)),
+        Some(commit) => format!(" at {}", short(commit)),
+        None => String::new(),
+    }
 }
 
 impl Ledger {
@@ -2136,12 +2432,12 @@ impl Ledger {
         println!("  3. all promises met: {met} of {all}");
         let mut checks = self.rows.iter().flat_map(|row| &row.checks);
         if checks.any(|check| check.twice_only_on.is_some()) {
-            println!("  at this gate each dst seed ran once and only a sample ran twice, not every seed twice");
+            println!("  in these answers each dst seed ran once and only a sample ran twice, not every seed twice");
         }
-        if !self.green {
-            println!("no gate has been green on main yet, so no row counts");
+        if !self.main {
+            println!("there is no main yet, so no row counts");
         } else if self.rows.is_empty() {
-            println!("the last green gate's tree has no promises/ids.txt, so there are no rows");
+            println!("main's tip has no promises/ids.txt, so there are no rows");
         }
         println!("rows with a check or a plant:");
         for row in self
@@ -2163,14 +2459,21 @@ impl Ledger {
                 let mut line = format!("    {}{of} [{}]", check.name, check.route);
                 line.push_str(match (check.ran, check.failing) {
                     (true, _) => " ran",
-                    (_, true) => " red at the gate",
-                    _ => " no result at the gate",
+                    (_, true) => " red",
+                    _ => " no answer",
                 });
+                line.push_str(&answered(check.answer.as_deref(), check.stale));
+                if let Some((seed, at)) = &check.seed_red {
+                    line.push_str(&format!(", seed {seed} red at {}", short(at)));
+                }
                 if let Some(commit) = &check.last_pass {
                     line.push_str(&format!(", last pass {}", short(commit)));
                 }
                 if let Some(seeds) = check.seeds {
                     line.push_str(&format!(" on {seeds} seeds"));
+                }
+                if let Some(judged) = check.judged_on {
+                    line.push_str(&format!(", judging one or more events on {judged} of them"));
                 }
                 if let Some(repeated) = check.twice_only_on {
                     line.push_str(&format!(", each once and {repeated} of them twice"));
@@ -2191,10 +2494,7 @@ impl Ledger {
                 println!("{line}");
             }
             for plant in &row.plants {
-                let at = plant
-                    .commit
-                    .as_deref()
-                    .map_or(String::new(), |c| format!(" at {}", short(c)));
+                let at = answered(plant.commit.as_deref(), plant.stale);
                 let of = plant
                     .invariant
                     .as_ref()
@@ -2225,15 +2525,19 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"last_pass\":{},\"seeds\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"judged_on\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
                             quote(&c.name),
                             or_null(&c.invariant),
                             quote(&c.route),
                             c.ran,
                             c.failing,
                             c.counts,
+                            or_null(&c.answer),
+                            c.stale,
+                            red_seed(c.seed_red.as_ref()),
                             or_null(&c.last_pass),
                             c.seeds.map_or("null".to_string(), |n| n.to_string()),
+                            c.judged_on.map_or("null".to_string(), |n| n.to_string()),
                             c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),
                             or_null(&c.red),
                             or_null(&c.green),
@@ -2245,13 +2549,14 @@ impl Ledger {
                     .iter()
                     .map(|p| {
                         format!(
-                            "{{\"plant\":{},\"check\":{},\"invariant\":{},\"verdict\":{},\"caught\":{},\"commit\":{}}}",
+                            "{{\"plant\":{},\"check\":{},\"invariant\":{},\"verdict\":{},\"caught\":{},\"commit\":{},\"stale\":{}}}",
                             quote(&p.name),
                             quote(&p.check),
                             or_null(&p.invariant),
                             quote(&p.verdict),
-                            p.verdict == "caught",
+                            p.caught(),
                             or_null(&p.commit),
+                            p.stale,
                         )
                     })
                     .collect();
@@ -2268,14 +2573,12 @@ impl Ledger {
             })
             .collect();
         format!(
-            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"gate_green\":{},\"rows\":[{}]",
-            self.green,
+            "\"numbers\":{{\"must_have\":{{\"met\":{must_met},\"of\":{must_of}}},\"apps\":{{\"admitted\":{admitted},\"parity\":{parity},\"of\":{apps}}},\"all\":{{\"met\":{met},\"of\":{all}}}}},\"rows\":[{}]",
             rows.join(",")
         )
     }
 }
 
-/// Does this change to a file only add lines?
 pub fn only_adds_lines(root: &Path, path: &str, from: &str, to: &str) -> bool {
     let literal = format!(":(literal){path}");
     let numbers = git(root, &["diff", "--numstat", "--no-renames", from, to, "--", &literal]);

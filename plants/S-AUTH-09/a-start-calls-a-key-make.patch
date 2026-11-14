@@ -1,12 +1,13 @@
 check: 43-no-issuer
+line: key_make makes a credential or key at boot
 why: S-AUTH-09: the seam's start calls a function named for making a key, which keeps it as it is, with no call to the seal, so only its name can catch it. A start makes no key (S-CLUSTER-02).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index e68c5ab77..be2316050 100644
+index f38a07901..b9819a6f4 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -3163,7 +3163,17 @@ fn names_an_invalid_id(request: &[u8]) -> bool {
-     matches!(text, Ok(text) if OpaqueId::parse(text.as_str()).is_err())
+@@ -3861,7 +3861,17 @@ impl MoveMachine {
+     }
  }
  
 +/// A key of this node.

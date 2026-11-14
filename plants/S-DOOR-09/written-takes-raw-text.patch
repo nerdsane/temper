@@ -1,4 +1,5 @@
 check: 44-secret-type
+line: crates/temper-kernel/src/platform.rs: written takes `String`, and a caller's text goes through its type first
 why: S-DOOR-09: a fact takes a raw `String` on its way into a commit, as `written` did before: what a caller sends is no longer read by a type first.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs

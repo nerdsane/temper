@@ -35,11 +35,15 @@ fn bounds_of(judged: &RuleJudgement) -> String {
         tried,
         ran_out,
         spent,
+        follows,
         ..
     } = judged;
     let ran_out = ran_out.as_deref().unwrap_or("nothing");
+    let follows = follows.as_ref().map_or(String::new(), |one| {
+        format!("; it follows one {one}, and reads a state that holds two as answered; its proof asks that what it leads to holds at once wherever its condition does, which assumes nothing of what the kernel does")
+    });
     format!(
-        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}",
+        "{} explored to depth {depth}: {states} states, {tried} moves tried; cvc5 {} z3 {} checker {}; ran out of {ran_out}{follows}",
         verdict.rule, spent.cvc5, spent.z3, spent.steps
     )
 }
@@ -65,6 +69,8 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
     };
     let rules: Vec<RuleVerdict> = judged.rules.iter().map(|rule| rule.verdict.clone()).collect();
     let mut bounds: Vec<String> = judged.rules.iter().map(bounds_of).collect();
+    // How each search of sends no rule's search holds ended, an app with no rule's every send among them.
+    bounds.extend(judged.sends.iter().map(|(_, said)| said.clone()));
     for rule in &judged.rules {
         if rule.verdict.outcome == RuleOutcome::RejectedFalse {
             bounds.push(rule.search_said.clone());
@@ -85,52 +91,31 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
         return Judged::past_the_rules(rules, bounds);
     };
     Judged {
-        refused_at: Some(refused_at),
         rules,
         bounds,
-        steps_not_run: STEPS
-            .iter()
-            .skip_while(|step| **step != STORED_RECORDS)
-            .map(ToString::to_string)
-            .collect(),
-        admitted: None,
-        review: Default::default(),
-        modules: Vec::new(),
-        trusted: Vec::new(),
+        ..Judged::stopped_at(STORED_RECORDS, refused_at)
     }
 }
 
-/// What the basis says of the seeds for a bundle with modules, which is admitted with them named as not run until module
-/// answers reach the seed program (Sesh, decision 151: "A yes"). A bundle without modules gets no such allowance.
-pub const SEEDS_NOT_RUN_ON_MODULES: &str = "seed checks not run: this app has modules";
-
-/// The last step: the vacuity checks, then the seeds if the seed program was named. A step that refuses stops there.
-fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>) -> LastStep {
+/// The last step: the vacuity checks, then the seeds if the seed program was named, on what admission compiled of each
+/// module these lines name. A step that refuses stops there.
+fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(String, Vec<u8>)]) -> LastStep {
     let mut bounds = match vacuity_of(app) {
         Ok(lines) => lines,
         Err(why) => {
             return LastStep {
                 refused: Some(why.to_string()),
-                ..LastStep::not_run()
+                ..LastStep::default()
             };
         }
     };
     let Some(seeds) = seeds else {
         return LastStep {
             bounds,
-            ..LastStep::not_run()
+            ..LastStep::default()
         };
     };
-    // A module's run on the simulator needs its answers, which the seed program does not get yet, so a bundle with
-    // modules has its seed checks named as not run, and its verdict says so (decision 151).
-    if !app.module_contracts.is_empty() {
-        bounds.push(SEEDS_NOT_RUN_ON_MODULES.to_string());
-        return LastStep {
-            bounds,
-            ..LastStep::not_run()
-        };
-    }
-    match seeds_of(app, bundle, seeds) {
+    match seeds_of(app, bundle, seeds, modules) {
         Ok(lines) => {
             bounds.extend(lines);
             LastStep {
@@ -154,7 +139,7 @@ pub fn verdict_with(bundle: &[u8], pinned_tools: Vec<PinnedTool>, tools: &Tools)
     let judged = judge(
         bundle,
         |app| judge_every_rule(app, tools),
-        |app| last_step(app, bundle, None),
+        |app, modules| last_step(app, bundle, None, modules),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }
@@ -187,7 +172,7 @@ pub fn verdict_under_the_stand_in(
         bundle,
         |app| judge_every_rule(app, tools),
         steps,
-        |app| last_step(app, bundle, seeds),
+        |app, modules| last_step(app, bundle, seeds, modules),
     );
     verdict_record_of(bundle, judged, pinned_tools)
 }

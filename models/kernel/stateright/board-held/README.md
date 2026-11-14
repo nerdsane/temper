@@ -1,8 +1,10 @@
 # The board model, held
 
+> The first `board`, which this copy began beside, was retired on 13 November (decision 204 (b)): it failed two properties at RESTARTS=2 with no plant, and the ties now walk this copy. Where this file names `board` or `../board`, it means that copy as it stood at main `12d937200`.
+
 `../board` with what the second plant round (`../plant-round-2/RESULTS.md`, board's section) found it needs, beside it as C-11's default puts anything new: `../board`'s logic is unchanged. One node's pointer, the row its handlers read on `ctx.board()`, the drain, what older lives of the process may still land, and what a deploy's answer waits for. That is S-VERIFY-02, S-EVOLVE-03 and S-EVOLVE-10 on one node, with S-CLUSTER-02's start and S-CLUSTER-01's one-node form. It is checked to a stated size and proves nothing for any size.
 
-`../board/README.md` says what the model is, step by step, its findings F-1 to F-4, what it leaves out and how the code is tied to it. All of that holds here, but for the three changes below. No tie walks this model yet: `models/board-tie` and `models/board-row-tie` compile `../board`'s source.
+`../board/README.md` says what the model is, step by step, its findings F-1 to F-4, what it leaves out and how the code is tied to it. All of that holds here, but for the three changes below. `models/board-tie` and `models/board-row-tie` walk this model: since 13 November they compile its source, not `../board`'s.
 
 ## What changed, and why
 
@@ -16,7 +18,7 @@ In the same code `Restart` set `control.late` to the dying life's tail, so a res
 
 Two witnesses show B-1's cases are reached at two restarts: `a_late_write_waits_behind_a_later_lifes_snapshot` (an older life's write still on the wire, a later life's snapshot stored, this life's not yet: `../board` lands it there) and `a_late_control_entry_outlives_the_next_restart`. At one restart neither can be.
 
-No gate check runs this model yet. Its rows for `checks/79-models-of-the-rest` are on branch `work/models-held-a-board-pins` and wait on Sesh's words, as any change to `checks/` does (`run/held-for-sesh.md`).
+`checks/79-models-of-the-rest` runs this model, at the sizes its results file pins.
 
 ## From the third plant round
 

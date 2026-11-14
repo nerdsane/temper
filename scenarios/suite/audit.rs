@@ -4,38 +4,59 @@
 //! As temperd's own audit (`vendor/temperd/crates/dst/src/audit.rs`) reads the bucket with its own reader,
 //! `replay.rs`, and so agrees with storage only when storage is right, this audit takes each actor's rows as
 //! the bucket's files rebuild them by that reader, never as any node's storage serves them. It runs after the storm,
-//! as temperd's audit runs after its storms, and holds every answer the client heard to the bucket as it stands then:
+//! as temperd's audit runs after its storms, and again at the run's end (`after_the_quiet_phase`, on the end look's
+//! snapshot, after a storm's quiet phase or a written schedule's end), and each time holds every answer the client
+//! heard to the bucket as it stands then:
 //!
 //! - **A receipt names a confirmed commit (S-LOG-02, its durable half).** When the client heard a write committed at a
 //!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
 //!   under. An actor whose files rebuild to nothing fails this.
 //! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client heard one, the rebuilt log holds
-//!   no applied commit under its key.
+//!   no applied commit under its key. One commit is not held against it, at either look: the one a later ask under
+//!   its key, sent after that answer's end was heard, was told `Applied` at, the very position the bucket holds it at,
+//!   which was that ask's own move. A refused or failed try keeps no key, and its caller asks again under the same key,
+//!   within the storm by the one client's tries (a handler that failed on a node's disk, its request asked again and
+//!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
+//!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
+//!   before it, so the refused or failed answer is held to it.
 //! - **A read reflects only what is confirmed (S-LOG-02).** A read's or a page's answer that reflects a position
-//!   reflects one the rebuilt log holds. The storm sends only keyed moves today, so this judges nothing yet; it counts
-//!   what it judges.
+//!   reflects one the rebuilt log holds. The storm's read step (`Run::a_read`) asks reads through the nodes' fronts;
+//!   this counts what it judges, and the run's end says the counts. A platform log's read is held by its own reply's
+//!   form (`PlatformReply`, whose `read` names each position of each platform log it decided on), each position at its
+//!   log; one naming none claims nothing, and is counted so; a reply that does not read as a platform log's, or that
+//!   answers a read as a commit, fails the audit. A record's read reply is another form, and a platform's reply read
+//!   as one would claim a position its log never named.
 //!
 //! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
 //! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
 //! A request whose bytes name a caller's key and that the kernel reads as asking nothing fails the audit, so a misread
-//! form can't take a write past the write rules. It holds each answer at one look after the
-//! storm, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed by
-//! the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is not
-//! held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
+//! form can't take a write past the write rules. It holds each answer at a look after the storm, and again after the
+//! quiet phase, not at the moment it was heard, so a receipt given before its upload landed passes if the upload landed
+//! by the look. So it holds S-LOG-02 only in part, that a confirmed commit is in storage; "confirmed before receipt" is
+//! not held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
-//! read, and an ask that ended with nothing heard. The look must hold a receipt, so a storm that heard nothing is no
-//! pass, and that failure says the counts. A pass says nothing more than the storm's trace.
+//! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
+//! nothing is no pass, and that failure says the counts. A pass says nothing more than the storm's trace.
+//!
+//! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
+//! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
+//! 16 the audit catches it by name ("cluster-platform: the client heard a platform read reflecting position 7 of
+//! cluster-platform, and the bucket's log of cluster-platform holds 7 commits"), and the seed passes without it.
+//! check = "a_storm_holds_every_invariant"
+//! covers = ["S-LOG-02"] owner = "dstp-B"
+//! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 use temper_kernel::claims::GrantedMove;
-use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveRequest};
+use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest};
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
+use temper_kernel::platform::{PlatformReply, PlatformRequest};
 use temper_sim::{Event, Failure};
 
-use super::invariant::Heard;
+use super::invariant::{Heard, Sees, Snapshot};
 use super::storm::Run;
 use temper_kernel::asks::Asks;
 
@@ -48,15 +69,17 @@ pub type Rebuilt = temper_sim::Rows;
 
 /// How much a look judged, by rule, and how much it could not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Judged {
+pub struct AuditCounts {
     /// Receipts held to a commit the bucket holds.
     pub receipts: u64,
     /// Refused or failed writes held to no applied commit.
     pub refusals: u64,
-    /// Reads and pages held to a position the bucket holds.
+    /// Reads and pages held to a position the bucket holds, a platform log's reads among them.
     pub reads: u64,
+    /// A platform log's reads whose reply names no position of any log: they claim nothing.
+    pub claim_nothing: u64,
     /// Writes whose request names no key the kernel's forms read or whose end is unknown, answers the read rule can't
-    /// read, and asks that ended with nothing heard.
+    /// read (but a platform log's, which fails the audit), and asks that ended with nothing heard.
     pub unjudged: u64,
 }
 
@@ -100,6 +123,18 @@ fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>, String> {
     Ok(log)
 }
 
+/// The position a reply this ask heard says its own move was applied at, if it was told `Applied`: not a repeat's
+/// receipt, which names a commit made before it.
+fn applied_by(heard: &Heard) -> Option<u64> {
+    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
+        return None;
+    };
+    match MoveReply::from_bytes(reply) {
+        Ok(MoveReply::Applied { position }) => Some(position),
+        _ => None,
+    }
+}
+
 /// The commit at this position of a rebuilt log, read.
 fn commit_at(log: &BTreeMap<u64, Vec<u8>>, position: u64) -> Option<CommitRecord> {
     CommitRecord::from_row(log.get(&position)?).ok()
@@ -120,8 +155,8 @@ impl Audit {
     /// One look: every answer the client has heard and this has not looked at is held to the bucket as it stands now.
     /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
     /// them.
-    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<Judged, String> {
-        let mut judged = Judged::default();
+    pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<AuditCounts, String> {
+        let mut judged = AuditCounts::default();
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
         let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
             if let Some(log) = now.get(actor) {
@@ -188,16 +223,88 @@ impl Audit {
                         judged.receipts = judged.receipts.saturating_add(1);
                     }
                     WriteOutcome::Refused { .. } | WriteOutcome::Failed { .. } => {
-                        if let Some(applied) = applied_under(held, &key) {
-                            return Err(format!(
-                                "{actor}: the client heard {key} refused or failed, and the bucket holds its move \
-                                 applied at {applied}: {outcome:?}"
-                            ));
+                        // The commit under its key may be a later ask's own: one under that key, sent after this one's
+                        // end was heard, the client was told Applied at that very position. A later ask told Replayed
+                        // onto it is not.
+                        let made_later = |applied: u64| {
+                            heard.iter().any(|later| {
+                                later.sent_after_the_end_of(one)
+                                    && later.actor == one.actor
+                                    && key_of(&later.body).as_ref() == Some(&key)
+                                    && applied_by(later) == Some(applied)
+                            })
+                        };
+                        match applied_under(held, &key) {
+                            Some(applied) if made_later(applied) => {
+                                judged.unjudged = judged.unjudged.saturating_add(1);
+                            }
+                            Some(applied) => {
+                                return Err(format!(
+                                    "{actor}: the client heard {key} refused or failed, and the bucket holds its move \
+                                     applied at {applied}: {outcome:?}"
+                                ));
+                            }
+                            None => judged.refusals = judged.refusals.saturating_add(1),
                         }
-                        judged.refusals = judged.refusals.saturating_add(1);
                     }
                     WriteOutcome::Unknown { .. } => judged.unjudged = judged.unjudged.saturating_add(1),
                 }
+                self.judged.insert(at);
+                continue;
+            }
+            // A platform log's read is answered by its own reply, which names each position of each platform log the read
+            // decided on (`PlatformReply`'s `read`, S-LOG-11): it is held at the positions of the log asked, and one that
+            // names none claims nothing of it. A record's read reply is another form, which the platform's must not be
+            // read as.
+            if PlatformRequest::from_bytes(body).is_ok() {
+                let Event::Answered { reply, .. } = event else {
+                    judged.unjudged = judged.unjudged.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
+                };
+                let read = match PlatformReply::from_bytes(reply) {
+                    Ok(PlatformReply::Found { read, .. } | PlatformReply::Refused { read, .. }) => read,
+                    Ok(PlatformReply::Applied { position, .. }) => {
+                        return Err(format!(
+                            "{actor}: the client heard a platform read answered as a commit at {position}, where a \
+                             read commits nothing"
+                        ));
+                    }
+                    Err(why) => {
+                        return Err(format!(
+                            "{actor}: the client heard a platform read answered with a reply that does not read as a \
+                             platform log's: {why:?}"
+                        ));
+                    }
+                };
+                if read.is_empty() {
+                    judged.claim_nothing = judged.claim_nothing.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
+                }
+                // Each position the reply names is held at the log it names: a read's names only the log asked today,
+                // and one naming another would be held there too.
+                for one in &read {
+                    let heard = format!(
+                        "{actor}: the client heard a platform read reflecting position {} of {}",
+                        one.position, one.log
+                    );
+                    let Some(rows) = log_now(&one.log)? else {
+                        return Err(format!(
+                            "{heard}, and {}'s files in the bucket rebuild to no database",
+                            one.log
+                        ));
+                    };
+                    if !rows.contains_key(&one.position) {
+                        return Err(format!(
+                            "{heard}, and the bucket's log of {} holds {} commits, to {:?}",
+                            one.log,
+                            rows.len(),
+                            rows.keys().next_back()
+                        ));
+                    }
+                }
+                judged.reads = judged.reads.saturating_add(1);
                 self.judged.insert(at);
                 continue;
             }
@@ -257,4 +364,17 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
         )));
     }
     Ok(())
+}
+
+/// The audit again at the run's end (`Judge::at_the_end`): after a storm's quiet phase, and at a written schedule's
+/// end. By the same rules, every answer the client heard, the quiet phase's among them (each open ask's settling
+/// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
+/// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
+/// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
+/// not held against that write (the module's doc says why). It asks no floor of its own: the look after the storm
+/// holds that. What it gives is how much it judged, by rule.
+pub fn after_the_quiet_phase(seen: &Snapshot) -> Result<AuditCounts, String> {
+    Audit::default()
+        .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
+        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
 }

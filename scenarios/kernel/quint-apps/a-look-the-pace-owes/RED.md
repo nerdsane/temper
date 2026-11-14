@@ -1,6 +1,0 @@
-# Red: a look the pace owes
-
-`a_personal_value_leaves_only_by_a_declared_door` failed on seeds 231 and 239 in the gate's new seeds at 27cbd5f4e, and again on main at the commit below, its file unchanged, through `ws-run` on a build workspace, with the same traces (82f42cd906f73e95 and 8f53773bbb7664ad). No crash and no mismatch. A print of what the core held due after that timer step, on a scratch commit that did not land, named one thing at both seeds: the pace's look at the timers, owed at once, with the app's group at no run out and none waiting. DST-FINDINGS 131 says why. The fix is in the vendored runtime's engine, and this scenario's file and its `RED.md` beside it are as main has them, so this record is a file of its own (decision 161).
-
-scenario=a_personal_value_leaves_only_by_a_declared_door seed=231 commit=185388dfa2594237feeae766ec68884c726cc2a2 assertion=transition 17411: node 1 still asks for a timer after one ran: execution Some(0), ownership None, storage None
-scenario=a_personal_value_leaves_only_by_a_declared_door seed=239 commit=185388dfa2594237feeae766ec68884c726cc2a2 assertion=transition 8651: node 1 still asks for a timer after one ran: execution Some(0), ownership None, storage None

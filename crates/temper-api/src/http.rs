@@ -1,8 +1,3 @@
-//! A request's HTTP/1.1 frame, and its answer's. It decides nothing of what they mean: it reads one request from the
-//! bytes as they come, and refuses what it can't frame one way. A request two readers would frame two ways is how one
-//! smuggles another, so a body has one length, and chunks are refused. HTTP's framing is the only thing here; whoever
-//! moves the bytes also holds the connection.
-
 use core::time::Duration;
 
 use temper_ir::limits::{Bytes, Milliseconds, REQUEST_BODY, REQUEST_HEAD, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE};
@@ -19,13 +14,10 @@ const LENGTH: &str = "content-length";
 const CHUNKS: &str = "transfer-encoding";
 const RETRY_AFTER: &str = "retry-after";
 
-/// What the bytes so far come to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Framing {
-    /// More is needed.
     More,
     Whole(ApiRequest),
-    /// It is no request this reads, and this is what its sender hears.
     Refused(ApiAnswer),
 }
 
@@ -33,7 +25,6 @@ fn fits(limit: temper_ir::limits::Limit<Bytes>, length: usize) -> bool {
     limit.within(Bytes(u64::try_from(length).unwrap_or(u64::MAX))).is_ok()
 }
 
-/// What its sender hears of a request past this limit.
 fn past(status: Status, code: &str, limit: temper_ir::limits::Limit<Bytes>) -> Framing {
     Framing::Refused(refused_past(status, code, None, limit))
 }
@@ -42,7 +33,6 @@ fn bad_request() -> Framing {
     Framing::Refused(refused(Status::Malformed, "malformed_request"))
 }
 
-/// What a head says.
 struct Head {
     method: String,
     path: String,
@@ -79,7 +69,6 @@ fn read_head(head: &[u8]) -> Option<Head> {
     })
 }
 
-/// What these bytes, all that came so far, come to.
 pub fn frame(held: &[u8]) -> Framing {
     let ends = held.windows(HEAD_ENDS.len()).position(|window| window == HEAD_ENDS);
     let Some(body_at) = ends.and_then(|at| at.checked_add(HEAD_ENDS.len())) else {
@@ -111,7 +100,6 @@ pub fn frame(held: &[u8]) -> Framing {
     })
 }
 
-/// An answer as the wire takes it, which closes its connection.
 pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     let mut out = format!("{VERSION} {} -{LINE_ENDS}connection: close{LINE_ENDS}", answer.status).into_bytes();
     for (name, value) in &answer.headers {
@@ -122,16 +110,12 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     out
 }
 
-/// What a caller hears whose whole request waited for its node to be ready past the time a listener gives a whole
-/// request (S-CLUSTER-03, DST-FINDINGS 169): what a call that never ran hears, a 503 `unavailable` that nothing of it
-/// committed, so a caller may ask again under its key (S-COMMIT-02). Then its connection is closed.
-pub fn not_ready() -> Vec<u8> {
-    framed(&failed(FailureCode::Runtime))
+/// What a listener answers a whole request it held to its deadline before its node was ready (S-CLUSTER-03): serve
+/// frames it (`framed`), and the simulator's front gives it to its caller as it is.
+pub fn not_ready() -> ApiAnswer {
+    failed(FailureCode::Runtime)
 }
 
-/// What a caller hears whose connection came past how many a node's listener takes at once (S-TENANT-04, decision
-/// 155): a 503 `busy` that names that limit and the reason written for it, and when to ask again, which is once every
-/// connection out now has had the whole of its request's time. Then its connection is closed.
 pub fn busy() -> Vec<u8> {
     let mut answer = refused_past(Status::Unavailable, "busy", None, REQUESTS_AT_ONCE);
     let Milliseconds(within) = REQUEST_READ_WITHIN.value();

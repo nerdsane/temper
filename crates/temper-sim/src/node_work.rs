@@ -15,20 +15,24 @@ use std::task::{Context, Poll, Waker};
 use temper_egress::client::Client;
 use temper_egress::door::EgressDoor;
 use temper_egress::effects::{DoorCall, DoorCalling};
-use temper_host::node_task::{AskFailed, Asking, NodeSeam, OutsideWork, Running, Waiting};
+use temper_host::grants::FollowedGrants;
+use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
+use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
+use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
-use temper_kernel::grants::FollowedGrants;
+use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::platform::CLUSTER_LOG;
-use temper_kernel::scope::{InputError, RunningScope, ScopedMap, mint_running};
+use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle, ScopedMap, mint_running};
 use temper_kernel::start::{OperatorConfig, StartReport};
-use temper_wasm::{AppModules, run_in_its_app};
+use temper_wasm::{AppModules, ModuleDoor, ModuleHost, NamedArtefact, run_in_its_app};
 use temperd_dst::Schedule;
 
+use crate::vault::NodeVault;
 use crate::{ModuleRun, scenario_name};
 
 /// What each node holds of each app's modules, as a verdict named them, reached only through an app's handle.
@@ -42,6 +46,16 @@ impl Debug for HeldModules {
     }
 }
 
+/// The engine a node loads the modules of an app it found in the run's store by, as serve's loads them by its own.
+pub(crate) struct FoundEngine(pub(crate) ModuleHost);
+
+impl Debug for FoundEngine {
+    /// That it is one, as what it holds is engines.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FoundEngine")
+    }
+}
+
 /// What a node's work has asked and been answered, and the clock it reads, in one place the run also reaches.
 struct Desk {
     next_ticket: u64,
@@ -49,7 +63,12 @@ struct Desk {
     /// What this node's work has said to keep loaded or not, in order, by the name the runtime holds each actor under.
     kept: Vec<(String, bool)>,
     answers: BTreeMap<u64, Result<Vec<u8>, AskFailed>>,
-    now_ms: u64,
+    /// The run's clock, which a wait reads.
+    elapsed_ms: u64,
+    /// Its node's monotonic clock, as `temper_host::mono_ms` reads it on a node.
+    mono_ms: u64,
+    /// Its node's wall clock, skew and all, as that node's transactions read `now`.
+    wall_ms: u64,
     random: Schedule,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
@@ -68,11 +87,25 @@ struct Seam {
     desk: Arc<Mutex<Desk>>,
     door: Arc<EgressDoor>,
     modules: Arc<HeldModules>,
+    /// The world an app found as the node runs reaches its doors in, and the engine that loads its modules.
+    world: crate::outside::Outside,
+    host: Option<Arc<FoundEngine>>,
+    /// What this node's life found in the run's store, if the run has one.
+    found: Option<FoundBundles>,
+    /// The names this cluster's API answers under, which an app found as the node runs refuses on its doors too.
+    api_names: Vec<String>,
+    /// The vault this life of the node keeps, if the run tells its nodes of one, which a call that asks for a key reads.
+    vault: Option<NodeVault>,
 }
 
 impl Seam {
     fn desk(&self) -> MutexGuard<'_, Desk> {
         self.desk.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The names this cluster's API answers under, as a door takes them to refuse.
+    fn refused(&self) -> Vec<&str> {
+        self.api_names.iter().map(String::as_str).collect()
     }
 }
 
@@ -98,10 +131,18 @@ impl NodeSeam for Seam {
         }))
     }
 
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.desk().wall_ms
+    }
+
     fn after(&self, wait: Milliseconds) -> Waiting<'_> {
-        let until = self.desk().now_ms.saturating_add(wait.0);
+        let until = self.desk().elapsed_ms.saturating_add(wait.0);
         Box::pin(std::future::poll_fn(move |_| {
-            if self.desk().now_ms >= until {
+            if self.desk().elapsed_ms >= until {
                 std::task::Poll::Ready(())
             } else {
                 std::task::Poll::Pending
@@ -127,16 +168,72 @@ impl NodeSeam for Seam {
 
     /// The real host on the real engine, here and now: its units are the engine's and no clock reads them, so a seed runs the
     /// same call the same. A simulated node ticks no deadline, and stops a call by its instructions alone.
-    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value) -> Running<'a> {
+    /// A calling module's run goes on here too, its fiber waiting on each door call as the seed's schedule answers the asks
+    /// it makes, and its instance kept meanwhile.
+    fn run_module<'a>(&'a self, actor: &'a str, module: &'a Name, input: &'a Value, door: ModuleDoor) -> Running<'a> {
         Box::pin(async move {
-            let (ended, instructions) = run_in_its_app(&self.modules.0, mint_running(actor), module, input);
+            let ran = run_in_its_app(&self.modules.0, mint_running(actor), module, input, door).await;
             self.desk().runs.push(ModuleRun {
                 node: self.node,
                 actor: scenario_name(actor),
                 module: module.clone(),
-                ran: !matches!(ended, ModuleEnded::Refused(_)),
+                ran: !matches!(ran, Ok((ModuleEnded::Refused(_), _))),
             });
-            (ended, instructions)
+            ran
+        })
+    }
+
+    /// As `temper-serve`'s seam loads an app its node found in its store as it ran: its modules by the real engine, from what
+    /// the run's store holds of them, and a door over its own doors alone, in the run's one world.
+    fn load_app(&self, found: &FoundApp) -> Option<Self> {
+        let host = self.host.as_ref()?;
+        let artefacts: Vec<NamedArtefact> = found
+            .artefacts
+            .iter()
+            .map(|named| NamedArtefact {
+                module: named.module.clone(),
+                named: named.named.0,
+                bytes: named.bytes.clone(),
+            })
+            .collect();
+        let loaded = AppModules::load(&host.0, &found.ir, &artefacts).ok()?;
+        let mut held = ScopedMap::new();
+        held.insert(&found.app, loaded);
+        let client = Client::over(Box::new(self.world.clone()));
+        Some(Self {
+            node: self.node,
+            desk: Arc::clone(&self.desk),
+            door: Arc::new(EgressDoor::new(client, &found.ir.doors, &self.refused())),
+            modules: Arc::new(HeldModules(held)),
+            world: self.world.clone(),
+            host: Some(Arc::clone(host)),
+            found: self.found.clone(),
+            api_names: self.api_names.clone(),
+            vault: self.vault.clone(),
+        })
+    }
+
+    fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>> {
+        match mint_running(actor) {
+            Ok(RunningScope::Actor(running)) => Some(running.app()),
+            Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+        }
+    }
+
+    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
+        self.found.as_ref()?.bundle_of(app)
+    }
+
+    /// This life of the node's own vault reads the value off the run's store, over the run's outside world, as serve's
+    /// does over its sockets, its steps going on as the run moves. A node of a run that keeps no vault, as one started with
+    /// no `--vault-store`, holds no value.
+    fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
+        let vault = self.vault.clone();
+        Box::pin(async move {
+            match vault {
+                Some(vault) => vault.0.key(key, version, call).await,
+                None => Some(call),
+            }
         })
     }
 }
@@ -161,6 +258,11 @@ pub(crate) struct Reach<'a> {
     pub(crate) modules: &'a Arc<HeldModules>,
     /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
     pub(crate) api_names: &'a [String],
+    /// What this node's life finds in the run's store as it runs, that store, and the engine an app found there has its
+    /// modules loaded by: the node's program finds such an app's work by these (`temper_host::node_task::OutsideWork`).
+    pub(crate) finding: Option<(FoundIn, FoundBundles, &'a Arc<FoundEngine>)>,
+    /// The vault this life of the node keeps, if the run tells its nodes of one (`Options::vault`).
+    pub(crate) vault: Option<NodeVault>,
 }
 
 /// Every node's outside work in a run.
@@ -204,7 +306,9 @@ impl NodesWork {
                 asked: vec![],
                 kept: vec![],
                 answers: BTreeMap::new(),
-                now_ms: 0,
+                elapsed_ms: 0,
+                mono_ms: 0,
+                wall_ms: 0,
                 random: Schedule::stream(seed.wrapping_add(node), "effects"),
                 runs: vec![],
             }));
@@ -218,13 +322,34 @@ impl NodesWork {
                     modules: Arc::clone(reach.modules),
                     desk: Arc::clone(&desk),
                     door: Arc::new(EgressDoor::new(client, doors, &refused)),
+                    world: reach.world.clone(),
+                    host: None,
+                    found: None,
+                    api_names: reach.api_names.to_vec(),
+                    vault: reach.vault.clone(),
                 };
                 (prefix.clone(), seam)
             });
-            OnNode {
-                work: OutsideWork::new(seams.collect::<Vec<_>>()),
-                desk,
+            let mut work = OutsideWork::new(seams.collect::<Vec<_>>());
+            if let Some((found_in, found, host)) = &reach.finding {
+                let seam = Seam {
+                    node,
+                    modules: Arc::new(HeldModules(ScopedMap::new())),
+                    desk: Arc::clone(&desk),
+                    door: Arc::new(EgressDoor::new(
+                        Client::over(Box::new(reach.world.clone())),
+                        &[],
+                        &refused,
+                    )),
+                    world: reach.world.clone(),
+                    host: Some(Arc::clone(host)),
+                    found: Some(found.clone()),
+                    api_names: reach.api_names.to_vec(),
+                    vault: reach.vault.clone(),
+                };
+                work = work.finding_others_by(found_in.clone(), seam);
             }
+            OnNode { work, desk }
         })
     }
 
@@ -234,12 +359,15 @@ impl NodesWork {
         self.on_node(node, seed, reach).work.heard(actor, epoch);
     }
 
-    /// This node's turn, at this time. Comes back with what it asked.
-    pub(crate) fn turn(&mut self, node: u64, now_ms: u64) -> Vec<Ask> {
+    /// This node's turn, at this time and at these readings of its node's monotonic and wall clocks. Comes back with
+    /// what it asked.
+    pub(crate) fn turn(&mut self, node: u64, (elapsed_ms, mono_ms, wall_ms): (u64, u64, u64)) -> Vec<Ask> {
         let Some(on) = self.on.get_mut(&node) else {
             return vec![];
         };
-        on.desk().now_ms = now_ms;
+        on.desk().elapsed_ms = elapsed_ms;
+        on.desk().mono_ms = mono_ms;
+        on.desk().wall_ms = wall_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)
     }
@@ -371,6 +499,9 @@ impl ProgramSeam for ProgramSeamHere {
     fn now_ms(&self) -> u64 {
         self.desk().wall_ms
     }
+    fn mono_ms(&self) -> u64 {
+        self.desk().mono_ms
+    }
 
     fn cluster_log(&self) -> Result<RunningScope, InputError> {
         mint_running(CLUSTER_LOG)
@@ -406,7 +537,7 @@ impl ProgramSeam for ProgramSeamHere {
     }
 
     /// What a node's program says goes to whoever runs it, and a run has no one there.
-    fn say(&self, _said: &str) {}
+    fn heard_at_start(&self, _said: &StartSaid) {}
 
     fn first_start<'a>(&'a self, config: &'a OperatorConfig) -> Self::Starting<'a> {
         Box::pin(program::asks_of_the_cluster_log(self, config))
@@ -429,6 +560,8 @@ type Underway = Pin<Box<dyn Future<Output = (Vec<StartReport>, Result<(), core::
 /// One life of one node's program: its seam, the program while it starts, and what its start said once it has ended.
 pub(crate) struct ProgramOfALife {
     pub(crate) boots: u64,
+    /// Its node's wall clock as it began, as serve reads `Node::now_ms` once `Node::start` returns.
+    pub(crate) boot_ms: Option<u64>,
     seam: ProgramSeamHere,
     starting: Option<Underway>,
     pub(crate) reports: Option<Vec<StartReport>>,
@@ -453,13 +586,18 @@ pub(crate) struct ProgramAsked {
 }
 
 impl ProgramOfALife {
-    /// A node's program begins for this life of it, as `temper-serve` runs it, with this configuration, following the
-    /// grants of each app it was started with whose policy reads one.
-    pub(crate) fn begins(boots: u64, config: OperatorConfig, followed: Vec<FollowedGrants>) -> Self {
+    /// A node's program begins for this life of it, at this time on its node's wall clock, as `temper-serve` runs it,
+    /// with this configuration, following the grants of each app it was started with whose policy reads one.
+    pub(crate) fn begins(
+        (boots, boot_ms): (u64, Option<u64>),
+        config: OperatorConfig,
+        followed: Vec<FollowedGrants>,
+    ) -> Self {
         let seam = ProgramSeamHere::default();
         let starting: Underway = Box::pin(program::node_program(seam.clone(), config, followed, ()));
         Self {
             boots,
+            boot_ms,
             seam,
             starting: Some(starting),
             reports: None,

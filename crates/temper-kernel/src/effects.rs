@@ -29,8 +29,8 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
-use crate::log::{Reader, put_bytes, put_count, put_text, read_value, write_value};
-use crate::module_call::ModuleEnded;
+use crate::log::{Reader, put_bytes, put_count, put_position, put_text, read_position, read_value, write_value};
+use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
 /// declares could have, since a declared name holds no `-`.
@@ -170,24 +170,6 @@ fn put_number(number: u64, out: &mut Vec<u8>) {
     temper_ir::encoding::write_u64(number, out);
 }
 
-fn put_optional_number(number: Option<u64>, out: &mut Vec<u8>) {
-    match number {
-        Some(number) => {
-            out.push(1);
-            put_number(number, out);
-        }
-        None => out.push(0),
-    }
-}
-
-fn read_optional_number(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
-    if reader.present()? {
-        Ok(Some(reader.number()?))
-    } else {
-        Ok(None)
-    }
-}
-
 fn read_attempt(reader: &mut Reader<'_>) -> Result<u32, InputError> {
     u32::try_from(reader.number()?).map_err(|_| InputError::Malformed {
         reading: "an attempt's number",
@@ -222,7 +204,7 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(end.tag());
-                put_optional_number(*retry_at, out);
+                put_position(*retry_at, out);
             }
             EffectEntry::Queried {
                 key,
@@ -234,7 +216,7 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
                 put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 out.push(u8::from(*done));
-                put_optional_number(*retry_at, out);
+                put_position(*retry_at, out);
             }
             EffectEntry::Outcome { key, outcome } => {
                 out.push(b'o');
@@ -269,13 +251,13 @@ pub(crate) fn read_effects(reader: &mut Reader<'_>) -> Result<(Vec<AskedEffect>,
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
                 end: AttemptEnd::from_tag(reader.byte()?)?,
-                retry_at: read_optional_number(reader)?,
+                retry_at: read_position(reader)?,
             },
             b'q' => EffectEntry::Queried {
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
                 done: reader.present()?,
-                retry_at: read_optional_number(reader)?,
+                retry_at: read_position(reader)?,
             },
             b'o' => EffectEntry::Outcome {
                 key: reader.text()?,
@@ -342,6 +324,18 @@ pub enum EffectAsk {
         ended: ModuleEnded,
         instructions: Count,
     },
+    /// The run of a calling module keyed so asks for its door call at this place, under this holder's epoch, having run
+    /// this many instructions. It answers with a [`crate::module_call::DoorGoAhead`]: the reply its journal holds there,
+    /// the go-ahead for a start it journals now, or a stop (S-MODULE-11).
+    DoorCall {
+        key: String,
+        place: u32,
+        request: DoorRequest,
+        epoch: u64,
+        instructions: Count,
+    },
+    /// That door call ended. It answers with what the journal holds of it then, which the module is handed.
+    DoorEnded { key: String, place: u32, heard: DoorHeard },
 }
 
 fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -461,6 +455,26 @@ impl EffectAsk {
                 ended.put(&mut out)?;
                 put_number(instructions.0, &mut out);
             }
+            Self::DoorCall {
+                key,
+                place,
+                request,
+                epoch,
+                instructions,
+            } => {
+                out.push(b'd');
+                put_text(key, &mut out)?;
+                put_number(u64::from(*place), &mut out);
+                request.put(&mut out)?;
+                put_number(*epoch, &mut out);
+                put_number(instructions.0, &mut out);
+            }
+            Self::DoorEnded { key, place, heard } => {
+                out.push(b'f');
+                put_text(key, &mut out)?;
+                put_number(u64::from(*place), &mut out);
+                heard.put(&mut out)?;
+            }
         }
         Ok(out)
     }
@@ -503,6 +517,18 @@ impl EffectAsk {
                 module: reader.name()?,
                 ended: ModuleEnded::read(&mut reader)?,
                 instructions: Count(reader.number()?),
+            },
+            b'd' => Self::DoorCall {
+                key: reader.text()?,
+                place: read_place(&mut reader)?,
+                request: DoorRequest::read(&mut reader)?,
+                epoch: reader.number()?,
+                instructions: Count(reader.number()?),
+            },
+            b'f' => Self::DoorEnded {
+                key: reader.text()?,
+                place: read_place(&mut reader)?,
+                heard: DoorHeard::read(&mut reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -653,6 +679,12 @@ pub enum GoAhead {
         /// The move a refusal goes on to, if the effect declares one.
         refused_path: Option<Name>,
         deadline: Milliseconds,
+        /// For a resend, how long the window of what its target keeps keys for and the effects' retry window has left at
+        /// its start's commit time. The reply gate may let the go-ahead go long after the start, and a resend is sent
+        /// only "inside the time the destination declares its target keeps keys (S-DOOR-12), after which the effect
+        /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
+        /// to begin. A first attempt has none, as the window bounds resends only.
+        window_left: Option<Milliseconds>,
     },
     No,
 }
@@ -666,6 +698,7 @@ impl GoAhead {
                 request,
                 refused_path,
                 deadline,
+                window_left,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -678,6 +711,13 @@ impl GoAhead {
                     None => out.push(0),
                 }
                 put_number(deadline.0, &mut out);
+                match window_left {
+                    Some(left) => {
+                        out.push(1);
+                        put_number(left.0, &mut out);
+                    }
+                    None => out.push(0),
+                }
             }
             Self::No => out.push(b'n'),
         }
@@ -692,6 +732,11 @@ impl GoAhead {
                 request: read_value(&mut reader)?,
                 refused_path: if reader.present()? { Some(reader.name()?) } else { None },
                 deadline: Milliseconds(reader.number()?),
+                window_left: if reader.present()? {
+                    Some(Milliseconds(reader.number()?))
+                } else {
+                    None
+                },
             },
             b'n' => Self::No,
             _ => {
@@ -710,6 +755,8 @@ impl GoAhead {
 #[derive(Clone, Debug)]
 pub(crate) struct WaitingEffect {
     pub(crate) asked: AskedEffect,
+    /// The record type of the record the asking move moved, whose action each path is (S-IR-05).
+    pub(crate) set: Name,
     pub(crate) request: Value,
     pub(crate) paths: OutcomePaths,
     pub(crate) principal: Principal,
@@ -774,6 +821,13 @@ impl WaitingEffect {
     /// An attempt begun at this time is inside what the destination's target keeps keys for and the dedup window.
     pub(crate) fn may_begin_at(&self, at: u64, destination: Option<&Destination>) -> bool {
         at.saturating_sub(self.asked_at) <= resend_window(destination)
+    }
+
+    /// How long after this time an attempt may still begin inside that window: none once it has ended.
+    pub(crate) fn window_left(&self, at: u64, destination: Option<&Destination>) -> u64 {
+        self.asked_at
+            .saturating_add(resend_window(destination))
+            .saturating_sub(at)
     }
 
     /// This attempt ended unknown and its destination's query has yet to end.
@@ -864,13 +918,16 @@ impl EffectsSoFar {
 
     /// Folds in what one commit, at this time, asks and journals.
     pub(crate) fn fold(&mut self, commit: &CommitRecord, time: u64) {
-        let asker = (&commit.principal, commit.trace_context.as_slice());
-        self.asked_now(
-            &commit.asked_effects,
-            &commit.follow_ons,
-            asker,
-            (commit.position, time),
-        );
+        // A move writes its own record first, so what asks an effect wrote one.
+        if let Some(own) = commit.written.first() {
+            let asker = (&commit.principal, commit.trace_context.as_slice(), &own.record);
+            self.asked_now(
+                &commit.asked_effects,
+                &commit.follow_ons,
+                asker,
+                (commit.position, time),
+            );
+        }
         self.journal(&commit.effect_journal, time);
     }
 
@@ -928,7 +985,7 @@ impl EffectsSoFar {
         &mut self,
         asked: &[AskedEffect],
         follow_ons: &[Planned<Value>],
-        (principal, trace_context): (&Principal, &[u8]),
+        (principal, trace_context, set): (&Principal, &[u8], &Name),
         (position, time): (u64, u64),
     ) {
         let calls = follow_ons.iter().filter_map(|one| match one {
@@ -941,11 +998,13 @@ impl EffectsSoFar {
             | Planned::ModuleCall { .. }
             | Planned::Grant { .. }
             | Planned::GiveUp { .. }
-            | Planned::Make { .. } => None,
+            | Planned::Make { .. }
+            | Planned::MakeMinted { .. } => None,
         });
         for (asked, (request, paths)) in asked.iter().zip(calls) {
             self.waiting.push(WaitingEffect {
                 asked: asked.clone(),
+                set: set.clone(),
                 request: request.clone(),
                 paths: paths.clone(),
                 principal: principal.clone(),

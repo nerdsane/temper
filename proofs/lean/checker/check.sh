@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds every proof, keeps what the theorems rest on in axioms.out, and runs every stored proof through
 # both checkers. Fails on a sorry, an extra axiom, a stale generated file, or a disagreement between the
-# checkers. It finds Lean by LEAN_BIN, or on PATH, and runs in a memory-limited scope as the gate's checks
-# do, because the gate has no command for it yet.
+# checkers. It finds Lean by LEAN_BIN, or on PATH, and runs in a memory-limited scope as the checks
+# do, because `temper-v2` has no command for it yet.
 set -euo pipefail
 cd "$(dirname "$0")"
 if [ -n "${LEAN_BIN:-}" ]; then export PATH="$LEAN_BIN:$PATH"; fi

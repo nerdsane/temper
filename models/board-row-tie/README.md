@@ -1,13 +1,13 @@
-# What ties the board model's node to the real pointers turn
+# What ties the board model's node to the code's pointers turn
 
-`src/main.rs` compiles the board model's own `model.rs` and `props.rs` with `temper-kernel` and `temper-host`, takes seeded walks of the whole model, and asks each step of the real code too: a node's steps of `Pointers::turn` in `temper_host::pointers`, a handler's start of `ServedMachine::can_serve`, and the control actor's steps of the real control actor, as `models/board-tie` does. No node is in memory. The node's board is rows in memory, keyed by `board_key` as the host keys them, and what `NodeFacts` says is the model's own state: what is open is the model's open handlers, by id, and how an actor stands is what the model's claims and snapshots say. Whatever drives the node is the walk, and it keeps a driver's one contract, that a turn's work is done before the next turn.
+`src/main.rs` compiles the board model's own `model.rs` and `props.rs`, from `kernel/stateright/board-held` (the copy that keeps a restore's window per life, so it holds at two restarts; the first `board`, retired on 13 November under decision 204 (b), failed two properties there with no plant), with `temper-kernel` and `temper-host`, takes seeded walks of the whole model, and asks each step of the code too: a node's steps of `Pointers::turn` in `temper_host::pointers`, a handler's start of `ServedMachine::can_serve`, and the control actor's steps of the kernel's control actor, as `models/board-tie` does. No node is in memory. The node's board is rows in memory, keyed by `board_key` as the host keys them, and what `NodeFacts` says is the model's own state: what is open is the model's open handlers, by id, and how an actor stands is what the model's claims and snapshots say. Whatever drives the node is the walk, and it keeps a driver's one contract, that a turn's work is done before the next turn.
 
 At each step the two must agree on:
 
 - **What the row names.** The board's pointer row against the model's `row`, after every step, and what each turn moves it to against what the model's node adopts.
 - **What is drained.** What the code's turn keeps as older against the model's `older`, both cut to what is still open. Nothing the code writes shows that before the barrier moves, so it's read off `Pointers`' `Debug`.
 - **What a handler serves under.** A handler the model starts is under the row; the code's start hook serves only on a row, and the row it serves under is the model's. A start before this life's first read waits on both sides, and tells the node so.
-- **When a deploy is answered.** The board's barrier row against the model's `passed` after every turn, both ways: the code's barrier passes only where the model's node gives the answer, and the model's gives it only where the code's passes. An ask for the answer is asked of the real control actor, which says `Answered` exactly when the model's `Answer` can be taken.
+- **When a deploy is answered.** The board's barrier row against the model's `passed` after every turn, both ways: the code's barrier passes only where the model's node gives the answer, and the model's gives it only where the code's passes. An ask for the answer is asked of the code's control actor, which says `Answered` exactly when the model's `Answer` can be taken.
 - **What the node asks, and for whom it loads.** A turn asks for the pointer exactly when the model's node is behind with room for an ask, and what that ask reads is what the model's reads. It loads for an older life exactly the actors the model's node claims.
 
 A turn of the code's is the model's steps in the code's order: the reply heard, what was on the board (`TakeSignals`, `OlderLifeSettles`), the ask, and the answer. The turn after one that moved the row comes at once. Between a turn that moved the row and the row's move on the board, a handler may start, and it reads the old row: in the model it started before the reply was heard. That is F-1's window, and the walk puts up to two handlers in it. Without `open_work_is_read_after_the_row_moves` the model holds the move as `moving`, and the walk holds the code's row until the model's `MoveTheRow`.
@@ -27,13 +27,13 @@ It holds eight of the model's rules, the row in `checks/models-of-the-rest/walks
 | `a_position_heard_while_asking_stays_wanted` | `heard`'s `on.wants <= wanted` | `two-asks` seed 11: the code asks again for what it heard while asking, and the model's node wouldn't |
 | `each_ask_remembers_what_it_is_from_before` | the same, with `Asked::Pointer`'s `wanted` | `two-asks` seed 81: the same |
 
-The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restart` with two actors, 100 steps each. Half hold a restart until a deploy has landed, so a later life has one to answer while an older life names what it held. They fail as saying too little under 100 swaps, 30 drains, 15 handlers between a turn and its row, 100 barrier passes, 30 answers, 100 waiting starts or 10 loads for an older life. What one run reached is in the board model's `RESULTS.md`.
+The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restart` with two actors, 100 steps each. Half hold a restart until a deploy has landed, so a later life has one to answer while an older life names what it held. They fail as saying too little under 100 swaps, 30 drains, 15 handlers between a turn and its row, 100 barrier passes, 30 answers, 100 waiting starts or 10 loads for an older life. What one run reached, when the walk compiled the first `board`, was in that model's `RESULTS.md`, which went with it on 13 November (decision 204 (b)); it stands in git at main 12d937200. The walks restart at most once, so the queue of late writes this keeps never holds two.
 
 ## What it doesn't reach
 
 - `the_row_moves_only_after_the_reply_check`: a reply leaves only once its check passes, which the runtime does and nothing here does. The walk hands a reply over only when the model's node can hear it.
 - `a_restore_stops_at_the_first_snapshot`: what an older life's write does to a restore is the runtime's, and the actors' logs here are the model's alone.
-- `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` are `models/board-tie`'s. This walk asks the control steps of the real control actor too, and holds them the same way, but its row in `walks.txt` doesn't name them.
+- `only_an_admitted_bundle_deploys`, `a_deploy_commits_only_from_its_parent` and `a_start_with_no_end_ends_unknown` are `models/board-tie`'s. This walk asks the control steps of the code's control actor too, and holds them the same way, but its row in `walks.txt` doesn't name them.
 - A background pass: the walk's app has no converters.
 - More than one node, faults, time and the simulator's driver. It's no scenario, and proves nothing about a node under faults.
 
@@ -42,7 +42,7 @@ The walks take 300 seeds at each of `default`, `restart`, `two-asks` and `restar
 - **F-3.** The code settles an older life only when someone asks for an answer, in every life, and looks again only when asked again. An actor this life has claimed whose first snapshot is on its way counts as unsettled. The model's first life is settled from its start, a later one settles with no second ask, and it waits only for actors an older life names. So the code's barrier can pass later than the model's, never sooner. Where the model's node would give the answer and the code's older life isn't settled, the walk counts it and doesn't take the model's step. A second ask the model folds into the first still goes to the code.
 - **F-4.** The code's control actor tells its node the head on every request it answers, while the node hasn't adopted it. The model's node hears only a deploy, an ask for an answer and a waiting start. So the code's node can read its pointer sooner than the model's. The walk puts on the board only what the model's step tells, and counts the code's tells ahead of what the model's node knows.
 
-Neither breaks what the model holds: each is the code waiting longer or reading sooner. `RESULTS.md` of the board model has them.
+Neither breaks what the model holds: each is the code waiting longer or reading sooner. `docs/MODELS.md` has them.
 
 ## Tried from the code
 

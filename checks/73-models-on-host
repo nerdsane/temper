@@ -34,7 +34,7 @@ def said(word):
 
 
 def build(crate, target):
-    """Builds a model where it stands, as the gate's other builds do, and returns its binary."""
+    """Builds a model where it stands, as the checks' other builds do, and returns its binary."""
     manifest = (MODELS / crate / "Cargo.toml").read_text()
     package = re.search(r'^name = "(.*)"', manifest, re.M)[1]
     built = subprocess.run(

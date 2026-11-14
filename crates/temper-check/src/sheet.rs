@@ -1,14 +1,3 @@
-//! An app's policy sheet (S-POLICY-08), rendered from the IR the one loader took and what admission found, and never
-//! written by hand. It reads the same typed data Cedar and the prover do, and only reads it: what it needs of an
-//! effect or a follow-on is in `loader_checks::sheet_reads`, and an expression with no sentence goes by its one printed
-//! form.
-//!
-//! Admission renders it, since only admission knows each rule's verdict, and journals its lines in the verdict's
-//! record, which is what a serving node reads (C-15). A node links none of this crate.
-//!
-//! The sheet says nothing of any record, so an answer holding it holds no record data and has nothing for the read
-//! door to withhold (S-READ-01).
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -33,15 +22,12 @@ use crate::loader_checks::sheet_reads::{
     StatusAfter, grant_changes, is_personal, personal_flows, personal_inputs, starting_status, status_writes,
 };
 
-/// What the checks run off the admission path found in an app (S-VERIFY-04, S-VERIFY-10). None is a check that has
-/// not run, which says nothing of the app: a surviving mutant refuses nothing and only shows here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OffPathFindings {
     pub guided_search: Option<Vec<String>>,
     pub surviving_mutants: Option<Vec<String>>,
 }
 
-/// What a sheet is rendered from.
 #[derive(Clone, Copy, Debug)]
 pub struct SheetFacts<'a> {
     pub app: &'a App,
@@ -50,19 +36,15 @@ pub struct SheetFacts<'a> {
     pub off_path: &'a OffPathFindings,
 }
 
-/// Where a row of the table starts from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromState {
-    /// A first move, on an absent record.
     Absent,
     Status(Name),
 }
 
-/// Where a transition goes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ToState {
     Status(Name),
-    /// To whichever status the move computes.
     Computed,
 }
 
@@ -76,12 +58,10 @@ pub struct Transition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatusShown {
     pub name: Name,
-    /// No action leaves it.
     pub is_final: bool,
     pub says: Option<String>,
 }
 
-/// One record type's state diagram.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StateDiagram {
     pub record: Name,
@@ -91,7 +71,6 @@ pub struct StateDiagram {
     pub transitions: Vec<Transition>,
 }
 
-/// One input key of a shape, as another app sends it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShapeKey {
     pub name: Name,
@@ -99,7 +78,6 @@ pub struct ShapeKey {
     pub personal: bool,
 }
 
-/// An action another app may message, with its shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedAction {
     pub action: Name,
@@ -108,7 +86,6 @@ pub struct PublishedAction {
     pub keys: Vec<ShapeKey>,
 }
 
-/// One message input an import's pinned contract holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinnedInput {
     pub action: Name,
@@ -122,31 +99,22 @@ pub struct ImportShown {
     pub inputs: Vec<PinnedInput>,
 }
 
-/// One cell of the table of action by principal by from-state. None for `who` is an action no statement names, so
-/// its moves are refused to everyone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveCell {
+    pub record: Name,
     pub action: Name,
     pub who: Option<Who>,
     pub from: FromState,
     pub decision: Decision,
-    /// The condition it holds under, printed.
     pub when: Option<String>,
 }
 
-/// What a read is of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadOf {
-    Field {
-        record: Name,
-        field: Name,
-        personal: bool,
-    },
-    /// What the kernel keeps for the app.
+    Field { record: Name, field: Name, personal: bool },
     Part(Name),
 }
 
-/// One row of the table of who may read what. None for `who` is a field no statement lets anyone read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadCell {
     pub of: ReadOf,
@@ -155,15 +123,14 @@ pub struct ReadCell {
     pub when: Option<String>,
 }
 
-/// One action's guard, link by link, by the sentence the spec writes for each.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuardShown {
+    pub record: Name,
     pub action: Name,
     pub says: Option<String>,
     pub sentences: Vec<String>,
 }
 
-/// One rule, by its sentence and with its verdict. No verdict is a rule whose step never ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleShown {
     pub name: String,
@@ -172,19 +139,16 @@ pub struct RuleShown {
     pub verdict: Option<RuleOutcome>,
 }
 
-/// What a module's contract proves, and what it leaves (S-MODULE-08).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleShown {
     pub name: String,
     pub form: String,
     pub source_hash: String,
     pub proves: Vec<String>,
-    /// Guards at the boundary check these on the move that takes the answer, and nothing proves them.
     pub checked_at_the_boundary: Vec<String>,
     pub leaves_unchecked: Vec<String>,
 }
 
-/// One outside door and what it declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorShown {
     pub name: String,
@@ -195,7 +159,6 @@ pub struct DoorShown {
     pub deadline_ms: u64,
 }
 
-/// A personal value a move hands to a door.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FlowShown {
     pub action: Name,
@@ -203,7 +166,6 @@ pub struct FlowShown {
     pub field: Name,
     pub door: Name,
     pub through: Option<Name>,
-    /// Is the door declared to carry personal data? S-LOG-08 refuses a flow into one that is not.
     pub declared: bool,
 }
 
@@ -222,8 +184,6 @@ pub struct RouteShown {
     pub action: Name,
 }
 
-/// A power the app holds as the app principal: only what its statements and its grant moves say, and nothing it says of
-/// itself. Inside a follow-on with no person behind it the app has these and no others (S-POLICY-07).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PowerShown {
     pub what: String,
@@ -231,7 +191,6 @@ pub struct PowerShown {
     pub when: Option<String>,
 }
 
-/// Each section of an app's sheet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicySheet {
     pub bundle: String,
@@ -251,11 +210,9 @@ pub struct PolicySheet {
     pub routes: Vec<RouteShown>,
     pub powers: Vec<PowerShown>,
     pub off_path: OffPathFindings,
-    /// What the verdicts rest on, each list by its heading.
     pub basis: Vec<(&'static str, Vec<String>)>,
 }
 
-/// A type in the words a shape shows it.
 fn type_words(ty: &Type, depth: DepthLeft) -> String {
     let Ok(below) = depth.deeper() else {
         return "...".to_string();
@@ -303,7 +260,6 @@ fn sentence_text(sentence: &Sentence) -> String {
     sentence.0.to_string()
 }
 
-/// Bytes as the sheet shows a hash.
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -321,7 +277,6 @@ fn from_states(sources: &Sources) -> Vec<FromState> {
     }
 }
 
-/// The edges of a status write from these states. An unnamed one goes to what the move computes.
 fn edges(action: &Name, from: &[FromState], after: &StatusAfter, out: &mut Vec<Transition>) {
     for start in from {
         let targets: Vec<ToState> = match after {
@@ -338,7 +293,6 @@ fn edges(action: &Name, from: &[FromState], after: &StatusAfter, out: &mut Vec<T
     }
 }
 
-/// Every edge of one record type's diagram, its own moves' and those of a parent's moves that write a child.
 fn transitions_of(app: &App, record: &Record) -> Vec<Transition> {
     let mut out = Vec::new();
     let every_status: Vec<FromState> = record
@@ -445,12 +399,10 @@ fn published_shown(app: &App, action: &Action) -> PublishedAction {
     }
 }
 
-/// A statement's condition, printed.
 fn when_of(statement: &Statement) -> Option<String> {
     statement.condition.as_ref().map(printed)
 }
 
-/// Each cell of the table of action by principal by from-state.
 fn move_cells(app: &App) -> Vec<MoveCell> {
     let mut cells = Vec::new();
     for action in &app.actions {
@@ -459,13 +411,16 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
             .statements
             .iter()
             .filter(|statement| match &statement.what {
-                What::Moves { actions, .. } => actions.iter().any(|named| named.0 == action.name),
+                What::Moves { record, actions } => {
+                    record.0 == action.record && actions.iter().any(|named| named.0 == action.name)
+                }
                 What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
             })
             .collect();
         for from in from_states(&action.sources) {
             for statement in &naming {
                 cells.push(MoveCell {
+                    record: action.record.clone(),
                     action: action.name.clone(),
                     who: Some(statement.who.clone()),
                     from: from.clone(),
@@ -475,6 +430,7 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
             }
             if naming.is_empty() {
                 cells.push(MoveCell {
+                    record: action.record.clone(),
                     action: action.name.clone(),
                     who: None,
                     from,
@@ -487,8 +443,6 @@ fn move_cells(app: &App) -> Vec<MoveCell> {
     cells
 }
 
-/// Each row of the table of who may read which records and fields. A field no statement permits still has its row,
-/// since no one may read it.
 fn read_cells(app: &App) -> Vec<ReadCell> {
     let mut cells = Vec::new();
     for record in &app.records {
@@ -567,8 +521,6 @@ fn what_words(what: &What) -> String {
     }
 }
 
-/// Who a statement is about, in the words of the sheet. A statement on every person covers guests too, so this says so
-/// (S-POLICY-11).
 fn who_words(who: &Who) -> String {
     match who {
         Who::Caller(CallerKind::Person) => "any person, guests included".to_string(),
@@ -589,6 +541,7 @@ fn form_words(form: &RuleForm) -> String {
         RuleForm::SingleRecord { record, .. } => format!("each {}", record.as_str()),
         RuleForm::CrossRecord { .. } => "across records".to_string(),
         RuleForm::Liveness { .. } => "liveness".to_string(),
+        RuleForm::RecordLiveness { record, .. } => format!("liveness of each {}", record.as_str()),
         RuleForm::Step { record, .. } => format!("each move on {}", record.as_str()),
         RuleForm::Policy { who, what, decides } => format!(
             "about the policy: {} {} {}",
@@ -609,14 +562,20 @@ fn rule_shown(rule: &Rule, record: &VerdictRecord) -> RuleShown {
     }
 }
 
-/// What a contract proves, and what it leaves. Its types are all it promises unless a constraint says more, so a
-/// contract that proves one small claim of a module that does much else says only that one (S-MODULE-08).
-fn module_shown(contract: &ModuleContract) -> ModuleShown {
+const NOT_PROVED: &str =
+    "not proved by this verdict, which holds no build of it, and what follows is only what its contract claims";
+
+fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShown {
     let mut proves = vec![format!(
         "given any {}, it answers only a {}",
         type_shown(&contract.input),
         type_shown(&contract.answer)
     )];
+    // A module whose step did not run, or refused it, is proved of nothing here, whatever its contract claims.
+    let named = contract.name.as_str();
+    if !record.modules.iter().any(|line| line.split(' ').next() == Some(named)) {
+        proves.insert(0, NOT_PROVED.to_string());
+    }
     let mut checked_at_the_boundary = Vec::new();
     for constraint in &contract.constraints {
         let says = format!("{}: {}", constraint.answer.as_str(), printed(&constraint.holds));
@@ -662,7 +621,6 @@ fn reach_words(reach: &Reach) -> String {
     }
 }
 
-/// What the kernel does after an unknown outcome, by what the destination declares (S-DOOR-12).
 fn resends_words(destination: &Destination) -> String {
     if destination.at_most_once {
         return "never: an unknown outcome is final".to_string();
@@ -768,8 +726,6 @@ fn grantable_words(what: &Grantable) -> String {
     }
 }
 
-/// What this app may do as the app principal: what a statement on the app kind says, and each grant one of its moves
-/// asks its control actor for.
 fn powers_shown(app: &App) -> Vec<PowerShown> {
     let on_the_app = app
         .policy
@@ -784,15 +740,15 @@ fn powers_shown(app: &App) -> Vec<PowerShown> {
         })
         .collect();
     for action in &app.actions {
+        let named = if app.shares_move_name(action) {
+            format!("{} of {}", action.name.as_str(), action.record.as_str())
+        } else {
+            action.name.as_str().to_string()
+        };
         for change in grant_changes(action) {
             let verb = if change.gives { "gives" } else { "takes" };
             powers.push(PowerShown {
-                what: format!(
-                    "the move {} {} {}",
-                    action.name.as_str(),
-                    verb,
-                    grantable_words(&change.what)
-                ),
+                what: format!("the move {named} {verb} {}", grantable_words(&change.what)),
                 decision: Decision::Permit,
                 when: None,
             });
@@ -801,7 +757,6 @@ fn powers_shown(app: &App) -> Vec<PowerShown> {
     powers
 }
 
-/// What the verdicts rest on, each list by its heading (S-VERIFY-03).
 fn basis_shown(record: &VerdictRecord) -> Vec<(&'static str, Vec<String>)> {
     let basis = &record.basis;
     let tools = basis
@@ -818,7 +773,6 @@ fn basis_shown(record: &VerdictRecord) -> Vec<(&'static str, Vec<String>)> {
     ]
 }
 
-/// The sheet of this app, from nothing but these facts.
 pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
     let app = facts.app;
     let doors: Vec<DoorShown> = destinations_of(app).map(door_shown).collect();
@@ -840,13 +794,18 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
             .actions
             .iter()
             .map(|action| GuardShown {
+                record: action.record.clone(),
                 action: action.name.clone(),
                 says: action.sentence.as_ref().map(sentence_text),
                 sentences: action.guard.iter().map(|link| sentence_text(&link.sentence)).collect(),
             })
             .collect(),
         rules: app.rules.iter().map(|rule| rule_shown(rule, facts.record)).collect(),
-        modules: app.module_contracts.iter().map(module_shown).collect(),
+        modules: app
+            .module_contracts
+            .iter()
+            .map(|contract| module_shown(contract, facts.record))
+            .collect(),
         doors,
         flows: flows_shown(app),
         secrets: secrets_shown(app),
@@ -857,10 +816,6 @@ pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
     }
 }
 
-// ---- the sheet's lines ----
-
-/// An author's or a declaration's words as one cell of one line: a record holds a value per line, and a table's bar
-/// is its own.
 fn cell(text: &str) -> String {
     let mut out = String::new();
     for character in text.chars() {
@@ -889,7 +844,6 @@ fn row(cells: &[String]) -> String {
     format!("| {} |", cells.join(" | "))
 }
 
-/// A table, or a line that says it has no rows, so nothing reads as left out.
 fn table(out: &mut Vec<String>, columns: &[&str], rows: Vec<Vec<String>>) {
     if rows.is_empty() {
         out.push("None.".to_string());
@@ -914,7 +868,6 @@ fn from_word(from: &FromState) -> String {
     }
 }
 
-/// What a transition's end reads as in the diagram, whose names are all a declared name's characters.
 const COMPUTED: &str = "computed_by_the_move";
 
 fn diagram_lines(diagram: &StateDiagram, out: &mut Vec<String>) {
@@ -1004,7 +957,6 @@ fn read_of_words(of: &ReadOf) -> (String, String, String) {
     }
 }
 
-/// What `found` says of a check that ran or did not.
 fn off_path_lines(out: &mut Vec<String>, check: &str, found: Option<&Vec<String>>) {
     match found {
         None => out.push(format!("{check}: has not run.")),
@@ -1024,7 +976,6 @@ fn verdict_word(verdict: Option<RuleOutcome>) -> String {
 }
 
 impl PolicySheet {
-    /// What anyone holding the app's id may read of it (S-TENANT-02): each action it publishes, with its shape.
     pub fn published_lines(&self) -> Vec<String> {
         let rows = self.published.iter().map(|action| {
             vec![
@@ -1039,7 +990,6 @@ impl PolicySheet {
         out
     }
 
-    /// The whole sheet, one line of text at a time, each of them able to sit on one line of a record.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![
             format!("# Policy sheet of bundle {}", cell(&self.bundle)),
@@ -1062,7 +1012,6 @@ impl PolicySheet {
         out
     }
 
-    /// Imports, what the app publishes, and who may do and read what.
     fn declared_lines(&self, out: &mut Vec<String>) {
         heading(out, "Imports, each with its pinned contract");
         let imports = self.imports.iter().map(|import| {
@@ -1114,7 +1063,6 @@ impl PolicySheet {
         );
     }
 
-    /// Guards and rules by their sentences, with each rule's verdict and what it rests on, and each module's contract.
     fn judged_lines(&self, out: &mut Vec<String>) {
         heading(out, "Guards, each by its sentence");
         let mut guards = Vec::new();
@@ -1179,7 +1127,6 @@ impl PolicySheet {
         );
     }
 
-    /// Outside doors, the personal values that flow into them, secret handles, inbound routes and the app's powers.
     fn door_lines(&self, out: &mut Vec<String>) {
         heading(out, "Outside doors");
         let doors = self.doors.iter().map(|door| {
@@ -1263,7 +1210,6 @@ impl PolicySheet {
         table(out, &["power", "decision"], powers.collect());
     }
 
-    /// What the checks off the admission path found.
     fn found_lines(&self, out: &mut Vec<String>) {
         heading(out, "What checks off the admission path found");
         off_path_lines(out, "Guided search (S-VERIFY-04)", self.off_path.guided_search.as_ref());

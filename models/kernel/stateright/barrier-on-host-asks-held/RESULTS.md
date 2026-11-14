@@ -1,8 +1,10 @@
 # barrier-on-host-asks-held: runs
 
-10 November 2026, on workspace-temper-v2-5 through `run/ws-run`, under a 12 to 14 GB address-space cap: the searches, `cycles` and `races` at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:27 to 09:01 UTC; the two commits differ only in README files and `docs/MODELS.md`). Nothing here is a proof. "holds" means the search finished with the property holding at that size. Every search below ran to its end, and every witness was reached unless its row says not. No gate runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
+> The first `barrier-on-host-asks`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `barrier-on-host-asks` or `../barrier-on-host-asks`, it means that copy as it stood at main `12d937200`.
 
-## The gate's size
+10 November 2026, on workspace-temper-v2-5 through `run/ws-run`, under a 12 to 14 GB address-space cap: the searches, `cycles` and `races` at `35a45c890` (08:15 to 08:22 UTC), the plants at `11cf88283` (08:27 to 09:01 UTC; the two commits differ only in README files and `docs/MODELS.md`). Nothing here is a proof. "holds" means the search finished with the property holding at that size. Every search below ran to its end, and every witness was reached unless its row says not. No check runs this model until its `79` rows land, which wait on Sesh's words (branch `work/models-held-c-pins`).
+
+## The checks' size
 
 `default` is `../barrier-on-host-asks`'s: 3 lives (two up, one that may join at any moment), c and b, 1 change with 2 tries, 1 move, 1 handler read, 1 task reply, 1 steal, no crash, 1 hand-off.
 
@@ -79,4 +81,4 @@ The round's bounds lifted, each as its control (BFS, four threads): `race-join-j
 
 ## Not run
 
-`base-spare` (more than 66 million states at 900 s on `../barrier-on-host-asks`), `default-two-nohandoff`, `base-n3-nocrash`, `base-g-nocrash`, three changes, a second crash; any plant at `default`; `cycles` on any plant, so `an-adopt-never-reaches-a-joiner`'s catch by `each_change_is_eventually_answered` is a dead end at that size, not a cycle check (the round's BA-4); anything on a real bucket or in the simulator. The new rule and witness were chosen and raced by the agent that wrote this copy, which wrote none of `../barrier-on-host-asks` nor the round's plants, so no independent round has tried them.
+`base-spare` (more than 66 million states at 900 s on `../barrier-on-host-asks`), `default-two-nohandoff`, `base-n3-nocrash`, `base-g-nocrash`, three changes, a second crash; any plant at `default`; `cycles` on any plant, so `an-adopt-never-reaches-a-joiner`'s catch by `each_change_is_eventually_answered` is a dead end at that size, not a cycle check (the round's BA-4); anything on an object store's bucket or in the simulator. The new rule and witness were chosen and raced by the agent that wrote this copy, which wrote none of `../barrier-on-host-asks` nor the round's plants, so no independent round has tried them.

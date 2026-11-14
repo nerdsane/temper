@@ -1,36 +1,11 @@
-//! An app's rules as questions for the solvers (S-VERIFY-03, S-VERIFY-05), in the language the small checker reads.
-//! What each question means is what `proofs/lean/translation/Translation/Questions.lean` says: by induction over moves, each action on what
-//! a rule reads keeps the rule, with other records standing as functions of an id, so one question covers any
-//! number of records. The moves are the one step's own, run over solver terms (`sorted_terms`), so nothing here
-//! says what an action does.
-//!
-//! A question is what would be false of a rule: a fact that can hold only if some move breaks it. So `unsat`
-//! says no move does, and only a proof the checker accepts makes that count.
-//!
-//! This differs from Lean's model where the IR is richer than it, and in how it asks:
-//!
-//! - One question per rule, not one per action. The disjunction of what would break the rule under each move
-//!   is unsatisfiable exactly when each is, each action having inputs of its own. A move that leaves what the
-//!   rule reads as it was has no disjunct, since it could only say a thing and its negation. B-04 charges each
-//!   start of a solver, and its numbers leave a rule room for two.
-//! - A status and any other sum are closed datatypes. Lean's `Valid` takes any string for a status, so a proof
-//!   here is not yet a proof of that: `a_question_about_declared_statuses_is_not_valid`.
-//! - A cross-record rule is one formula over whole tables with quantifiers, as `temper-ir` holds it, where Lean
-//!   has "for any two different records". Its hypothesis and conclusion are the whole rule.
-//! - A move may write children of its entity group, and each record of the rule's type it writes is asked about.
-//!   Lean's moves write one record.
-//! - Text is a declared sort, with its literals distinct by an assert, as Lean's strings are.
-//! - A value this language has no form for is left unknown (`sorted_terms`), which can only lose a proof.
-//! - A liveness rule has no question yet. `leads_to_outline` in the IR is a list of states, and Lean's outline
-//!   names a follow-on and the actions that arrive, and nothing lowers one to the other. So none is proven.
-
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::expr::{BindOp, Expr, UnaryOp};
+use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, UnaryOp};
 use temper_ir::kinds::rule::{Rule, RuleForm};
 /*@ use temper_ir::kinds::rule::HelperFact; @*/
 use temper_ir::limits::{Below, DepthLeft, RECURSION};
@@ -46,12 +21,10 @@ use crate::checker::verdict::{Reach, RuleKind};
 
 /*@ data { @*/
 
-/// One rule, as the solvers are asked about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleObligation {
     pub rule: Name,
     pub kind: RuleKind,
-    /// The questions that prove it, each to come back unsatisfiable, or why it has none.
     pub questions: Result<Vec<String>, NoQuestion>,
 }
 
@@ -59,21 +32,14 @@ pub struct RuleObligation {
 
 /*@ verus! { @*/
 
-/// Why a rule has no question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoQuestion {
-    /// A liveness rule: nothing lowers the IR's outline to what Lean's questions read.
     LivenessHasNoOutlineLowering,
-    /// A rule about the policy reads no record, so it is the policy's own check that holds it (S-VERIFY-10).
     PolicyIsReadByItsOwnCheck,
-    /// Its value on the records after a move is one this language has no form for.
     ReadsWhatHasNoForm,
-    /// The step could not run on one of its moves over solver terms.
     StepCouldNotRun,
 }
 
-/// How the moves of a rule go into questions. The gate asks one per rule. `checks/explorer` also measures one
-/// per move, which is how Lean's model says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asking {
     OnePerRule,
@@ -87,8 +53,6 @@ pub open spec fn texts(items: Seq<String>) -> Seq<Seq<char>> {
 }
 @*/
 
-/// What a question says of what the step runs over, and the text it says it in: no proof here reads that text, and
-/// `docs/TRUSTED-BASE.md` says so. `OnSortedTerms` is this.
 pub trait Texts: ValueSide {
     /*@
     /// A solver's text for these together, for any one of them, for not this and for this only if that.
@@ -165,20 +129,15 @@ pub trait Texts: ValueSide {
     /*@ ensures same == (one@ == other@), @*/;
 }
 
-/// What a question asks of what the step runs over, past the step: where a move begins, and what its terms say as
-/// text. `OnSortedTerms` is this, and each says only what it reads.
 pub trait Asks<'a>: Texts {
     fn moved_id_of(&mut self) -> Self::Term /*@ named id @*/
     /*@ ensures id == Self::the_moved_id(), @*/;
 
-    /// A move of this action, in this case of its own record, begins.
     fn beginning_move(&mut self, action: &'a Action, own: Option<bool>)
     /*@ ensures final(self).answers() == Self::answers_on_move(*action, own), @*/;
 
-    /// What it must meet to go through.
     fn ending_move(&mut self) -> Vec<String>;
 
-    /// A rule is read on what a move of this action, in this case, left.
     fn reading_after(&mut self, action: &'a Action, own: Option<bool>)
     /*@ ensures final(self).answers() == Self::answers_on_move(*action, own), @*/;
 
@@ -199,13 +158,10 @@ pub trait Asks<'a>: Texts {
     /*@ ensures text@ == Self::question_of_fact(fact@), @*/;
 }
 
-/// One case of one action, over solver terms.
 struct OneMove<'a, T> {
     action: &'a Action,
-    /// Whether its own record is there before it.
     own: Option<bool>,
     moved: Transition<T>,
-    /// All it must meet to go through.
     conditions: Vec<String>,
 }
 
@@ -427,7 +383,7 @@ spec fn asks_of_move<S: Texts>(
                 assumed.len() == 0 && owed.len() == 0
             }
         },
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => false,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => false,
     }
 }
 
@@ -540,7 +496,6 @@ spec fn what_breaks_it<S: Texts>(conditions: Seq<Seq<char>>, assumed: Seq<Seq<ch
 }
 @*/
 
-/// The cases of an action: an opening action moves a record that is there, and makes one that is not.
 fn own_record_cases(action: &Action) -> Vec<Option<bool>> /*@ named cases @*/
 /*@ ensures cases@ == cases_of(*action), @*/
 {
@@ -563,8 +518,6 @@ fn own_record_cases(action: &Action) -> Vec<Option<bool>> /*@ named cases @*/
     }
 }
 
-/// Every move of an app over solver terms, and the actions whose step could not run. A move that can't run is
-/// no proof of anything, so a rule gets no question while one is left out.
 fn moves_of<'a, S: Asks<'a>>(
     app: &'a App,
     side: &mut S,
@@ -680,7 +633,6 @@ fn moves_of<'a, S: Asks<'a>>(
     (moves, could_not_run)
 }
 
-/// What the rules say on these records.
 struct Reading<'a, S> {
     app: &'a App,
     side: S,
@@ -752,7 +704,6 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         }
     }
 
-    /// The helper facts on these tables: each can be assumed before a move, and each must hold after it.
     fn helpers_on(&mut self, rule: &Rule, tables: &Tables<S::Term>, depth: &Below) -> Option<Vec<String>> /*@ named said @*/
     /*@
         requires
@@ -791,8 +742,6 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         Some(said)
     }
 
-    /// What a move may assume and what it owes for a rule on one record: every record of its type the move wrote.
-    /// `None` if the rule can't be written on what the move left.
     fn single_record(
         &mut self,
         record: &Name,
@@ -886,7 +835,6 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
         Some((assumed, owed))
     }
 
-    /// What this move may assume and what it owes for this rule.
     fn of_move(
         &mut self,
         rule: &Rule,
@@ -948,7 +896,7 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
                     nothing
                 }
             }
-            RuleForm::Liveness { .. } | RuleForm::Policy { .. } => return None,
+            RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => return None,
         };
         /*@ let ghost (asked_assumed, asked_owed) = (texts(asks.0@), texts(asks.1@)); @*/
         /*@
@@ -975,7 +923,6 @@ impl<'a, S: Asks<'a>> Reading<'a, S> {
     }
 }
 
-/// Has this move written a record of this type?
 fn wrote_one_of<T>(written: &[(Name, T)], record: &Name) -> bool /*@ named wrote @*/
 /*@ ensures wrote == has_written(written@, *record), @*/
 {
@@ -991,8 +938,6 @@ fn wrote_one_of<T>(written: &[(Name, T)], record: &Name) -> bool /*@ named wrote
     false
 }
 
-/// What would break the rule under one move, or nothing if this move can't: it wrote none of what the rule reads,
-/// or what it owes is what it may assume.
 fn breaking<S: Texts>(conditions: &[String], assumed: &[String], owed: &[String]) -> Option<String> /*@ named broken @*/
 /*@
     ensures
@@ -1115,7 +1060,6 @@ spec fn each_breaking(broken: Seq<Seq<char>>, facts: Seq<Option<Seq<char>>>, cou
 }
 @*/
 
-/// What a rule's questions are, given what would break it under each move.
 fn questions_of_rule<'a, S: Asks<'a>>(
     reading: &mut Reading<'a, S>,
     rule: &Rule,
@@ -1259,7 +1203,6 @@ proof fn lemma_each_breaking_stays(broken: Seq<Seq<char>>, facts: Seq<Option<Seq
 
 /*@ } @*/
 
-/// A question that says this can hold.
 fn question(side: &OnSortedTerms<'_>, fact: &str) -> String {
     let asserted = format!("(assert {fact})\n");
     let mut text = side.declared().for_facts(&asserted);
@@ -1331,9 +1274,10 @@ impl<'a> Asks<'a> for OnSortedTerms<'a> {
     }
 }
 
-fn kind_of(rule: &Rule) -> RuleKind {
+/// Whether a rule is a safety rule or a liveness one, by its form: the one reading admission and the questions share.
+pub fn kind_of(rule: &Rule) -> RuleKind {
     match rule.form {
-        RuleForm::Liveness { .. } => RuleKind::Liveness,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } => RuleKind::Liveness,
         RuleForm::SingleRecord { .. }
         | RuleForm::CrossRecord { .. }
         | RuleForm::Step { .. }
@@ -1341,7 +1285,6 @@ fn kind_of(rule: &Rule) -> RuleKind {
     }
 }
 
-/// Every rule of an app as questions.
 pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
     let depth = DepthLeft::whole(RECURSION);
     let mut side = OnSortedTerms::new(app);
@@ -1352,6 +1295,20 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
     for rule in &app.rules {
         let questions = match &rule.form {
             RuleForm::Liveness { .. } => Err(NoQuestion::LivenessHasNoOutlineLowering),
+            // What eventually holds of a record holds at once wherever its condition does: so the questions are a
+            // single-record rule's, that `when` implies `leads_to` of every record in every state, which assumes nothing
+            // of what the kernel does. Where that is not so, it is not yet proven, as no fair step is asked of yet.
+            RuleForm::RecordLiveness { record, when, leads_to } => {
+                let at_once = Rule {
+                    form: RuleForm::SingleRecord {
+                        record: record.clone(),
+                        holds: Expr::Binary(BinaryOp::Implies, Box::new(when.clone()), Box::new(leads_to.clone())),
+                    },
+                    leads_to_outline: Vec::new(),
+                    ..rule.clone()
+                };
+                questions_of_rule(&mut reading, &at_once, &moves, &could_not_run, &before, asking, &depth)
+            }
             RuleForm::Policy { .. } => Err(NoQuestion::PolicyIsReadByItsOwnCheck),
             RuleForm::SingleRecord { .. } | RuleForm::CrossRecord { .. } | RuleForm::Step { .. } => {
                 questions_of_rule(&mut reading, rule, &moves, &could_not_run, &before, asking, &depth)
@@ -1366,13 +1323,12 @@ pub fn obligations_of(app: &App, asking: Asking) -> Vec<RuleObligation> {
     all
 }
 
-/// How far a rule's reads reach. The per-move check of a rule that reads no record but its own, or only inside one
-/// entity group, sees all it reads. A rule over a whole table of a type with no children reads across actors, each
-/// holding one such record, and so does one that compares two records at the top of a group: those two are never
-/// in one actor. No claim covers a rule yet, so what crosses actors is uncovered.
 pub fn reach_of(app: &App, rule: &Rule) -> Reach {
     let holds = match &rule.form {
-        RuleForm::SingleRecord { .. } | RuleForm::Step { .. } | RuleForm::Policy { .. } => return Reach::OneActor,
+        RuleForm::SingleRecord { .. }
+        | RuleForm::Step { .. }
+        | RuleForm::Policy { .. }
+        | RuleForm::RecordLiveness { .. } => return Reach::OneActor,
         RuleForm::CrossRecord { holds } => holds,
         RuleForm::Liveness { when, leads_to } => {
             let mut tables = Vec::new();
@@ -1391,6 +1347,8 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
         return Reach::OneActor;
     };
     let root = app.group_root(first);
+    // A childless root's rules stay across actors, as before DST findings 205 and 206: with every lookup now keyed by
+    // the bound id they could be one actor's, which is not yet decided.
     let has_children = app
         .records
         .iter()
@@ -1398,14 +1356,37 @@ fn reach_of_tables(app: &App, tables: &[Name], over: &[&Expr]) -> Reach {
     if !has_children || rest.iter().any(|table| app.group_root(table) != root) {
         return Reach::AcrossActorsUncovered;
     }
-    let mut binders = 0_u64;
-    for expr in over {
-        count_binders_over(root, expr, &mut binders);
-    }
-    if binders > 1 {
-        Reach::AcrossActorsUncovered
-    } else {
+    // One actor holds one record of the root and its group's children of it, so a rule is one actor's only where one
+    // binder ranges over the root's keys and every other read of a table is a lookup that actor holds: of a table as
+    // many parents below the root as its key is ChildId steps over that bound id, the root's by the id itself. A count,
+    // a sum, a lookup by any other key or of a table not written in place reads every actor's records, or may (DST
+    // findings 205, 206).
+    let mut read = (0_u64, None, Vec::new(), false);
+    over.iter().for_each(|expr| count_binders_over(root, expr, &mut read));
+    let (binders, named, lookups, stray) = read;
+    let below = |table: &Name| {
+        let (mut at, mut parents) = (table, 0_usize);
+        for _ in &app.records {
+            let Some(parent) = app.record(at).and_then(|record| record.parent.as_ref()) else {
+                break;
+            };
+            (at, parents) = (parent, parents.saturating_add(1));
+        }
+        parents
+    };
+    let from = |key: &Expr, bound: &Name, steps: usize| {
+        let (mut key, mut taken) = (key, 0_usize);
+        while let Expr::Binary(BinaryOp::ChildId, parent, _) = key {
+            (key, taken) = (parent, taken.saturating_add(1));
+        }
+        taken == steps && matches!(key, Expr::Bound(name) if name == bound)
+    };
+    if let (1, Some(bound), false) = (binders, named, stray)
+        && lookups.iter().all(|(table, key)| from(key, bound, below(table)))
+    {
         Reach::OneActor
+    } else {
+        Reach::AcrossActorsUncovered
     }
 }
 
@@ -1421,20 +1402,37 @@ fn tables_read(expr: &Expr, tables: &mut Vec<Name>) {
     }
 }
 
-/// How many binders range over the ids of this table.
-fn count_binders_over(root: &Name, expr: &Expr, count: &mut u64) {
+/// What a rule over a group's tables reads of them: how many binders range over the root's keys and the name the last
+/// binds, each lookup of a table written in place with its key, and whether a table is read anywhere else.
+type GroupReads<'e> = (u64, Option<&'e Name>, Vec<(&'e Name, &'e Expr)>, bool);
+
+fn count_binders_over<'e>(root: &Name, expr: &'e Expr, (binders, named, lookups, stray): &mut GroupReads<'e>) {
     let mut pending = alloc::vec![expr];
     while let Some(current) = pending.pop() {
         if let Expr::Bind {
             op: BindOp::ForAll | BindOp::Exists,
             over,
-            ..
+            bound,
+            body,
         } = current
             && let Expr::Unary(UnaryOp::Keys, table) = over.as_ref()
             && let Expr::Table(record) = table.as_ref()
             && record == root
         {
-            *count = count.saturating_add(1);
+            *binders = binders.saturating_add(1);
+            *named = Some(bound);
+            pending.push(body);
+            continue;
+        }
+        if let Expr::Binary(BinaryOp::Get, table, key) = current
+            && let Expr::Table(record) | Expr::NextTable(record) = table.as_ref()
+        {
+            lookups.push((record, key.as_ref()));
+            pending.push(key);
+            continue;
+        }
+        if let Expr::Table(_) | Expr::NextTable(_) = current {
+            *stray = true;
         }
         pending.extend(current.parts());
     }

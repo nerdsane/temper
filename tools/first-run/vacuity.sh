@@ -9,6 +9,9 @@ set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
 built=${CARGO_TARGET_DIR:-$root/target}/debug
+# What the crates fill.rs links depend on: under the build directory a runner names (CARGO_BUILD_BUILD_DIR), where cargo
+# keeps every crate's own output, and only each package asked for is copied up beside the target's debug directory.
+deps=${CARGO_BUILD_BUILD_DIR:-${CARGO_TARGET_DIR:-$root/target}}/debug/deps
 tools=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$built:$PATH
 token="python3 -I $root/tools/first-run/token.py"
 port=${FIRST_RUN_PORT:-18081}
@@ -20,7 +23,7 @@ chmod 700 "$keys"
 pid=
 
 # ---- each bundle's marked part, written by the real generator, as an author's tool writes it ----
-rustc --edition 2024 -o "$base/fill" -L "dependency=$built/deps" \
+rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" \
     --extern "temper_check=$built/libtemper_check.rlib" --extern "temper_ir=$built/libtemper_ir.rlib" \
     "$root/checks/authoring-pilot/fill.rs" || exit 1
 for name in dead-action unaffected-rule domain-inputs lamp; do

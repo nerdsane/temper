@@ -39,6 +39,8 @@ use crate::{Event, Failure, FaultKind, NodeView, Options, Plant, Request, Scenar
 const SEEDS: u64 = 64;
 /// Seeds of the kernel's own machine.
 const KERNEL_SEEDS: u64 = 16;
+/// Seeds whose caller names each actor in full, as the kernel writes an actor of the run's own tenant and app.
+const FULL_NAME_SEEDS: u64 = 8;
 /// The actors the seeds write to.
 const ACTORS: [&str; 3] = ["a", "b", "c"];
 /// How long after its run a request's timer comes due.
@@ -66,14 +68,14 @@ impl ActorMachine for WritesAndTimers {
         txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
         if let Some(number) = id.parse::<u64>().ok().filter(|number| number % 4 == 0) {
             let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
-            txn.send(to, number, format!("message {id}").into_bytes());
+            txn.send(to, number, format!("message {id}").into_bytes())?;
         }
         Ok(Vec::new())
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         if let Some(number) = timer.name.parse::<u64>().ok().filter(|number| number % 4 == 1) {
             let to = ACTORS[usize::try_from(number).unwrap_or(0) % ACTORS.len()];
-            txn.send(to, number, format!("timer message {number}").into_bytes());
+            txn.send(to, number, format!("timer message {number}").into_bytes())?;
         }
         Ok(())
     }
@@ -128,12 +130,12 @@ impl ActorMachine for SendsThenFails {
             txn.set_timer(&id, txn.now() + TIMER_DUE_IN_MS, b"", 0)?;
             return Ok(Vec::new());
         }
-        txn.send(ACTORS[0], 1, format!("from the failed run of {id}").into_bytes());
+        txn.send(ACTORS[0], 1, format!("from the failed run of {id}").into_bytes())?;
         Err(MachineError(format!("request {id} fails")))
     }
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError> {
         let name = &timer.name;
-        txn.send(ACTORS[0], 1, format!("from the failed timer {name}").into_bytes());
+        txn.send(ACTORS[0], 1, format!("from the failed timer {name}").into_bytes())?;
         Err(MachineError(format!("timer {name} fails")))
     }
 }
@@ -224,6 +226,7 @@ fn an_app_of_one_note() -> App {
 /// ([`the_notes_actor`]), and a move on any other note there is refused (S-COMMIT-04).
 fn a_move(id: &str, number: u64) -> Vec<u8> {
     let request = MoveRequest {
+        set: name("Note"),
         action: name("Write"),
         record: OpaqueId::new(id.to_owned()),
         input: Vec::new(),
@@ -493,7 +496,7 @@ struct GuestListening {
     /// A request's body, for which of [`ACTORS`] it is for and its number.
     body: fn(&str, u64) -> Vec<u8>,
     doctor: Doctor,
-    /// Says its own failure on every rollback it hears of.
+    /// Says its own failure on every rollback it hears of whose database read, so what it left is told.
     says_at_a_rollback: bool,
     /// Says its own failure, in each of its world's checks, once a node has a place for an actor that
     /// has an owner record, which is what the library's own look at a world reads.
@@ -513,6 +516,7 @@ struct Seen {
     owed: u64,
     /// Commits whose rows could not be read, which no property can judge.
     commits_unread: u64,
+    /// Rollbacks whose database read, at the run's start and at its report.
     rollbacks: u64,
 }
 impl Seen {
@@ -568,7 +572,8 @@ impl GuestListening {
                 }
             }
             Event::Committing { rows: None, .. } => self.seen.commits_unread += 1,
-            Event::RolledBack { .. } => self.seen.rollbacks += 1,
+            // A rollback whose database read, as before every rollback was named (decision 208).
+            Event::RolledBack { left: Some(_), .. } => self.seen.rollbacks += 1,
             _ => {}
         }
     }
@@ -594,7 +599,7 @@ impl Scenario for GuestListening {
             show_event(&mut self.hyp, &shown, world);
         }
         self.count(event);
-        if self.says_at_a_rollback && matches!(event, Event::RolledBack { .. }) {
+        if self.says_at_a_rollback && matches!(event, Event::RolledBack { left: Some(_), .. }) {
             return Err(SCENARIO_SAYS.to_owned());
         }
         Ok(())
@@ -695,6 +700,7 @@ pub fn run() -> Report {
     hold_against_the_list(&evaluated, &heard, &mut report);
     the_runs_met_every_fault(&landed, &mut report);
     every_answer_is_owed("the plain machine", &seen, &mut report);
+    a_reply_is_its_holders_however_its_caller_names_the_actor(&mut report);
     every_property_can_say_broken(&mut report);
     a_broken_property_fails_a_run_only_in_the_simulator(&mut report);
     the_kernels_machine_keeps_and_shows_every_write(&mut report);
@@ -835,6 +841,31 @@ fn a_broken_property_fails_a_run_only_in_the_simulator(report: &mut Report) {
 
 fn heard_a_broken_property(guest: &GuestListening) -> bool {
     String::from_utf8_lossy(guest.hyp.backend().socket()).contains(" broken ")
+}
+
+/// A caller may name an actor of the run's own tenant and app in full, as the kernel writes it and the storm names its
+/// apps' actors, while what the actor's holder does is told under the bare name. A reply is seen under its holder's name
+/// all the same, or one a current holder let go would read as one no check let go, and
+/// `a_reply_comes_only_from_a_current_holder` would break on a run that kept it (DST-FINDINGS 178). So these seeds,
+/// whose every request names its actor in full, keep every property in both backends.
+fn a_reply_is_its_holders_however_its_caller_names_the_actor(report: &mut Report) {
+    for seed in 0..FULL_NAME_SEEDS {
+        let mut guest = GuestListening {
+            to: crate::runtime_name,
+            ..GuestListening::new()
+        };
+        if let Err(failure) = run_seed::<WritesAndTimers>(seed, Options::default(), &[], &mut guest) {
+            let at = failure.transition;
+            report.broken.push(format!(
+                "a caller naming its actor in full, seed {seed} transition {at}: {}",
+                failure.message
+            ));
+        } else if heard_a_broken_property(&guest) {
+            report.broken.push(format!(
+                "a caller naming its actor in full, seed {seed}: hyp's library heard a broken property"
+            ));
+        }
+    }
 }
 
 /// The kernel's own machine under every fault keeps every property, and what it commits reaches the two

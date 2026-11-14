@@ -19,6 +19,7 @@
 //! destruction does not yet put a value out of root's reach.
 
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -37,6 +38,7 @@ use crate::platform::{
     field, field_in, is_set, tenant_in,
 };
 use crate::presentation::{Presented, presented_in};
+use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
 use crate::seal::{KeyMaterial, Nonce, NonceBytes, keyed_digest, open, seal};
 
 const AUTHORIZATION: &str = "authorization";
@@ -171,6 +173,165 @@ pub struct VerifyingAsk {
     stage: Box<Stage>,
 }
 
+impl VerifyingAsk {
+    /// Whether this is the door's first ask, of the cluster's log, whose a pair is: the one ask whose reply a node may
+    /// keep for its life (`NodeClaims`), known by its stage, with no name the kernel holds.
+    pub fn asks_whose_issuer(&self) -> bool {
+        matches!(*self.stage, Stage::WhoseIssuer)
+    }
+}
+
+/// Whether a node may keep this reply to the door's first ask, of this log, for the rest of its life, and answer the
+/// same ask from it from then on, at the position it was read at: an ask of whose an issuer is, which only the
+/// cluster's log takes, so whatever its caller says the ask is, the kernel keeps nothing else; and the cluster's log
+/// naming the tenant that claimed the pair, with that tenant's log, read at the log asked, and no refusal. Nothing
+/// changes that once it is written: a claim is never released (`claim_pair`, docs/NOT-WIRED.md) and a tenant's id and
+/// log are drawn once (`create_tenant`), so a node asking again would hear this, at a later position. What can change
+/// of a tenant's caller is read from its tenant's log. A pair no tenant has claimed is asked again, since one may claim
+/// it later, and so is the platform issuer's keys, which the platform's own callers read (DST-FINDINGS 202: every
+/// request asked this first).
+fn keeps(actor: &str, body: &[u8], reply: &[u8]) -> bool {
+    let Ok(PlatformReply::Found { fact, read }) = PlatformReply::from_bytes(reply) else {
+        return false;
+    };
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| asked.action == PlatformAction::ResolveIssuer)
+        && read.iter().any(|one| one.log == actor)
+        && field_in(&fact, field::KEYS).is_none()
+        && field_in(&fact, field::TENANT).and_then(tenant_in).is_some()
+        && matches!(field_in(&fact, field::LOG), Some(Value::Text(_)))
+}
+
+/// Whether this asks a tenant's log one of the facts the door and the routes read of it, which a node may answer from
+/// what it heard within S-POLICY-04's window (decision 200): a binding, a person's standing or an app. Nothing else is:
+/// a write, nor a read that turns on who asks, as `ReadAppToChange` does.
+fn is_a_fact_ask(body: &[u8]) -> bool {
+    PlatformRequest::from_bytes(body).is_ok_and(|asked| {
+        matches!(
+            asked.action,
+            PlatformAction::ReadBinding | PlatformAction::ReadStanding | PlatformAction::ReadApp
+        )
+    })
+}
+
+/// What the cluster's log said of the pairs tenants claimed, as one life of a node heard it, by the ask that heard it:
+/// the cluster's own state (S-LOG-11), kept under its scope, holding only replies `keeps` took.
+#[derive(Default)]
+struct HeardClaims {
+    replies: BTreeMap<Vec<u8>, Vec<u8>>,
+}
+
+impl Scoped for HeardClaims {
+    type Scope = ClusterScope;
+}
+
+/// What a claimed tenant's log answered of the facts `is_a_fact_ask` names, as one life of a node heard each, by the
+/// ask, with when on the node's monotonic clock that ask was sent (decision 210): that tenant's own state, kept under
+/// its scope. And the furthest position of that log a write it applied or a Gone from it was heard at, before which no
+/// answer is kept, so an older answer heard after the end can't be kept again.
+#[derive(Default)]
+struct HeardOfTheTenant {
+    replies: BTreeMap<Vec<u8>, HeardFact>,
+    ended_at: u64,
+}
+
+/// A tenant's log's answer of a fact, and when on the node's monotonic clock the ask it answered was sent, which its
+/// window counts from (decision 210).
+struct HeardFact {
+    reply: Vec<u8>,
+    heard_ms: u64,
+}
+
+impl Scoped for HeardOfTheTenant {
+    type Scope = TenantScope;
+}
+
+/// What one life of a node keeps of what it heard the cluster's log and its claimed tenants' logs answer, so that a
+/// fault on one of those logs' holders doesn't fail every request in flight (DST-FINDINGS 202). The cluster log's
+/// claims never change, so they are kept for the life. A tenant's log's facts are answered from only while the node's
+/// own window says they were asked recently enough (decision 200, counted from the ask by decision 210), which the
+/// kernel is handed, holding no period of its own. `heard_ms`, here, is when an answer's ask was sent. A new life keeps
+/// nothing, as a process starts with nothing.
+#[derive(Default)]
+pub struct NodeClaims {
+    heard: ScopedMap<HeardClaims>,
+    tenants: ScopedMap<HeardOfTheTenant>,
+}
+
+impl NodeClaims {
+    /// The reply kept to this ask of this actor: the cluster log's claim of a pair, if it is the door's first ask
+    /// (`claim`, `VerifyingAsk::asks_whose_issuer`), or a claimed tenant's log's answer of a fact, if `fresh` says the
+    /// time its ask was sent is within its window.
+    pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+        if claim {
+            return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
+        }
+        let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
+        let heard = self.tenants.get(&tenant)?.replies.get(body)?;
+        fresh(heard.heard_ms).then(|| heard.reply.clone())
+    }
+
+    /// What this ask of this actor, sent at `heard_ms` on the node's monotonic clock, was answered. A claim `keeps`
+    /// takes of the door's first ask (`claim`) is kept for the life. Of a claimed tenant's log, a fact found there,
+    /// read at or past the last end heard of that log, is kept from now; a refusal of it ends it; and a write that log
+    /// applied, or a Gone from it, ends all it kept of that tenant at once. An ask of a log no kept claim names changes
+    /// nothing.
+    pub fn heard(&mut self, actor: &str, body: &[u8], reply: &[u8], claim: bool, heard_ms: u64) {
+        if claim && keeps(actor, body, reply) {
+            let mut heard = self.heard.remove(&mint_cluster()).unwrap_or_default();
+            heard.replies.insert(body.to_vec(), reply.to_vec());
+            self.heard.insert(&mint_cluster(), heard);
+            return;
+        }
+        let Some(tenant) = self.tenant_of(actor) else {
+            return;
+        };
+        let mut kept = self.tenants.remove(&tenant).unwrap_or_default();
+        let fact = is_a_fact_ask(body);
+        let at = |read: &[PlatformPosition]| read.iter().find(|one| one.log == actor).map(|one| one.position);
+        match PlatformReply::from_bytes(reply) {
+            Ok(PlatformReply::Found { read, .. }) if fact && at(&read).is_some_and(|at| at >= kept.ended_at) => {
+                let reply = reply.to_vec();
+                kept.replies.insert(body.to_vec(), HeardFact { reply, heard_ms });
+            }
+            Ok(PlatformReply::Applied { position, .. }) => {
+                kept.ended_at = kept.ended_at.max(position);
+                kept.replies.clear();
+            }
+            Ok(PlatformReply::Refused {
+                reason: PlatformRefusal::Gone,
+                read,
+            }) => {
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or(u64::MAX));
+                kept.replies.clear();
+            }
+            Ok(PlatformReply::Refused { read, .. }) if fact => {
+                kept.ended_at = kept.ended_at.max(at(&read).unwrap_or_default());
+                kept.replies.remove(body);
+            }
+            Ok(PlatformReply::Found { .. }) | Err(_) if fact => {
+                kept.replies.remove(body);
+            }
+            Ok(PlatformReply::Found { .. } | PlatformReply::Refused { .. }) | Err(_) => {}
+        }
+        self.tenants.insert(&tenant, kept);
+    }
+
+    /// The tenant whose log this is, as a claim kept here names it, by the handle the kernel mints from that claim.
+    fn tenant_of(&self, actor: &str) -> Option<ScopeHandle<TenantScope>> {
+        let claims = self.heard.get(&mint_cluster())?;
+        claims.replies.values().find_map(|reply| {
+            let Ok(PlatformReply::Found { fact, .. }) = PlatformReply::from_bytes(reply) else {
+                return None;
+            };
+            let names = matches!(field_in(&fact, field::LOG), Some(Value::Text(log)) if log.as_str() == actor);
+            field_in(&fact, field::TENANT)
+                .and_then(tenant_in)
+                .filter(|_| names)
+                .map(mint_claimed_tenant)
+        })
+    }
+}
+
 /// Where verifying has got to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verifying {
@@ -267,8 +428,14 @@ enum Stage {
 
 /// What asks a platform log for what the door reads, as the platform, under no key since a read commits nothing.
 pub fn platform_read(action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
+    platform_asks(0, action, input)
+}
+
+/// What the platform asks of a platform log under this key: a read, or a change of an app its control actor decided,
+/// which the platform carries there (C1).
+pub fn platform_asks(key: u64, action: PlatformAction, input: Vec<(String, Value)>) -> Option<Vec<u8>> {
     let asked = PlatformRequest {
-        key: 0,
+        key,
         action,
         input,
         principal: platform_principal().ok()?,
@@ -292,7 +459,7 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
 /// Whether a served policy holds a permit for this kind of caller on this action. No kind holds one by being
 /// that kind, the platform included (S-AUTH-03), so a statement says so or nothing does. A statement by group,
 /// role or owner is read when the move is, from the grants of whoever this is. The platform holds no grant.
-fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
+fn holds_permit(served: &Policy, caller: &Principal, (set, action): (&Name, &Name)) -> bool {
     let kind = caller.kind();
     served.statements.iter().any(|statement| {
         let covers_kind = match &statement.who {
@@ -302,7 +469,7 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
             Who::Group(_) | Who::Role(_) | Who::Owners => !matches!(kind, CallerKind::Platform | CallerKind::App),
         };
         let covers_action = match &statement.what {
-            What::Moves { actions, .. } => actions.iter().any(|named| named.0 == *action),
+            What::Moves { record, actions } => record.0 == *set && actions.iter().any(|named| named.0 == *action),
             What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
         };
         statement.decision == Decision::Permit && covers_kind && covers_action
@@ -312,6 +479,8 @@ fn holds_permit(served: &Policy, caller: &Principal, action: &Name) -> bool {
 /// A move as the request gave it, before the door says who runs it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedMove {
+    /// The record type whose action it asks (S-IR-05).
+    pub set: Name,
     pub action: Name,
     pub record: OpaqueId,
     pub input: Vec<(String, Value)>,
@@ -705,7 +874,13 @@ impl CallerDoor {
     #[must_use]
     pub fn ask_of_subject(&self, caller: &VerifiedCaller, subject: &str) -> Option<Vec<u8>> {
         let person = caller.identity.as_ref()?;
-        let first = self.id_of_person(person.tenant, (&person.issuer, subject.as_bytes()), 0)?;
+        self.ask_of_subject_in(person.tenant, &person.issuer, subject)
+    }
+
+    /// The same, for the platform, of a person this tenant's issuer knows by this subject.
+    #[must_use]
+    pub fn ask_of_subject_in(&self, tenant: TenantId, issuer: &str, subject: &str) -> Option<Vec<u8>> {
+        let first = self.id_of_person(tenant, (issuer, subject.as_bytes()), 0)?;
         platform_read(
             PlatformAction::ReadStanding,
             alloc::vec![(String::from(field::USER), Value::User(first))],
@@ -715,13 +890,24 @@ impl CallerDoor {
     /// The id that subject goes by now, from what the tenant's log said to [`Self::ask_of_subject`].
     #[must_use]
     pub fn id_of_subject(&self, caller: &VerifiedCaller, subject: &str, reply: &PlatformReply) -> Option<OpaqueId> {
+        let person = caller.identity.as_ref()?;
+        self.id_of_subject_in(person.tenant, &person.issuer, subject, reply)
+    }
+
+    /// The same, from what the tenant's log said to [`Self::ask_of_subject_in`].
+    #[must_use]
+    pub fn id_of_subject_in(
+        &self,
+        tenant: TenantId,
+        issuer: &str,
+        subject: &str,
+        reply: &PlatformReply,
+    ) -> Option<OpaqueId> {
         let PlatformReply::Found { fact, .. } = reply else {
             return None;
         };
-        let person = caller.identity.as_ref()?;
         let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
-        let at = (&*person.issuer, subject.as_bytes());
-        self.id_of_person(person.tenant, at, erasures.unwrap_or(0))
+        self.id_of_person(tenant, (issuer, subject.as_bytes()), erasures.unwrap_or(0))
     }
 
     /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from
@@ -736,10 +922,11 @@ impl CallerDoor {
         if TenantsNamed::of(arrival).name_another_than(caller.acts_in) {
             return Err(CallerRefusal::NamesAnotherTenant);
         }
-        if !holds_permit(served, &caller.principal, &asked.action) {
+        if !holds_permit(served, &caller.principal, (&asked.set, &asked.action)) {
             return Err(CallerRefusal::NoPermitForKind);
         }
         Ok(MoveRequest {
+            set: asked.set,
             action: asked.action,
             record: asked.record,
             input: asked.input,

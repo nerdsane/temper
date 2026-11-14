@@ -71,7 +71,7 @@ Each is small, and each stands for one part of the promises. See `size` in `src/
 | `heads` | a control or registry actor over more periods than it has commits, beside a record, one unknown; tampering |
 | `deploy` | a deploy with a converter and a new index whose first fill fails |
 | `chain` | a move that changes nothing, compaction, erasure; tampering |
-| `full` | `group` and three moves on a second actor, one of them changing nothing; run once, not for the gate |
+| `full` | `group` and three moves on a second actor, one of them changing nothing; run once, not for the checks |
 
 ## Running
 
@@ -89,7 +89,7 @@ Each is small, and each stands for one part of the promises. See `size` in `src/
 - **Index parts.** One part. G-ORDER holds per receiver, so if a group's records hash to two parts, R-3's check against the actor's newest feed no longer stands for the rows at the other part, and each part's position stops at the last commit that touched it. Splitting by the sending actor's key keeps one actor's feeds at one part. That is argued and not run, and so is an anchor built across parts.
 - **A feed the index refuses.** S-READ-04 says what follows an unknown, and nothing of a refusal, for example at a size limit. Such a row stays behind until the next feed.
 - **The barrier and G-CP.** A deploy takes effect as it commits here. `../barrier-on-host` owns how nodes adopt it, and when the index may decide a feed under it.
-- **What messages promise on their own.** Dedup past its window, resends and their bound are `../messages`. Here a copy past any bound can still land, which allows more runs, not fewer.
+- **What messages promise on their own.** Dedup past its window, resends and their bound are `../on-host/messages-held`'s. Here a copy past any bound can still land, which allows more runs, not fewer.
 - **Holders.** No epochs, nodes or snapshots: `../log` owns these. Here a commit is confirmed or lost, which is what those come to for a reader.
 - **Queries and cost.** The filter grammar, `$expand`, pages and bytes read: S-READ-04 is routed to a budget, and a model counts no bytes. The model only has no step that loads an actor to answer a list.
 - **Sealing.** Bytes are one opaque number and the key is one flag. S-LOG-08 owns the rest.

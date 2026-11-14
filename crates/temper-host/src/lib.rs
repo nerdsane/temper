@@ -8,16 +8,17 @@ pub mod scope;
 
 use core::future::Future;
 use core::pin::Pin;
-use core::task::{Context, Poll};
+use core::task::{Context, Poll, Waker};
 
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
+use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
 use temperd_execution::actor::NodeBoard;
 use temperd_execution::actor::{Actor, Ctx, Timer};
 use temperd_ownership::Now;
 
-use temper_kernel::grants::HeldGrants;
+use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
@@ -25,10 +26,12 @@ use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid,
 use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
+use crate::modules::FoundBundles;
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
 pub mod grants;
+pub mod modules;
 pub mod node_task;
 pub mod pointers;
 pub mod program;
@@ -75,10 +78,23 @@ impl core::fmt::Debug for BundleStore {
     }
 }
 
-/// How a node's program follows the grants of an app it finds as it runs (S-POLICY-04): where this life keeps what it has
-/// adopted of them, which it fills by asking that app's control actor, as it does for an app it was started with.
+/// How a node's program follows the grants of the apps it serves (S-POLICY-04): where this life keeps what it has adopted
+/// of each, which it fills by asking that app's control actor, and which each machine of the app is handed as a value
+/// before each run (decision 157 (13)); and the starts that wait for any to be adopted. Each is reached by an app's handle.
 pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
-    fn of_app(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>>;
+    /// What this life holds by now of this app's grants, if it follows them: `Some(None)` until it has adopted any. When
+    /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted or what is adopted was
+    /// asked past its window, the life asks for them at its program's next turn.
+    fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
+    /// Whether this life sent the ask of the answer of this app's grants it adopted within S-POLICY-04's window, by this
+    /// reading of its node's monotonic clock (decision 178, DST-FINDINGS 209; counted from the ask, decision 210): a wall
+    /// clock can step back, and the window with it.
+    fn in_window(&self, app: &ScopeHandle<AppScope>, mono_ms: u64) -> bool;
+    /// Wake this start, of the actor the runtime holds under `start`, once this life adopts any of this app's grants
+    /// (S-CLUSTER-03). Each start is kept by its actor, with the waker of its latest look.
+    fn wake_when_adopted(&self, app: &ScopeHandle<AppScope>, start: &str, waker: &Waker);
+    /// The start of the actor under `start` ended before any was adopted, so it alone is kept no more.
+    fn stop_waking(&self, app: &ScopeHandle<AppScope>, start: &str);
 }
 
 /// What a node's program starts its actors' code with: the bundles it holds, and where it finds others.
@@ -87,6 +103,7 @@ pub struct Given {
     bundles: NodeBundles,
     store: Option<BundleStore>,
     grants: Option<Box<dyn FollowsGrants>>,
+    found: Option<FoundBundles>,
 }
 
 impl From<NodeBundles> for Given {
@@ -95,6 +112,7 @@ impl From<NodeBundles> for Given {
             bundles,
             store: None,
             grants: None,
+            found: None,
         }
     }
 }
@@ -112,42 +130,72 @@ impl Given {
         self
     }
 
-    /// From here on what a machine of an app found in that store decides under is what this follows of its grants.
+    /// From here on what a machine of an app this node follows the grants of decides under is what this holds of them.
     #[must_use]
     pub fn following_grants_by(mut self, grants: Box<dyn FollowsGrants>) -> Self {
         self.grants = Some(grants);
         self
     }
+
+    /// From here on each bundle a machine of an app finds in that store is kept here, for this life's outside work to
+    /// start that app's work by (DST findings 184).
+    #[must_use]
+    pub fn keeping_what_it_finds_in(mut self, found: FoundBundles) -> Self {
+        self.found = Some(found);
+        self
+    }
 }
 
-/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none.
+/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none. A bundle it holds is
+/// kept as found, whether or not it reads.
 fn table_in(
     store: Option<&BundleStore>,
+    found: Option<&FoundBundles>,
     app: &ScopeHandle<AppScope>,
     bundle: &str,
 ) -> Option<Result<TransitionTable, BundleUnreadable>> {
     let store = store?;
     let stored = (store.read)(&store.at, app, bundle)?;
+    if let Some(found) = found {
+        found.found(app, bundle);
+    }
     Some(table_of_stored(&stored))
 }
 
-impl FindsTables for Given {
+/// What a node's program started its actors' code with, at one reading of its node's monotonic clock, which the window
+/// of its apps' grants counts on (DST-FINDINGS 209): a machine's run reads the clock as its transaction begins, and a
+/// door that runs no machine has its node hand its reading in.
+pub(crate) struct AtItsTime<'a>(pub(crate) &'a Given, pub(crate) u64);
+
+impl FindsTables for AtItsTime<'_> {
     fn held(&self, app: &ScopeHandle<AppScope>) -> Option<&HeldBundle> {
-        self.bundles.of_app(app)
+        self.0.bundles.of_app(app)
     }
 
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool {
-        self.store.is_some() || self.bundles.holds_others(app)
+        self.0.store.is_some() || self.0.bundles.holds_others(app)
     }
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
-        let held = self.bundles.table_held(app, bundle);
-        held.or_else(|| table_in(self.store.as_ref(), app, bundle))
+        let held = self.0.bundles.table_held(app, bundle);
+        held.or_else(|| table_in(self.0.store.as_ref(), self.0.found.as_ref(), app, bundle))
     }
 
-    fn grants_of(&self, app: &ScopeHandle<AppScope>) -> Option<Box<dyn HeldGrants>> {
-        self.grants.as_ref()?.of_app(app)
+    fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
+        self.0.grants.as_ref()?.of_app(app, wants)
     }
+
+    fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
+        let grants = self.0.grants.as_ref();
+        grants.is_none_or(|grants| grants.in_window(app, self.1))
+    }
+}
+
+/// This node's monotonic clock, in milliseconds: what S-POLICY-04's windows count on, of its apps' grants and of what
+/// it heard of a tenant's platform log, since a wall clock can step back (DST-FINDINGS 207, 209; decision 200).
+#[must_use]
+pub fn mono_ms() -> u64 {
+    Now::sample().mono_ms
 }
 
 /// One handler's transaction, for one move. It holds the scope handle minted for that move, from the name
@@ -158,20 +206,36 @@ impl FindsTables for Given {
 struct HandlerTxn<'a> {
     ctx: &'a mut Ctx,
     scope: Result<RunningScope, InputError>,
-    now_ms: u64,
+    /// Both of the node's clocks as this transaction began: its wall clock is the move's time, and the window of its
+    /// app's grants is read on its monotonic one.
+    now: Now,
+}
+
+/// The nonce a node's shell seals one request's answer under: a digest of the root key's seed, this node, this boot of
+/// it (its wall clock as it started) and how many nonces this boot made before this one. Every node of a cluster seals
+/// under the same root key, so a nonce that left out which node made it would repeat on two nodes that booted in the
+/// same millisecond. temper-serve's shell takes each of its nonces from here, and so does the simulator's front.
+#[must_use]
+pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce {
+    let mut framed = [b"nonce".as_slice(), seed.as_slice()].concat();
+    for part in [node, boot, count] {
+        framed.extend_from_slice(&part.to_be_bytes());
+    }
+    let digest = temper_ir::hash::sha256(&framed).0;
+    Nonce(digest.first_chunk().copied().unwrap_or_default())
 }
 
 impl<'a> HandlerTxn<'a> {
     fn new(ctx: &'a mut Ctx) -> Self {
-        let now_ms = Now::sample().wall_ms;
+        let now = Now::sample();
         let scope = running_scope(ctx);
-        Self { ctx, scope, now_ms }
+        Self { ctx, scope, now }
     }
 }
 
 impl Txn for HandlerTxn<'_> {
     fn now(&self) -> u64 {
-        self.now_ms
+        self.now.wall_ms
     }
     fn epoch(&self) -> u64 {
         self.ctx.epoch()
@@ -194,12 +258,13 @@ impl Txn for HandlerTxn<'_> {
             .map(|page| page.rows)
             .map_err(MachineError)
     }
-    /// A name a machine writes is bare, and the handle says what it sits under.
-    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) {
+    /// A name a machine writes is bare, and the handle says what it sits under. What the runtime says of a send that
+    /// was not written goes back to the machine, so the run fails as it would for a row (decision 164 (v)).
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
         if let Ok(scope) = &self.scope {
-            // Only a hook's context refuses a send, and a start's `StartTxn` never comes here.
-            self.ctx.send(name_under(scope, to), id, body).ok();
+            self.ctx.send(name_under(scope, to), id, body).map_err(MachineError)?;
         }
+        Ok(())
     }
     fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
         self.ctx
@@ -229,6 +294,76 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
         }
         board_of(this.txn).wake_me(waiting.waker());
         Poll::Pending
+    }
+}
+
+/// What a start hook waits on next, once it follows the pointer: its machine has what it decides under of its app's
+/// grants, which whatever adopts them wakes it for (S-POLICY-04, S-CLUSTER-03), so a request handed on to this holder from
+/// another node's door waits for them as one that came in here does. The row that names it to its node stands only while
+/// it waits: it takes it off once it goes on, and when it is dropped, as at the runtime's limit on a hook or when the
+/// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
+/// its app's place. Its waker is kept here, in the host, where its node keeps the app's grants, by the runtime's name for
+/// its actor: the machine only says, by what `given` holds at each look, whether it waits.
+struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
+    machine: &'w mut M,
+    given: &'w AtItsTime<'w>,
+    txn: &'w mut HandlerTxn<'c>,
+    waited: bool,
+}
+
+impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
+    fn takes_its_row_off(&self) {
+        let Some(key) = self
+            .txn
+            .running()
+            .and_then(|running| board_key(running, NodeRow::WaitsForGrants))
+        else {
+            return;
+        };
+        let board = board_of(self.txn);
+        if board.get(&key).is_some() {
+            board.remove(&key);
+        }
+    }
+
+    /// Where this start's app's grants are kept here, if its node follows them: that app, and this start, by the
+    /// runtime's name for its actor.
+    fn place(&self) -> Option<(&dyn FollowsGrants, ScopeHandle<AppScope>, String)> {
+        let Some(RunningScope::Actor(actor)) = self.txn.running() else {
+            return None;
+        };
+        Some((self.given.0.grants.as_deref()?, actor.app(), actor.runtime_name()))
+    }
+}
+
+impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        if !this.machine.hears_its_grants(this.given, this.txn) {
+            // It asks to be woken before it looks again, so an answer adopted in between still wakes it.
+            if let Some((grants, app, start)) = this.place() {
+                grants.wake_when_adopted(&app, &start, waiting.waker());
+            }
+            this.waited = true;
+            if !this.machine.hears_its_grants(this.given, this.txn) {
+                return Poll::Pending;
+            }
+        }
+        this.takes_its_row_off();
+        Poll::Ready(())
+    }
+}
+
+impl<M: ActorMachine> Drop for UntilItHearsItsGrants<'_, '_, M> {
+    fn drop(&mut self) {
+        if self.waited
+            && let Some((grants, app, start)) = self.place()
+        {
+            grants.stop_waking(&app, &start);
+        }
+        self.takes_its_row_off();
     }
 }
 
@@ -304,7 +439,9 @@ impl Txn for StartTxn<'_, '_> {
         }
         Ok(rows)
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Err(a_start_writes_nothing())
+    }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Err(a_start_writes_nothing())
     }
@@ -317,13 +454,13 @@ impl Txn for StartTxn<'_, '_> {
 /// a door says of an actor is what that actor's own machine would.
 pub(crate) fn told_what_it_serves(
     machine: &mut impl ActorMachine,
-    given: &Given,
+    given: &AtItsTime<'_>,
     running: &Result<RunningScope, InputError>,
 ) {
     if let Ok(RunningScope::Actor(actor)) = running {
         let app = actor.app();
         machine.serves(given, actor);
-        machine.keeps_overdue_to(OverduePace::of(&app, given.overdue_of(&app)));
+        machine.keeps_overdue_to(OverduePace::of(&app, given.0.overdue_of(&app)));
     }
 }
 
@@ -335,6 +472,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         let mut machine = M::machine();
         let mut txn = HandlerTxn::new(ctx);
         machine.runs_in(txn.scope.clone()).map_err(|e| e.0)?;
+        let given = &AtItsTime(given, txn.now.mono_ms);
         told_what_it_serves(&mut machine, given, &txn.scope);
         // The node wakes this once what it waits for is there. Past the runtime's limit on a hook, it gives up.
         UntilItCanServe {
@@ -343,6 +481,13 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
         .await;
         following_the_pointer(&mut machine, given, &txn).map_err(|e| e.0)?;
+        UntilItHearsItsGrants {
+            machine: &mut machine,
+            given,
+            txn: &mut txn,
+            waited: false,
+        }
+        .await;
         if let Ok(running) = &txn.scope {
             machine.answers_through(&temper_policy::CedarDoors, running);
         }
@@ -381,6 +526,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
+        let given = &AtItsTime(given, txn.now.mono_ms);
         following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         let on_node = self
             .0
@@ -392,29 +538,29 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         replied.map_err(|e| e.0)
     }
     async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        let timer = DueTimer {
-            name: timer.name,
-            deadline_ms: timer.deadline_ms,
-            attempt: timer.attempt,
-            payload: timer.payload,
-        };
+        let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
-        let timer = DueTimer {
-            name: timer.name,
-            deadline_ms: timer.deadline_ms,
-            attempt: timer.attempt,
-            payload: timer.payload,
-        };
+        let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
-        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
+        following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }
         Ok(())
+    }
+}
+
+/// The runtime's due timer as the kernel reads it.
+fn due(timer: Timer) -> DueTimer {
+    DueTimer {
+        name: timer.name,
+        deadline_ms: timer.deadline_ms,
+        attempt: timer.attempt,
+        payload: timer.payload,
     }
 }

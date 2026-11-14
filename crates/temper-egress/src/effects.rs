@@ -8,6 +8,12 @@
 //!
 //! A call is a [`DoorCall`], which owns all it says, because the real network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
+//!
+//! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a
+//! `key_handle` field, of text, beside the other three, and a calling module's door call by its request's `key`. Its node
+//! reads that key's value from the app's vault and hands it to the call, and the door attaches it only where the bundle
+//! binds that handle to the call's destination (S-DOOR-10). A call that asks for a key and is handed none sends nothing:
+//! the door's `no_key`. One that asks for none goes out with none, even to a destination a key is bound to.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -17,9 +23,11 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
+use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
+use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
 /// its destination honours keys.
@@ -38,16 +46,9 @@ async fn within<T>(work: impl Future<Output = T>, deadline: impl Future<Output =
     .await
 }
 
+/// The method this word names, as HTTP says it.
 fn method_of(word: &str) -> Option<Method> {
-    match word {
-        "GET" => Some(Method::Get),
-        "HEAD" => Some(Method::Head),
-        "POST" => Some(Method::Post),
-        "PUT" => Some(Method::Put),
-        "PATCH" => Some(Method::Patch),
-        "DELETE" => Some(Method::Delete),
-        _ => None,
-    }
+    Method::ALL.into_iter().find(|method| method.word() == word)
 }
 
 /// One text field of a request.
@@ -100,7 +101,12 @@ pub struct DoorCall {
     method: Method,
     path: String,
     key: String,
+    /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
+    headers: Vec<(String, String)>,
     body: String,
+    /// The key this call asks to go with, by its handle, if it asks for one (decision 173), with that key's value once
+    /// its node has read it from the app's vault.
+    key_asked: Option<(Name, Option<Secret>)>,
 }
 
 /// A call of the door still under way.
@@ -110,13 +116,65 @@ impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
     /// no door can send has no call, and is a typed failure that leaves nothing.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
+        // The key it goes with, by the handle its `key_handle` field names: a handle that is no handle's name is no request
+        // a door can send, and a field of no text names none.
+        let handle = field(request, "key_handle").map(Name::parse).transpose().ok()?;
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
             path: field(request, "path")?.to_owned(),
             key: key.to_owned(),
+            headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
+            key_asked: handle.map(|handle| (handle, None)),
         })
+    }
+
+    /// One door call of a calling module's run, which its node has the go-ahead for, under the key the kernel gave it: the
+    /// run's stored key and the call's place (S-MODULE-11). A request that names the key's own header, which only the
+    /// kernel writes, has no call, and is refused with nothing sent.
+    pub fn of_module_call(request: &DoorRequest, key: &str) -> Option<Self> {
+        let names_the_key = request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(KEY_HEADER));
+        if names_the_key {
+            return None;
+        }
+        Some(Self {
+            destination: request.destination.clone(),
+            method: request.method,
+            path: request.path.clone(),
+            key: key.to_owned(),
+            headers: request.headers.clone(),
+            body: request.body.clone(),
+            key_asked: request.key.clone().map(|handle| (handle, None)),
+        })
+    }
+
+    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: a 2xx with its
+    /// body, undecoded, and any other answer as a failure under its status, but a 5xx that is not a 503, which says
+    /// nothing of what was done there, and so is unknown, as an attempt's is. A refusal sent nothing on the hop it names,
+    /// and a call that made no connection sent nothing at all, a failure with no status. A reply past the door's bound is
+    /// a failure too, and what may still be on the way when the deadline comes is unknown.
+    pub async fn heard_by_a_module(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> DoorHeard {
+        match within(call, deadline).await {
+            Some(Outcome::Answered(reply)) => match heard_of_status(reply.status, reply.body) {
+                AttemptHeard::Answered(body) => DoorHeard::Answered {
+                    status: reply.status,
+                    body,
+                },
+                AttemptHeard::Unknown => DoorHeard::Unknown,
+                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => {
+                    DoorHeard::Failed { status: reply.status }
+                }
+            },
+            Some(Outcome::Refused(_)) => DoorHeard::Refused,
+            Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {
+                DoorHeard::Failed { status: 0 }
+            }
+            Some(Outcome::Unknown(_)) | None => DoorHeard::Unknown,
+        }
     }
 
     /// A status query, under the effect's stored key.
@@ -126,13 +184,32 @@ impl DoorCall {
             method: Method::Get,
             path: path.to_owned(),
             key: key.to_owned(),
+            headers: Vec::new(),
             body: String::new(),
+            key_asked: None,
         }
     }
 
-    /// This call, through this door.
+    /// The key this call asks to go with, by its handle, if it asks for one.
+    pub fn handle(&self) -> Option<&Name> {
+        self.key_asked.as_ref().map(|(handle, _)| handle)
+    }
+
+    /// This call, handed the value of the key it asks for. A value under another handle, or for a call that asks for
+    /// none, is not this call's, and it goes as it was.
+    #[must_use]
+    pub fn with_key(mut self, secret: Secret) -> Self {
+        if self.handle() == Some(secret.handle()) {
+            self.key_asked = self.key_asked.map(|(handle, _)| (handle, Some(secret)));
+        }
+        self
+    }
+
+    /// This call, through this door: with the key it asks for, where the door attaches it, or with none if it asks for
+    /// none. A call that asks for a key it was not handed sends nothing (decision 173).
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
-        let headers = [(KEY_HEADER, self.key.as_str())];
+        let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
+        let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
         let descriptor = EffectDescriptor {
             destination: &self.destination,
             method: self.method,
@@ -140,7 +217,14 @@ impl DoorCall {
             headers: &headers,
             body: self.body.as_bytes(),
         };
-        door.call(&descriptor).await
+        match &self.key_asked {
+            None => door.call(&descriptor).await,
+            Some((_, Some(secret))) => door.call_with_key(&descriptor, secret).await,
+            Some((_, None)) => Outcome::Refused(Refused {
+                hop: 0,
+                cause: RefusedFor::NoKey,
+            }),
+        }
     }
 }
 

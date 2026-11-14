@@ -103,7 +103,7 @@ fn size(name: &str) -> Option<Size> {
             tamper: true,
             ..base
         },
-        // The first two together, once, not at the gate.
+        // The first two together, once, not in the checks.
         "full" => Size {
             actors: vec![
                 records(&[0, 1], &[(0, Set(1)), (1, Set(1)), (0, Delete)]),

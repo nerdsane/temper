@@ -63,11 +63,14 @@ use temper_ir::json::{field_keeping_text, key_as_its_type};
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
-use temper_ir::kinds::policy::Policy;
+use temper_ir::kinds::module::ModuleForm;
+use temper_ir::kinds::policy::{AppPart, Policy};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
-use temper_ir::limits::{CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, EFFECT_WAKE_AFTER, TIMER_DELIVERY_RETRIES};
+use temper_ir::limits::{
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+};
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
@@ -82,9 +85,11 @@ use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    give_up_message, is_actor_of, key_changes, names_a_registry,
+    gives_up, is_actor_of, key_changes, names_a_registry,
 };
-use crate::dedup::{DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, kernel_move_key, params_digest};
+use crate::dedup::{
+    DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
+};
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
@@ -98,12 +103,14 @@ use crate::log::{
     write_value,
 };
 use crate::module_call::{
-    AskedModule, CallsSoFar, ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, put_modules, read_modules,
+    AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
+    ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
+    read_door_journal, read_modules,
 };
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
-use crate::policy::{Authority, DecidedBy, MakesDoors, PolicyAnswer, PolicyDoor, PolicyRequest};
+use crate::policy::{Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
     decided_read_of_nothing, guard_may_read, read_of_nothing,
@@ -152,6 +159,9 @@ impl PlatformPosition {
 /// What a caller asks of an actor: one move on one of its records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoveRequest {
+    /// The record type whose action it asks: an action is named by its record type and its name, as the URL
+    /// `<Set>('<id>')/App.<Action>` carries both (S-IR-05, decision 191 (o)).
+    pub set: Name,
     pub action: Name,
     /// The record it moves, or for an initial action, the one it makes.
     pub record: OpaqueId,
@@ -182,6 +192,8 @@ impl MoveRequest {
         put_text(&self.key, &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
         PlatformPosition::put(&self.platform_positions, &mut out)?;
+        // Last, so that what names a move's record after its kind and its action still does.
+        write(&self.set, &mut out)?;
         Ok(out)
     }
 
@@ -204,8 +216,10 @@ impl MoveRequest {
         let key = reader.text()?;
         let trace_context = reader.bytes()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
+        let set = reader.name()?;
         reader.finished()?;
         Ok(Self {
+            set,
             action,
             record,
             input,
@@ -265,7 +279,7 @@ impl AskedOfASet {
     }
 
     /// The move it asks.
-    fn request(&self) -> Result<MoveRequest, MachineError> {
+    pub(crate) fn request(&self) -> Result<MoveRequest, MachineError> {
         if self.asked.first() == Some(&b'c') {
             return Ok(Conditional::from_bytes(&self.asked)?.request);
         }
@@ -916,7 +930,7 @@ impl CommitKey {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
@@ -1063,6 +1077,9 @@ pub struct CommitRecord {
     pub asked_modules: Vec<AskedModule>,
     /// How the module calls asked before it ended (S-COMMIT-05, S-WORK-09).
     pub module_journal: Vec<ModuleEntry>,
+    /// What it journals of a calling module's run's door calls, each journaled before it is sent and again when it ends
+    /// (S-MODULE-11).
+    pub door_journal: Vec<DoorEntry>,
 }
 
 /*@ } @*/
@@ -1173,6 +1190,7 @@ impl CommitRecord {
         }
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
+        put_door_journal(&self.door_journal, &mut out)?;
         match &self.message_outcome {
             Some(outcome) => {
                 out.push(1);
@@ -1239,6 +1257,7 @@ impl CommitRecord {
         }
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let (asked_modules, module_journal) = read_modules(&mut reader)?;
+        let door_journal = read_door_journal(&mut reader)?;
         let message_outcome = if reader.present()? {
             Some(MessageOutcome::read(&mut reader)?)
         } else {
@@ -1272,6 +1291,7 @@ impl CommitRecord {
             previous_hash,
             asked_modules,
             module_journal,
+            door_journal,
         })
     }
 }
@@ -1736,6 +1756,7 @@ struct Stored {
     effect_journal: Vec<EffectEntry>,
     asked_modules: Vec<AskedModule>,
     module_journal: Vec<ModuleEntry>,
+    door_journal: Vec<DoorEntry>,
 }
 
 /// What a commit keeps of who asked, and of what it ran under.
@@ -1773,6 +1794,7 @@ impl Stored {
             effect_journal: Vec::new(),
             asked_modules: Vec::new(),
             module_journal: Vec::new(),
+            door_journal: Vec::new(),
         }
     }
 
@@ -1848,6 +1870,7 @@ impl CommitRecord {
             previous_hash: Vec::new(),
             asked_modules: stored.asked_modules,
             module_journal: stored.module_journal,
+            door_journal: stored.door_journal,
         }
     }
 }
@@ -2034,7 +2057,7 @@ impl MoveMachine {
         if names_a_registry(self.table.app(), &request.record) {
             return Err(RefusedFor::NoSuchRecord);
         }
-        let Some(declared) = self.table.app().action(&request.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
         let one = move_of(self.table.app(), request, declared, cause, now).map_err(|why| RefusedFor::BadInput {
@@ -2208,6 +2231,7 @@ pub fn move_of(
     };
     let input = declared.input.check_request(given, &server)?;
     Ok(Move {
+        set: request.set.clone(),
         action: request.action.clone(),
         record: request.record.clone(),
         input,
@@ -2229,6 +2253,10 @@ impl MoveMachine {
     /// What this machine runs under.
     pub(crate) const fn serving(&self) -> &Serving {
         &self.serving
+    }
+
+    pub(crate) const fn table(&self) -> &TransitionTable {
+        &self.table
     }
 
     /// From here on this serves what the app's pointer names at this position, with this table if that is another
@@ -2274,6 +2302,7 @@ impl MoveMachine {
             stored_bytes: None,
         };
         let one = Move {
+            set: asked.set,
             action: asked.action,
             record: asked.record,
             input: InputSchema { keys: Vec::new() }
@@ -2343,13 +2372,27 @@ impl MoveMachine {
     ) -> Result<AuthorizedMove, RefusedFor> {
         let records = &log.records;
         let one = self.policy_first(request, cause, now, log)?;
-        let Some(declared) = self.table.app().action(&request.action) else {
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return Err(RefusedFor::UndeclaredAction);
         };
         // A record is committed in the actor its id names, so a move here of another's finds nothing and makes nothing
         // (S-COMMIT-04).
         if !self.may_hold(declared, request, log) {
             return Err(RefusedFor::NoSuchRecord);
+        }
+        // An id of the form the kernel mints is the kernel's: a caller's first move under one is refused as an id no record
+        // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)). Whether the
+        // log wrote that record is asked of what it wrote, as `may_hold` asks, so no record leaves the fold here but
+        // through the door (S-READ-01).
+        let first_move = matches!(declared.sources, Sources::Absent | Sources::Opening(_));
+        if cause == Cause::Request
+            && first_move
+            && is_minted_form(&request.record)
+            && !log
+                .wrote
+                .contains_key(&(declared.record.clone(), request.record.clone()))
+        {
+            return Err(RefusedFor::InvalidId);
         }
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
@@ -2382,6 +2425,7 @@ impl MoveMachine {
             return Err(MachineError(format!("{} is not a declared timer", timer.as_str())));
         };
         Ok(MoveRequest {
+            set: declared.record.clone(),
             action: declared.fires.clone(),
             record: armed_by.record.clone(),
             input: input
@@ -2405,7 +2449,7 @@ impl MoveMachine {
         let Some(entry) = log.answering(&key, now)? else {
             return Ok(None);
         };
-        let digest = params_digest(&request.record, &request.input)?;
+        let digest = move_digest(request)?;
         let same = entry.fingerprint == fingerprint(&request.action, &digest, &request.principal)?;
         Ok(Some(entry.heard_by(same)))
     }
@@ -2448,7 +2492,7 @@ impl MoveMachine {
         let of_its_action = self
             .table
             .app()
-            .action(&request.action)
+            .action(&request.set, &request.action)
             .map(|declared| &declared.record);
         let may_read = |record: &Name| match log.stored(record, &request.record) {
             Some(stored) => matches!(
@@ -2526,7 +2570,7 @@ impl MoveMachine {
     fn refused_on_its_route(&self, asked: &AskedOfASet, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
         let request = asked.request()?;
         let app = self.table.app();
-        let Some(declared) = app.action(&request.action) else {
+        let Some(declared) = app.action(&request.set, &request.action) else {
             return Ok(None);
         };
         let (reason, input) = if declared.record != asked.set {
@@ -2608,7 +2652,7 @@ impl MoveMachine {
             }
             return Ok((reply, decided_on));
         }
-        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.action)) {
+        if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
             let record = (declared.record.clone(), request.record.clone());
             if log.wrote.get(&record).is_some_and(|wrote_at| *wrote_at > seen_at) {
                 let first = self.refused_first(request, &now, &log);
@@ -2623,7 +2667,7 @@ impl MoveMachine {
         let record = self
             .table
             .app()
-            .action(&request.action)
+            .action(&request.set, &request.action)
             .map(|declared| &declared.record);
         record.map_or_else(
             || request.record.clone(),
@@ -2661,7 +2705,7 @@ impl MoveMachine {
             return me.clone();
         }
         let app = self.table.app();
-        app.action(&request.action).map_or_else(
+        app.action(&request.set, &request.action).map_or_else(
             || String::from(request.record.as_str()),
             |declared| actor_at_the_door(app, &declared.record, &request.record),
         )
@@ -2680,7 +2724,8 @@ impl MoveMachine {
 
     /// The same of a move, whose record's actor has the name the door gives it (DST findings 171).
     fn move_is_for_me(&self, request: &MoveRequest, what: &str) -> Result<(), MachineError> {
-        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.action)) else {
+        let (Some(me), Some(declared)) = (&self.own_name, self.table.app().action(&request.set, &request.action))
+        else {
             return Ok(());
         };
         if is_actor_of(me, self.table.app(), &declared.record, &request.record) {
@@ -2762,7 +2807,6 @@ impl MoveMachine {
         let mut stored = Stored::at(key, commit_time, log.next_due());
         let touches_effects = !journal.is_empty() || !calls_ended.is_empty();
         let mut leaves_work = false;
-        let mut gives_up = Vec::new();
         let mut sent_by = None;
         if let Some(carried) = carried {
             stored.key = carried.key;
@@ -2843,13 +2887,19 @@ impl MoveMachine {
                     }
                 }
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
-                gives_up = values.gives_up;
                 stored.claims = claims
                     .into_iter()
                     .map(|one| ClaimFact::Carried { claim: one.claim })
                     .collect();
+                // What it gives up is released by a message after this commit, the kernel's own, which its claim facts
+                // hold at the places after what the step left, never among the step's follow-ons (S-WORK-05).
+                let after = u64::try_from(moved.follow_ons().len()).unwrap_or(u64::MAX);
+                for (step, given) in (after..).zip(&values.gives_up) {
+                    let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
+                    stored.claims.push(gives_up(given, key));
+                }
                 let asked = self.effects_of(request, moved.follow_ons(), &keys);
-                let asker = (&request.principal, request.trace_context.as_slice());
+                let asker = (&request.principal, request.trace_context.as_slice(), &request.set);
                 log.effects
                     .asked_now(&asked, moved.follow_ons(), asker, (position, time_ms));
                 let called = calls_of(request, moved.follow_ons(), &keys);
@@ -2864,13 +2914,6 @@ impl MoveMachine {
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
-        // What it gives up is released by a message after this commit, the kernel's own, after what the step left.
-        for given in &gives_up {
-            let step = u64::try_from(stored.follow_ons.len()).unwrap_or(u64::MAX);
-            let key = follow_on_key(&self.sender_of(request), &stored.key, position, step);
-            stored.follow_ons.push(give_up_message(given));
-            stored.follow_on_keys.push(key);
-        }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
@@ -2967,7 +3010,156 @@ impl MoveMachine {
                 self.module_call_ended(position, log, entry, txn)?;
                 Ok(Vec::new())
             }
+            EffectAsk::DoorCall {
+                key,
+                place,
+                request,
+                epoch,
+                instructions,
+            } => self
+                .door_call(position, log, (&key, place), (&request, epoch, instructions), txn)?
+                .to_bytes(),
+            EffectAsk::DoorEnded { key, place, heard } => self
+                .door_call_ended(position, log, (&key, place), heard, txn)?
+                .to_bytes(),
         }
+    }
+
+    /// A calling module's run asks for its door call at this place (S-MODULE-11). Only the holder of the epoch it runs under
+    /// may go on. A place its journal holds a reply for is handed that reply back, and nothing is sent, unless the request
+    /// asked there now differs from the one journaled, which ends the run failed with nothing sent. A place with a start and
+    /// no end belongs to a life that is gone, since a life never asks a place twice, so it ends unknown here and is never
+    /// sent again blind. At the next place, past its most calls the run ends failed with no result, its earlier calls'
+    /// effects standing (S-MODULE-09); to a destination its contract does not declare, the call is journaled refused and
+    /// nothing leaves; and otherwise its start is journaled, with the request's digest, and the gated reply is the go-ahead.
+    fn door_call(
+        &mut self,
+        position: u64,
+        log: LogSoFar,
+        (key, place): (&str, u32),
+        (request, epoch, instructions): (&DoorRequest, u64, Count),
+        txn: &mut impl Txn,
+    ) -> Result<DoorGoAhead, MachineError> {
+        let Some(run) = log.calls.in_flight(key).cloned() else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        let app = self.table.app();
+        let calling = app.module_contracts.iter().find(|one| one.name == run.module);
+        let Some(ModuleForm::Calling { destinations }) = calling.map(|one| one.form.clone()) else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        if epoch != txn.epoch() {
+            return Ok(DoorGoAhead::Stop);
+        }
+        let digest = request.digest();
+        let ended_failed = |why| ModuleEntry {
+            key: run.asked.key.clone(),
+            module: run.module.clone(),
+            ended: ModuleEnded::Failed(why),
+            instructions,
+        };
+        let at = usize::try_from(place).unwrap_or(usize::MAX);
+        if let Some(journaled) = run.door.get(at) {
+            if journaled.digest != digest {
+                self.module_call_ended(position, log, ended_failed(FailedCall::RequestDiffered), txn)?;
+                return Ok(DoorGoAhead::Stop);
+            }
+            if let Some(reply) = &journaled.reply {
+                return Ok(DoorGoAhead::Reply(reply.clone()));
+            }
+            let ended = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::Unknown,
+            };
+            self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::Unknown));
+        }
+        if at != run.door.len() {
+            return Ok(DoorGoAhead::Stop);
+        }
+        let Count(most) = CallLimits::for_module(app, &run.module).calls;
+        if u64::from(place) >= most {
+            self.module_call_ended(position, log, ended_failed(FailedCall::PastMostCalls), txn)?;
+            return Ok(DoorGoAhead::Stop);
+        }
+        let started = DoorEntry::Started {
+            key: run.asked.key.clone(),
+            place,
+            digest,
+            epoch,
+        };
+        let declared = destination_named(app, &request.destination);
+        if !destinations.contains(&request.destination) || declared.is_none() {
+            let refused = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::Refused,
+            };
+            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::Refused));
+        }
+        let go = DoorGoAhead::Send {
+            key: door_call_key(&run.asked.key, place)?,
+            deadline: deadline_of(declared),
+        };
+        self.journal_door(position, log, &run, (b'c', place), alloc::vec![started], txn)?;
+        Ok(go)
+    }
+
+    /// A run's door call at this place ended as its node heard it, so its end is journaled, the reply decoded as the module
+    /// reads it, and the module is handed what the journal holds. A call already ended, by a later life that found it with no
+    /// end, is handed what that journaled. A run that has ended, or a place it never started, is not to go on.
+    fn door_call_ended(
+        &mut self,
+        position: u64,
+        log: LogSoFar,
+        (key, place): (&str, u32),
+        heard: DoorHeard,
+        txn: &mut impl Txn,
+    ) -> Result<DoorGoAhead, MachineError> {
+        let Some(run) = log.calls.in_flight(key).cloned() else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        let at = usize::try_from(place).unwrap_or(usize::MAX);
+        let Some(journaled) = run.door.get(at) else {
+            return Ok(DoorGoAhead::Stop);
+        };
+        if let Some(reply) = &journaled.reply {
+            return Ok(DoorGoAhead::Reply(reply.clone()));
+        }
+        let reply = heard.as_the_module_reads_it();
+        let ended = DoorEntry::Ended {
+            key: run.asked.key.clone(),
+            place,
+            reply: reply.clone(),
+        };
+        self.journal_door(position, log, &run, (b'r', place), alloc::vec![ended], txn)?;
+        Ok(DoorGoAhead::Reply(reply))
+    }
+
+    /// One bookkeeping commit about a run's door call, as the platform (S-AUTH-07), holding what these say and nothing else.
+    fn journal_door(
+        &self,
+        position: u64,
+        mut log: LogSoFar,
+        run: &WaitingCall,
+        (step, place): (u8, u32),
+        journal: Vec<DoorEntry>,
+        txn: &mut impl Txn,
+    ) -> Result<(), MachineError> {
+        let commit_time = log.commit_time(txn.now());
+        let time_ms = seam_ms(&commit_time).unwrap_or(0);
+        log.calls.door_calls(&journal, time_ms);
+        log.wake_due = log.next_outside_wake(self.table.app());
+        let key = CommitKey::Kernel(effect_step_key(&run.asked.key, step, place)?);
+        let mut stored = Stored::at(key, commit_time, log.next_due());
+        stored.door_journal = journal;
+        stored.caused_by = Some(run.position);
+        let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
+        let request = kernel_request(run.trace_context.clone())?;
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
     /// A module call came out, so its commit journals how and what it ran (S-WORK-09), and what it comes to is the move its
@@ -2988,27 +3180,43 @@ impl MoveMachine {
             return Ok(());
         }
         let app = self.table.app();
-        let path = match &entry.ended {
-            ModuleEnded::Answered(Some(_)) => call.paths.applied.as_ref(),
-            ModuleEnded::Answered(None) => None,
-            ModuleEnded::Failed(_) => call.paths.failed.as_ref(),
-            ModuleEnded::Refused(_) => call.paths.refused.as_ref(),
+        let candidates: &[Name] = match &entry.ended {
+            ModuleEnded::Answered(Some(_)) => &call.paths.applied,
+            ModuleEnded::Answered(None) => &[],
+            ModuleEnded::Failed(_) => &call.paths.failed,
+            ModuleEnded::Refused(_) => &call.paths.refused,
         };
-        let Some(action) = path.cloned() else {
+        let key = effect_key_text(&effect_step_key(&call.asked.key, b'm', 0)?);
+        let request_of = |action: &Name| {
+            let input = match &entry.ended {
+                ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&call.set, action), answer),
+                ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
+            };
+            MoveRequest {
+                set: call.set.clone(),
+                action: action.clone(),
+                record: call.asked.record.clone(),
+                input,
+                principal: call.principal.clone(),
+                key: key.clone(),
+                trace_context: call.trace_context.clone(),
+                platform_positions: Vec::new(),
+            }
+        };
+        // Whatever becomes of the candidate taken, refused by the policy or anything else, is what the outcome comes to,
+        // and no later one is tried in its place. Where no candidate's guard holds, the last is journaled refused.
+        let now = log.commit_time(txn.now());
+        let mut taken = None;
+        for action in candidates {
+            let request = request_of(action);
+            let holds = self.guard_holds(&request, &now, &log);
+            taken = Some(request);
+            if holds {
+                break;
+            }
+        }
+        let Some(request) = taken else {
             return self.journal_module_call(position, log, &call, entry, txn);
-        };
-        let input = match &entry.ended {
-            ModuleEnded::Answered(Some(answer)) => answer_as_input(app.action(&action), answer),
-            ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_) => Vec::new(),
-        };
-        let request = MoveRequest {
-            action,
-            record: call.asked.record.clone(),
-            input,
-            principal: call.principal.clone(),
-            key: effect_key_text(&effect_step_key(&call.asked.key, b'm', 0)?),
-            trace_context: call.trace_context.clone(),
-            platform_positions: Vec::new(),
         };
         self.commit_journaling(
             position,
@@ -3019,6 +3227,31 @@ impl MoveMachine {
             txn,
         )?;
         Ok(())
+    }
+
+    /// "The kernel takes the first of the candidate moves the spec lists for that result whose guard holds over the
+    /// result and the current state of the record's actor" (S-MODULE-06): the step alone, written nowhere and told to
+    /// no watcher, gets past this move's from-statuses, its record's presence and its guard, over an input the answer
+    /// can be.
+    fn guard_holds(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
+        let app = self.table.app();
+        let Some(declared) = app.action(&request.set, &request.action) else {
+            return false;
+        };
+        let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
+            return false;
+        };
+        match step(&self.table, &log.records, &one) {
+            StepOutcome::Refused(refused) => !matches!(
+                refused.refusal,
+                Refusal::UndeclaredAction
+                    | Refusal::RecordExists
+                    | Refusal::NoSuchRecord
+                    | Refusal::WrongStatus
+                    | Refusal::Guard { .. }
+            ),
+            StepOutcome::Applied(_) => true,
+        }
     }
 
     /// One bookkeeping commit about a module call, as the platform (S-AUTH-07), holding its outcome and nothing else.
@@ -3048,8 +3281,11 @@ impl MoveMachine {
     }
 
     /// Journals an attempt's start and answers with its go-ahead, or with no, if this holder may not begin it: the
-    /// effect has moved on, it is not this holder's to send, or its time has not come. An effect past what its
-    /// target keeps keys for and the dedup window begins nothing, and ends unknown.
+    /// effect has moved on, it is not this holder's to send, or its time has not come. A resend past what its target
+    /// keeps keys for and the effects' retry window begins nothing, and ends unknown; that window never stops a first
+    /// attempt, however long it waited behind its record's other effects, as it bounds resends only (S-DOOR-12,
+    /// S-WORK-07). A resend's go-ahead says how much of that window is left at this commit's time, since the reply gate
+    /// may let it go long after this start, and its node sends nothing once that much has passed on its own clocks.
     fn begin_attempt(
         &mut self,
         position: u64,
@@ -3068,7 +3304,7 @@ impl MoveMachine {
         if epoch != txn.epoch() || effect.open.is_some() || effect.started.saturating_add(1) != attempt || waits {
             return Ok(GoAhead::No);
         }
-        if !effect.may_begin_at(now_ms, declared) {
+        if attempt > 1 && !effect.may_begin_at(now_ms, declared) {
             self.finish_effect(
                 position,
                 log,
@@ -3084,6 +3320,7 @@ impl MoveMachine {
             request: effect.request.clone(),
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
+            window_left: (attempt > 1).then(|| Milliseconds(effect.window_left(now_ms, declared))),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),
@@ -3125,7 +3362,11 @@ impl MoveMachine {
         let retry_at = effect.retry_time(now_ms, declared, jitter);
         let (end, come_to, input) = match heard {
             AttemptHeard::Answered(body) => {
-                let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+                let applied = effect
+                    .paths
+                    .applied
+                    .as_ref()
+                    .and_then(|path| app.action(&effect.set, path));
                 match decode_answer(applied, &body) {
                     Some(input) => (AttemptEnd::Answered, Some(EffectOutcome::Answered), input),
                     None => (AttemptEnd::Failed, Some(EffectOutcome::Failed), Vec::new()),
@@ -3197,7 +3438,11 @@ impl MoveMachine {
         };
         if let Some(body) = done {
             let entries = alloc::vec![queried(true, None)];
-            let applied = effect.paths.applied.as_ref().and_then(|path| app.action(path));
+            let applied = effect
+                .paths
+                .applied
+                .as_ref()
+                .and_then(|path| app.action(&effect.set, path));
             return match decode_answer(applied, &body) {
                 Some(input) => {
                     self.finish_effect(position, log, &effect, entries, (EffectOutcome::Answered, input), txn)
@@ -3285,6 +3530,10 @@ impl MoveMachine {
             None => Name::parse(KERNEL_COMMIT_ACTION)?,
         };
         let request = MoveRequest {
+            set: match path {
+                Some(_) => effect.set.clone(),
+                None => kernel_set()?,
+            },
             action,
             record: effect.asked.record.clone(),
             input,
@@ -3427,15 +3676,23 @@ impl MoveMachine {
         Ok(WhoHolds::answer_to_bytes(holds.then_some(&asked.id))?)
     }
 
-    /// A range of this actor's commits, for one of its app's owners: each one's bytes as stored and its previous hash,
-    /// so that a tool that keeps heads verifies from those (S-LOG-07).
+    /// A range of this actor's commits, for a caller its app's policy lets read them (S-LOG-07, `AppCommits`): each one's
+    /// bytes as stored and its previous hash, so that a tool that keeps heads verifies from those. No built-in statement
+    /// lets anyone, so only the app's own does.
     fn run_range(&self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let asked = CommitRange::from_bytes(request)?;
-        let is_owner = self
-            .door
-            .as_ref()
-            .is_some_and(|under| under.authority.is_owner(&asked.principal));
-        if !is_owner {
+        let now = Time(Int::of_count(txn.now()));
+        let may_read = self.door.as_ref().is_some_and(|under| {
+            let read = PartRequest::for_part(
+                &asked.principal,
+                Cause::Request,
+                now,
+                AppPart::Commits,
+                &under.authority,
+            );
+            under.door.part_readable(&read) == PolicyAnswer::Permit
+        });
+        if !may_read {
             return Ok(alloc::vec![b'x']);
         }
         let most = usize::try_from(CHAIN_RANGE_COMMITS.value().0).unwrap_or(usize::MAX);
@@ -3486,7 +3743,7 @@ impl MoveMachine {
         let app = self.table.app();
         let log = LogSoFar::read(app, txn)?;
         let now = log.commit_time(txn.now());
-        let declared = app.action(&asked.action);
+        let declared = app.action(&asked.set, &asked.action);
         let one = declared.map(|declared| (declared, move_of(app, asked, declared, Cause::Request, &now)));
         let (said, input) = match &one {
             Some((declared, Ok(one))) => (self.decided_of(one, declared, &log), None),
@@ -3553,7 +3810,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
-            params_digest(&request.record, &request.input)?
+            move_digest(request)?
         } else {
             Vec::new()
         };
@@ -3651,7 +3908,7 @@ impl MoveMachine {
             claim: wake.claim.clone(),
             holder: wake.holder.clone(),
         };
-        txn.send(claiming, log.next_position, check.to_bytes()?);
+        txn.send(claiming, log.next_position, check.to_bytes()?)?;
         wake_to_ask(at, &wake.to_bytes()?, txn)
     }
 
@@ -3671,7 +3928,7 @@ impl MoveMachine {
             claim: asked.claim.clone(),
             bound,
         };
-        txn.send(&asked.holder, log.next_position, ruling.to_bytes()?);
+        txn.send(&asked.holder, log.next_position, ruling.to_bytes()?)?;
         Ok(())
     }
 
@@ -3811,8 +4068,15 @@ pub(crate) fn platform_principal() -> Result<Principal, InputError> {
 
 /// What a commit the kernel makes on its own asks for: no action of an app and no record, as the platform. Its
 /// key is a digest of its cause, which the machine stores.
+/// What a kernel move's request names as its set: no app's record type, since no app may declare this name, and nothing
+/// looks up an action under it.
+pub(crate) fn kernel_set() -> Result<Name, MachineError> {
+    Ok(Name::parse(KERNEL_COMMIT_ACTION)?)
+}
+
 pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, MachineError> {
     Ok(MoveRequest {
+        set: kernel_set()?,
         action: Name::parse(KERNEL_COMMIT_ACTION)?,
         record: OpaqueId::parse(PLATFORM)?,
         input: Vec::new(),

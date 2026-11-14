@@ -1,9 +1,3 @@
-//! What the Quint skin refuses by its form, each with a reason naming it and its line and column (S-IR-02).
-//!
-//! This reads the authored part of a spec file: everything but the part v2's generator wrote, which the
-//! loader compares byte for byte. Every form of the accepted subset is one this lets through and the
-//! lowering reads, so any other construct is refused here or there at its first use.
-
 use alloc::vec::Vec;
 
 use temper_ir::limits::{DepthLeft, RECURSION};
@@ -18,18 +12,14 @@ use crate::generate::Marked;
 use crate::program::{At, Found, Indexed, Program, is_bound, parameter_names, walk};
 use crate::refusal::{Reason, Refusal};
 
-/// Where a library's own types' constructors stand: a spec reads these through operators and builds none.
 const OPAQUE_TYPES: [&str; 6] = ["Id", "ForeignId", "User", "Principal", "Cause", "Blob"];
-/// The library's generated-part path: the one spelling an import of it may have.
 const LIBRARY_PATH: &str = "./temper";
 const LIBRARY_MODULE: &str = "temper";
 
-/// Is this declaration inside the module's marked part?
 pub fn in_marked_part(declaration: &Declaration<'_>, marked: Option<Marked>) -> bool {
     marked.is_some_and(|marked| marked.start <= declaration.span.start && declaration.span.end <= marked.end)
 }
 
-/// Refuses the first form of this module's authored part the accepted subset does not have.
 pub fn check_module(program: &Program<'_>, index: usize, marked: Option<Marked>) -> Result<(), Refusal> {
     let Some(module) = program.module(index) else {
         return Ok(());
@@ -58,8 +48,6 @@ pub fn check_module(program: &Program<'_>, index: usize, marked: Option<Marked>)
     the_generators_forms_are_literal(module)
 }
 
-/// The generator writes a marked part from a module's `record` and `moves`, so what it can't read of them is refused
-/// here, as what it is, and not as the part it could not write.
 fn the_generators_forms_are_literal(module: &Indexed<'_>) -> Result<(), Refusal> {
     let not_literal = |form: &str, span: Span| Err(Refusal::at(module.text, span, Reason::NotLiteral, form));
     if let Some(record) = value_of(module, "record")
@@ -76,7 +64,6 @@ fn the_generators_forms_are_literal(module: &Indexed<'_>) -> Result<(), Refusal>
     Ok(())
 }
 
-/// Refuses a form, and says whether this was the import of the library.
 fn check_declaration(
     program: &Program<'_>,
     index: usize,
@@ -174,7 +161,6 @@ fn check_definition(
         .map_err(|refusal| located(text, definition.span, refusal))
 }
 
-/// A walk that ran out of depth knows no place: this is the definition it was in.
 fn located(text: &str, span: Span, refusal: Refusal) -> Refusal {
     if refusal.location.line == 0 {
         Refusal::plain(text, span, refusal.reason)
@@ -183,12 +169,11 @@ fn located(text: &str, span: Span, refusal: Refusal) -> Refusal {
     }
 }
 
-/// A top-level `val` is a rule: this library's forms over the generated tables, and nothing else.
 fn check_rule_form(program: &Program<'_>, index: usize, definition: &OperatorDefinition<'_>) -> Result<(), Refusal> {
     let text = program.module(index).map_or("", |module| module.text);
     let is_rule = definition.body.as_ref().is_some_and(|body| {
         matches!(&body.kind, ExprKind::Call { operator, .. }
-            if matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by" | "policy_rule"))
+            if matches!(operator.last().text, "rule" | "rule_proved" | "leads_to" | "leads_to_by" | "each_leads_to" | "each_leads_to_by" | "policy_rule"))
     });
     if is_rule {
         Ok(())
@@ -326,7 +311,6 @@ fn check_name(
     }
 }
 
-/// Is this definition one action's guard or apply?
 fn is_a_move_part(program: &Program<'_>, behind: usize, named: &str) -> bool {
     let Some(module) = program.module(behind) else {
         return false;
@@ -341,8 +325,6 @@ fn is_a_move_part(program: &Program<'_>, behind: usize, named: &str) -> bool {
     })
 }
 
-/// A name no module declares is a builtin or unknown. Past the closed operators, each builtin a spec may
-/// reach for has its own reason. An unknown name is the typechecker's to refuse.
 fn check_builtin(program: &Program<'_>, name: &QualifiedName<'_>, text: &str, span: Span) -> Result<(), Refusal> {
     let Some(plain) = name.as_plain() else {
         return Ok(());

@@ -1,5 +1,7 @@
 # The barrier with its asks, held to what the second plant round found
 
+> The first `barrier-on-host-asks`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy holds all it held. Where this file names `barrier-on-host-asks` or `../barrier-on-host-asks`, it means that copy as it stood at main `12d937200`.
+
 S-CLUSTER-01, S-POLICY-04, S-EVOLVE-03 and S-CLUSTER-05's barrier clause, on a host that fences at the reply. `../barrier-on-host-asks` is `../barrier-on-host`'s pick with three of the barrier review's must-changes made steps with rules of their own; DESIGN.md (copied unchanged) says what each rule is for. The second independent plant round (`../plant-round-2/RESULTS-2.md`, 10 November, on main) caught every one of its plants, and found one rule of DESIGN with no step to take it out (BA-1). C-11's default keeps that model as it is and puts anything new beside it, so this is a copy with BA-1 in. It is checked to a stated size and proves nothing for any size.
 
 ## What is new here
@@ -24,7 +26,7 @@ The round's BA-2 to BA-4 are notes on its own plants and sizes, not holes: BA-2 
 
 ## What it leaves out
 
-As in `../barrier-on-host-asks` (DESIGN.md): clocks, so a takeover can come at any moment; a real bucket; anything in the simulator. A fenced handler that never returns is not modelled: `OrphanSends` is always enabled while it runs, so every run ends (`cycles`), and a handler stuck for good would hold its node's ack until a takeover of every actor it serves, which is DESIGN step 7's cost of a node that doesn't ack.
+As in `../barrier-on-host-asks` (DESIGN.md): clocks, so a takeover can come at any moment; an object store's bucket; anything in the simulator. A fenced handler that never returns is not modelled: `OrphanSends` is always enabled while it runs, so every run ends (`cycles`), and a handler stuck for good would hold its node's ack until a takeover of every actor it serves, which is DESIGN step 7's cost of a node that doesn't ack.
 
 ## How the code is tied
 

@@ -1,11 +1,12 @@
 check: 80-largest-future
+line: is past the budget of 24720 B: {async fn body of <temper_sim::Hosted<temper_kernel::served::ServedMachine>
 why: the kernel request handler holds a 32 KiB buffer across an await without boxing it, so its future grows past the 24,720 B budget (L2-180).
 
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
-index 5ebb10905..83a628a21 100644
+index 36d3b2efa..7cfa8b4cb 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
-@@ -333,12 +333,16 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
+@@ -524,15 +524,19 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
          }
      }
      async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
@@ -14,9 +15,12 @@ index 5ebb10905..83a628a21 100644
 +        held[..len].copy_from_slice(&message[..len]);
 +        std::future::ready(()).await;
          let mut txn = HandlerTxn::new(ctx);
+         let given = &AtItsTime(given, txn.now.mono_ms);
          following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
--        let on_node = self.0.handle_on_node(&message, given, &mut txn);
-+        let on_node = self.0.handle_on_node(&held[..len], given, &mut txn);
+         let on_node = self
+             .0
+-            .handle_on_node(&message, given, &temper_policy::CedarDoors, &mut txn);
++            .handle_on_node(&held[..len], given, &temper_policy::CedarDoors, &mut txn);
          let replied = match on_node {
              Some(replied) => replied,
 -            None => self.0.handle(&message, &mut txn),

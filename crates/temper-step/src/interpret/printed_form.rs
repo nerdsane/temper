@@ -1,9 +1,3 @@
-//! One printed form of an expression, generated from the IR, which no rule reads (S-POLICY-08, S-IR-04).
-//!
-//! The sheet shows a guard or a rule by the sentence its spec writes. A statement's condition and a module's
-//! constraint have no sentence, so this is how the sheet says exactly what they hold. Saying what an operator is
-//! called reads its kind, so it is here, where the IR's kinds are read (C-01). Nothing computes from this text.
-
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -13,10 +7,8 @@ use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::Value;
 
-/// How the printed form shows what is nested past the deepest level it prints.
 const PAST_THE_DEPTH: &str = "...";
 
-/// A literal. What holds a value of its own, or only the kernel could write, shows as the IR holds it.
 fn printed_value(value: &Value) -> String {
     match value {
         Value::Bool(truth) => truth.to_string(),
@@ -47,6 +39,7 @@ const fn unary_word(op: UnaryOp) -> &'static str {
         UnaryOp::Tail => "the tail of",
         UnaryOp::Keys => "the keys of",
         UnaryOp::PersonOf => "the person of",
+        UnaryOp::ParentOf => "the parent of",
     }
 }
 
@@ -195,7 +188,6 @@ fn at_depth(expr: &Expr, depth: DepthLeft) -> String {
     }
 }
 
-/// What this expression says, in one line a person can read.
 pub fn printed(expr: &Expr) -> String {
     at_depth(expr, DepthLeft::of(RECURSION))
 }

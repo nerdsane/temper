@@ -1,21 +1,22 @@
 check: 49-ir-vocabulary
-why: S-IR-04: the loader admits a make whose id is not the maker's own, an id a field or the input holds or one built from text, so the step must take an id it would have to parse at run time.
+line: a make under an id a field holds was refused for another reason
+why: S-IR-04: the loader drops its refusal of a make whose id is not the maker's own (MadeIdNotOwnOrMinted), an id a field or the input holds or one built from text, so such a make is refused, if at all, only by another rule that happens to apply to it, and the step would take an id it has to parse at run time.
 by: plantwriter
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
-index 5a0425431..c20bddc1b 100644
+index d9f5a7312..4d14cd91b 100644
 --- a/crates/temper-check/src/loader_checks.rs
 +++ b/crates/temper-check/src/loader_checks.rs
-@@ -1369,12 +1369,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
-                 &action.name,
+@@ -1312,12 +1312,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                  Problem::MakesNoRootRecord(record.clone()),
              )?;
--            refuse_if(
--                !is_the_own_id(id),
--                kind,
--                &action.name,
--                Problem::MadeIdNotOwnOrMinted(record.clone()),
--            )?;
-             refuse_if(
-                 *record == action.record,
-                 kind,
+             if let Some(id) = id {
+-                refuse_if(
+-                    !is_the_own_id(id),
+-                    kind,
+-                    &action.name,
+-                    Problem::MadeIdNotOwnOrMinted(record.clone()),
+-                )?;
+                 refuse_if(
+                     *record == action.record,
+                     kind,

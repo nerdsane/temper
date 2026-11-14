@@ -9,7 +9,7 @@
 # covers = ["C-15"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
@@ -72,7 +72,8 @@ FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/run" "$endpoint" run "$work
     "docker stop -t 1 $bucket" >"$work/printed" 2>&1
 log=$work/run/out/node.log
 
-# Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, a move, a read and its $metadata; an agent's move and read,
+# Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, the platform giving its maker the app's
+# owner role, a move, a read and its $metadata; an agent's move and read,
 # what an agent of someone no grant names hears of a first move on that record and on one never written, a read of that
 # one by the owner's agent, and that agent's first move and its close, which only a closer makes; another
 # tenant's person, the platform and no credential; a read; a note, a person with no grant refused a move only a
@@ -83,7 +84,7 @@ log=$work/run/out/node.log
 # same of a note
 # already closed and of one never written; and the app with no
 # verdict: its bundle, and a move.
-want="200 200 200 200 200 200 422 200 200 200 200 403 403 403 403 403 200 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
+want="200 200 200 200 200 200 422 200 200 200 200 200 403 403 403 403 403 200 403 404 403 401 200 200 403 403 422 200 200 200 200 200 200 200 200 200 200 403 403 403 403 503 422 "
 said="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/printed" | tr '\n' ' ')"
 [ "$said" = "$want" ] || wrong "the answers came to $said, and should be $want"
 said_front="$(sed -n 's/^\([0-9][0-9][0-9]\) .*/\1/p' "$work/front-printed" | tr '\n' ' ')"

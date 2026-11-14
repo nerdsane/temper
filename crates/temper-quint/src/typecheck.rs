@@ -1,10 +1,3 @@
-//! v2's own typechecker for Quint: each definition's type and what state it reads and updates, as Quint
-//! reads them (S-IR-02).
-//!
-//! `checks/49-quint-skin` holds this to the pinned Quint on every Quint file in the tree and in the corpus:
-//! a definition v2 accepts must be one Quint accepts, with the same type and the same state read. Under the
-//! shipped library the library's own types are types of their own (`Nominal`), which only refuses more.
-
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -23,35 +16,27 @@ use crate::program::{At, Constructor, Found, Program, TypeDeclared, is_bound, pa
 use crate::refusal::{Reason, Refusal};
 use crate::types::{Nominal, Row, Tail, Ty, Unifier, generalize, instantiate, show};
 
-/// What a definition is known to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Known {
     pub ty: Ty,
     pub reads: BTreeSet<String>,
     pub updates: BTreeSet<String>,
-    /// For each parameter, whether what its argument reads reaches what this definition reads, as Quint has it.
-    /// `require(c, sentence)` reads what `c` reads, and a `leads_to` reads nothing.
     pub flows: Vec<bool>,
 }
 
-/// One definition's verdict.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Typed(Known),
     Refused(Refusal),
-    /// A definition it reads was refused, so it can't be known. This stands where it read that.
     Blocked(Refusal),
 }
 
-/// Every definition of every module, in the order they were read.
 pub struct Typed<'a> {
     pub definitions: Vec<(usize, &'a str, Verdict)>,
-    /// What each library type is to Quint's tools.
     pub plain: BTreeMap<Nominal, Ty>,
 }
 
 impl Typed<'_> {
-    /// The first refusal in the file, by where it stands, of the modules this says.
     pub fn first_refusal(&self, of: impl Fn(usize) -> bool) -> Option<Refusal> {
         let mut first: Option<Refusal> = None;
         let mut blocked: Option<Refusal> = None;
@@ -74,11 +59,9 @@ impl Typed<'_> {
                 *slot = Some(refusal.clone());
             }
         }
-        // What is only blocked is blocked by what was refused, unless that is outside these modules.
         first.or(blocked)
     }
 
-    /// One definition's type, in the form Quint's side prints, if it was typed.
     pub fn shown(&self, verdict: &Verdict) -> Option<String> {
         match verdict {
             Verdict::Typed(known) => show(&known.ty, &self.plain, DepthLeft::of(RECURSION)).ok(),
@@ -87,7 +70,6 @@ impl Typed<'_> {
     }
 }
 
-/// Reads every definition in `program`, which holds the builtins as its module `builtins`.
 pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> Typed<'a> {
     let mut checker = Checker {
         program,
@@ -118,7 +100,6 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
     Typed { definitions, plain }
 }
 
-/// A parameter's binding: at the top level, reading it reads what its argument will.
 fn parameter_binding(name: &str, ty: Ty, at: usize, top_level: bool) -> Bound<'_> {
     let mut effects = Effects::default();
     if top_level {
@@ -127,7 +108,6 @@ fn parameter_binding(name: &str, ty: Ty, at: usize, top_level: bool) -> Bound<'_
     Bound { name, ty, effects }
 }
 
-/// Does a definition's body name this, past any binder that hides it?
 fn body_names<'a>(definition: &'a OperatorDefinition<'a>, name: &str) -> bool {
     let Some(body) = &definition.body else {
         return true;
@@ -146,7 +126,6 @@ fn body_names<'a>(definition: &'a OperatorDefinition<'a>, name: &str) -> bool {
     found || walked.is_err()
 }
 
-/// The name an expression reads, if it reads one by name.
 fn named_in<'e, 'a>(expr: &'e Expr<'a>) -> Option<&'e QualifiedName<'a>> {
     if let ExprKind::Name(name) = &expr.kind {
         return Some(name);
@@ -157,10 +136,8 @@ fn named_in<'e, 'a>(expr: &'e Expr<'a>) -> Option<&'e QualifiedName<'a>> {
     None
 }
 
-/// A definition, by its module and name.
 type DefinitionAt<'a> = (usize, &'a str, &'a OperatorDefinition<'a>);
 
-/// Each definition after what it reads. A definition that reaches itself is refused, as Quint refuses it.
 fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, Box<(usize, &'a str, Refusal)>> {
     let mut order = Vec::new();
     let mut state: BTreeMap<(usize, &'a str), bool> = BTreeMap::new();
@@ -169,7 +146,6 @@ fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, Box
             if state.contains_key(&(index, *name)) {
                 continue;
             }
-            // A stack of definitions in progress, each with what it still has to read.
             let mut stack = vec![(index, *name, *definition, reads_of(program, index, definition))];
             state.insert((index, *name), false);
             while let Some(top) = stack.last_mut() {
@@ -203,7 +179,6 @@ fn reading_order<'a>(program: &Program<'a>) -> Result<Vec<DefinitionAt<'a>>, Box
     Ok(order)
 }
 
-/// The top-level definitions a definition names.
 fn reads_of<'a>(
     program: &Program<'a>,
     module: usize,
@@ -238,7 +213,6 @@ fn reads_of<'a>(
     found
 }
 
-/// What an expression reads and updates, a parameter's mark among its reads for what its argument will.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Effects {
     reads: BTreeSet<String>,
@@ -252,14 +226,12 @@ impl Effects {
     }
 }
 
-/// The mark of a parameter among a definition's reads. No name in a file can be this.
 fn parameter_mark(at: usize) -> String {
     let mut mark = String::from("#");
     mark.push_str(&at.to_string());
     mark
 }
 
-/// A name in scope: its type, and what reading it reads.
 #[derive(Clone)]
 struct Bound<'a> {
     name: &'a str,
@@ -277,7 +249,6 @@ impl<'a> Bound<'a> {
     }
 }
 
-/// A module's name for what an expression's binders hold, innermost last.
 type Env<'a> = Vec<Bound<'a>>;
 
 struct Checker<'p, 'a> {
@@ -291,7 +262,6 @@ struct Checker<'p, 'a> {
     effects: Effects,
 }
 
-/// A step's typed refusal, before it knows where it stands.
 type Types<T> = Result<T, Refusal>;
 
 impl<'p, 'a> Checker<'p, 'a> {
@@ -318,7 +288,11 @@ impl<'p, 'a> Checker<'p, 'a> {
         Refusal::plain(self.text_of(module), span, Reason::Limit(reached))
     }
 
-    /// A limit reached where no one expression stands: at the module.
+    /// One level further down from `depth`, or the refusal for passing the limit at `span`.
+    fn below(&self, module: usize, span: Span, depth: DepthLeft) -> Types<Below> {
+        depth.deeper().map_err(|reached| self.limit_at(module, span, reached))
+    }
+
     fn limit_in(&self, module: usize, reached: LimitReached) -> Refusal {
         let span = self
             .program
@@ -327,7 +301,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         self.limit_at(module, span, reached)
     }
 
-    /// What each library type is to Quint's tools, read with no type of its own.
     fn plain_types(&mut self) -> BTreeMap<Nominal, Ty> {
         let mut plain = BTreeMap::new();
         let was_nominal = self.nominal;
@@ -359,9 +332,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         plain
     }
 
-    // ---- what an annotation says ----
-
-    /// The type a declared name stands for, with these arguments for its parameters.
     fn declared_type(
         &mut self,
         module: usize,
@@ -370,7 +340,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         if arguments.is_empty()
             && let Some(known) = self.aliases.get(&(module, name))
         {
@@ -411,7 +381,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         match declared {
             TypeDeclared::Abstract => Ok(Ty::Constant(name.to_string())),
             TypeDeclared::Alias { head, aliased } => {
@@ -470,9 +440,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         held: &mut BTreeMap<&'a str, Ty>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.limit_at(module, ty.span, reached))?;
+        let below = self.below(module, ty.span, depth)?;
         Ok(match &ty.kind {
             TypeKind::Int => Ty::Int,
             TypeKind::Str => Ty::Str,
@@ -537,20 +505,16 @@ impl<'p, 'a> Checker<'p, 'a> {
         span: Span,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         let Some((behind, _)) = self.program.find_type(module, name) else {
             return self.refuse_named(module, span, Reason::UnknownType, name.last().text);
         };
         self.declared_type(behind, name.last().text, arguments, span, below.child())
     }
 
-    // ---- one definition ----
-
     fn check_definition(&mut self, module: usize, definition: &'a OperatorDefinition<'a>) -> Verdict {
         self.effects = Effects::default();
         let span = definition.span;
-        // Under the library's own types, the library's bodies stand in for the kernel's: its signatures are what
-        // an app meets, and its bodies are held to Quint's reading with no type of its own.
         let checked = if self.nominal && self.program.is_from_library(module) {
             self.signature_type(module, definition, DepthLeft::of(RECURSION))
         } else {
@@ -598,7 +562,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    /// A definition's mode says what state it may touch, and Quint refuses one that touches more.
     fn check_mode(&self, module: usize, definition: &'a OperatorDefinition<'a>, span: Span) -> Types<()> {
         let reads_state = self.effects.reads.iter().any(|read| !read.starts_with('#'));
         let bad = match definition.qualifier {
@@ -612,11 +575,8 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(())
     }
 
-    /// What a fully typed definition's signature says, with no look at its body.
     fn signature_type(&mut self, module: usize, definition: &'a OperatorDefinition<'a>, depth: DepthLeft) -> Types<Ty> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.limit_at(module, definition.span, reached))?;
+        let below = self.below(module, definition.span, depth)?;
         let mut held = BTreeMap::new();
         match &definition.signature {
             Signature::Annotated { parameters, result } => {
@@ -644,7 +604,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    /// A definition's type, top-level or inside an expression, with `env` around it. Its body must fit it.
     fn definition_type(
         &mut self,
         module: usize,
@@ -652,9 +611,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth
-            .deeper()
-            .map_err(|reached| self.limit_at(module, definition.span, reached))?;
+        let below = self.below(module, definition.span, depth)?;
         let mut held = BTreeMap::new();
         let top_level = env.is_empty();
         let mut env = env;
@@ -702,11 +659,9 @@ impl<'p, 'a> Checker<'p, 'a> {
         })
     }
 
-    // ---- expressions ----
-
     fn infer(&mut self, module: usize, expr: &'a Expr<'a>, env: &mut Env<'a>, depth: DepthLeft) -> Types<Ty> {
         let span = expr.span;
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         match &expr.kind {
             ExprKind::Name(name) => self.name_type(module, name, env, span, &below),
             ExprKind::Integer(_) => Ok(Ty::Int),
@@ -837,7 +792,7 @@ impl<'p, 'a> Checker<'p, 'a> {
                 env.truncate(bound);
                 found
             }
-            ExprKind::Lambda { parameters, body } => {
+            ExprKind::Lambda { parameters, body } | ExprKind::TupleLambda { parameters, body } => {
                 let bound = env.len();
                 let mut types = Vec::new();
                 for parameter in parameters {
@@ -849,21 +804,13 @@ impl<'p, 'a> Checker<'p, 'a> {
                 }
                 let found = self.infer(module, body, env, below.child());
                 env.truncate(bound);
-                Ok(Ty::Oper(types, Box::new(found?)))
-            }
-            ExprKind::TupleLambda { parameters, body } => {
-                let bound = env.len();
-                let mut types = Vec::new();
-                for parameter in parameters {
-                    let ty = self.unifier.fresh();
-                    if let Binder::Named(name) = parameter {
-                        env.push(Bound::plain(name.last().text, ty.clone()));
-                    }
-                    types.push(ty);
-                }
-                let found = self.infer(module, body, env, below.child());
-                env.truncate(bound);
-                Ok(Ty::Oper(vec![Ty::Tuple(types)], Box::new(found?)))
+                // A tuple lambda takes its parameters as one tuple.
+                let takes = if matches!(expr.kind, ExprKind::TupleLambda { .. }) {
+                    vec![Ty::Tuple(types)]
+                } else {
+                    types
+                };
+                Ok(Ty::Oper(takes, Box::new(found?)))
             }
         }
     }
@@ -876,7 +823,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         depth: DepthLeft,
     ) -> Types<()> {
         let below = depth.deeper().map_err(|reached| self.limit_in(module, reached))?;
-        // What a definition in front of an expression reads is read where its name is, and not otherwise.
         let outer = core::mem::take(&mut self.effects);
         let done = self.infer_let_binding(module, definition, env, below.child());
         let effects = core::mem::replace(&mut self.effects, outer);
@@ -981,7 +927,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    /// A definition read elsewhere: its scheme, made fresh, and the state it reads.
     fn definition_use(
         &mut self,
         module: usize,
@@ -1014,7 +959,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         }
     }
 
-    /// A constructor's type: the sum itself with no payload, and otherwise an operator from its payload.
     fn constructor_type(
         &mut self,
         behind: usize,
@@ -1062,7 +1006,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(held)
     }
 
-    /// Which of a top-level definition's parameters reach what it reads, if it is one.
     fn flows_of(&self, module: usize, operator: &QualifiedName<'a>) -> Option<Vec<bool>> {
         let Some(Found::Definition { module: behind, .. }) = self.program.find_value(module, operator) else {
             return None;
@@ -1097,7 +1040,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         let plain = operator.as_plain().map(|plain| plain.text);
         let is_local = plain.is_some_and(|plain| env.iter().any(|bound| bound.name == plain));
         if let (Some(plain), false) = (plain, is_local)
@@ -1113,7 +1056,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         };
         let mut given = Vec::new();
         for (at, argument) in arguments.iter().enumerate() {
-            // What an argument reads counts only if the definition reads that parameter.
             let outer = core::mem::take(&mut self.effects);
             let found = self.infer(module, argument, env, below.child());
             let effects = core::mem::replace(&mut self.effects, outer);
@@ -1136,7 +1078,6 @@ impl<'p, 'a> Checker<'p, 'a> {
         Ok(result)
     }
 
-    /// The forms of any arity, and those on records and tuples, which Quint's own table leaves out too.
     fn infer_form(
         &mut self,
         module: usize,
@@ -1146,7 +1087,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         let given = self.infer_arguments(module, arguments, env, below.child())?;
         match form {
             "Set" | "List" => {
@@ -1282,7 +1223,7 @@ impl<'p, 'a> Checker<'p, 'a> {
         env: &mut Env<'a>,
         depth: DepthLeft,
     ) -> Types<Ty> {
-        let below = depth.deeper().map_err(|reached| self.limit_at(module, span, reached))?;
+        let below = self.below(module, span, depth)?;
         let of = self.infer(module, scrutinee, env, below.child())?;
         let result = self.unifier.fresh();
         let mut fields = BTreeMap::new();

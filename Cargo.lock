@@ -3533,6 +3533,7 @@ dependencies = [
  "temper-api",
  "temper-check",
  "temper-egress",
+ "temper-host",
  "temper-ir",
  "temper-kernel",
  "temper-policy",
@@ -3581,6 +3582,15 @@ dependencies = [
  "temperd-ownership",
  "temperd-storage",
  "time",
+]
+
+[[package]]
+name = "temper-source"
+version = "0.1.0"
+dependencies = [
+ "temper-api",
+ "temper-io",
+ "temper-ir",
 ]
 
 [[package]]
@@ -4290,6 +4300,7 @@ checksum = "a32143e651d97f1b8d749713d242f70a72c9a0d7e16fd498a7e5a3f5574ed10b"
 dependencies = [
  "addr2line",
  "anyhow",
+ "async-trait",
  "bitflags",
  "bumpalo",
  "cc",

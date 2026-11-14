@@ -1,6 +1,6 @@
 # Results of quint-held
 
-Every run below ran on workspace-temper-v2-4 through `run/ws-run` (but `larger.txt`'s, on workspace-temper-v2-5, below), on 10 November 2026, under an address-space cap (`ulimit -v 12000000`), with TLC 2026.10.26 (the pinned one) at a 4 GB heap, on a machine other work shared, so the seconds are only a guide. Every result here is "checked to" the size named, by a complete TLC search; none of it is a proof. No search stopped at the 20-minute limit or the memory cap unless a row says so. No check of the gate runs this folder yet: its rows for check 85 change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-q-pins` (README, "On the gate").
+Every run below ran on workspace-temper-v2-4 through `run/ws-run` (but `larger.txt`'s, on workspace-temper-v2-5, below), on 10 November 2026, under an address-space cap (`ulimit -v 12000000`), with TLC 2026.10.26 (the pinned one) at a 4 GB heap, on a machine other work shared, so the seconds are only a guide. Every result here is "checked to" the size named, by a complete TLC search; none of it is a proof. No search stopped at the 20-minute limit or the memory cap unless a row says so. None of the checks runs this folder yet: its rows for check 85 change a check, so they wait for Sesh's words (`run/LANDING.md` rule 7) on branch `work/models-held-d-q-pins` (README, "In the checks").
 
 **The compile.** Workspace 4 has the pinned Quint 0.33.0 and Apalache 0.62.1. `check.py --compile` wrote `tla/` there from the text in this folder, and the run of `results.txt` below compiled each model again, offline in a network namespace with only a loopback, and found both byte for byte what `tla/` holds. So the modules TLC reads are the compile of the text here, not hand edits.
 
@@ -80,7 +80,7 @@ Each reached, so no property is vacuous at its size for want of the state it nam
 
 ## C-11's bound check (Q-3)
 
-C-11 asks for "a fencing bug that shows only past a small bound, such as one in the reply fence that shows only past epoch 3, which a check bounded below that misses". With `G-RECHECK-PAST-3` taken out, the default size, whose epoch stops at 3, finds nothing in a complete pass (222,708 states, the same as with the rule in), and `STEALS=2`, which reaches epoch 4, breaks `an_answered_commit_survives_every_later_restore` in 14 states of trace, 13 steps, the length the round's plant found. Both are rows of `results.txt`, so a run of it holds C-11's bound check; on the gate, once check 85 runs this folder (the pins branch), every gate run whose inputs changed would.
+C-11 asks for "a fencing bug that shows only past a small bound, such as one in the reply fence that shows only past epoch 3, which a check bounded below that misses". With `G-RECHECK-PAST-3` taken out, the default size, whose epoch stops at 3, finds nothing in a complete pass (222,708 states, the same as with the rule in), and `STEALS=2`, which reaches epoch 4, breaks `an_answered_commit_survives_every_later_restore` in 14 states of trace, 13 steps, the length the round's plant found. Both are rows of `results.txt`, so a run of it holds C-11's bound check; in the checks, once check 85 runs this folder (the pins branch), every run of the checks whose inputs changed would.
 
 ## The round's plants
 
@@ -146,7 +146,7 @@ The run read a draft of `larger.txt` with no counts in it, so it ended with 2 on
 
 ## Not run, and what is left
 
-- No check of the gate runs this folder: its rows wait on `work/models-held-d-q-pins` for Sesh's words.
+- None of the checks runs this folder: its rows wait on `work/models-held-d-q-pins` for Sesh's words.
 - The ports (`log_port`, `timers_port`) aren't copied, and nothing here was compared with the Stateright models (`../COMPARISON.md`).
 - TLC's `-simulate` and Apalache's own checker; any plant at `larger.txt`'s sizes but `STEALS=2`; the plants' second searches that stopped at the 20-minute limit (two, as in the round).
 - The two-timer workload at the default's faults (a crash and a steal): under the temporal property it passed 2.7 million states in 13 minutes and was stopped, and with the invariants only it stopped at the 20-minute limit. Neither is a result, and it has no row.

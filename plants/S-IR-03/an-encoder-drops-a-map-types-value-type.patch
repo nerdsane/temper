@@ -1,0 +1,17 @@
+check: 47-ir-encoding-proof
+line: crate/encoding/values.rs:1364:12
+by: plantwriter
+why: S-IR-03's planted defect, the encoder drops one field of one IR kind: a map type is written with its key type and not its value type, so decoding gives back a different type, or none, and a map of text to numbers and one of text to text share one form; the Verus proof of the encoding must fail.
+
+diff --git a/crates/temper-ir/src/encoding/values.rs b/crates/temper-ir/src/encoding/values.rs
+index 92978557c..2994a2230 100644
+--- a/crates/temper-ir/src/encoding/values.rs
++++ b/crates/temper-ir/src/encoding/values.rs
+@@ -1341,7 +1341,6 @@ pub(crate) fn encode_ty(value: &Type, out: &mut Vec<u8>, depth: DepthLeft) -> Re
+         Type::Map(p0, p1) => {
+             out.push(b'\x09');
+             encode_ty(p0, out, below.child())?;
+-            encode_ty(p1, out, below.child())?;
+         }
+         Type::Sum(p0) => {
+             out.push(b'\x0a');

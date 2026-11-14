@@ -1,22 +1,3 @@
-//! The evolution check (S-EVOLVE-02): a proposed version against the version it replaces, over every state the old one
-//! allows. Every move is checked against its version's rules, so every stored record, pending timer and intent is a
-//! state the old version allows, and what holds of those states holds of them with no scan of a log.
-//!
-//! What it reads is the two versions' IR and the old one's hash, which a converter of the new one names as what it
-//! converts from. What it says, for each record type of the old version:
-//!
-//! - refused, with a typed reason naming the type: its owning parent changed, or it became owned or unowned, since that
-//!   would move its records to another actor; or it gained a unique key, whose stored values hold no claim;
-//! - strands, with which part of the strand definition: a status the new version does not declare, a field that would
-//!   not be of its new type, or no longer there with a value for a new field, or a timer, intent, message or outcome
-//!   path its moves leave that names an action or timer the new version lacks. A converter of the new version from the
-//!   old one that sets the status, or the field, takes that record to the new version instead.
-//!
-//! A record that strands goes to Quarantine (S-EVOLVE-15) and nothing is refused for it. Two clauses of the strand
-//! definition need the prover over both versions, a rule of the new version false for a state of the old one and a
-//! state that can never move although it has an outgoing action, and this names them as not checked, so a verdict never
-//! claims them (S-VERIFY-03).
-
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -28,51 +9,42 @@ use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::Name;
 use temper_step::interpret::{FollowOnName, names_of_a_follow_on};
 
-/// Why admission refuses a version over stored records, by type (S-EVOLVE-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// This type's owning parent changed, or it became owned or unowned, which would move its records to another actor.
     Regrouped {
         record: Name,
         was: Option<Name>,
         now: Option<Name>,
     },
-    /// This type gained this unique key, and its stored values hold no claim in the key's registry actor.
-    NewUniqueKey { record: Name, key: Name },
+    NewUniqueKey {
+        record: Name,
+        key: Name,
+    },
 }
 
-/// Which part of the strand definition a record of this type fails, and so goes to Quarantine (S-EVOLVE-02).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Strands {
-    /// The new version declares no such type, so none of its states is declared.
     TypeNotDeclared,
-    /// A record in this status is in a state the new version does not declare.
     StateNotDeclared { status: Name },
-    /// This field would not be of its type: its type changed, or it is new with no initial value.
     FieldDoesNotFit { field: Name },
-    /// A timer, intent, message or outcome path its moves leave names this action or timer, which the new version lacks.
     NamesAMissingAction { action: Name },
 }
 
-/// One record type whose records strand in some state, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Strand {
     pub record: Name,
     pub strands: Strands,
 }
 
-/// What the comparison found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Compared {
     pub refused: Vec<Refused>,
     pub strands: Vec<Strand>,
 }
 
-/// The clauses of the strand definition this does not check, which a verdict names as not run.
 pub const NOT_CHECKED: &str = "a rule of the new version false for a state of the old one, and a state that can never move although it has an outgoing action, need the prover over both versions, which has not landed";
 
 impl Refused {
-    /// The refusal in words an agent can act on: what it names, why, and what to do instead (S-EVOLVE-13).
     pub fn says(&self) -> String {
         match self {
             Self::Regrouped { record, was, now } => format!(
@@ -91,7 +63,6 @@ impl Refused {
 }
 
 impl Strand {
-    /// What strands in words, with the converter that would take those records to this version instead (S-EVOLVE-13).
     pub fn says(&self) -> String {
         let record = self.record.as_str();
         match &self.strands {
@@ -115,7 +86,6 @@ impl Strand {
     }
 }
 
-/// Does the new version hold a converter on this type from the old version that sets this field?
 fn converts(new: &App, old_hash: &[u8], record: &Name, field: &Name) -> bool {
     new.converters.iter().any(|converter| {
         converter.record == *record
@@ -124,7 +94,6 @@ fn converts(new: &App, old_hash: &[u8], record: &Name, field: &Name) -> bool {
     })
 }
 
-/// The new version against the old one, whose hash is this, as the head of this file says.
 pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
     let mut compared = Compared::default();
     for was in &old.records {
@@ -154,11 +123,9 @@ pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
             }
         }
     }
-    // An arming the step made for a timer on a status leaves work naming that timer, as an arming follow-on does, and
-    // its fire after the deploy runs the new version's timer of that name (S-WORK-01).
     for timer in &old.timers {
         let on_a_status = matches!(timer.when, TimerWhen::WhileIn { .. });
-        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.name).is_none() {
+        if on_a_status && new.timer(&timer.name).is_none() && new.action(&timer.record, &timer.name).is_none() {
             let strand = Strand {
                 record: timer.record.clone(),
                 strands: Strands::NamesAMissingAction {
@@ -173,7 +140,6 @@ pub fn compare(old: &App, new: &App, old_hash: &[u8]) -> Compared {
     compared
 }
 
-/// What the new version refuses of this type: a change of its group, and a new unique key.
 fn refusals_of(was: &Record, now: &Record, refused: &mut Vec<Refused>) {
     if was.parent != now.parent {
         refused.push(Refused::Regrouped {
@@ -192,7 +158,6 @@ fn refusals_of(was: &Record, now: &Record, refused: &mut Vec<Refused>) {
     }
 }
 
-/// Where a record of this type strands in the new version, by its statuses and fields.
 fn strands_of(was: &Record, now: &Record, new: &App, old_hash: &[u8]) -> Vec<Strands> {
     let mut found = Vec::new();
     let declared = now.statuses();
@@ -220,27 +185,30 @@ fn strands_of(was: &Record, now: &Record, new: &App, old_hash: &[u8]) -> Vec<Str
     found
 }
 
-/// The actions and timers that this action of the old version leaves work naming, which the new version lacks. What a
-/// follow-on names is the step's to say (temper_step::interpret::names_of_a_follow_on).
 fn missing_names(action: &Action, new: &App) -> Vec<Name> {
-    let mut named: Vec<Name> = Vec::new();
+    let mut missing: Vec<Name> = Vec::new();
+    let mut lacks = |name: &Name| {
+        if !missing.contains(name) {
+            missing.push(name.clone());
+        }
+    };
     for follow_on in &action.follow_ons {
-        for one in names_of_a_follow_on(follow_on) {
+        for one in names_of_a_follow_on(action, follow_on) {
             match one {
-                FollowOnName::Action(action) => named.push(action.clone()),
-                // A fire after the deploy runs the new version's timer of that name.
+                FollowOnName::Action(record, name) => {
+                    if new.action(record, name).is_none() {
+                        lacks(name);
+                    }
+                }
                 FollowOnName::Timer(timer) => match new.timer(timer) {
-                    None => named.push(timer.clone()),
-                    Some(now) => named.push(now.fires.clone()),
+                    None => lacks(timer),
+                    Some(now) => {
+                        if new.action(&now.record, &now.fires).is_none() {
+                            lacks(&now.fires);
+                        }
+                    }
                 },
             }
-        }
-    }
-    let lacks = |name: &Name| new.action(name).is_none() && new.timer(name).is_none();
-    let mut missing: Vec<Name> = Vec::new();
-    for name in named {
-        if lacks(&name) && !missing.contains(&name) {
-            missing.push(name);
         }
     }
     missing

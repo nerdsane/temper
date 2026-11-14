@@ -9,7 +9,6 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::BOOT_ASK_AGAIN;
 use temper_ir::values::{Name, OpaqueId, Value};
 
 use crate::log::Reader;
@@ -438,6 +437,18 @@ pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus
     latest_word(&words)
 }
 
+/// What a node says of one actor it has a place for (S-CLUSTER-07): how it holds it, read against how its latest start
+/// there ended, if one has, and the epoch of its activation there or else of that start.
+pub fn actor_report(one: Placed, ended: Option<StartEnded>) -> ActorReport {
+    ActorReport {
+        start: status_of(ended, one.holding),
+        epoch: one.epoch.or_else(|| ended.map(|ended| ended.epoch())),
+        actor: one.actor,
+        holding: one.holding,
+        next_due_ms: one.next_due_ms,
+    }
+}
+
 /// What one life of a node keeps of its starts and says of its configuration. It dies with the process, so none of
 /// it is a fact of any log (S-CLUSTER-02).
 #[derive(Clone, Debug)]
@@ -479,6 +490,11 @@ impl NodeStarts {
         status_of(self.ended.get(actor).copied(), holding)
     }
 
+    /// How this actor's latest start here ended, if one has.
+    pub fn ended(&self, actor: &str) -> Option<StartEnded> {
+        self.ended.get(actor).copied()
+    }
+
     /// The epoch of this actor's latest start that has ended here.
     pub fn ended_under(&self, actor: &str) -> Option<u64> {
         self.ended.get(actor).map(StartEnded::epoch)
@@ -508,12 +524,9 @@ impl NodeStarts {
                 next_due_ms: None,
             })
             .collect();
-        let placed = placed.into_iter().map(|one| ActorReport {
-            start: self.status(&one.actor, one.holding),
-            epoch: one.epoch.or_else(|| self.ended_under(&one.actor)),
-            actor: one.actor,
-            holding: one.holding,
-            next_due_ms: one.next_due_ms,
+        let placed = placed.into_iter().map(|one| {
+            let ended = self.ended(&one.actor);
+            actor_report(one, ended)
         });
         placed.chain(not_placed).collect()
     }
@@ -523,14 +536,27 @@ impl NodeStarts {
         self.reports.clone()
     }
 
-    /// What this life has to ask of the cluster's log now, if anything.
-    pub fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
-        self.first_start.next_ask(now_ms)
+    /// What this life has to ask of the cluster's log now, if anything: nothing while an ask is out, or while its last
+    /// came to nothing and no wait to ask again has passed since ([`Self::waited`]).
+    pub fn next_ask(&mut self) -> Option<Vec<u8>> {
+        self.first_start.next_ask()
+    }
+
+    /// Whether this life's first start still owes the cluster's log an ask: its configuration names an issuer, and it
+    /// has not yet read one the log holds. A start does not end while it does (S-CLUSTER-02).
+    #[must_use]
+    pub const fn owes_an_ask(&self) -> bool {
+        self.first_start.configured.is_some()
+    }
+
+    /// A wait to ask again has passed, on whatever clock the node waits by, since an ask came to nothing.
+    pub const fn waited(&mut self) {
+        self.first_start.again = false;
     }
 
     /// What came of an ask of the cluster's log, `None` when no reply came.
-    pub fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) {
-        if let Some(report) = self.first_start.heard(reply, now_ms) {
+    pub fn heard(&mut self, reply: Option<&[u8]>) {
+        if let Some(report) = self.first_start.heard(reply) {
             self.reports.push(report);
         }
     }
@@ -548,8 +574,10 @@ struct FirstStart {
     to_record: bool,
     /// Its last ask has not ended, and every ask ends: a node's ask returns, and takes its own wait with it.
     out: bool,
-    /// No ask goes before this.
-    ask_after_ms: u64,
+    /// Its last ask came to nothing, so no ask goes until a wait to ask again has passed. The node waits that on its
+    /// own clock, which is told here as passed, and no time is kept here: a wall clock can step back, and an ask
+    /// due by one would be put off for as long as it stepped back.
+    again: bool,
 }
 
 impl FirstStart {
@@ -558,13 +586,13 @@ impl FirstStart {
             configured: config.platform_issuer.clone(),
             to_record: false,
             out: false,
-            ask_after_ms: 0,
+            again: false,
         }
     }
 
-    fn next_ask(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+    fn next_ask(&mut self) -> Option<Vec<u8>> {
         let configured = self.configured.as_ref()?;
-        if self.out || now_ms < self.ask_after_ms {
+        if self.out || self.again {
             return None;
         }
         let (action, input) = if self.to_record {
@@ -593,7 +621,7 @@ impl FirstStart {
 
     /// What came of an ask. A reply says for itself which ask it answers, so a late one still counts. A log that holds
     /// an issuer ends this, and that is when anything is said.
-    fn heard(&mut self, reply: Option<&[u8]>, now_ms: u64) -> Option<StartReport> {
+    fn heard(&mut self, reply: Option<&[u8]>) -> Option<StartReport> {
         self.out = false;
         let told = reply.and_then(|reply| PlatformReply::from_bytes(reply).ok());
         match (told, self.configured.clone()) {
@@ -627,7 +655,7 @@ impl FirstStart {
                 None
             }
             _ => {
-                self.ask_after_ms = now_ms.saturating_add(BOOT_ASK_AGAIN.value().0);
+                self.again = true;
                 None
             }
         }
@@ -675,8 +703,9 @@ impl Txn for NothingStored {
     fn list(&mut self, _prefix: &[u8], _start: &[u8], _most: usize) -> Result<Vec<Row>, MachineError> {
         Ok(Vec::new())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.wrote = true;
+        Ok(())
     }
     fn set_timer(&mut self, _name: &str, _deadline: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         self.wrote = true;

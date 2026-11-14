@@ -1,15 +1,9 @@
-//! The text of the JSON a request's body holds and an answer says. `temper_ir::json` holds what it means, and this
-//! reads and writes its text. Reading is bounded and fails closed (S-TENANT-06): a key twice, a fraction, or a level
-//! past the limit is no JSON this reads, so no request means two things to two readers.
-
 use std::collections::BTreeMap;
 
 use temper_ir::json::Json;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, Value};
 
-/// This JSON as the kernel holds a value, with no type to read it by, since a route holds no app's table: what its
-/// action's schema then refuses is refused. An object's keys are names, as a record's fields are.
 pub fn as_value(json: Json) -> Option<Value> {
     value_within(json, DepthLeft::of(RECURSION))
 }
@@ -38,7 +32,6 @@ fn value_within(json: Json, depth: DepthLeft) -> Option<Value> {
     })
 }
 
-/// The one JSON value these bytes are, if they are one.
 pub fn parse(bytes: &[u8]) -> Option<Json> {
     let mut reader = Reader { bytes, at: 0 };
     let value = reader.next_value(DepthLeft::of(RECURSION))?;
@@ -144,7 +137,6 @@ impl Reader<'_> {
         }
     }
 
-    /// A whole number, in the one form the kernel's own reader takes.
     fn number(&mut self) -> Option<Json> {
         let from = self.at;
         if self.peek()? == b'-' {
@@ -186,7 +178,6 @@ impl Reader<'_> {
         }
     }
 
-    /// One `\u` escape, four hex digits, which a pair of surrogates is not: a request has no need of one.
     fn unicode_escape(&mut self) -> Option<char> {
         let to = self.at.saturating_add(size_of::<u32>());
         let digits = std::str::from_utf8(self.bytes.get(self.at..to)?).ok()?;
@@ -195,7 +186,6 @@ impl Reader<'_> {
     }
 }
 
-/// One value's JSON form as text, unless it goes deeper than a value may.
 pub fn written(json: &Json, depth: DepthLeft) -> Option<String> {
     let below = depth.deeper().ok()?;
     Some(match json {
@@ -217,7 +207,6 @@ pub fn written(json: &Json, depth: DepthLeft) -> Option<String> {
     })
 }
 
-/// One text as JSON writes it.
 pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for letter in text.chars() {
@@ -238,12 +227,10 @@ pub fn quoted(text: &str) -> String {
     out
 }
 
-/// One answer's fields as a JSON object, each value already written.
 pub fn object(fields: &[(&str, String)]) -> Vec<u8> {
     written_object(fields).into_bytes()
 }
 
-/// The same, as a value of another object.
 pub fn written_object(fields: &[(&str, String)]) -> String {
     let parts: Vec<String> = fields
         .iter()
@@ -252,7 +239,6 @@ pub fn written_object(fields: &[(&str, String)]) -> String {
     format!("{{{}}}", parts.join(","))
 }
 
-/// These values, already written, as a JSON list.
 pub fn written_list(values: &[String]) -> String {
     format!("[{}]", values.join(","))
 }

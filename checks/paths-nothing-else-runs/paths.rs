@@ -9,10 +9,9 @@ use temper_admission::store::{JournalFailure, journal};
 use temper_api::refusal::of_control;
 use temper_api::{Api, ApiRequest, Turn};
 use temper_check::checker::text::{TermReader, read_sexps};
-use temper_check::checker::verdict::Reach;
 use temper_check::loader::{BundleFile, load};
 use temper_check::loader_checks::Ceilings;
-use temper_check::obligation::{Asking, NoQuestion, obligations_of, reach_of};
+use temper_check::obligation::{Asking, NoQuestion, obligations_of};
 use temper_host::scope::{app_bucket_prefix, tenant_bucket_prefix};
 use temper_ir::encoding::Canonical;
 use temper_ir::json::{Json, json_from_text};
@@ -292,10 +291,7 @@ fn main() -> ExitCode {
     );
     let leaves: [(&str, fn(&mut NothingStored) -> Result<(), MachineError>); 3] = [
         ("a delete", |txn| txn.delete(b"any key")),
-        ("a send", |txn| {
-            txn.send("anyone", 1, Vec::new());
-            Ok(())
-        }),
+        ("a send", |txn| txn.send("anyone", 1, Vec::new())),
         ("a timer cancelled", |txn| txn.cancel_timer("any timer")),
     ];
     for (what, leave) in leaves {
@@ -308,8 +304,8 @@ fn main() -> ExitCode {
         );
     }
 
-    // An app of every form as the solver's questions: each rule gets them or a named reason it has none, and a
-    // rule that reaches into a group's children is read for how far it reaches.
+    // An app of every form as the solver's questions: each rule gets them or a named reason it has none. How far each
+    // rule reaches is checks/43-rule-reach's.
     let bundle: Vec<BundleFile> = ["shop.qnt", "score.rs", "charge.rs"]
         .iter()
         .filter_map(|file| {
@@ -347,14 +343,6 @@ fn main() -> ExitCode {
             });
             expect(rule, holds, format!("{:?}", found.map(|obligation| &obligation.questions)));
         }
-    }
-    for (called, wanted) in [
-        ("item_count", Reach::OneActor),
-        ("total_not_below_zero", Reach::OneActor),
-        ("totals_and_customers", Reach::AcrossActorsUncovered),
-    ] {
-        let reach = app.rules.iter().find(|rule| rule.name.as_str() == called).map(|rule| reach_of(app, rule));
-        expect(called, reach == Some(wanted), format!("{reach:?}"));
     }
 
     // A move's guard that asks of the caller is in the question it comes to, and a person of what no principal is

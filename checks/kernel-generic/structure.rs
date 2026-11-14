@@ -142,8 +142,9 @@ const NO_EVOLUTION: [Said; 18] = [
 /// The admission gate's step that judges a proposed change against the records stored under the version it replaces
 /// (S-EVOLVE-02). S-EVOLVE-14 leaves admitting or refusing a change to the kernel, and forbids only logic that chooses
 /// what to change, which this step has none of. So its module may be called evolution: its own file by that name, and the
-/// word alone where its crate names the module. Any other name that says evolution, such as `evolution_record`, and a
-/// selector, a promotion step or any other word of `NO_EVOLUTION`, stays forbidden there too (Sesh, item 27).
+/// word alone where its crate names the module, as `mod evolution` or a path `evolution ::`, and as nothing else there.
+/// Any other name that says evolution, such as `evolution_record`, and a selector, a promotion step or any other word of
+/// `NO_EVOLUTION`, stays forbidden there too (Sesh, item 27, and decision 164 (y): "Allow the four lines (Recommended)").
 const JUDGES_A_CHANGE: (&str, &str, [&str; 2]) = (
     "evolution",
     "crates/temper-check/src/evolution.rs",
@@ -151,7 +152,9 @@ const JUDGES_A_CHANGE: (&str, &str, [&str; 2]) = (
 );
 
 /// What the old reading of the word misread, and what it must still find: a file, its text, and whether a line is due.
-const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 8] = [
+/// The word alone in a file that names the module, as anything but the module's name, and the module's name in any other
+/// file, each still give one (Sesh, decision 164 (y): "Allow the four lines (Recommended)").
+const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 11] = [
     ("crates/temper-check/src/evolution.rs", "pub fn compared_with() {}", false),
     ("crates/temper-check/src/lib.rs", "pub mod evolution;", false),
     ("crates/temper-check/src/gate.rs", "let found = evolution::compared_with(old, new);", false),
@@ -160,6 +163,9 @@ const JUDGES_A_CHANGE_CASES: [(&str, &str, bool); 8] = [
     ("crates/temper-check/src/evolution.rs", "fn pick(selector: u8) {}", true),
     ("crates/temper-check/src/gate.rs", "let evolution_step = 1;", true),
     ("crates/temper-kernel/src/evolution.rs", "pub mod evolution;", true),
+    ("crates/temper-check/src/gate.rs", "let evolution = 1;", true),
+    ("crates/temper-check/src/lib.rs", "fn evolution() {}", true),
+    ("crates/temper-check/src/loader.rs", "use crate::evolution::compare;", true),
 ];
 
 /// Crates that read words of a language or a wire, none an app chose, each with what it reads.
@@ -192,10 +198,23 @@ const READS_ITS_OWN_TEXT: [(&str, &str); 9] = [
 
 /// Functions of the kernel, by name, that read what the kernel itself calls an actor or a row, each with what it reads.
 /// Only that function: the rest of its file reads no text (decisions 99 and 109).
-const READS_ITS_OWN_NAME: [(&str, &str); 3] = [
+const READS_ITS_OWN_NAME: [(&str, &str); 4] = [
     ("is_control_actor", "what the kernel calls the actor that holds an app's control log"),
     ("state_of", "the same, to say how an app stands by what that actor's start came to"),
     ("tail_from", "the one row the kernel's read model keeps, which no app can name"),
+    // Sesh, decision 164 (y): "Allow the four lines (Recommended)".
+    (
+        "name_at_the_door",
+        "the mark the kernel writes in front of a digest in an actor's name, which an id standing for itself must not start with",
+    ),
+];
+
+/// Whom `READS_ITS_OWN_NAME` lets read its own words: a crate, a function's name, and whether it may. Only that name in
+/// the kernel may: the same name in another crate, and the function beside it, still may not.
+const READS_ITS_OWN_NAME_CASES: [(&str, &str, bool); 3] = [
+    ("temper-kernel", "name_at_the_door", true),
+    ("temper-api", "name_at_the_door", false),
+    ("temper-kernel", "door_name_of", false),
 ];
 
 /// Where SMT-LIB's own words mean what they say there: a datatype's selector, a proof rule named dual. No
@@ -318,6 +337,11 @@ fn kernel_crates(ws: &Workspace) -> Vec<&Crate> {
 // ---- generic ----
 
 fn generic() -> Result<Vec<String>> {
+    for (krate, function, may) in READS_ITS_OWN_NAME_CASES {
+        if reads_its_own_name(krate, function) != may {
+            return Err(format!("{function} in {krate} reads its own name: {}, and it may: {may}", !may));
+        }
+    }
     let ws = workspace()?;
     let kernel = kernel_crates(&ws);
     let mut broken = words_said(&ws, &kernel, &DROPPED)?;
@@ -343,7 +367,7 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     for body in &mir.bodies {
         let files = mir.files_of(body);
         let own_text = |file: &String| READS_ITS_OWN_TEXT.iter().any(|(prefix, _)| file.starts_with(prefix));
-        let own_name = mir.krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == body.short);
+        let own_name = reads_its_own_name(&mir.krate, &body.short);
         let own_words = whole_crate || own_name || (!files.is_empty() && files.iter().all(own_text));
         for call in &body.calls {
             let makes_a_name = call.qualifier_is("Name") && call.method == "parse";
@@ -374,6 +398,11 @@ fn keyed_on_a_literal(program: &Program, mir: &Mir) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Is this a function of the kernel that `READS_ITS_OWN_NAME` names?
+fn reads_its_own_name(krate: &str, function: &str) -> bool {
+    krate == "temper-kernel" && READS_ITS_OWN_NAME.iter().any(|(name, _)| *name == function)
 }
 
 /// Is one side of this comparison a `Name`, or what a `Name` gave?
@@ -819,15 +848,18 @@ fn said_in(shown: &str, text: &str, list: &[Said]) -> Vec<String> {
     if let Some(said) = says_any(&words_of(shown), path_list) {
         broken.push(format!("{shown}: its path says {}", said.what));
     }
-    let names_the_step = shown == file || naming.contains(&shown);
     let speaks_smt = SMT_WORDS.1.iter().any(|prefix| shown.starts_with(prefix));
     let is_said = |words: &[String]| {
         let smt_alone = |said: &&Said| speaks_smt && said.words.iter().all(|one| SMT_WORDS.0.contains(one));
         says_any(words, &all).filter(|said| !smt_alone(said)).map(|said| said.what)
     };
-    for token in scan(text).tokens {
-        let words = words_of(&token);
-        if names_the_step && words == [word] {
+    let tokens = scan(text).tokens;
+    for (at, token) in tokens.iter().enumerate() {
+        let words = words_of(token);
+        // Where the crate names the module, the word is its name only as `mod evolution` or `evolution ::`.
+        let after_mod = at.checked_sub(1).and_then(|before| tokens.get(before)).is_some_and(|before| before == "mod");
+        let names_the_module = token == word && (after_mod || tokens.get(at + 1).is_some_and(|next| next == "::"));
+        if (shown == file && words == [word]) || (naming.contains(&shown) && names_the_module) {
             continue;
         }
         if let Some(what) = is_said(&words) {

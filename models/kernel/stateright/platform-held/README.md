@@ -1,5 +1,9 @@
 # The platform-held model
 
+> The first `platform`, which this copy began beside, was retired on 13 November (decision 204 (b)): this copy has its states with PL-1 to PL-3 added, so it stays in its place and `models/platform-tie` walks it. Where this file names `platform` or `../platform`, it means that copy as it stood at main `12d937200`.
+
+> On 13 November (decision 204 (b)), a reading found that `no_id_is_given_twice_ever` (PL-1) says what `no_id_is_given_twice` says, since `ever_given` and `ids` are pushed together, and that no race names it. It stays: it is the only catch of plants of the second round (`RESULTS.md`). It is caught by planted bugs (round 2), not by a race. `a_binding_commits_only_holding_its_claim`'s race is judged now by `a_pair_is_bound_in_one_tenant`, a count of bound tenants, in place of `no_binding_commits_with_no_claim_it_holds`, whose ghost is the guard's own test.
+
 `../platform` with what the second plant round (`../plant-round-2/RESULTS-2.md`, its PL-1 to PL-3) found it doesn't read, beside it as C-11's default puts anything new. `../platform` is unchanged. What's particular to the platform logs: a pair claimed across tenants, a rotation decided after its barrier, ids that never come back, a vault's compare-and-set and a cluster's one first start. That's S-LOG-11, S-AUTH-02, S-TENANT-09, S-DOOR-03 and S-CLUSTER-02. It is small, checked to a stated size, and proves nothing for any size.
 
 `claims` holds what a fence does to a claim's steps, on a registry actor, and platform logs use those steps. Each commit here lands in one step.
@@ -36,7 +40,7 @@ What `../platform` leaves out: the fence, leases, what a credential verifies, wh
 
 ## How the code is tied
 
-Not tied. `models/platform-tie` walks `../platform`'s own source against the real platform logs, not this model's, and `checks/79-models-of-the-rest` runs it there.
+Not tied. `models/platform-tie` walks `../platform`'s own source against the kernel's platform logs, not this model's, and `checks/79-models-of-the-rest` runs it there.
 
 ## Runs
 

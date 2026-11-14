@@ -89,6 +89,13 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
         let found = tools.iter().find(|tool| tool.row.name == name);
         found.map(|tool| tool.path.clone()).unwrap_or_default()
     };
+    // A tool and the directory the search path found it in, which is where what runs beside it is.
+    let found_in = |name: &str| {
+        let found = tools.iter().find(|tool| tool.row.name == name);
+        found
+            .map(|tool| (tool.path.clone(), tool.directory.clone()))
+            .unwrap_or_default()
+    };
     let solvers = Tools {
         cvc5: path_of("cvc5"),
         z3: path_of("z3"),
@@ -99,14 +106,19 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     };
     // Each tool where the lock found it, so what runs is what was compared: Verus's driver and solver beside it, and the
     // compiler whose artefacts go beside the verdict that names them (Sesh, decisions 118 and 120).
-    let mut tools_for_modules =
-        ModuleToolPaths::beside(&path_of("verus"), &path_of("rustc"), &path_of("module_compile"));
+    let ((verus, verus_directory), (rustc, rustc_directory)) = (found_in("verus"), found_in("rustc"));
+    let mut tools_for_modules = ModuleToolPaths::beside(
+        (&verus, &verus_directory),
+        (&rustc, &rustc_directory),
+        &path_of("module_compile"),
+    );
     tools_for_modules.rust_verify = path_of("rust_verify");
     tools_for_modules.verus_z3 = path_of("verus_z3");
     let mut module_tools = ModuleBuilder {
         tools: tools_for_modules,
         store: inputs.store.to_string(),
         artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
+        given: Default::default(),
     };
     let seeds = SeedTools {
         seeds: path_of("seeds"),

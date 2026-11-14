@@ -29,16 +29,22 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 9] = [
-    ("scenarios/kernel/quint-apps/texts/parcels.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/shelves.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/pagers.qnt", &[]),
-    // The frozen sample's makes take ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
+const SAMPLES: [(&str, &[&str]); 12] = [
+    ("checks/quint-skin/apps/parcels.qnt", &[]),
+    ("checks/quint-skin/apps/shelves.qnt", &[]),
+    ("checks/quint-skin/apps/pagers.qnt", &[]),
+    // The retired sample's makes took ids from its fields, which a typed make refuses (decision 191 (p)), so this walks
     // the same app with each make under the tour's own id.
     ("checks/quint-skin/apps/tours.qnt", &[]),
-    ("scenarios/kernel/quint-apps/texts/watchers.qnt", &[]),
+    ("checks/quint-skin/apps/watchers.qnt", &[]),
     ("checks/admission-binary/app.qnt", &[]),
     ("checks/kernel-generic/registry/registry.qnt", &[]),
+    // A child a request makes, whose move names its parent's id: none is made under an id that names no parent.
+    ("checks/group-reads/peg.qnt", &[]),
+    // A child whose move reads its own type's records in its group.
+    ("checks/group-reads/shelf.qnt", &[]),
+    // A group three types deep, whose middle record's guard reads the seats of its whole group.
+    ("checks/group-reads/hall.qnt", &[]),
     // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.
     ("checks/status-timers/waits.qnt", &[]),
     (
@@ -53,6 +59,10 @@ const WALKS_AT_ONCE: usize = 4;
 const STEPS: usize = 40;
 /// So few moves compared would say nothing of the step.
 const MOVES_AT_LEAST: u64 = 100;
+/// Later moves of a child, which Quint takes only on the ids of the children its parent made: a book's two, which read
+/// the other books of its shelf, a label's scan, and a room's add_seat, a middle record's, which reads its whole hall:
+/// names no other sample's move has.
+const CHILD_MOVES: [&str; 4] = ["lend", "bring_back", "scan", "add_seat"];
 /// The times the kernel keeps on a record, which are not Quint's: its stubs read as this.
 const STAMPS: [&str; 2] = ["created", "updated"];
 
@@ -564,6 +574,9 @@ fn planned_said(follow_ons: &[Planned<Value>]) -> Vec<String> {
             Planned::GiveUp { .. } => "give up".to_string(),
             Planned::Make {
                 action, if_missing, ..
+            }
+            | Planned::MakeMinted {
+                action, if_missing, ..
             } => format!(
                 "make {}{}",
                 if *if_missing { "if missing " } else { "" },
@@ -674,6 +687,7 @@ fn one_move(spec: &Spec, before: &Json, after: &Json, count: &mut Count) -> Resu
         records = records.with_stored(record, id, fields.clone());
     }
     let one = Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: record.clone(),
         input: checked,
@@ -834,7 +848,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let others: Vec<(&str, &[&str])> = args.iter().skip(3).map(|other| (other.as_str(), [].as_slice())).collect();
-    let samples = if others.is_empty() { SAMPLES.to_vec() } else { others };
+    let walks_all = others.is_empty();
+    let samples = if walks_all { SAMPLES.to_vec() } else { others };
     let mut count = Count::default();
     for sample in samples {
         match walk_sample(Path::new(root), Path::new(built), sample, &mut count) {
@@ -853,6 +868,11 @@ fn main() -> ExitCode {
     }
     if count.compared < MOVES_AT_LEAST {
         println!("quint-walks-the-step: {} moves compared, too few to say anything", count.compared);
+        return ExitCode::FAILURE;
+    }
+    let never: Vec<&str> = CHILD_MOVES.into_iter().filter(|one| !count.actions.iter().any(|took| took.ends_with(one))).collect();
+    if walks_all && !never.is_empty() {
+        println!("quint-walks-the-step: no walk compared a child's {never:?}, so a child's later moves went unwalked");
         return ExitCode::FAILURE;
     }
     println!(

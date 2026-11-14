@@ -2,7 +2,7 @@
 //! to a start and an end. What this holds is what the run's journal has to say: a module is run again from its first line after any
 //! crash, and each door call it asks for is compared with what the journal holds at its place.
 //!
-//! module-run-held is `../module-run` with what the second plant round (`../plant-round-2/RESULTS-2.md`, MR-1 to MR-5) found it
+//! module-run-held is `module-run` with what the second plant round (`../plant-round-2/RESULTS-2.md`, MR-1 to MR-5) found it
 //! doesn't read: which life journals a start unknown, a take before the final outcome, a send after the run ended or to a
 //! removed destination, and a destination that answers as often as it is asked. The ghosts that read these are set in one place,
 //! `observe`, from what each step changed, and never in a rule's branch.
@@ -77,7 +77,7 @@ pub struct State {
     pub moved_on: u8,
     /// Whether this life's instance has drifted from what the journal's requests were: a read outside its journal.
     pub drifted: bool,
-    /// The places the destination has answered, one entry per request it received and answered: a real destination answers a
+    /// The places the destination has answered, one entry per request it received and answered: a live destination answers a
     /// request once (MR-5), so a reply the runner drops is not made good by a second answer.
     pub answered: Vec<u8>,
     /// Ghost, set by `observe` whenever a request reaches the destination once the run's final outcome is journaled (MR-3).

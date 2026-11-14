@@ -1,16 +1,3 @@
-//! Admission's compiler of modules (S-MODULE-03), and its reading of what one imports (S-MODULE-01). A program of its own,
-//! outside serving and outside the root workspace: see its manifest.
-//!
-//! ```text
-//! temper-module-compile compile <module> <artefact>     prints the artefact's hash, for a verdict to name
-//! temper-module-compile artefact <module> <directory>    writes it there as `<hash>.artefact`, in hex, and prints the hash
-//! temper-module-compile read pure|calling <module>      exit 1 and `import <name>` if it may not import that
-//! temper-module-compile fixtures <directory>            prints the Rust source of each `.wat` there, compiled
-//! ```
-//!
-//! A module is a component, as bytes or in WebAssembly's text form. The one build from Rust that makes them is
-//! S-MODULE-03's unit, and it calls this on what it builds.
-
 use std::path::Path;
 use std::process::ExitCode;
 use std::{env, fs};
@@ -20,9 +7,8 @@ use temper_module_engine::{Form, allowed, engine_settings};
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
-/// The engine a module compiles under: what it shares with the engine that runs it, and what only a compiler reads.
 fn engine() -> Result<Engine, String> {
-    let mut settings = engine_settings()?;
+    let mut settings = engine_settings().map_err(|refused| refused.0)?;
     settings.cranelift_nan_canonicalization(true);
     Engine::new(&settings).map_err(|error| error.to_string())
 }
@@ -37,7 +23,6 @@ fn hex_of(bytes: &[u8]) -> String {
     text
 }
 
-/// What a module's bytes compile to, as a node's engine loads it.
 fn compiled(module: &Path) -> Result<Vec<u8>, String> {
     let bytes = fs::read(module).map_err(|error| format!("{}: {error}", module.display()))?;
     let engine = engine()?;
@@ -52,13 +37,15 @@ fn compile(module: &str, artefact: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// What a node reads of a module: what it compiles to, as hex text, in a file named by its hash, since a node reads text.
+/// What a node runs of this module, written beside the verdict under its hash; then the hash and the artefact in hex, a
+/// line each, so admission takes the bytes it hands the seed program from this tool's own output and reads no file back.
 fn artefact(module: &str, directory: &str) -> Result<(), String> {
     let bytes = compiled(Path::new(module))?;
     let hash = hex_of(&Sha256::digest(&bytes));
     let file = format!("{directory}/{hash}.artefact");
-    fs::write(&file, hex_of(&bytes)).map_err(|error| format!("{file}: {error}"))?;
-    println!("{hash}");
+    let hex = hex_of(&bytes);
+    fs::write(&file, &hex).map_err(|error| format!("{file}: {error}"))?;
+    println!("{hash}\n{hex}");
     Ok(())
 }
 
@@ -74,7 +61,6 @@ fn read(form: &str, module: &str) -> Result<(), String> {
     allowed(&engine, form, &component).map_err(|refused| format!("import {}", refused.import))
 }
 
-/// A Rust constant's name for a fixture's file.
 fn constant_of(stem: &str) -> Result<String, String> {
     let name = stem.replace('-', "_");
     let is_a_name = name.starts_with(|letter: char| letter.is_ascii_lowercase())
@@ -85,8 +71,6 @@ fn constant_of(stem: &str) -> Result<String, String> {
     Ok(name.to_uppercase())
 }
 
-/// Each `.wat` here, in order of name, as the hex of what it compiles to: the file a simulator's scenarios read, which can
-/// take no compiler and no file. `checks/49-module-load` holds it to what this prints.
 fn fixtures(directory: &str) -> Result<(), String> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).map_err(|error| format!("{directory}: {error}"))? {

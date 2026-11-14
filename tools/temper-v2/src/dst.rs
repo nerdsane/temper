@@ -1,20 +1,4 @@
-//! `temper-v2 dst`: runs the scenarios binary, prints each trace hash, and with `--twice` checks
-//! that one seed gives one trace. With `--twice-first N` every seed still runs, but only the first N
-//! and those `RED.md` names run a second time: a line of that kind says `twice=false`, and how many
-//! were `repeated=`, so it can't be read as every seed twice.
-//!
-//! The binary comes from the crate `temper-scenarios`, which must link `temper-sim`. It runs with no
-//! environment, in an empty directory:
-//! - `--list` prints one scenario name per line;
-//! - `--invariants` prints one line for each of the suite storm's invariants: its name, a space, and the IDs its
-//!   `covers()` names, separated by commas;
-//! - `--run <name> --seed <n>` prints exactly one line `trace <hash>` and exits 0 when the scenario
-//!   holds;
-//! - a failed assertion exits 1 with that line and ends stderr with `<name> seed <n>: <what failed>`,
-//!   or fails an `assert!` in the workspace's code. Any other ending is a crash, which is not red and
-//!   catches no plant.
-
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -28,13 +12,19 @@ use std::thread;
 use crate::ledger::{Decl, Tree, decls, red_seeds};
 use crate::source::is_plain_name;
 use crate::{
-    IN_PLANT, Result, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure, tree_is_commit,
+    IN_PLANT, Result, SHARED_BUILD, STOP_AT_RED, cargo, git, now, plant, repo_root, run_in_box, state_dir, structure,
+    tree_is_commit,
 };
 
-const BINARY: &str = "temper-scenarios";
+pub const BINARY: &str = "temper-scenarios";
+/// Where `dst` builds the scenarios binary, under the build directory, when it runs at opt-level 0
+/// (`CARGO_PROFILE_DEV_OPT_LEVEL=0`, as a plant's run does): raised to opt-level 2 (`build`), in a directory of its own.
+pub const RAISED_TARGET: &str = "dst-opt2";
+/// How a seed of the suite says, on stderr, how many events an invariant that covers a SPEC ID judged in all, by its
+/// name: `judged: <invariant> <count>` (scenarios/suite/storm.rs, `Judge::report`). A pass counts for an invariant's
+/// covers only where it said it judged one or more (the ledger, `DstLine::judged_on`).
+const JUDGED: &str = "judged: ";
 
-/// One run of many seeds shares one list of work, on every core there is, and each seed is one
-/// process on one thread. A plant's run, stopping at its first red, shares them with the plants beside it.
 fn workers() -> usize {
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
     if env::var_os(IN_PLANT).is_some() && env::var_os(STOP_AT_RED).is_some() {
@@ -44,22 +34,24 @@ fn workers() -> usize {
     }
 }
 
-/// One scenario's finished run at one commit. A stopped run writes nothing, so it is no result.
 pub struct DstLine {
     pub scenario: String,
     pub first: u64,
     pub seeds: u64,
-    /// Seeds outside the run of `seeds` from `first`: those its `RED.md` names.
     pub also: Vec<u64>,
-    /// Every seed it tried ran twice. A run that repeated only some of them says false.
     pub twice: bool,
-    /// How many of the seeds it tried ran a second time.
     pub repeated: u64,
+    /// With `twice` false, the seeds run twice and compared.
+    pub twice_on: Vec<u64>,
     pub assertion: Vec<u64>,
     pub crash: Vec<u64>,
     pub mismatch: Vec<u64>,
-    /// Each seed that did not pass, by its scenario, its seed and why, which is no part of this line: a run's record keeps
-    /// it beside these, in `dst-why`.
+    /// Each invariant a passing seed said it judged in (`JUDGED`), with the seeds that passed having judged one or more
+    /// events by it: one said with none judged is here with no seed.
+    pub judged: BTreeMap<String, Vec<u64>>,
+    /// Whether the seeds ran for this line. A line kept from an older pass, or one written before this was said, is
+    /// not fresh.
+    pub fresh: bool,
     pub why: Vec<String>,
 }
 
@@ -68,13 +60,25 @@ impl DstLine {
         self.assertion.is_empty() && self.crash.is_empty() && self.mismatch.is_empty()
     }
 
-    /// Did this run try this seed?
     pub fn ran(&self, seed: u64) -> bool {
         (self.first..self.first.saturating_add(self.seeds)).contains(&seed) || self.also.contains(&seed)
     }
 
-    /// Did this run repeat what's asked of it? That is every seed, unless `checks/60-dst` at its commit
-    /// asks for a sample, whose number comes from `twice_first_in`.
+    pub fn compared(&self, seed: u64) -> bool {
+        (self.twice && self.ran(seed)) || self.twice_on.contains(&seed)
+    }
+
+    /// How many of this line's own seeds (`first`, then `seeds` of them) passed with this invariant saying it judged
+    /// one or more events, each once: a seed where it judged none, or said nothing, counts for none of its covers.
+    pub fn judged_on(&self, invariant: &str) -> u64 {
+        let range = self.first..self.first.saturating_add(self.seeds);
+        let on = self.judged.get(invariant).into_iter().flatten();
+        let judged: BTreeSet<&u64> = on
+            .filter(|seed| range.contains(*seed) && !failed_on(self, **seed))
+            .collect();
+        u64::try_from(judged.len()).unwrap_or(u64::MAX)
+    }
+
     pub fn repeated_enough(&self, twice_first: Option<u64>) -> bool {
         self.twice || twice_first.is_some_and(|sample| self.repeated >= sample)
     }
@@ -88,7 +92,6 @@ impl DstLine {
         let count: u64 = field("seeds")?.parse().ok()?;
         let also = seeds("also");
         let twice = field("twice")? == "true";
-        // A line older than this field repeated all it tried, or nothing.
         let every_seed = count.saturating_add(also.len() as u64);
         let repeated = field("repeated").and_then(|repeated| repeated.parse().ok());
         Some(DstLine {
@@ -98,32 +101,79 @@ impl DstLine {
             also,
             twice,
             repeated: repeated.unwrap_or(if twice { every_seed } else { 0 }),
+            twice_on: seeds("twice_on"),
             assertion: seeds("assertion"),
             crash: seeds("crash"),
             mismatch: seeds("mismatch"),
+            judged: judged_of(field("judged").unwrap_or_default()),
+            fresh: field("fresh") == Some("true"),
             why: Vec::new(),
         })
+    }
+
+    /// A line kept from an older pass and written again for this commit: it ran nothing here.
+    fn reused(line: &str) -> Option<DstLine> {
+        let mut line = DstLine::parse(line)?;
+        line.fresh = false;
+        Some(line)
     }
 
     fn write(&self, time: u64) -> String {
         let csv = |seeds: &[u64]| seeds.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
         format!(
-            "scenario={} first={} seeds={} also={} twice={} repeated={} assertion={} crash={} mismatch={} time={time}\n",
+            "scenario={} first={} seeds={} also={} twice={} repeated={} twice_on={} assertion={} crash={} mismatch={} \
+             judged={} fresh={} time={time}\n",
             self.scenario,
             self.first,
             self.seeds,
             csv(&self.also),
             self.twice,
             self.repeated,
+            csv(&self.twice_on),
             csv(&self.assertion),
             csv(&self.crash),
-            csv(&self.mismatch)
+            csv(&self.mismatch),
+            judged_text(&self.judged),
+            self.fresh
         )
     }
 }
 
-/// The sample a script asks `dst` to repeat, if a line of it, and not a comment, says `--twice-first N`.
-/// With none, nothing but every seed twice answers for a scenario.
+/// A seed this line says failed, any way.
+pub fn failed_on(line: &DstLine, seed: u64) -> bool {
+    line.assertion.contains(&seed) || line.crash.contains(&seed) || line.mismatch.contains(&seed)
+}
+
+/// The `judged=` field: each invariant, a colon, and its seeds, the invariants apart by `;`
+/// (`policy_holds:0,1,2;values_sealed_at_their_version:`). An invariant's name holds none of `:`, `;` and `,`.
+fn judged_text(judged: &BTreeMap<String, Vec<u64>>) -> String {
+    let each = judged.iter().map(|(invariant, seeds)| {
+        let seeds: Vec<String> = seeds.iter().map(u64::to_string).collect();
+        format!("{invariant}:{}", seeds.join(","))
+    });
+    each.collect::<Vec<_>>().join(";")
+}
+
+/// What `judged_text` wrote, read back; a part that does not read is left out.
+fn judged_of(text: &str) -> BTreeMap<String, Vec<u64>> {
+    let parts = text.split(';').filter_map(|part| part.split_once(':'));
+    let read = |seeds: &str| -> Vec<u64> { seeds.split(',').filter_map(|seed| seed.parse().ok()).collect() };
+    parts
+        .filter(|(invariant, _)| !invariant.is_empty())
+        .map(|(invariant, seeds)| (invariant.to_string(), read(seeds)))
+        .collect()
+}
+
+/// What a seed said on stderr of the events each invariant that covers a SPEC ID judged (`JUDGED`).
+fn judged_said(stderr: &str) -> Vec<(String, u64)> {
+    let said = stderr.lines().filter_map(|line| line.strip_prefix(JUDGED));
+    let read = |rest: &str| -> Option<(String, u64)> {
+        let (invariant, count) = rest.trim().split_once(' ')?;
+        Some((invariant.to_string(), count.parse().ok()?))
+    };
+    said.filter_map(read).collect()
+}
+
 pub fn twice_first_in(script: &str) -> Option<u64> {
     let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
     let mut words = lines.flat_map(str::split_whitespace);
@@ -131,7 +181,6 @@ pub fn twice_first_in(script: &str) -> Option<u64> {
     words.next()?.parse().ok()
 }
 
-/// The seed count a script asks `dst` for, if a line of it, and not a comment, says `--seeds N` with a number.
 pub fn seeds_in(script: &str) -> Option<u64> {
     let lines = script.lines().filter(|line| !line.trim_start().starts_with('#'));
     let mut words = lines.flat_map(str::split_whitespace);
@@ -139,8 +188,6 @@ pub fn seeds_in(script: &str) -> Option<u64> {
     words.next()?.parse().ok()
 }
 
-/// What a run repeats, from its flags: every seed, a sample, or neither. A sample as large as the run
-/// repeats every seed, and `--twice` says that.
 fn repeats(twice: bool, twice_first: Option<u64>, count: u64) -> (bool, Option<u64>) {
     let every_seed = twice_first.is_some_and(|sample| sample >= count);
     (twice || every_seed, twice_first.filter(|_| !every_seed))
@@ -158,6 +205,8 @@ struct Run {
     stdout: String,
     hash: Option<String>,
     outcome: Outcome,
+    /// How many events each invariant that covers a SPEC ID said it judged, on stderr (`JUDGED`).
+    judged: Vec<(String, u64)>,
 }
 
 pub fn dst_cmd(args: &[String]) -> Result<bool> {
@@ -215,21 +264,26 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     if let Some(why) = structure::scenarios_miss_the_simulator(&root, BINARY)? {
         return Err(format!("{why}, so what it runs is not a simulation"));
     }
-    build(&root)?;
+    let below_one = env::var("CARGO_PROFILE_DEV_OPT_LEVEL").is_ok_and(|level| level.trim() == "0");
+    let named = env::var_os("CARGO_TARGET_DIR").is_some() || env::var_os(SHARED_BUILD).is_some();
+    let own_target = if below_one {
+        target_dir.join(RAISED_TARGET)
+    } else if named {
+        target_dir.clone()
+    } else {
+        target_dir.join("dst")
+    };
+    build(&root, &own_target, below_one)?;
     let state = state_dir(&root)?;
-    // The run is of a copy of what this build left, so a build beside it that links the program anew cannot change
-    // the bytes between one seed and the next: the checks below 60 run beside it.
     let own = Nowhere::make_named(&state, "dst-binary")?;
     let binary = own.0.join(BINARY);
-    fs::copy(target_dir.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
+    fs::copy(own_target.join("debug").join(BINARY), &binary).map_err(|e| format!("a copy of {BINARY}: {e}"))?;
     let nowhere = Nowhere::make(&state)?;
     let listed = list(&binary, &nowhere.0)?;
 
     let mut ok = true;
     let all = target == "all";
     let scenarios = if all {
-        // The lists must agree, or a covers line names what never runs. Only `all` asks: one
-        // scenario's verdict is about that scenario.
         for name in declared.iter().filter(|name| !listed.contains(name)) {
             println!("dst: {name} declares a covers line, but {BINARY} does not list it, so it never runs");
             ok = false;
@@ -238,14 +292,11 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
             println!("dst: {BINARY} lists {name}, but no file under scenarios/ declares a covers line for it");
             ok = false;
         }
-        // What the ledger reads of a suite invariant, its covers line, is what the storm judges it by, its `covers()`.
         let judged = invariants(&binary, &nowhere.0)?;
         for why in invariants_disagree(&scenario_decls, &judged) {
             println!("dst: {why}");
             ok = false;
         }
-        // And what `--invariants` prints is the list the suite registers, as its source has it, so a line added to the
-        // binary's printing can't name an invariant the storm never runs.
         let read = |path: &str| fs::read_to_string(root.join(path)).unwrap_or_default();
         for why in unregistered(&judged, &registered_invariants(read)) {
             println!("dst: {why}");
@@ -269,7 +320,6 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     let run = SeedRun {
         first: first.unwrap_or(0),
         count: count.unwrap_or(1),
-        // One seed asked for by name is that seed, and a run of many also tries every seed red.
         reds: if first.is_some() && count.is_none() {
             Vec::new()
         } else {
@@ -287,8 +337,6 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
     };
     let mut crashed = false;
     let mut assertion = false;
-    // One binary and one seed give one trace, so a binary byte for byte the same as one that passed these seeds
-    // answers as that run did: Sesh, decision 115. A plant's own run never takes one, and a failure is never kept.
     let reuse = (clean_tree && env::var_os(IN_PLANT).is_none() && env::var_os("TEMPER_V2_FRESH").is_none())
         .then(|| passed_before(&root, &state, &binary, &scenarios, &run))
         .flatten();
@@ -296,7 +344,7 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         && let Some((at, kept)) = &reuse.passed
     {
         for line in kept.lines() {
-            if let Some(line) = DstLine::parse(line) {
+            if let Some(line) = DstLine::reused(line) {
                 record(&state, &commit, &line)?;
             }
         }
@@ -308,7 +356,6 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         return Ok(ok);
     }
     let lines = run_scenarios(&bench, &scenarios, &run, &commit, clean_tree);
-    // A run stopped at a seed that failed did not try the others, so it is no result.
     let finished = !run.stop_at_red || lines.iter().all(DstLine::clean);
     for line in &lines {
         crashed |= !line.crash.is_empty();
@@ -336,20 +383,17 @@ pub fn dst_cmd(args: &[String]) -> Result<bool> {
         fs::create_dir_all(reuse.file.parent().unwrap_or(&state)).ok();
         fs::write(&reuse.file, format!("{commit}\n{text}")).ok();
     }
-    // Which seed a run stops at is a race, and any assertion is an answer: the crash beside it is no less wrong.
     if crashed && !(run.stop_at_red && assertion) {
         return Err("a scenario crashed instead of finishing or failing an assertion".to_string());
     }
     Ok(ok)
 }
 
-/// Where a binary's pass on these seeds is kept, and that pass, if there is one: the commit and its lines.
 struct Reuse {
     file: PathBuf,
     passed: Option<(String, String)>,
 }
 
-/// The binary's bytes, the scenarios, and every seed each runs and repeats name a pass.
 fn passed_before(root: &Path, state: &Path, binary: &Path, scenarios: &[String], run: &SeedRun) -> Option<Reuse> {
     let bytes = git(root, &["hash-object", "--no-filters", &binary.to_string_lossy()]).ok()?;
     let mut text = format!(
@@ -380,7 +424,6 @@ fn passed_before(root: &Path, state: &Path, binary: &Path, scenarios: &[String],
     Some(Reuse { file, passed })
 }
 
-/// `i/n`, from 1, as the place in the list it starts from and how many shards there are.
 fn parse_shard(value: &str) -> Result<(usize, usize)> {
     let parsed = value
         .split_once('/')
@@ -391,8 +434,6 @@ fn parse_shard(value: &str) -> Result<(usize, usize)> {
     }
 }
 
-/// Every nth scenario, whole. A scenario never splits across shards, so a line in the results is still one
-/// scenario on all its seeds, and the shards of one commit together are every scenario once.
 fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String> {
     let in_it = |(at, _): &(usize, String)| at % shards == index;
     listed
@@ -403,13 +444,19 @@ fn in_shard(listed: Vec<String>, (index, shards): (usize, usize)) -> Vec<String>
         .collect()
 }
 
-/// Sesh: "building same stuff many times". `-p` alone settles features for this crate's tree, so its
-/// dependencies come out unlike those `cargo build --workspace` made, and every crate above them builds
-/// a second time in the same directory. `--workspace --bin` settles them as that build does and still
-/// builds only this program and what it links.
-fn build(root: &Path) -> Result<()> {
-    let out = cargo()
+pub fn build(root: &Path, target: &Path, raised: bool) -> Result<()> {
+    let mut command = cargo();
+    command
         .args(["build", "-q", "--locked", "--workspace", "--bin", BINARY])
+        .arg("--target-dir")
+        .arg(target);
+    if raised {
+        command
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", "2")
+            .env("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true")
+            .env("CARGO_PROFILE_DEV_OVERFLOW_CHECKS", "true");
+    }
+    let out = command
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -423,7 +470,6 @@ fn build(root: &Path) -> Result<()> {
     ))
 }
 
-/// A directory of this run's own, empty for the binary to run in, gone when the run ends.
 struct Nowhere(PathBuf);
 
 impl Nowhere {
@@ -444,15 +490,12 @@ impl Drop for Nowhere {
     }
 }
 
-/// The binary runs with nothing from the environment and in an empty directory, so no variable and
-/// no file beside the commit can turn a scenario red: `target/` lies outside what a commit holds.
 fn scenario_command(binary: &Path, cwd: &Path) -> Command {
     let mut command = Command::new(binary);
     command.env_clear().current_dir(cwd).stdin(Stdio::null());
     command
 }
 
-/// Each of the storm's invariants, by its name, with the IDs its `covers()` names, as `--invariants` prints them.
 fn invariants(binary: &Path, cwd: &Path) -> Result<Vec<(String, Vec<String>)>> {
     let out = scenario_command(binary, cwd)
         .arg("--invariants")
@@ -480,9 +523,6 @@ fn invariants(binary: &Path, cwd: &Path) -> Result<Vec<(String, Vec<String>)>> {
     Ok(found)
 }
 
-/// Where a suite invariant's covers lines and its `covers()` part: each invariant's lines name the IDs its code does,
-/// and a line names only an invariant the storm has, one registered in the suite's own list, which a new file alone
-/// can't add.
 fn invariants_disagree(decls: &[Decl], judged: &[(String, Vec<String>)]) -> Vec<String> {
     let mut disagree = vec![];
     for (name, ids) in judged {
@@ -515,10 +555,6 @@ fn invariants_disagree(decls: &[Decl], judged: &[(String, Vec<String>)]) -> Vec<
     disagree
 }
 
-/// The storm's invariants as scenarios/suite/invariant.rs registers them, read from source: each
-/// `Box::new(super::<file>::<Type>` in `every()`, by the string its `impl Invariant for <Type>` in
-/// `scenarios/suite/<file>.rs` returns from `fn name`. An entry it can't read is named as unread, so it agrees with
-/// nothing.
 fn registered_invariants(read: impl Fn(&str) -> String) -> Vec<String> {
     let list = read("scenarios/suite/invariant.rs");
     let every = list.find("pub fn every()").map_or("", |at| &list[at..]);
@@ -544,7 +580,6 @@ fn registered_invariants(read: impl Fn(&str) -> String) -> Vec<String> {
     names
 }
 
-/// The rules above on made-up sources, lists and runs: what `dst all` refuses and what it lets through.
 pub fn invariant_cases() -> (usize, Vec<String>) {
     let list = "pub fn every() -> Vec<Box<dyn Invariant>> {\n    vec![\n        Box::new(super::inv_a::First),\n        \
                 Box::new(super::inv_b::Second::default()),\n    ]\n}\n";
@@ -603,6 +638,19 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if !matches!(classify(root, "it", 3, &two), Outcome::Crash(_)) {
         broken.push("a seed with two failure lines must read as a crash".to_string());
     }
+    let said = judged_said("note: seed 3 judged: first judged nothing\njudged: first 0\njudged: second 4\njudged: x\n");
+    if said != [("first".to_string(), 0), ("second".to_string(), 4)] {
+        broken.push(format!(
+            "a seed's judged lines must read as each invariant's count, and read as {said:?}"
+        ));
+    }
+    let judged = BTreeMap::from([("first".to_string(), vec![]), ("second".to_string(), vec![1, 2])]);
+    if judged_of(&judged_text(&judged)) != judged {
+        broken.push(format!(
+            "a line's judged field must read back as written: {}",
+            judged_text(&judged)
+        ));
+    }
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_string()).collect() };
     if listed_twice(&names(&["first", "second"])).is_some() {
         broken.push("a list of scenarios that names each once must be taken".to_string());
@@ -610,17 +658,14 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
         broken.push("a list of scenarios that names one twice must be refused for it".to_string());
     }
-    (agree.len() + 5, broken)
+    (agree.len() + 7, broken)
 }
 
-/// A scenario `--list` names twice. `--run` takes the first of a name, so a second could run in the place of the
-/// first, and a red recorded of one would count for the other.
 fn listed_twice(names: &[String]) -> Option<&String> {
     let mut seen = BTreeSet::new();
     names.iter().find(|name| !seen.insert(name.as_str()))
 }
 
-/// Where what `--invariants` printed and what the suite registers part, by name.
 fn unregistered(judged: &[(String, Vec<String>)], registered: &[String]) -> Vec<String> {
     let mut printed: Vec<&str> = judged.iter().map(|(name, _)| name.as_str()).collect();
     let mut listed: Vec<&str> = registered.iter().map(String::as_str).collect();
@@ -658,8 +703,6 @@ fn list(binary: &Path, cwd: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Is this ending one of the two ways an assertion can fail? Text alone can't say: a scenario may
-/// print anything, and a crash may have printed first.
 fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -671,8 +714,6 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     if traces > 1 {
         return Outcome::Crash(format!("{traces} trace lines, not one"));
     }
-    // A scenario says how it failed once. A second line of that form, as a line added to the binary could print, would
-    // say what failed in other words than the scenario's.
     let failure_lines = stderr
         .lines()
         .filter(|l| l.starts_with(&format!("{scenario} seed {seed}: ")))
@@ -692,8 +733,6 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     }
 }
 
-/// A panic is a failed assertion only if the code at its location is an `assert`, which its message
-/// can't show: `assert!(ok, "text")` and `panic!("text")` print the same. Returns the message.
 fn failed_assert(root: &Path, stderr: &str) -> Option<String> {
     let mut lines = stderr.lines();
     let location = lines.find_map(|l| l.split_once(" panicked at ").map(|(_, at)| at.trim_end_matches(':')))?;
@@ -707,29 +746,23 @@ fn failed_assert(root: &Path, stderr: &str) -> Option<String> {
     is_assert.then(|| lines.next().unwrap_or_default().to_string())
 }
 
-/// Where one `dst` run finds its binary.
 struct Bench<'a> {
     root: &'a Path,
     binary: &'a Path,
     cwd: &'a Path,
 }
 
-/// The seeds one `dst` run tries.
 struct SeedRun {
     first: u64,
     count: u64,
     reds: Vec<(String, u64)>,
     twice: bool,
-    /// Repeat only this many of the first seeds, and those `reds` names, and no other.
     twice_first: Option<u64>,
-    /// End at the first seed that fails, for a run that only needs to know one does.
     stop_at_red: bool,
-    /// Print nothing per seed. A fixture's failures are no scenario's, and the gate reads these lines.
     quiet: bool,
 }
 
 impl SeedRun {
-    /// Does this seed run a second time?
     fn repeats(&self, scenario: &str, seed: u64) -> bool {
         let in_sample = |sample: u64| {
             (self.first..self.first.saturating_add(sample)).contains(&seed)
@@ -751,6 +784,7 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
                 code: out.status.code(),
                 hash: hash.map(|h| h.trim().to_string()),
                 outcome: classify(bench.root, scenario, seed, &out),
+                judged: judged_said(&String::from_utf8_lossy(&out.stderr)),
                 stdout,
             }
         }
@@ -759,12 +793,11 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
             stdout: String::new(),
             hash: None,
             outcome: Outcome::Crash(e.to_string()),
+            judged: Vec::new(),
         },
     }
 }
 
-/// One seed, twice if asked. The two runs must end the same and print the same, whatever else
-/// happened: a failing seed must replay exactly too.
 fn run_seed(bench: &Bench, scenario: &str, seed: u64, twice: bool) -> Run {
     let first = run_once(bench, scenario, seed);
     if !twice {
@@ -779,7 +812,6 @@ fn run_seed(bench: &Bench, scenario: &str, seed: u64, twice: bool) -> Run {
     first
 }
 
-/// Every scenario on every seed, from one list of work.
 fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &str, clean_tree: bool) -> Vec<DstLine> {
     let range = run.first..run.first.saturating_add(run.count);
     let also_of = |scenario: &str| -> BTreeSet<u64> {
@@ -836,16 +868,35 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
             also: also_of(scenario).into_iter().collect(),
             twice: run.twice,
             repeated: 0,
+            twice_on: Vec::new(),
             assertion: Vec::new(),
             crash: Vec::new(),
             mismatch: Vec::new(),
+            judged: BTreeMap::new(),
+            fresh: true,
             why: Vec::new(),
         };
         for (_, seed, one) in done.iter().filter(|(of, ..)| *of == scenario.as_str()) {
             line.repeated = line.repeated.saturating_add(u64::from(run.repeats(scenario, *seed)));
+            if run.repeats(scenario, *seed) && !run.twice {
+                line.twice_on.push(*seed);
+            }
             let hash = one.hash.as_deref().unwrap_or("-");
             match &one.outcome {
-                Outcome::Pass => say(format!("{scenario} seed {seed} trace {hash}")),
+                Outcome::Pass => {
+                    say(format!("{scenario} seed {seed} trace {hash}"));
+                    for (invariant, count) in &one.judged {
+                        let seeds = line.judged.entry(invariant.clone()).or_default();
+                        if *count > 0 {
+                            seeds.push(*seed);
+                        } else {
+                            say(format!(
+                                "  {scenario} seed {seed}: {invariant} judged nothing, so this pass counts for none of \
+                                 its covers"
+                            ));
+                        }
+                    }
+                }
                 Outcome::Assertion(text) => {
                     say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
                     line.assertion.push(*seed);
@@ -888,8 +939,6 @@ fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {
         .map_err(|e| e.to_string())?;
     file.write_all(line.write(now()).as_bytes())
         .map_err(|e| e.to_string())?;
-    // What failed and why, one line each, in a directory of its own: the one above holds a line for each scenario, and
-    // nothing here is a result to read as one.
     if line.why.is_empty() {
         return Ok(());
     }
@@ -908,10 +957,6 @@ fn record(state: &Path, commit: &str, line: &DstLine) -> Result<()> {
     file.write_all(said.as_bytes()).map_err(|e| e.to_string())
 }
 
-// ---- what a sample still catches, on a program of its own ----
-
-/// Stands in for the scenarios binary, so nothing here turns on what the real scenarios do. A trace
-/// that holds the shell's process id is one no two runs share.
 const SAMPLE_PROGRAM: &str = r#"#!/bin/sh
 case "$2 $4" in
   "flaky_in_the_sample 3"|"flaky_outside 25"|"flaky_on_its_red 25"|"flaky_on_a_red_past_the_run 99") echo "trace $$" ;;
@@ -923,7 +968,6 @@ esac
 const SAMPLE_SEEDS: u64 = 30;
 const SAMPLE: u64 = 5;
 
-/// One scenario under one way of repeating seeds, and the line it must come to.
 struct SampleCase {
     what: &'static str,
     scenario: &'static str,
@@ -936,7 +980,6 @@ struct SampleCase {
     repeated: u64,
 }
 
-/// A scenario with nothing wrong, under a sample: what each case below changes it from.
 const SAMPLED: SampleCase = SampleCase {
     what: "a scenario with nothing wrong passes",
     scenario: "steady",
@@ -985,7 +1028,6 @@ const SAMPLE_CASES: [SampleCase; 9] = [
         repeated: SAMPLE + 1,
         ..SAMPLED
     },
-    // What a sample gives up, written down: this is why nothing may read its line as every seed twice.
     SampleCase {
         what: "a trace that differs only outside the sample is not seen, and the line says twice=false",
         scenario: "flaky_outside",
@@ -1010,8 +1052,6 @@ const SAMPLE_CASES: [SampleCase; 9] = [
     },
 ];
 
-/// What each way of repeating seeds catches, through the code `dst` itself runs, and what a line of it
-/// says when it is read back. Returns how many cases ran, and what broke.
 pub fn sample_cases() -> Result<(usize, Vec<String>)> {
     let dir = Nowhere::make(&env::temp_dir())?;
     let binary = dir.0.join("scenarios");
@@ -1046,27 +1086,32 @@ pub fn sample_cases() -> Result<(usize, Vec<String>)> {
                 && line.repeated == case.repeated
                 && line.twice == (case.repeated == SAMPLE_SEEDS)
                 && line.seeds == SAMPLE_SEEDS
+                && line.fresh
+                && (0..SAMPLE_SEEDS).all(|seed| line.compared(seed) == run.repeats(case.scenario, seed))
         });
         if !as_it_must {
             let said = lines.first().map_or(String::new(), |line| line.write(0));
             broken.push(format!("a sample: {}, and the line was {}", case.what, said.trim_end()));
         }
     }
-    // Lines from before `repeated=` say what they did by `twice=` alone.
     let older = |twice: &str| format!("scenario=a first=0 seeds=8 also=99 twice={twice} assertion= crash= mismatch=");
     for (twice, repeated) in [("true", 9), ("false", 0)] {
-        if DstLine::parse(&older(twice)).is_none_or(|line| line.repeated != repeated) {
+        if DstLine::parse(&older(twice)).is_none_or(|line| line.repeated != repeated || line.fresh) {
             broken.push(format!(
-                "a sample: a line from before repeated= with twice={twice} must say {repeated}"
+                "a sample: a line from before repeated= with twice={twice} must say {repeated}, and is not fresh"
             ));
         }
     }
-    // A flag counts only where it runs: on a line of the script, and not in a comment beside it.
+    let fresh = DstLine::parse(&format!("{} fresh=true", older("false")));
+    let kept = fresh.as_ref().and_then(|line| DstLine::reused(&line.write(0)));
+    if !fresh.is_some_and(|line| line.fresh) || kept.is_none_or(|line| line.fresh || line.also != [99]) {
+        broken.push("a sample: a line kept from an older pass must read as not fresh, and as it was".to_string());
+    }
     let asked =
         "# back to --twice, not --twice-first 7\ndst all --seeds \"$(cat checks/dst-seeds)\" --twice-first 20\n";
     let not_asked = "# not --twice-first 20\ndst all --seeds \"$(cat checks/dst-seeds)\" --twice\n";
     if twice_first_in(asked) != Some(20) || twice_first_in(not_asked).is_some() {
         broken.push("a sample: --twice-first must be read from the script's command, never its comments".to_string());
     }
-    Ok((SAMPLE_CASES.len().saturating_add(2), broken))
+    Ok((SAMPLE_CASES.len().saturating_add(3), broken))
 }

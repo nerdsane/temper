@@ -1,0 +1,17 @@
+check: 49-moves-by-type-and-name
+line: moves-by-type: Shelf o1's open, under the Order's id wrote
+why: S-IR-05: the step finds the move's action by its name alone, so a move on a record type whose action name another type also declares runs whichever of the two is declared first, which may be the other type's.
+
+diff --git a/crates/temper-step/src/one_move.rs b/crates/temper-step/src/one_move.rs
+index 0216c2c70..cc183c438 100644
+--- a/crates/temper-step/src/one_move.rs
++++ b/crates/temper-step/src/one_move.rs
+@@ -467,7 +467,7 @@ fn step_within(
+ @*/
+ {
+     let app = table.app();
+-    let Some(action) = app.action(&one.set, &one.action) else {
++    let Some(action) = app.actions.iter().find(|action| action.name == one.action) else {
+         return refused(one, Refusal::UndeclaredAction);
+     };
+     let before = actor.tables_for_group(app, &action.record);

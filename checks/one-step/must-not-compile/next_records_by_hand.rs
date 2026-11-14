@@ -4,5 +4,6 @@ pub fn third_interpreter() -> temper_step::Moved {
         next: temper_step::ActorRecords::new(),
         written: Vec::new(),
         follow_ons: Vec::new(),
+        declared: 0,
     }
 }

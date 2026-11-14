@@ -17,7 +17,7 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_check::loader::generate_marked_part;
-use temper_io::{files_in, read_text, run_verus_driver, run_with_input};
+use temper_io::{files_in, find_on_path, read_text, run_verus_driver, run_with_input};
 use temper_ir::encoding::{IR_VERSION, to_ir_bytes};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
@@ -51,7 +51,7 @@ const BUDGET_RELEASES: [(u64, &str); 4] = [
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 11] = [
+const LIBRARY_RELEASES: [(u64, &str); 17] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
@@ -63,6 +63,12 @@ const LIBRARY_RELEASES: [(u64, &str); 11] = [
     (9, "694d866770b73d44097e925da81fda7e52f0c2962a8198e5a3519cb4ffee71e7"),
     (10, "1f2f6b9e3d0628604662c305839c28056e5d43d24fe6dfe3bc17e40a0dec5180"),
     (11, "fd76954be9af1cddf9dc9aa2811ad06ee916af86d0780167a76dfb718ca9fedb"),
+    (12, "7895350095edcf5ff60cdb1ca1bfeefd62d312f44062d4bc978fc40b8adc34f4"),
+    (13, "9d9fc4f96bee30b3a48b6c6859883f33eed92142c9f35d0bd86098cb8b67d803"),
+    (14, "33235020bc2c6abaf278080cd429527a4e015d6de786ba1bd5da097cb03f453a"),
+    (15, "7b0634598562eef47842331748e1b6ae2fd526a1f08d3ac1d639cd2ef0906b5d"),
+    (16, "ca8dd49368af5c5e429acea3d04c01aa9156086e758c6073b1d942994042200f"),
+    (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
 ];
 
 /// An app the one loader takes, before the real generator writes its marked part.
@@ -210,10 +216,40 @@ fn no_modes(built: &Path, findings: &mut Vec<String>) {
         other => findings.push(format!("another build of cvc5 was not refused by name: {other:?}")),
     }
 
+    a_link_on_the_path_is_followed(built, findings);
     hash_holds_the_ir_version(findings);
     library_is_the_ir_versions(findings);
     checker_is_the_releases(findings);
     budget_is_the_releases(findings);
+}
+
+/// The search path's link to a tool is followed to the file it names, so what sits beside a tool is what sits beside
+/// that build of it (decision 164 (y)): a tool linked into a directory of links is found at its real file, in its real
+/// directory, and a tool that is no link is found where it is.
+fn a_link_on_the_path_is_followed(built: &Path, findings: &mut Vec<String>) {
+    let (real, links) = (built.join("real-tools"), built.join("linked-tools"));
+    let made = fs::create_dir_all(&real)
+        .and_then(|()| fs::create_dir_all(&links))
+        .and_then(|()| fs::write(real.join("a-tool"), "a tool\n"))
+        .and_then(|()| std::os::unix::fs::symlink(real.join("a-tool"), links.join("a-tool")))
+        .and_then(|()| fs::write(links.join("a-plain-tool"), "a plain tool\n"));
+    let (Ok(()), Ok(real), Ok(links)) = (made, fs::canonicalize(&real), fs::canonicalize(&links)) else {
+        eprintln!("could not make the tools for the search path's case");
+        exit(2);
+    };
+    let path = env::var_os("PATH").unwrap_or_default();
+    // SAFETY: this program has one thread.
+    unsafe { env::set_var("PATH", &links) };
+    let shown = |dir: &Path, file: &str| Some((dir.display().to_string(), dir.join(file).display().to_string()));
+    let (linked, plain) = (find_on_path("a-tool"), find_on_path("a-plain-tool"));
+    // SAFETY: this program has one thread.
+    unsafe { env::set_var("PATH", path) };
+    if linked != shown(&real, "a-tool") {
+        findings.push(format!("the search path's link to a tool was not followed to its file: {linked:?}"));
+    }
+    if plain != shown(&links, "a-plain-tool") {
+        findings.push(format!("a tool that is no link was not found where it is: {plain:?}"));
+    }
 }
 
 /// A bundle's hash is taken over its canonical form, which starts with the encoding's version, so a new
@@ -360,6 +396,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
             })
             .collect(),
         log_positions: Vec::new(),
+        compared_with: None,
         basis: basis(),
         sheet: Vec::new(),
         published: Vec::new(),

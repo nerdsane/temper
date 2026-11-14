@@ -1,5 +1,5 @@
-//! `policy-first-tie walk [rule ...]`: seeded walks of the policy-first model, each step asked of the real machine a node makes
-//! for an app's actor too (`MachineFrom`, so `PlatformMachine` over `ServedMachine` over `MoveMachine`), under the real Cedar
+//! `policy-first-tie walk [rule ...]`: seeded walks of the policy-first model, each step asked of the production machine a node
+//! makes for an app's actor too (`MachineFrom`, so `PlatformMachine` over `ServedMachine` over `MoveMachine`), under its Cedar
 //! door (`temper_policy::CedarDoor`), over rows in memory. At each step the two must agree on what each caller hears of a write,
 //! an ask and a read, and on what was written. Then each rule named is taken out of the model in turn, and the walks must find
 //! the two apart, so a rule named is one these walks hold the code to. `README.md` says what this reaches and what it doesn't.
@@ -77,7 +77,9 @@ impl Txn for Rows {
         let under = self.rows.iter().filter(|(key, _)| key.starts_with(prefix) && key.as_slice() >= start);
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
-    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) {}
+    fn send(&mut self, _to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
     fn set_timer(&mut self, _name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
         Ok(())
     }
@@ -282,6 +284,8 @@ fn sent(r: &Request) -> MoveRequest {
         Act::Undeclared => "Undeclared",
     };
     MoveRequest {
+        // Every move of the tie's app is its one record type's (S-IR-05).
+        set: name(RECORD),
         action: name(action),
         record: id(ID),
         input: input.into_iter().map(|(key, value)| (key.to_owned(), value)).collect(),
@@ -363,7 +367,7 @@ fn heard(reply: &[u8]) -> Result<(MoveReply, Option<u64>), String> {
     Ok((did, told))
 }
 
-/// The real machine as a node starts it for this actor, on what its rows hold, under the grants the model says hold.
+/// The production machine as a node starts it for this actor, on its rows, under the grants the model says hold.
 fn started(member_holds: bool, rows: &Rows) -> Result<Box<dyn Asks>, MachineError> {
     fn start<T: MoveTable>(rows: &Rows) -> Result<Box<dyn Asks>, MachineError> {
         let name = format!("t{TENANT:032x}-a{APP:032x}-{RECORD}-{ID}");
@@ -387,7 +391,7 @@ impl<M: ActorMachine> Asks for M {
     }
 }
 
-/// The real machine and the rows it has landed.
+/// The production machine and the rows it has landed.
 struct Real {
     machine: Box<dyn Asks>,
     rows: Rows,

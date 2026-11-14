@@ -622,9 +622,16 @@ fn someone() -> Principal {
     Principal::verified(CallerKind::Person, OpaqueId::new("someone".to_string()), None)
 }
 
+/// The record type that declares the action of this name. These fixtures loaded when an action was named by its name
+/// alone, so one type declares each name.
+fn type_declaring<'a>(table: &'a TransitionTable, action: &str) -> &'a Name {
+    let declared = table.app().actions.iter().find(|one| one.name.as_str() == action);
+    &declared.expect("a fixture's action is declared").record
+}
+
 fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, Value)], cause: Cause) -> Move {
     let principal = someone();
-    let action = table.app().action(&name(action)).expect("a fixture's action is declared");
+    let action = table.app().action(type_declaring(table, action), &name(action)).expect("a fixture's action is declared");
     let request: Vec<(String, Value)> = keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect();
     let server = ServerValues {
         principal: principal.clone(),
@@ -632,6 +639,7 @@ fn the_move(table: &TransitionTable, action: &str, record: &str, keys: &[(&str, 
         stored_bytes: None,
     };
     Move {
+        set: action.record.clone(),
         action: action.name.clone(),
         record: OpaqueId::new(record.to_string()),
         input: action.input.check_request(&request, &server).expect("a fixture's request fits"),
@@ -773,8 +781,9 @@ impl Txn for Rows {
         Ok(under.take(most).map(|(key, value)| (key.clone(), value.clone())).collect())
     }
 
-    fn send(&mut self, to: &str, _id: u64, _body: Vec<u8>) {
+    fn send(&mut self, to: &str, _id: u64, _body: Vec<u8>) -> Result<(), MachineError> {
         self.sent.push(to.to_string());
+        Ok(())
     }
 
     fn set_timer(&mut self, name: &str, _deadline_ms: u64, _payload: &[u8], _retries: u32) -> Result<(), MachineError> {
@@ -841,13 +850,15 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     rows.store(&seed)?;
     Ok(rows)
 }
 
-fn request_of(breach: &Breach, keys: &[(&str, Value)], key: &str) -> MoveRequest {
+fn request_of(table: &TransitionTable, breach: &Breach, keys: &[(&str, Value)], key: &str) -> MoveRequest {
     MoveRequest {
+        set: type_declaring(table, breach.action).clone(),
         action: name(breach.action),
         record: OpaqueId::new(breach.record.to_string()),
         input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
@@ -901,6 +912,7 @@ fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
         previous_hash: Vec::new(),
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
+        door_journal: Vec::new(),
     };
     rows.store(&arming)?;
     Ok(position)
@@ -1067,6 +1079,7 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         previous_hash: journaled.previous_hash.clone(),
         asked_modules: Vec::new(),
         module_journal: module_journal.into_iter().collect(),
+        door_journal: Vec::new(),
     }
 }
 
@@ -1081,9 +1094,9 @@ fn refused_on_the_machine(
 ) -> Result<(), MachineError> {
     let held = records_of(&(breach.actor)());
     let before = rows_holding(&(breach.actor)())?;
-    let breaking = request_of(breach, &breach.breaks, A_KEY);
+    let breaking = request_of(table, breach, &breach.breaks, A_KEY);
     // A key of its own: a receiver answers a message whose key it holds from that key's entry, as a repeat.
-    let keeping = request_of(breach, &breach.keeps, KEPT_KEY);
+    let keeping = request_of(table, breach, &breach.keeps, KEPT_KEY);
     let mut machines = machines(table);
     let refused = MoveReply::Refused { reason: wanted.clone() };
     let action = breach.action;
@@ -1151,6 +1164,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
     let mut held: Held = Vec::new();
     for (index, (action, keys, breaks)) in moves.into_iter().enumerate() {
         let request = MoveRequest {
+            set: name("Account"),
             action: name(action),
             record: account_id(),
             input: keys.iter().map(|(key, value)| (key.to_string(), value.clone())).collect(),
@@ -1503,6 +1517,7 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         broken.push(format!("a view told a commit's key left {:?}", rows.rows.keys().collect::<Vec<_>>()));
     }
     let open = MoveRequest {
+        set: name("Account"),
         action: name("Open"),
         record: account_id(),
         input: vec![("limit".to_string(), int(100))],
@@ -1549,7 +1564,7 @@ fn is_checked_on_moves<'a>(app: &App, rule: &'a Rule) -> Option<&'a Expr> {
             let first = roots.next();
             roots.all(|root| Some(root) == first).then_some(holds)
         }
-        RuleForm::Liveness { .. } | RuleForm::Policy { .. } => None,
+        RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. } | RuleForm::Policy { .. } => None,
     }
 }
 

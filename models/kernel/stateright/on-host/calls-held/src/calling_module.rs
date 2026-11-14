@@ -85,7 +85,7 @@ impl FoldedLog {
 
 impl CallsModel {
     /// A run's function reaches a door call its journal does not hold, and the runner asks the
-    /// actor to journal its start: DoorCall, whose gated reply is the go-ahead for SendCall. It
+    /// actor to journal its start: DoorCall, whose rechecked reply is the go-ahead for SendCall. It
     /// runs only from a view that holds the Run move, so only after its commit (decision 29's first rule).
     pub(crate) fn start_door_call(&self, state: &KernelState, node: Node, run: RunId) -> Option<KernelState> {
         if !self.calls_go_through_the_door() { return None; } // OUTSIDE_CALL
