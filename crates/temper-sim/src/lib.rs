@@ -2644,7 +2644,8 @@ impl<M: MakesMachine> Sim<M> {
             let call = self.next_call;
             let step = self.node_ask(node, call, (ask.control.clone(), ask.body.clone()));
             let sent = (self.cluster.mono_ms(node), self.cluster.transitions());
-            self.grant_calls.insert(call, (node, self.cluster.boots(node), ask, sent));
+            self.grant_calls
+                .insert(call, (node, self.cluster.boots(node), ask, sent));
             out.push(call);
             self.take(step, scenario)?;
         }
@@ -2816,7 +2817,13 @@ impl<M: MakesMachine> Sim<M> {
                     AtTheDoor::Answered(reply) => {
                         let (life, transition) = (self.cluster.boots(from), self.cluster.transitions());
                         let call = self.next_call.saturating_add(1);
-                        self.doors_answered.push(DoorAnswered { call, node: from, life, mono_ms: at.1, transition });
+                        self.doors_answered.push(DoorAnswered {
+                            call,
+                            node: from,
+                            life,
+                            mono_ms: at.1,
+                            transition,
+                        });
                         Ok(reply)
                     }
                     AtTheDoor::ListingFailed => Err(SendError::NeverRan(NeverRan::NoConnection)),

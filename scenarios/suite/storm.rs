@@ -25,8 +25,8 @@ use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step,
-    VaultAt, World,
+    BundleStore, Event, Failure, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt,
+    World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -327,7 +327,8 @@ impl Judge {
         let started = |this: &Self, (node, actor, body, epoch): (u64, &String, &Vec<u8>, Option<u64>), mono_ms| {
             let view = on(node)?;
             let control = super::inv_grants::control_of(actor);
-            let held_its_control = control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
+            let held_its_control =
+                control.is_some_and(|control| invariant::holding_on(world, &view).contains(&control));
             Some(RunStarted {
                 node,
                 life: view.boots(),
@@ -342,9 +343,16 @@ impl Judge {
             })
         };
         match event {
-            Event::Started { node, actor, body, epoch } if self.actors.contains(actor) => {
+            Event::Started {
+                node,
+                actor,
+                body,
+                epoch,
+            } if self.actors.contains(actor) => {
                 let mono_ms = on(*node).and_then(|view| view.mono_ms());
-                if let Some(run) = mono_ms.and_then(|mono_ms| started(self, (*node, actor, body, Some(*epoch)), mono_ms)) {
+                if let Some(run) =
+                    mono_ms.and_then(|mono_ms| started(self, (*node, actor, body, Some(*epoch)), mono_ms))
+                {
                     self.runs.push(run);
                 }
             }
@@ -360,7 +368,13 @@ impl Judge {
                     run.ended = Some((mono_ms, world.transition()));
                 }
             }
-            Event::Answered { node, call, actor, body, reply } => {
+            Event::Answered {
+                node,
+                call,
+                actor,
+                body,
+                reply,
+            } => {
                 let door = world.doors_answered().iter().find(|one| one.call == *call);
                 if let Some(door) = door.filter(|_| self.actors.contains(actor)) {
                     if let Some(mut run) = started(self, (*node, actor, body, None), door.mono_ms) {

@@ -112,9 +112,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_door::{Asked, heard_committed};
-use super::invariant::{
-    Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, plain_move,
-};
+use super::invariant::{Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, plain_move};
 
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor};
@@ -722,8 +720,14 @@ fn window_states(
     };
     // What the client heard committed of the control log before this transition, as the shortest prefix holding it.
     let committed_before = |at: usize| {
-        let heard = seen.control_commits().iter().filter(|(of, heard_at, _)| of == control && *heard_at < at);
-        heard.map(|(_, _, at)| usize::try_from(*at).unwrap_or(usize::MAX).saturating_add(1)).max().unwrap_or(0)
+        let heard = seen
+            .control_commits()
+            .iter()
+            .filter(|(of, heard_at, _)| of == control && *heard_at < at);
+        heard
+            .map(|(_, _, at)| usize::try_from(*at).unwrap_or(usize::MAX).saturating_add(1))
+            .max()
+            .unwrap_or(0)
     };
     let mut states = BTreeSet::new();
     let (mut past, mut short_of) = (vec![], vec![]);
@@ -752,8 +756,10 @@ fn window_states(
         let in_window: Vec<&(&GrantsHeard, usize)> = answers.iter().filter(|(one, _)| fresh(one)).collect();
         // An answer short of what its client heard committed before its ask was sent is no state it may be decided
         // under: it is said, and breaks this only where no other stands.
-        let (whole, short): (Vec<_>, Vec<_>) =
-            in_window.iter().copied().partition(|(one, at)| *at >= committed_before(one.asked.1));
+        let (whole, short): (Vec<_>, Vec<_>) = in_window
+            .iter()
+            .copied()
+            .partition(|(one, at)| *at >= committed_before(one.asked.1));
         for (one, at) in &short {
             let floor = committed_before(one.asked.1);
             short_of.push(format!(
@@ -766,7 +772,9 @@ fn window_states(
         if whole.is_empty() {
             let last = answers.last().map(|(one, _)| one.asked.0);
             let (node, at) = (run.node, run.mono_ms);
-            past.push(format!("node {node}'s run from {at} ms on its clock, its life's last answer asked at {last:?}"));
+            past.push(format!(
+                "node {node}'s run from {at} ms on its clock, its life's last answer asked at {last:?}"
+            ));
         } else {
             // What it had adopted at each moment of the run: the newest it had heard by each answer.
             let newest = answers.iter().scan(0, |newest, (_, at)| {

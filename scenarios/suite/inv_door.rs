@@ -634,17 +634,15 @@ pub(super) fn heard_committed(heard: &[Heard], control: &str, sent_at: usize, en
     let before = heard
         .iter()
         .filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
-    let committed = before
-        .filter(|one| ended_by.contains_key(&one.id))
-        .filter_map(|one| {
-            let Some(Event::Answered { reply, .. }) = &one.ended else {
-                return None;
-            };
-            let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
-                return None;
-            };
-            (one.actor == control).then_some(position)
-        });
+    let committed = before.filter(|one| ended_by.contains_key(&one.id)).filter_map(|one| {
+        let Some(Event::Answered { reply, .. }) = &one.ended else {
+            return None;
+        };
+        let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
+            return None;
+        };
+        (one.actor == control).then_some(position)
+    });
     committed.max().map_or(0, |position| {
         usize::try_from(position).unwrap_or(usize::MAX).saturating_add(1)
     })
