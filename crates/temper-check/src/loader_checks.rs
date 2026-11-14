@@ -23,9 +23,8 @@ use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
-use temper_step::interpret::reads_and_writes::{
-    follow_on_exprs, is_lookup, is_own_child_id, is_parent_of, is_the_parent_id,
-};
+use temper_step::interpret::reads_and_writes::is_own_child_id;
+use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
 use temper_step::interpret::{connective_parts, on_record};
 
 use crate::obligation::{aggregate_form, counts_records};
