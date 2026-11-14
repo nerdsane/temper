@@ -6,8 +6,8 @@
 # - Each patch in guard-canaries/trace-check/ goes into a worktree of HEAD kept for this, and the check
 #   its header names must fail, saying what its header says. A patch with no `check:` or no `must-say:`
 #   line, one that does not apply or one that does not build has shown nothing, and fails this. Patches
-#   run side by side in slots, each with a worktree and a build of its own. They stay at one path
-#   between runs, so that a patch rebuilds only what it and the last one touched.
+#   run one after another in one worktree with one build directory, kept at one path between runs, so
+#   that a patch rebuilds only what it and the last one touched.
 #
 # What this no longer shows (decision 204 (a)): the trace check's own four scenarios ran a sample actor
 # machine in place of the machine temper-serve runs, so they went with the old scenarios, and with them
@@ -32,8 +32,11 @@ mkdir -p "$state"
 exec 9>"$state/trace-canary.lock"
 flock 9
 head="$(git rev-parse HEAD)"
-slots=$(($(nproc) / 4))
-slots=$((slots > 0 ? slots : 1))
+# One slot. Both canaries left run 72, which holds its own lock for the whole of its run, so the slots
+# ran them one at a time anyway, while each slot kept a build directory of its own: four of 28-29 GB on
+# the background checks' ws-6 on 14 November. Trees sharing one build directory at once would build
+# over one another, so one worktree and one build directory serve every patch in turn.
+slots=1
 for slot in $(seq 0 $((slots - 1))); do
     work="$state/trace-canary-worktree-$slot"
     if ! { [ -e "$work/.git" ] && git -C "$work" checkout --quiet --force --detach "$head"; }; then
