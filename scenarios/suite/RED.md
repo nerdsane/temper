@@ -213,6 +213,15 @@ failed the run where that happened; on the same 15 seeds, with main 942707b50 me
 (run/logs/call-id-pairing/row16-order-redgreen-8fb3d1f7d.log in the records), so no run here shows it. From 8fb3d1f7d an
 end goes in by the moment it was heard, and the 15 seeds give the same trace there as at 80e144136.
 
+## Serve's nonces and serve's order of grants asks (call-id-pairing's, audit A row 6, DST-FINDINGS 224)
+
+From the change after fa243372b, the front's shells take each nonce from `temper_host::request_nonce`, as serve's do,
+and a node asks its grants as serve's does: `before_a_request` once as each request begins (`Sim::before_a_request`),
+`before_asking` before each ask through the door, nothing before an ask of a log. The nonces seal other bytes, so every
+seed's trace moves. On audit A's 15 seeds the endings keep their kinds: seed 1 passes, seeds 0, 3, 5, 8, 13, 18, 22, 25,
+27 and 61 install nothing, and seeds 2, 9, 14 and 34 fail the audit's floor, seed 2 at transition 29211 where it was
+33341 and seed 14 at 25946 where it was 26246 (run/logs/call-id-pairing/row6-before-after-3863218e3.log in the records).
+
 ## The effects judge read a log's tail row as a commit (inv_outside's, triage-storm54; fixed at 1f927ceee)
 
 From the tenant-window landing (036447c3e: decision 200's 10 s window, finding 202's step 2) to 14d8963e0, the
