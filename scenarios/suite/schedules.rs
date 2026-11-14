@@ -59,6 +59,22 @@
 //!   unplaced to try again, and S-WORK-03 bounds no time, so neither is it said broken. It never passes on a race not
 //!   placed or a fire that didn't come.
 //!
+//! - A commit after its new holder's clock steps back. On the counter again: a counter is started; the node that will
+//!   take it over runs its wall clock as far ahead of the run's as a skew can; the holder pauses or crashes, as the seed
+//!   draws, and the clock moves past its lease; a bump asked at the other node is its first move as the counter's new
+//!   holder; that node's wall clock steps back as far behind the run's as a skew can; and another bump is asked there.
+//!   The race is placed when the second bump commits on the new holder at the time of the commit before it: its clock
+//!   read before its actor's last commit time, and the commit took the later of the two (S-COMMIT-01's "the later of
+//!   its log holder's wall clock and its actor's last commit time ... since the seam's `now` can go back across a
+//!   takeover or a clock step"). Its clock steps back after the takeover's first commit, not before the takeover: a
+//!   new holder claims the counter only once the old one's lease has run out on its own wall clock, which is past every
+//!   commit the old holder made in it, so a clock behind at the claim only puts the claim off. What it can break is
+//!   `commit_time_moves_only_forward`'s to say at each step, of that commit after the one before it; the try says
+//!   which commit it placed (`note: ... clock back: ...`). A bump told anything but committed, another node taking the
+//!   counter, or a second commit later than the first is a race not placed, and the next try goes on a fresh counter,
+//!   the stopped holder resumed or booted again first; with none of `MOVED_TRIES` placed, the run fails with the last
+//!   try's words.
+//!
 //! It names no SPEC promise until a plant registered for it shows it can fail (run/unit-notes/new-dst-design.md); what
 //! each of the counter's holds is S-COMMIT-03's, and what the wait's holds is S-WORK-02's.
 use super::apps::{self, Place};
@@ -712,7 +728,7 @@ const POKES: usize = 1;
 /// How many fresh waits the inherited-fire schedule places its race on before it fails, as many as
 /// tools/first-run/outside.sh tries the race checks/44-serve-outside judges: a try needs three asks through the front
 /// told committed, the first two before its lapse is due, and the seed's faults answer most asks unavailable. A count,
-/// not a bound.
+/// not a bound. The clock-back schedule takes as many fresh counters, each three asks told committed too.
 const MOVED_TRIES: usize = 12;
 
 /// The step of the inherited-fire schedule's race a try that didn't place it names.
@@ -895,6 +911,149 @@ fn taken_over_then_fired(
         return Err(unjudged(run, seed, no_fire(said)));
     }
     Ok(())
+}
+
+/// The step of the clock-back schedule's race a try that didn't place it names.
+const STEPPED_BACK: &str = "the step back";
+
+/// This node's wall clock stepped to `offset_ms` from the run's own clock, as a clock step moves it (`Step::SkewWall`,
+/// which holds it within the widest skew of the run's). A node with no clock is left as it is.
+fn clock_to(run: &mut Run, node: u64, offset_ms: i64) -> Result<(), Failure> {
+    let now = {
+        let world = run.sim.world();
+        let run_ms = i64::try_from(world.wall_ms()).unwrap_or(i64::MAX);
+        let node_ms = world
+            .nodes()
+            .iter()
+            .find(|view| view.id() == node)
+            .and_then(|view| view.wall_ms());
+        node_ms.map(|ms| i64::try_from(ms).unwrap_or(i64::MAX).saturating_sub(run_ms))
+    };
+    match now {
+        Some(now) => run.apply(Step::SkewWall(node, offset_ms.saturating_sub(now))),
+        None => Ok(()),
+    }
+}
+
+fn a_commit_after_its_holders_clock_steps_back(run: &mut Run, seed: u64, counter: &str) -> Tried {
+    let (old, other) = started(run, seed, counter)?;
+    let widest = i64::try_from(WIDEST_SKEW_MS).unwrap_or(i64::MAX);
+    // The node that takes the counter over runs its clock as far ahead as a skew can, so it has the widest room to step
+    // back once it holds it.
+    clock_to(run, other, widest)?;
+    let epoch = epoch_of(run, counter);
+    let stop = STOPS[Schedule::stream(seed, "how the counter's holder stops").choose(STOPS.len())];
+    run.apply(match stop {
+        Stop::Pause => Step::Pause(old),
+        Stop::Crash => Step::Crash(old),
+    })?;
+    let placed = taken_over_then_stepped_back(run, seed, counter, (old, other, epoch), widest);
+    // The holder comes back, so the next try has every node: resumed from its pause, or booted again after its crash,
+    // unless the seed's own steps already have.
+    let stalled = run
+        .sim
+        .world()
+        .nodes()
+        .iter()
+        .any(|view| view.id() == old && view.stalled());
+    match stop {
+        Stop::Pause if stalled => run.apply(Step::Resume(old))?,
+        Stop::Crash if !nodes(run).contains(&old) => run.apply(Step::Boot(old))?,
+        Stop::Pause | Stop::Crash => {}
+    }
+    placed
+}
+
+/// A bump of this counter under this key, asked first at this node, told committed: the position its receipt names.
+fn bumped_at(run: &mut Run, seed: u64, counter: &str, (key, node): (&str, u64)) -> Result<u64, Missed> {
+    let asked = bump(run, seed, counter, key)?;
+    let said = told(&run.ask(To::Prefer(node), &asked)?);
+    committed(said.as_ref()).ok_or_else(|| {
+        let said = format!("{counter}'s bump under {key} was told {said:?}");
+        not_placed_at(run, seed, STEPPED_BACK, said)
+    })
+}
+
+/// Past the old holder's stop: the clock past its lease, a bump at the other node its first move as the counter's new
+/// holder, that node's clock stepped back as far behind the run's as a skew can, and another bump there, which is the
+/// race when it commits at the time of the commit before it.
+fn taken_over_then_stepped_back(
+    run: &mut Run,
+    seed: u64,
+    counter: &str,
+    (old, other, epoch): (u64, u64, Option<u64>),
+    widest: i64,
+) -> Tried {
+    run.apply(Step::Advance(past_the_lease(run)))?;
+    let after = bumped_at(run, seed, counter, (&format!("{counter}-after"), other))?;
+    let actor = actor_of(run, counter);
+    match run.sim.world().owner(&actor) {
+        Some((Some(holder), later)) if holder == other && epoch.is_some_and(|epoch| later > epoch) => {}
+        owner => {
+            let said = format!(
+                "{counter}'s owner record says {owner:?} after the bump at {after}, where node {old} held it at epoch \
+                 {epoch:?}, and node {other} was to take it"
+            );
+            return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+        }
+    }
+    clock_to(run, other, widest.saturating_neg())?;
+    let back = bumped_at(run, seed, counter, (&format!("{counter}-back"), other))?;
+    // The race: on the new holder's log, the commit at `back` has the time of the commit before it.
+    let logs = served(run, seed, counter)?;
+    let log = logs.iter().find(|(node, _)| *node == other).map(|(_, log)| log);
+    let commits: Vec<&CommitRecord> = log
+        .map(|log| log.iter().map(|(_, commit)| commit).collect())
+        .unwrap_or_default();
+    let at = commits.iter().position(|commit| commit.position == back);
+    let (Some(this), Some(before)) = (
+        at.and_then(|at| commits.get(at)),
+        at.and_then(|at| at.checked_sub(1)).and_then(|at| commits.get(at)),
+    ) else {
+        let said = format!("node {other}'s log of {counter} holds no commit before its bump at {back}");
+        return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+    };
+    let (time, last) = (&this.commit_time, &before.commit_time);
+    if time < last {
+        let said = format!(
+            "node {other}'s log of {counter} holds its bump at {back} at time {:?}, before the commit at {} at {:?}",
+            ms_of(time),
+            before.position,
+            ms_of(last)
+        );
+        return Err(Missed::Broke(failed(run, seed, said)));
+    }
+    if time > last {
+        let said = format!(
+            "node {other}'s bump of {counter} at {back} committed at {:?}, after the commit at {} at {:?}: its clock \
+             was not behind",
+            ms_of(time),
+            before.position,
+            ms_of(last)
+        );
+        return Err(not_placed_at(run, seed, STEPPED_BACK, said));
+    }
+    eprintln!(
+        "note: seed {seed} clock back: {actor} at {back} on node {other}, its clock stepped back, committed at {:?} ms, \
+         the time of the commit at {} before it",
+        ms_of(time),
+        before.position
+    );
+    Ok(())
+}
+
+pub fn a_commit_after_its_new_holders_clock_steps_back(seed: u64) -> Ending {
+    let mut run = match Run::start(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter to race on.
+    if let Err(failure) = run.set_up_a_counter() {
+        return run.ended(Some(failure));
+    }
+    tried_up_to(run, MOVED_TRIES, |run, at| {
+        a_commit_after_its_holders_clock_steps_back(run, seed, &format!("c-clock-{at}"))
+    })
 }
 
 pub fn a_fire_on_the_rows_a_new_holder_inherited(seed: u64) -> Ending {
