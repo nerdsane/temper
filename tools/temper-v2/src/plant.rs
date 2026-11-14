@@ -2013,9 +2013,19 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let chosen = match share {
         Some((at, of)) => {
             let checks = share_of(&chosen, &secs, at, of);
-            let named: Vec<&str> = checks.iter().map(|check| if check.is_empty() { "-" } else { check }).collect();
-            println!("plant: share {at} of {of} takes {} checks: {}", named.len(), named.join(" "));
-            chosen.into_iter().filter(|plant| checks.contains(plant.check.as_str())).collect()
+            let named: Vec<&str> = checks
+                .iter()
+                .map(|check| if check.is_empty() { "-" } else { check })
+                .collect();
+            println!(
+                "plant: share {at} of {of} takes {} checks: {}",
+                named.len(),
+                named.join(" ")
+            );
+            chosen
+                .into_iter()
+                .filter(|plant| checks.contains(plant.check.as_str()))
+                .collect()
         }
         None => chosen,
     };
@@ -2239,7 +2249,9 @@ fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
                 _ => Err(format!("--share takes <i>/<n>, with i from 1 to n, not {value:?}")),
             }
         }
-        _ => Err(format!("plant takes an ID or all, then --share <i>/<n> or nothing, not {rest:?}")),
+        _ => Err(format!(
+            "plant takes an ID or all, then --share <i>/<n> or nothing, not {rest:?}"
+        )),
     }
 }
 
@@ -2255,7 +2267,10 @@ fn share_of<'a>(chosen: &[&'a Plant], secs: &HashMap<String, u64>, at: usize, of
     let longest = secs.values().copied().max().unwrap_or(0);
     let mut by_check: BTreeMap<&str, u64> = BTreeMap::new();
     for plant in chosen {
-        let took = secs.get(&format!("{}/{}", plant.id, plant.name)).copied().unwrap_or(longest);
+        let took = secs
+            .get(&format!("{}/{}", plant.id, plant.name))
+            .copied()
+            .unwrap_or(longest);
         let sum = by_check.entry(plant.check.as_str()).or_default();
         *sum = sum.saturating_add(took.max(1));
     }
