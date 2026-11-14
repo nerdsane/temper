@@ -175,6 +175,10 @@ pub enum UnaryOp {
     Keys,
     /// The person a principal is, or acts for.
     PersonOf,
+    /// The id of the parent a child's id names. The loader writes it only over the move's own id, as the key of a lookup
+    /// of its parent's table or as an intent's target, in a move of a child type, so the kernel and not the author reads
+    /// that id (S-IR-04, decision 204 (c)).
+    ParentOf,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

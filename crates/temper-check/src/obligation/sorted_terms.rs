@@ -1817,6 +1817,14 @@ impl ValueSide for OnSortedTerms<'_> {
         Ok(id.clone())
     }
 
+    fn parent_of(&mut self, child: &Term) -> Step<Term> {
+        let sort = self.id_sort();
+        let Term::Written(child) = child else {
+            return Ok(Term::Written(self.fresh(&sort)));
+        };
+        Ok(Term::Written(self.applied("g_parent_of", &[child], &sort)))
+    }
+
     fn person_of(&mut self, principal: &Term) -> Step<Term> {
         let sort = self.sort_of(&Type::User, DepthLeft::of(RECURSION))?;
         let Term::Written(principal) = principal else {

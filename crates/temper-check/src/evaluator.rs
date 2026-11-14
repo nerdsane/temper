@@ -232,6 +232,10 @@ fn meaning(function: &str, args: &[Value]) -> Result<Value, NotRead> {
             id: OpaqueId::parse(id.as_str()).map_err(|_| NotRead::Stopped)?,
         }),
         ("person_of", [Value::Principal(principal)]) => the_person(principal),
+        ("parent_of", [Value::Id { record, id }]) => Ok(Value::Id {
+            record: record.clone(),
+            id: id.parent_of_child().ok_or(NotRead::Stopped)?,
+        }),
         ("format", [Value::Text(template), Value::List(values)]) => formatted(template, values),
         ("digest", [Value::Text(text)]) => Ok(Value::Text(sha256(text.as_bytes()).hex().into())),
         ("calendar", [Value::Text(part), Value::Time(Time(moment))]) => calendar_part(part, moment),

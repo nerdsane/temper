@@ -92,7 +92,7 @@ pub const SCENARIOS: &[Entry] = &[
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's
 /// phases after the storm come here, in their order, so that storm.rs never names one.
 fn a_storm(seed: u64) -> Ending {
-    match storm::Run::start(seed) {
+    match storm::Run::start_for_the_storm(seed) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
         Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),
         Err(ending) => ending,

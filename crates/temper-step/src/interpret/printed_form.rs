@@ -39,6 +39,7 @@ const fn unary_word(op: UnaryOp) -> &'static str {
         UnaryOp::Tail => "the tail of",
         UnaryOp::Keys => "the keys of",
         UnaryOp::PersonOf => "the person of",
+        UnaryOp::ParentOf => "the parent of",
     }
 }
 
