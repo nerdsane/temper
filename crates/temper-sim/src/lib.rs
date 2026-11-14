@@ -1395,9 +1395,10 @@ impl World<'_> {
         self.vault.is_some()
     }
     /// The vault this node keeps for its life now, as its program made it (`temper-serve`'s `vault_of`): none if the run
-    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own. It draws
-    /// as serve's does (`temper_host::VaultDraws`), under the run's root key, for its node and the boot this life's
-    /// program read, so there is none before that program has begun, as serve makes its vault once it has read its boot.
+    /// keeps none or the node is down. A life's vault dies with it, and the next life of its node makes its own. It
+    /// draws as serve's does (`temper_host::VaultDraws`), under the run's root key, for its node and the boot this
+    /// life's program read, so there is none before that program has begun, as serve makes its vault once it has read
+    /// its boot.
     #[must_use]
     pub fn vault(&self, node: u64) -> Option<NodeVault> {
         let (Some(at), Some(root)) = (self.vault, self.root_key) else {

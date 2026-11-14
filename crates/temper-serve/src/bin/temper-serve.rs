@@ -1319,8 +1319,8 @@ mod outside {
             found: found.clone(),
         };
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let seam = OnThisHost::of(node.clone(), &doors, modules.clone(), (Jitter::from_seed(seed), keeps.clone()));
-            (prefix, seam)
+            let made = (Jitter::from_seed(seed), keeps.clone());
+            (prefix, OnThisHost::of(node.clone(), &doors, modules.clone(), made))
         }));
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
         // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.

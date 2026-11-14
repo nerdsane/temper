@@ -12,6 +12,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use core::task::{Context, Poll, Waker};
 
 use temper_egress::vault::Draws;
+use temper_ir::hash::sha256;
 use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -243,32 +244,30 @@ impl VaultDraws {
 impl Draws for VaultDraws {
     fn draw(&self) -> u64 {
         let count = self.3.fetch_add(1, Ordering::Relaxed).saturating_add(1);
-        let mut framed = [b"vault".as_slice(), self.0.as_slice()].concat();
-        for part in [self.1, self.2, count] {
-            framed.extend_from_slice(&part.to_be_bytes());
-        }
-        u64::from_be_bytes(temper_ir::hash::sha256(&framed).0.first_chunk().copied().unwrap_or_default())
+        let parts = [self.1, self.2, count].map(u64::to_be_bytes).concat();
+        let framed = [b"vault".as_slice(), self.0.as_slice(), parts.as_slice()].concat();
+        u64::from_be_bytes(sha256(&framed).0.first_chunk().copied().unwrap_or_default())
     }
 }
 
-/// What a node's outside work draws each backoff's jitter from (C-02): a digest of a seed and how many draws came before.
-/// The first seed is a digest of the root key's seed and this boot, and a copy draws its own seed from what it is copied
-/// from, so only who holds the root can work one out. temper-serve's outside work draws from one for each app's seam and
-/// each copy of a seam, and so does the simulator's.
+/// What a node's outside work draws each backoff's jitter from (C-02): a digest of a seed and how many draws came
+/// before. The first seed is a digest of the root key's seed and this boot, and a copy draws its own seed from what it
+/// is copied from, so only who holds the root can work one out. temper-serve's outside work draws from one for each
+/// app's seam and each copy of a seam, and so does the simulator's.
 pub struct Jitter(KeyBytes, AtomicU64);
 
 impl Jitter {
     /// What this boot's draws begin from, under the root key's seed.
     pub fn of_a_boot(root: &KeyBytes, boot: u64) -> KeyBytes {
-        temper_ir::hash::sha256(&[root.as_slice(), boot.to_be_bytes().as_slice()].concat()).0
+        sha256(&[root.as_slice(), boot.to_be_bytes().as_slice()].concat()).0
     }
     /// The draws from this seed, none drawn yet.
     pub const fn from_seed(seed: KeyBytes) -> Self {
         Self(seed, AtomicU64::new(0))
     }
     fn drawn(&self) -> KeyBytes {
-        let count = self.1.fetch_add(1, Ordering::Relaxed);
-        temper_ir::hash::sha256(&[self.0.as_slice(), count.to_be_bytes().as_slice()].concat()).0
+        let count = self.1.fetch_add(1, Ordering::Relaxed).to_be_bytes();
+        sha256(&[self.0.as_slice(), count.as_slice()].concat()).0
     }
     /// The next draw, as a number.
     pub fn random(&self) -> u64 {

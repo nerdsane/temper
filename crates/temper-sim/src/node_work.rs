@@ -2,8 +2,8 @@
 //! starts, `temper_host::program::node_program` ([`ProgramOfALife`]), and the outside work it then runs off its handlers
 //! (S-WORK-07), [`OutsideWork`], app by app over each app's own door. A listing and an ask are steps the seed's schedule
 //! hears of, a wait reads the run's clock, and what a node hears of a commit is the engine's own word that it is
-//! confirmed. A backoff's jitter is no I/O, and is serve's own: each app's seam draws from a [`Jitter`] of the run's root
-//! key and its node's boot, and a copy of a seam from its own, as serve's seams draw. Each takes a turn on every
+//! confirmed. A backoff's jitter is no I/O, and is serve's own: each app's seam draws from a [`Jitter`] of the run's
+//! root key and its node's boot, and a copy of a seam from its own, as serve's seams draw. Each takes a turn on every
 //! transition unless its node is stalled, dies with its node, and starts again when the node boots.
 
 use std::collections::BTreeMap;
