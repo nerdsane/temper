@@ -78,22 +78,22 @@ among them (`SETUP_ASKS_EACH` 1; it was 2 from decision 207's landing, which let
 adoption's read is two by its form: a plain read of the status as it is, and, while no node has adopted the deploy, a
 wait on the status's change (`?after=`, S-WORK-04); the plain read, answered, is no ask that failed, and the wait is the
 read's one ask (`Run::install`). Main 422462e97 with the 2, seeds 0-63, each run until its setup's note
-(run/logs/storms/setup-asks-once-693fb4f3f-b.log in the records): 63 seeds asked each request once, seed 9 among them
-(98 asked, 98 through); seed 33 asked 151 and 147 went through. At 693fb4f3f, the 1 on that main with every read
-counted, seeds 0, 1, 2 and 9 set up as on main, and seed 33 failed its setup on its teller's adoption read (`Adopted(0,
-5)`; run/logs/storms/setup-asks-once-693fb4f3f-c.log). Traced on a scratch print of every setup answer (abd8209f2, never
-to land; run/logs/storms/seed33-trace.log): seed 33's 18 adoption reads were all plain reads answered 200, and four of
-them, the teller's of tenant 0 (transition 6392), tenant 1's counter and waits, and tenant 2's relay, said
-`"state":"asleep","bundle":null,"adopted_through":null`, the other 14 adopted through the deploy's position 3, asleep or
-ready. All 18 deploys were answered with `"nodes_confirmed":false`; these four were read before any node adopted them.
-With the plain read counted as no failed ask (the fix, with the same print), each one's wait said adopted, and seed 33
-set up with 151 requests asked and 147 through, as at main, and seeds 0, 1, 2 and 9 as before
-(run/logs/storms/seed33-green.log, scratch 8df89a407 over the fix); each of the four waits said `"adopted_through":3`
-and named its bundle, as every adopted app's status did, asleep or ready. So the read that came back asleep was the
-setup's first, plain one, which answers the status as it is, not a held read answering before its change; the 403 the
-failure named was the last refused key write the path heard, as it should be refused (`not_allowed`). No seed is red on
-this: with an adoption's plain read counted as no failed ask, seed 33 sets up as on main. DST-FINDINGS 230 keeps its one
-question for Sesh, whether an app no node has adopted yet should name no bundle.
+(run/logs/storms/setup-asks-main-422462e97-64.txt in the records, read from each seed's kept stderr): 63 seeds asked
+each request once, seed 9 among them (98 asked, 98 through); seed 33 asked 151 and 147 went through. At 693fb4f3f, the 1
+on that main with every read counted, seeds 0, 1, 2 and 9 set up as on main, and seed 33 failed its setup on its
+teller's adoption read (`Adopted(0, 5)`; run/logs/storms/setup-asks-once-693fb4f3f-c.log). Traced on a scratch print of
+every setup answer over 693fb4f3f's setup (abd8209f2, never to land; run/logs/storms/seed33-trace.log): seed 33's 18
+adoption reads were all plain reads answered 200, and four of them, the teller's of tenant 0 (transition 6392), tenant
+1's counter and waits, and tenant 2's relay, said `"state":"asleep","bundle":null,"adopted_through":null`, the other 14
+adopted through the deploy's position 3, asleep or ready. All 18 deploys were answered with `"nodes_confirmed":false`,
+and these four reads said no node had adopted the app yet. With the plain read counted as no failed ask (the fix, with
+the same print), each one's wait said adopted, and seed 33 set up with 151 requests asked and 147 through, as at main,
+and seeds 0, 1, 2 and 9 as before (run/logs/storms/seed33-green.log, scratch 8df89a407 over the fix); each of the four
+waits said `"adopted_through":3` and named its bundle, as every adopted app's status did, asleep or ready. So the read
+that came back asleep was the setup's first, plain one, which answers the status as it is, not a held read answering
+before its change; the 403 the failure named was the last refused key write the path heard, as it should be refused
+(`not_allowed`). No seed is red on this: with an adoption's plain read counted as no failed ask, seed 33 sets up as on
+main. DST-FINDINGS 230 keeps its one question for Sesh, whether an app no node has adopted yet should name no bundle.
 
 ## The storm committed nothing (B, the suite's base)
 
