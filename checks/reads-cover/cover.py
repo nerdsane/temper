@@ -89,7 +89,7 @@ def commands(text):
 def build_of(sub, words):
     """The build a command asks for, as cargo arguments, or None when it names no package, binary or workspace."""
     kind = {"build": "build", "run": "build", "test": "test", "check": "check", "clippy": "check"}[sub]
-    packages, bins, flags, after = [], [], [], None
+    packages, bins, flags, features, after = [], [], [], [], None
     i = 0
     while i < len(words):
         word = words[i]
@@ -103,7 +103,7 @@ def build_of(sub, words):
         if word == "--bin" and i + 1 < len(words):
             bins.append(words[i + 1]); i += 2; continue
         if word in ("--features", "-F") and i + 1 < len(words):
-            flags += ["--features", words[i + 1]]; i += 2; continue
+            features += words[i + 1].replace(",", " ").split(); i += 2; continue
         if word == "--manifest-path":
             return None, None
         if word in ("--workspace", "--all", "--all-targets", "--all-features", "--tests", "--lib", "--bins"):
@@ -112,6 +112,8 @@ def build_of(sub, words):
     if not packages and not bins and "--workspace" not in flags or any("$" in word for word in packages + bins):
         return None, None
     args = sorted(set(f"-p {p}" for p in packages)) + sorted(set(f"--bin {b}" for b in bins)) + sorted(set(flags))
+    if features:
+        args.append(f"--features {','.join(sorted(set(features)))}")
     build = (kind, tuple(word for arg in args for word in arg.split(" ", 1)))
     tool = None
     if after in TOOL_BUILDS and "temper-v2" in packages:
