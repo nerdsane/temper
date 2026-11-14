@@ -38,7 +38,14 @@ pub struct Runs {
     open: BTreeMap<(u64, u64), Open>,
     /// By actor, name and generation.
     left_by_failed_runs: BTreeSet<(String, String, u64)>,
+    /// Each commit on its way, by node and work: its actor, and what its `Committing` read that it will leave and
+    /// write, until its report says whether it committed.
+    on_its_way: BTreeMap<(u64, u64), OnItsWay>,
 }
+
+/// A commit on its way, as its `Committing` read it: its actor, every row it will leave if they could be read, and the
+/// keys of those it writes.
+type OnItsWay = (String, Option<Vec<Row>>, Vec<Vec<u8>>);
 
 fn timers_now<A: SimActor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
     let rows = cluster.timers_now(node, actor)?;
@@ -72,9 +79,12 @@ impl Runs {
                 }
                 Some(Done::Committed { .. }) if !self.taken_as_failed(node, work, plant) => {
                     self.open.remove(&(node, work));
-                    None
+                    self.committed(node, work)
                 }
-                Some(Done::Committed { .. } | Done::RolledBack { .. }) => self.rolled_back(node, work, cluster),
+                Some(Done::Committed { .. } | Done::RolledBack { .. }) => {
+                    self.on_its_way.remove(&(node, work));
+                    self.rolled_back(node, work, cluster)
+                }
                 _ => None,
             },
             _ => None,
@@ -135,22 +145,39 @@ impl Runs {
             _ => None,
         })
     }
-    fn committing<A: SimActor>(&self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
+    fn committing<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
+        // What an earlier life of this node left under this work's number is no commit of this one.
+        self.on_its_way.remove(&(node, work));
         let actor = scenario_name(&cluster.commit_on_its_way(node, work)?.actor);
         let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
         let began = open.and_then(|open| open.began.as_ref());
-        let made = rows
+        let made: Vec<Vec<u8>> = rows
             .iter()
             .flatten()
-            .filter(|row| began.is_none_or(|began| !began.rows.contains(*row)));
-        Some(Event::Committing {
+            .filter(|row| began.is_none_or(|began| !began.rows.contains(*row)))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let event = Event::Committing {
             node,
-            made: made.map(|(key, _)| key.clone()).collect(),
-            rows,
+            made: made.clone(),
+            rows: rows.clone(),
             request: open.and_then(|open| open.request.clone()),
             sends: open.map_or_else(Vec::new, |open| open.sends.clone()),
+            actor: actor.clone(),
+        };
+        self.on_its_way.insert((node, work), (actor, rows, made));
+        Some(event)
+    }
+    /// A commit its report says committed, as its `Committing` read it (decision 208: an observer hears each commit once,
+    /// as it commits, as temperd's audit hears each store operation once, as it is applied). It reads nothing more.
+    fn committed(&mut self, node: u64, work: u64) -> Option<Event> {
+        let (actor, rows, made) = self.on_its_way.remove(&(node, work))?;
+        Some(Event::Committed {
+            node,
             actor,
+            rows,
+            made,
         })
     }
     fn rolled_back<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
