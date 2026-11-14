@@ -1,5 +1,5 @@
-//! A grant's change reaches each move in its window, and no move before it (S-POLICY-04, decision 178). SPEC's words, as
-//! decision 200 gives the window: a node that doesn't hold an app's control actor decides a caller's request under the
+//! A grant's change reaches each move in its window, and no move before it (S-POLICY-04, decision 178). SPEC's words,
+//! as decision 200 gives the window: a node that doesn't hold an app's control actor decides a caller's request under the
 //! grants it last heard for at most 10 s since it last heard that log's answer, on its monotonic clock, and the control
 //! actor's holder decides under its own latest commit (DST-FINDINGS 179). So the window is judged on the deciding
 //! node's own monotonic clock, as production holds it (`GRANTS_ASK_AGAIN`, `<=`): when a run of the move began on its
@@ -17,9 +17,9 @@
 //!   the move ended, which came after the move was decided, as the log is served when the move is judged, by the holder
 //!   or else by the node holding the control actor then. A key asked again from before the move, as the quiet phase
 //!   asks, proves nothing either way; a change under such a key that landed late, or one the kernel made under no
-//!   caller's key, may still count, since no observer can order it. Decided on the holder means: the answering node held
-//!   both the move's actor and the app's control actor at every look from the first that saw the ask to the one that saw
-//!   it answered, so it decided the move and held the control log all the while;
+//!   caller's key, may still count, since no observer can order it. Decided on the holder means: the answering node
+//!   held both the move's actor and the app's control actor at every look from the first that saw the ask to the one
+//!   that saw it answered, so it decided the move and held the control log all the while;
 //! - anything else, a repeat's receipt among them, off the holder: for each run of it under its key, on a node that
 //!   didn't hold the control actor as the run began, the state of each answer of that log the node's life heard no more
 //!   than `GRANTS_ASK_AGAIN` before the run began on its clock, and the newest it had heard by then
