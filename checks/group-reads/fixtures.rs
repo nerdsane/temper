@@ -27,6 +27,7 @@ use temper_policy::CedarDoor;
 use temper_step::{Planned, TransitionTable};
 
 const SPACE: &str = include_str!("space.qnt");
+const PEG: &str = include_str!("peg.qnt");
 /// The timer the machine sets to run its pending work, an intent among it.
 const WAKE: &str = "kernel-wake";
 
@@ -390,8 +391,8 @@ fn noted_once(after: &str, group: &mut Group, broken: &mut Vec<String>) -> Resul
 
 /// A child's intent on its sibling, on the production machine only: a task's claim names a seat of its space by the
 /// input its caller gives, and asks that seat's take. Admission's explorer offers an id input of a child type only
-/// root-shaped ids, so it never names a seat of a space, and an app with this move can't be admitted yet
-/// (docs/NOT-WIRED.md): this runs the same app with the move added.
+/// root-shaped slot ids, so it never runs the claim on a seat of a space (docs/NOT-WIRED.md): this runs the same app
+/// with the move added.
 fn served_with_a_sibling_intent(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let claims = SPACE
         .replacen(
@@ -545,8 +546,8 @@ fn refused_forms(broken: &mut Vec<String>) {
     }
 }
 
-/// What the one loader's checks refuse of the parent's id in the IR, whatever skin wrote it: in a rule, as a field's
-/// value, as the key of a sibling's table, and in a root's move.
+/// What the one loader's checks refuse of the parent's id in the IR, whatever skin wrote it: in a rule, as the record a
+/// write sets, as the key of a sibling's table, and in a root's move.
 fn refused_ir(app: &App, broken: &mut Vec<String>) -> Result<(), Stopped> {
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
@@ -641,6 +642,47 @@ fn refused_ir(app: &App, broken: &mut Vec<String>) -> Result<(), Stopped> {
     Ok(())
 }
 
+/// A peg a request makes: under an id that names its board it is made, and its ping asks its board's pinged, which runs
+/// as a later move of the board's actor; under an id that names no board, none is made, so no peg stands as an actor of
+/// its own with no parent in it.
+fn pegs(broken: &mut Vec<String>) -> Result<(), Stopped> {
+    let app = loaded(PEG).map_err(|why| Stopped(format!("the one loader refused the pegs: {why}")))?;
+    let mut alone = Group::of(&app);
+    let rootless = alone.ask("Peg", "put", "p1", Vec::new())?;
+    let wrote = rootless.commits.iter().any(|commit| !commit.written.is_empty());
+    match &rootless.reply {
+        Some(MoveReply::Refused {
+            reason: RefusedFor::CouldNotRun { why },
+        }) if why == "NotAChildId" && !wrote => {}
+        other => broken.push(format!(
+            "a peg's put under p1, an id that names no board, answered {other:?} with {:?}, not refused as no child's id",
+            rootless.commits
+        )),
+    }
+    let mut board = Group::of(&app);
+    applied(
+        "the board's set_up",
+        &board.ask("Board", "set_up", "b1", Vec::new())?,
+        "set_up",
+        broken,
+    );
+    applied(
+        "a peg's put under its board's id",
+        &board.ask("Peg", "put", "b1.p", Vec::new())?,
+        "put",
+        broken,
+    );
+    let pinged = board.ask("Peg", "ping", "b1.p", Vec::new())?;
+    if let Some(commit) = applied("a peg's ping", &pinged, "ping", broken) {
+        let wanted = vec![("Board".to_string(), "b1".to_string(), "pinged".to_string())];
+        if intent_of(commit) != wanted {
+            broken.push(format!("a peg's ping asked {:?}, not its board's pinged", intent_of(commit)));
+        }
+    }
+    applied("the board's pinged, by its peg's intent", &board.wake()?, "pinged", broken);
+    Ok(())
+}
+
 fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     let app = match loaded(SPACE) {
         Ok(app) => app,
@@ -655,7 +697,8 @@ fn check(broken: &mut Vec<String>) -> Result<(), Stopped> {
     refused_forms(broken);
     refused_ir(&app, broken)?;
     served(&app, broken)?;
-    served_with_a_sibling_intent(broken)
+    served_with_a_sibling_intent(broken)?;
+    pegs(broken)
 }
 
 fn main() -> ExitCode {
