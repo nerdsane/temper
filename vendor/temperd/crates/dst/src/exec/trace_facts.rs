@@ -85,7 +85,7 @@ impl<A: SimActor> Cluster<A> {
         if slot.is_closed() {
             return None;
         }
-        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+        read_for_trace(&mut *slot.writer().ok()?, self.disk_changed(node), |txn| {
             txn.timers()
         })
     }
@@ -106,7 +106,7 @@ impl<A: SimActor> Cluster<A> {
         if slot.is_closed() {
             return None;
         }
-        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+        read_for_trace(&mut *slot.writer().ok()?, self.disk_changed(node), |txn| {
             txn.list(prefix)
         })
     }
@@ -120,7 +120,7 @@ impl<A: SimActor> Cluster<A> {
     ) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
         match self.nodes.get(&node)?.exec.jobs.get(&work)? {
             Job::Commit { slot, .. } => {
-                read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+                read_for_trace(&mut *slot.writer().ok()?, self.disk_changed(node), |txn| {
                     txn.list(b"")
                 })
             }
@@ -139,7 +139,7 @@ impl<A: SimActor> Cluster<A> {
         if slot.is_closed() {
             return None;
         }
-        read_for_trace(&mut slot.writer().ok()?, self.disk_changed(node), |txn| {
+        read_for_trace(&mut *slot.writer().ok()?, self.disk_changed(node), |txn| {
             let mut digest = ShownDigest(0xcbf2_9ce4_8422_2325);
             digest.rows(&txn.list(b"")?);
             digest.text(b" ");
