@@ -206,7 +206,7 @@ pub trait Sees {
 pub fn every() -> Vec<Box<dyn Invariant>> {
     vec![
         // First, so a handler's panic is named as the cause of what it breaks next, a poisoned lock's read among them.
-        Box::new(super::inv_no_panic::NoHandlerPanicked),
+        Box::new(super::inv_no_panic::NoHandlerPanicked::default()),
         Box::new(super::inv_no_gap::NoGap::default()),
         Box::new(super::inv_commit::CommitTimeMovesOnlyForward::default()),
         Box::new(super::inv_commit::RecordsBeginWithTheirFirstMove::default()),

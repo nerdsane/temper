@@ -44,6 +44,10 @@
 //! past them. What a look judges is then what it judged before: the first answer, in the order heard, that names a
 //! tenant told at this look, as this look writes it; and each log read now, row by row, against the tenants told now,
 //! what was sent to its actor so far, the asks going now among it, and what the messages in its log as read now named.
+//!
+//! It says how much it judged, for the seed's report (`judged`): the client's finished asks whose answers it held to the
+//! tenants told, the commits it held to their tenant, and the commits of messages it held to their senders' tenant, each
+//! once by its actor and position, at looks that told two tenants or more.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,6 +84,11 @@ struct Carried {
     logs: BTreeMap<(u64, String), Vec<RowRead>>,
     /// The tenant each actor's name looked up so far names, and how the runtime writes it, if its name names a scope.
     named: BTreeMap<String, Option<(Tenant, Written)>>,
+    /// What it judged, each once: how many of the client's finished asks it held to the tenants told, and each commit,
+    /// by its actor and position, it held to its tenant, and each of a message it held to its senders' tenant.
+    answers_judged: usize,
+    commits_judged: BTreeSet<(String, u64)>,
+    messages_judged: BTreeSet<(String, u64)>,
 }
 
 /// A tenant some look has told is there: its id, how it was written, and the first of the client's finished asks read
@@ -340,6 +349,7 @@ impl NoTenantCrossed {
         tenants: &BTreeMap<Tenant, usize>,
     ) -> Result<(), Broken> {
         let going = seen.asking();
+        let mut judged = vec![];
         for (node, actor) in logs {
             let Some(own) = kept.tenant_of(actor) else { continue };
             let log = kept.log((*node, actor));
@@ -377,8 +387,10 @@ impl NoTenantCrossed {
                          its name or a message it took named, and it is tenant {own:x}'s"
                     )));
                 }
+                judged.push((actor.clone(), at));
             }
         }
+        kept.commits_judged.extend(judged);
         Ok(())
     }
 
@@ -394,6 +406,7 @@ impl NoTenantCrossed {
                 }
             }
         }
+        let mut judged = vec![];
         for ((node, actor), own) in logs.iter().zip(&owns) {
             let Some(own) = *own else { continue };
             for row in kept.log((*node, actor)) {
@@ -413,8 +426,10 @@ impl NoTenantCrossed {
                         commit.position
                     )));
                 }
+                judged.push((actor.clone(), commit.position));
             }
         }
+        kept.messages_judged.extend(judged);
         Ok(())
     }
 }
@@ -433,6 +448,17 @@ impl Invariant for NoTenantCrossed {
         self.look(seen)?;
         self.unread.none_left().map_err(|why| self.broken(why))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        vec![
+            ("answers held to the tenants told", count(kept.answers_judged)),
+            ("commits held to their tenant", count(kept.commits_judged.len())),
+            ("commits of a message held to their senders' tenant", count(kept.messages_judged.len())),
+        ]
+    }
 }
 
 impl NoTenantCrossed {
@@ -449,6 +475,7 @@ impl NoTenantCrossed {
             return Ok(());
         }
         self.answers(seen, &kept, &tenants)?;
+        kept.answers_judged = kept.heard.asks().len();
         self.commits(seen, &logs, &mut kept, &tenants)?;
         self.messages(&logs, &mut kept)
     }

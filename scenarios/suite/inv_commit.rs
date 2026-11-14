@@ -71,8 +71,8 @@
 //! every log of a node whose disk a fault changed where it lay, is kept and read again, never skipped (unread.rs), and
 //! each still kept at the run's end breaks the judge that kept it. A row that does not decode breaks it.
 //!
-//! Each says how much it judged, for the seed's report (`counted`), each commit once however many logs and looks showed
-//! it, by its actor and position.
+//! Each says how much it judged, for the seed's report (`judged`, and `counted` beside it), each commit once however
+//! many logs and looks showed it, by its actor and position.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -205,14 +205,19 @@ impl Invariant for CommitTimeMovesOnlyForward {
         self.look(seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            ("commits held to the time of the one before", u64::try_from(judged.after_another.len()).unwrap_or(u64::MAX)),
+            ("records' stamps held to their commit's time", u64::try_from(judged.stamped.len()).unwrap_or(u64::MAX)),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
         Some(format!(
-            "{}: {} commits held to the time of the one before, {} records' stamps held to their commit's time, {} \
-             commits that wrote records under a bundle not loaded",
-            self.name(),
-            judged.after_another.len(),
-            judged.stamped.len(),
+            "{} commits that wrote records under a bundle not loaded",
             judged.unknown_bundle.len()
         ))
     }
@@ -347,16 +352,18 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
         self.look(seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            ("records begun", u64::try_from(judged.begun.len()).unwrap_or(u64::MAX)),
+            ("moves under an initial action held to an absent record", u64::try_from(judged.initial.len()).unwrap_or(u64::MAX)),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!(
-            "{}: {} records begun, {} moves under an initial action held to an absent record, {} commits under a \
-             bundle not loaded",
-            self.name(),
-            judged.begun.len(),
-            judged.initial.len(),
-            judged.unknown_bundle.len()
-        ))
+        Some(format!("{} commits under a bundle not loaded", judged.unknown_bundle.len()))
     }
 }
 
@@ -507,17 +514,19 @@ impl Invariant for ARepeatGetsItsFirstReceipt {
         self.look(seen)?;
         self.walked.none_left().map_err(|what| self.broken(what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            ("commits' keys held to their logs", u64::try_from(judged.keys.len()).unwrap_or(u64::MAX)),
+            ("repeats held to their key's first receipt", u64::try_from(judged.repeats).unwrap_or(u64::MAX)),
+            ("receipts held to the commit they name", u64::try_from(judged.matched.len()).unwrap_or(u64::MAX)),
+        ]
+    }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!(
-            "{}: {} commits' keys held to their logs, {} repeats held to their key's first receipt, {} receipts held \
-             to the commit they name, {} receipts whose commit no look read",
-            self.name(),
-            judged.keys.len(),
-            judged.repeats,
-            judged.matched.len(),
-            judged.waiting.len()
-        ))
+        Some(format!("{} receipts whose commit no look read", judged.waiting.len()))
     }
 }
 

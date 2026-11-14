@@ -4,9 +4,18 @@
 //! this breaks at the first look after one, naming the node, the actor and what it said; the failure line names the
 //! transition (the lead, 11 November). It names no SPEC promise until a plant shows it failing
 //! (run/unit-notes/new-dst-design.md).
-use super::invariant::{Broken, Invariant, Observed, SpecId};
+//!
+//! It says how much it held, for the seed's report (`judged`): the commits it heard made while no handler or start hook
+//! had panicked, each once, as each transition's commits come to it (`Seen`).
+use std::cell::Cell;
 
-pub struct NoHandlerPanicked;
+use super::invariant::{Broken, Invariant, Observed, Seen, SpecId};
+
+#[derive(Debug, Default)]
+pub struct NoHandlerPanicked {
+    /// How many commits it has heard made.
+    commits: Cell<u64>,
+}
 
 impl Invariant for NoHandlerPanicked {
     fn name(&self) -> &'static str {
@@ -14,6 +23,11 @@ impl Invariant for NoHandlerPanicked {
     }
     fn covers(&self) -> &'static [SpecId] {
         &[]
+    }
+    fn saw(&self, new: &Seen<'_>, _now: &Observed<'_>) -> Result<(), Broken> {
+        let commits = u64::try_from(new.commits.len()).unwrap_or(u64::MAX);
+        self.commits.set(self.commits.get().saturating_add(commits));
+        Ok(())
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         match seen.handler_panics().first() {
@@ -29,5 +43,8 @@ impl Invariant for NoHandlerPanicked {
             }),
             None => Ok(()),
         }
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        vec![("commits made while no handler had panicked", self.commits.get())]
     }
 }

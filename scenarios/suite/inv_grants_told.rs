@@ -21,6 +21,9 @@
 //! production's own mapping of a refusal to its answer (`temper_api::refusal::of_control`, code `no_change`), so the
 //! kernel's no-change refusal (DST-FINDINGS 204's fix) counts here when it lands, and before then no refusal does. No
 //! grant changes a decision of the storm's apps until the ledger's roles join; this holds the grants themselves.
+//!
+//! It says how much it judged, for the seed's report (`judged`): the gives and takes it held to what was told of their
+//! grant before, and the repeats it held to their key's first commit, each once.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -45,6 +48,10 @@ struct Kept {
     looked: usize,
     held: BTreeMap<(String, String), Held>,
     committed: BTreeMap<(String, String), u64>,
+    /// How many gives and takes it held to what was told of their grant before, and how many repeats under a key it held
+    /// to that key's first commit, each once: what it says it judged (`judged`).
+    judged: u64,
+    repeats: u64,
 }
 
 /// What the control actor has told of a grant.
@@ -84,6 +91,15 @@ impl Invariant for GrantsHeldAsTold {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.judge(seen)
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(kept) = self.kept.try_borrow() else {
+            return vec![];
+        };
+        vec![
+            ("gives and takes held to what was told of their grant before", kept.judged),
+            ("repeats held to their key's first commit", kept.repeats),
+        ]
+    }
 }
 
 impl GrantsHeldAsTold {
@@ -120,7 +136,10 @@ impl GrantsHeldAsTold {
             if let &Told::Committed(position) = &told {
                 match kept.committed.get(&(one.actor.clone(), key.clone())) {
                     // A repeat under its key: its first receipt, not a second give or take.
-                    Some(first) if *first == position => continue,
+                    Some(first) if *first == position => {
+                        kept.repeats = kept.repeats.saturating_add(1);
+                        continue;
+                    }
                     Some(first) => {
                         return Err(broken(format!(
                             "{}: a {what} of {:?} to {} under key {key} was committed at position {position}, where \
@@ -188,6 +207,7 @@ impl GrantsHeldAsTold {
                 (_, true, _, _) => return Err(wrong(format!("it had been told that grant was {was:?}"))),
             };
             kept.held.insert(at, now);
+            kept.judged = kept.judged.saturating_add(1);
         }
         kept.looked = heard.len();
         Ok(())

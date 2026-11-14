@@ -29,7 +29,9 @@
 //! delivery is at least once and takes its time. Between steps each keeps only the logs it could not read (`Unread`).
 //!
 //! `each_arming_ends_once` says how many ends of an arming it judged, for the seed's report (`judged`), each commit once
-//! however many logs and looks showed it, by its actor and position.
+//! however many logs and looks showed it, by its actor and position; `messages_in_their_senders_order` says how many
+//! messages a receiver's log decided and how many message outcomes a sender's log journaled it judged, each once, by its
+//! actor and position.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -51,6 +53,10 @@ pub struct EachArmingEndsOnce {
 #[derive(Debug, Default)]
 pub struct MessagesInTheirSendersOrder {
     unread: Unread,
+    /// Each message decision judged, by its receiver and position, and each message outcome judged, by its sender, the
+    /// position that sent it and its step there.
+    decisions_judged: RefCell<BTreeSet<(String, u64)>>,
+    outcomes_judged: RefCell<BTreeSet<(String, u64, u64)>>,
 }
 
 impl Invariant for EachArmingEndsOnce {
@@ -108,6 +114,16 @@ impl Invariant for MessagesInTheirSendersOrder {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let (Ok(decisions), Ok(outcomes)) = (self.decisions_judged.try_borrow(), self.outcomes_judged.try_borrow()) else {
+            return vec![];
+        };
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        vec![
+            ("messages a receiver decided", count(decisions.len())),
+            ("message outcomes a sender journaled", count(outcomes.len())),
+        ]
+    }
 }
 
 impl MessagesInTheirSendersOrder {
@@ -122,6 +138,13 @@ impl MessagesInTheirSendersOrder {
                     .map_err(|what| broken(self.name(), format!("{what}, as node {node} serves {receiver}")))?;
             }
             ended_in_order(receiver, log).map_err(|what| broken(self.name(), format!("{what}, on node {node}")))?;
+            if let (Ok(mut decisions), Ok(mut outcomes)) =
+                (self.decisions_judged.try_borrow_mut(), self.outcomes_judged.try_borrow_mut())
+            {
+                decisions.extend(decided.values().map(|at| (receiver.clone(), *at)));
+                let ended = log.iter().filter_map(|commit| commit.message_outcome.as_ref());
+                outcomes.extend(ended.map(|outcome| (receiver.clone(), outcome.sent_at, outcome.step)));
+            }
         }
         Ok(())
     }

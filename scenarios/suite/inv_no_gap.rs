@@ -8,12 +8,21 @@
 //! read again at every later look and judged whole at the first that reads it, and at the run's end, after the quiet
 //! phase, one still unread breaks this, a log that left its node before a read of it there succeeded among them. Known
 //! gap: a commit compaction takes from a log before any look reads it is never seen.
+//!
+//! It says how much it judged, for the seed's report (`judged`): the commits it held to their place, each once by its
+//! node, actor and position, however many looks showed it.
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 use super::unread::{Read, Unread};
 
 #[derive(Debug, Default)]
 pub struct NoGap {
     unread: Unread,
+    /// How many commits from its start each node's log of each actor has had held to their place: their positions,
+    /// from 0, are each judged once.
+    judged: RefCell<BTreeMap<(u64, String), usize>>,
 }
 
 impl Invariant for NoGap {
@@ -29,6 +38,15 @@ impl Invariant for NoGap {
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.look(seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        let all = judged.values().fold(0_u64, |all, count| {
+            all.saturating_add(u64::try_from(*count).unwrap_or(u64::MAX))
+        });
+        vec![("commits held to their place in their log", all)]
     }
 }
 
@@ -64,6 +82,10 @@ impl NoGap {
             }
             if let Some((at, why)) = failed {
                 return Err(self.broken(format!("{actor} on node {node}: row {at} does not decode: {why:?}")));
+            }
+            if let Ok(mut judged) = self.judged.try_borrow_mut() {
+                let held = judged.entry((*node, actor.clone())).or_default();
+                *held = (*held).max(commits.len());
             }
         }
         Ok(())
