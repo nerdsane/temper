@@ -80,6 +80,12 @@ pub const fn is_parent_of(op: UnaryOp) -> bool {
     matches!(op, UnaryOp::ParentOf)
 }
 
+/// A child's id under the moving record's own, `child_id(v.id, part)`, the one id the one loader lets a spawn take
+/// (S-COMMIT-04).
+pub fn is_own_child_id(expr: &Expr) -> bool {
+    matches!(expr, Expr::Binary(BinaryOp::ChildId, of, _) if matches!(of.as_ref(), Expr::This))
+}
+
 /// The id of the move's own record's parent, which only the kernel reads: the key of a lookup of the parent's table, or
 /// an intent's target, in a move of a child type (S-IR-04, decision 204 (c)).
 pub fn is_the_parent_id(expr: &Expr) -> bool {
