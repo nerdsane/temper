@@ -7,8 +7,10 @@
 //!
 //! A record's status before a commit is what the last earlier commit of this log that wrote it left, or none for a
 //! first move at the start of the log. Where compaction took the log's start and no earlier commit here wrote it, its
-//! status before is unknown, and that commit is not judged. Between steps it keeps only the logs it could not read
-//! (`Unread`).
+//! status before is unknown, and that commit is not judged. While the run goes on, each judges, after each transition,
+//! each node's log of each actor a commit or a restore of that transition changed, read from that node as it serves it
+//! (`Seen::shown`, `Unread::look_at`), and at the run's end every log a node serves (decision 208); between steps each
+//! keeps only the logs it could not read (`Unread`).
 //!
 //! `fires_only_live_armings`, beside it, holds every timer of every app, on a status or not: a commit that ends an
 //! arming (a fire, or a give-up, each naming the timer in `fired` and the arming's commit in `caused_by`) finds
@@ -25,8 +27,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
-use super::unread::Unread;
+use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
+use super::unread::{Read, Unread};
 use temper_ir::kinds::App;
 use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::values::{Name, OpaqueId, Value};
@@ -64,11 +66,14 @@ impl Invariant for StatusTimersFollowTheirStatus {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -108,11 +113,14 @@ impl Invariant for FiresOnlyLiveArmings {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| broken(self.name(), what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -124,17 +132,14 @@ impl Invariant for FiresOnlyLiveArmings {
 }
 
 impl FiresOnlyLiveArmings {
-    /// One look: each log that reads now, and each kept from an earlier look, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`), or at the run's end each log every
+    /// node serves, and each kept from an earlier look, judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut ends = self
             .ends_judged
             .try_borrow_mut()
             .map_err(|_| broken(self.name(), in_use()))?;
-        for (node, actor, rows) in self
-            .unread
-            .look(seen, |_| None)
-            .map_err(|what| broken(self.name(), what))?
-        {
+        for (node, actor, rows) in read(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
             let (log, failed) = seen.commits_of(node, &actor, &rows);
             if let Some((at, why)) = failed {
                 return Err(broken(
@@ -186,19 +191,21 @@ fn ends_only_live_armings(log: &[CommitRecord], mut judged: impl FnMut(u64)) -> 
 }
 
 impl StatusTimersFollowTheirStatus {
-    /// One look: each log that reads now, and each kept from an earlier look, of an actor whose app declares a
-    /// timer on a status, judged.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`), or at the run's end each log every
+    /// node serves, and each kept from an earlier look, of an actor whose app declares a timer on a status, judged.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut judged = self
             .judged
             .try_borrow_mut()
             .map_err(|_| broken(self.name(), in_use()))?;
-        for (node, actor, rows) in self
-            .unread
-            .look(seen, |_| None)
-            .map_err(|what| broken(self.name(), what))?
-        {
+        for (node, actor, rows) in read(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
+            // A log whose app no node serves yet is read again at every look until one does, while the run goes on.
             let Some(app) = seen.app_served(&actor) else {
+                if new.is_some() {
+                    self.unread
+                        .again(seen, (node, &actor))
+                        .map_err(|what| broken(self.name(), what))?;
+                }
                 continue;
             };
             let on_status = timers_on_a_status(app);
@@ -216,6 +223,15 @@ impl StatusTimersFollowTheirStatus {
                 .map_err(|what| broken(self.name(), format!("{what}, in {actor}'s log on node {node}")))?;
         }
         Ok(())
+    }
+}
+
+/// The logs a look judges: while the run goes on, each a commit or a restore of this transition changed
+/// (`Seen::shown`), and each kept; at the run's end, each every node serves, and each kept.
+fn read(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<Read>, String> {
+    match new {
+        Some(new) => unread.look_at(new, seen, |_| None),
+        None => unread.look(seen, |_| None),
     }
 }
 

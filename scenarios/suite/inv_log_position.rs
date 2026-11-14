@@ -82,10 +82,14 @@
 //!   (S-COMMIT-03): rows that are not those it walked are walked again from the first. Two looks with one node holding
 //!   the actor at each look between them are compared.
 //!
-//! A log a look can't read is deferred, never skipped (scenarios/suite/unread.rs), as is every log of a node whose disk
-//! a fault changed where it lay, which shows nothing of what a commit left: read again at every later look and judged
-//! at the first that reads it, and one still unread at the run's end breaks this. Known gap: a row written and gone
-//! again between two looks, or taken before any look reads it, is never seen.
+//! While the run goes on it reads, after each transition, each node's log of each actor a commit or a restore of that
+//! transition changed, from that node as it serves it (decision 208: `Seen::shown`, `Unread::look_at`), and at the
+//! run's end every log a node serves; which node holds each log is read at every look, so a log one holder held at
+//! every look between two reads of it is held to the rows it showed at the first. A log a look can't read is deferred,
+//! never skipped (scenarios/suite/unread.rs), as is every log of a node whose disk a fault changed where it lay, which
+//! shows nothing of what a commit left: read again at every later look and judged at the first that reads it, and one
+//! still unread at the run's end breaks this. Known gap: a row written and gone again between two reads of its log, or
+//! taken before any look reads it, is never seen.
 //!
 //! A look carries each node's log of each actor as it last walked it: its rows, its commits and the records they leave,
 //! so a later look whose rows start with those same rows walks only the new ones. Each request the client sent is read
@@ -96,7 +100,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -202,11 +206,14 @@ impl Invariant for CheckedAtItsPosition {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -260,10 +267,17 @@ impl CheckedAtItsPosition {
         }
     }
 
-    /// One look: each log that reads now, and each kept from an earlier look, walked past what was walked.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log every node serves, and each kept from an earlier look, walked past what was walked. Which node holds
+    /// each log it walked is read at every look, so a log one holder held at every look between two reads of it is held
+    /// to the rows it showed at the first.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
+        let read = match new {
+            Some(new) => self.unread.look_at(new, seen, no_look),
+            None => self.unread.look(seen, no_look),
+        }
+        .map_err(|what| self.broken(what))?;
         let mut state = self
             .state
             .try_borrow_mut()

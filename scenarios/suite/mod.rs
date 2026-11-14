@@ -8,6 +8,7 @@ mod audit;
 pub mod caller;
 mod callers_across;
 pub mod front;
+mod grants_cut_off;
 mod grants_wait;
 mod inv_acts_in;
 mod inv_commit;
@@ -71,6 +72,14 @@ pub const SCENARIOS: &[Entry] = &[
         run: schedules::a_wait_settled_before_its_timer,
     },
     Entry {
+        name: "a_grant_revoked_while_its_holder_is_cut_off",
+        run: grants_cut_off::a_grant_revoked_while_its_holder_is_cut_off,
+    },
+    Entry {
+        name: "a_grant_revoked_while_its_holders_wall_clock_steps_back",
+        run: grants_cut_off::a_grant_revoked_while_its_holders_wall_clock_steps_back,
+    },
+    Entry {
         name: "a_fire_on_the_rows_a_new_holder_inherited",
         run: schedules::a_fire_on_the_rows_a_new_holder_inherited,
     },
@@ -83,7 +92,7 @@ pub const SCENARIOS: &[Entry] = &[
 /// One seed's storm, judged after every step, then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's
 /// phases after the storm come here, in their order, so that storm.rs never names one.
 fn a_storm(seed: u64) -> Ending {
-    match storm::Run::start(seed) {
+    match storm::Run::start_for_the_storm(seed) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
         Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),
         Err(ending) => ending,

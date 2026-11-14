@@ -275,6 +275,11 @@ impl Outside {
         self.state().seeded_faults = false;
     }
 
+    /// Steps fail by the seed again, after a run that held its faults begins them (`Sim::begin_faults`).
+    pub fn resume_seeded_faults(&self) {
+        self.state().seeded_faults = true;
+    }
+
     /// The run's clock has reached this. Only a run calls this, on every transition.
     pub fn tell_time(&self, now_ms: u64) {
         self.state().now_ms = now_ms;

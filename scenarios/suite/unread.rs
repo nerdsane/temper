@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 
-use super::invariant::{LogUnread, Sees};
+use super::invariant::{LogUnread, Seen, Sees};
 
 /// One node's log of one actor, as a look read it: the node, the actor, and each row as the node serves it.
 pub type Read = (u64, String, Vec<Row>);
@@ -27,19 +27,89 @@ pub type Read = (u64, String, Vec<Row>);
 #[derive(Debug, Default)]
 pub struct Unread {
     kept: RefCell<BTreeMap<(u64, String), String>>,
+    changed: Changed,
+}
+
+/// Which logs a look reads (decision 208): while the run goes on, each node's log of an actor that the transition
+/// changed or may have (`Seen::shown`), and each such log whose node showed none of it at an earlier look (a handler
+/// had its database open) or that its invariant could not judge yet (`Unread::again`), while its node has a place for
+/// its actor, as a look after every step read every log a node had a place for; at the run's end, each log every node
+/// has a place for.
+#[derive(Debug, Default)]
+pub struct Changed {
+    showing: RefCell<BTreeSet<(u64, String)>>,
+}
+
+impl Changed {
+    /// The logs a look reads now: while the run goes on (`new`), those this transition changed and those still to be
+    /// shown; at the run's end, each log every node has a place for.
+    pub fn to_read(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<BTreeSet<(u64, String)>, String> {
+        let showing = self.showing.try_borrow().map_err(|_| in_use())?;
+        let mut to_read = BTreeSet::new();
+        match new {
+            Some(new) => {
+                to_read.extend(new.shown());
+                to_read.extend(showing.iter().cloned());
+            }
+            None => {
+                for node in seen.nodes() {
+                    to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
+                }
+            }
+        }
+        Ok(to_read)
+    }
+
+    /// What a read of this log came to, while the run goes on: it showed the log, or its node showed none of it, when
+    /// it is read again at a later look while its node has a place for its actor.
+    pub fn read(&self, seen: &dyn Sees, (node, actor): (u64, &str), shown: bool) -> Result<(), String> {
+        let mut showing = self.showing.try_borrow_mut().map_err(|_| in_use())?;
+        if !shown && seen.held(node).iter().any(|held| held == actor) {
+            showing.insert((node, actor.to_owned()));
+        } else {
+            showing.remove(&(node, actor.to_owned()));
+        }
+        Ok(())
+    }
 }
 
 impl Unread {
-    /// One look: each log each node holds now, and each one an earlier look could not read, read now. A log that reads is
-    /// handed back to be judged. One whose read fails is kept, and so is every log of a node that `no_look` says shows
-    /// nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once. One kept
-    /// whose node shows none of it now stays kept: it has been read nowhere.
+    /// One look: each log each node holds now, and each one an earlier look could not read, read now. A log that reads
+    /// is handed back to be judged. One whose read fails is kept, and so is every log of a node that `no_look` says
+    /// shows nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once.
+    /// One kept whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
+        self.read(None, seen, no_look)
+    }
+
+    /// A look at the logs this transition's events changed (`new`), as `Changed` names them, and each one an earlier
+    /// look could not read, read now as `look` reads them: for an invariant that reads a log once each commit or
+    /// restore changes it (decision 208), not every log after every step.
+    pub fn look_at(
+        &self,
+        new: &Seen<'_>,
+        seen: &dyn Sees,
+        no_look: impl Fn(u64) -> Option<String>,
+    ) -> Result<Vec<Read>, String> {
+        self.read(Some(new), seen, no_look)
+    }
+
+    /// A log a look read that its invariant can't judge yet, as its app is not known yet: read again at every later
+    /// look while its node has a place for its actor, as a look after every step read every log, until it is judged.
+    pub fn again(&self, seen: &dyn Sees, (node, actor): (u64, &str)) -> Result<(), String> {
+        self.changed.read(seen, (node, actor), false)
+    }
+
+    /// The logs kept, and those `Changed` names, read.
+    fn read(
+        &self,
+        new: Option<&Seen<'_>>,
+        seen: &dyn Sees,
+        no_look: impl Fn(u64) -> Option<String>,
+    ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
-        for node in seen.nodes() {
-            to_read.extend(seen.held(node).into_iter().map(|actor| (node, actor)));
-        }
+        to_read.extend(self.changed.to_read(new, seen)?);
         let mut read = vec![];
         for (node, actor) in to_read {
             if let Some(why) = no_look(node) {
@@ -49,10 +119,16 @@ impl Unread {
             match seen.log_rows(node, &actor) {
                 Ok(Some(rows)) => {
                     kept.remove(&(node, actor.clone()));
+                    self.changed.read(seen, (node, &actor), true)?;
                     read.push((node, actor, rows));
                 }
-                // A node showing no log of it now has shown none of what it held: a kept log stays kept.
-                Ok(None) => {}
+                // A node showing no log of it now has shown none of what it held: a kept log stays kept. One an event
+                // changed is read again at a later look, while its node has a place for its actor (`Changed`).
+                Ok(None) => {
+                    if new.is_some() {
+                        self.changed.read(seen, (node, &actor), false)?;
+                    }
+                }
                 Err(LogUnread::Poisoned(why)) => return Err(why),
                 Err(LogUnread::Failed(why)) => {
                     kept.insert((node, actor), why);

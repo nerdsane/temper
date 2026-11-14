@@ -3,16 +3,19 @@
 Decision 189: a red the suite finds is a finding, and it stays in the checks with its cause. Nothing in the storm, its
 invariants or its bounds was changed to step around any of them.
 
-The red lines below are the storm's red seeds at 9a6830b89, made-ids' landing candidate (`work/dstp-B-made-ids`, with
-main 96ad8e0bf merged, the door listing (f8bd81ddf) among it), from the scenarios binary run as `temper-v2 dst` runs it
-(`env -i`, an empty directory), seeds 0-63 through run/ws-run on ws-2 (run/logs/dstp-B/made-ids-storm-0-63.log in the
-records): seeds 0-2 and each seed this file named before. There, of seeds 0-63, 21 passed, 34 installed nothing and 9
-held no receipt after the storm. Of the 12 storm seeds this file named before, 10 are still red (0, 8, 9, 13, 18, 22,
-25, 27, 34 and 61) and seeds 2 and 14 pass; so does seed 1. Before the door listing, at a94723abc (made-ids on main
-12d937200), 15 passed, 37 installed nothing, 11 held no receipt and seed 33 failed `grants_reach_in_time` (below), where
-main 12d937200 beside it had 10 passed, the same 37 installing nothing with the same traces, 16 holding no receipt and
-seed 60's quiet phase leaving an install request with no answer. The background checks' continuous run of 0-63 names the
-rest.
+The storm's red lines in B's sections below are its red seeds at 3108a7723, setup-first's landing candidate
+(`work/dstp-B-setup-first`, decision 207, with main e58e930bb merged), from the scenarios binary run as `temper-v2 dst`
+runs it (`env -i`, an empty directory), seeds 0-63 through run/ws-run on ws-2
+(run/logs/dstp-B/setup-first-tip-storm-0-63.log in the records): each red seed this file had a line for, seed 55, and
+229's seed 38 at fd400c4c6, where it was red. There, of seeds 0-63, 37 passed, none installed nothing, 26 held no
+receipt after the storm and seed 55 failed `effects_run_after_the_commit` (228's class, below); main e58e930bb beside
+it, on ws-10, had 22 passed, 34 installed nothing and 8 held no receipt, the ends status draws' base c28a0cf2e had. Of
+the storm seeds this file had lines for (0, 1, 4, 13, 22, 33, 34, 38 and 61), 0, 1, 4 and 38 pass at 3108a7723, and 13,
+22, 33, 34 and 61 hold no receipt. Before setup-first, at 9a6830b89 (made-ids on main 96ad8e0bf), 21 passed, 34
+installed nothing and 9 held no receipt; at a94723abc (made-ids on main 12d937200), 15 passed, 37 installed nothing, 11
+held no receipt and seed 33 failed `grants_reach_in_time` (below), where main 12d937200 beside it had 10 passed, the
+same 37 installing nothing with the same traces, 16 holding no receipt and seed 60's quiet phase leaving an install
+request with no answer. The background checks' continuous run of 0-63 names the rest.
 
 Before the draw, at 365411652 (`work/dstp-B-suite-install`, ws-9, opt-level 0), seeds 0-63 gave 39 passed, 17 installed
 nothing, 7 failed the audit's floor, and seed 44 had no ending within two hours. Traces don't depend on the opt-level:
@@ -45,14 +48,27 @@ Sesh); made-ids draws only once the setup is over, and at a94723abc the 37 seeds
 12d937200's traces. Of the seeds named here, 8, 25 and 61 install nothing at 9a6830b89, where at ebffd6aee they failed
 the audit's floor (below), and 14 passes.
 
-scenario=a_storm_holds_every_invariant seed=0 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 25180: nothing tested: nothing installed under its faults: seed 0's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 18 through, 18 still to go (next Some(App(0, 1))), the last answered 200
-scenario=a_storm_holds_every_invariant seed=8 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 231568: nothing tested: nothing installed under its faults: seed 8's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 25 through, 18 still to go (next Some(Adopted(0, 3, 3))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=13 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 27764: nothing tested: nothing installed under its faults: seed 13's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 2 through, 2 still to go (next Some(Issuer(0))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=18 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 204492: nothing tested: nothing installed under its faults: seed 18's setup made 1 tries at the install path, each of up to 80 requests, and installed no app through the front, so no caller asked anything of one: try 1: 80 requests, 9 through, 12 still to go (next Some(App(0, 0))), the last answered nothing
-scenario=a_storm_holds_every_invariant seed=22 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 42301: nothing tested: nothing installed under its faults: seed 22's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 5 through, 13 still to go (next Some(App(0, 2))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=25 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 21003: nothing tested: nothing installed under its faults: seed 25's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 19 through, 13 still to go (next Some(Deploy(1, 4))), the last answered 503
-scenario=a_storm_holds_every_invariant seed=27 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 126888: nothing tested: nothing installed under its faults: seed 27's setup made 1 tries at the install path, each of up to 160 requests, and installed no app through the front, so no caller asked anything of one: try 1: 160 requests, 10 through, 18 still to go (next Some(App(0, 3))), the last answered nothing
-scenario=a_storm_holds_every_invariant seed=61 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 22045: nothing tested: nothing installed under its faults: seed 61's setup made 1 tries at the install path, each of up to 40 requests, and installed no app through the front, so no caller asked anything of one: try 1: 40 requests, 15 through, 18 still to go (next Some(Deploy(0, 2))), the last answered 200
+From decision 207 (`work/dstp-B-setup-first`), the storm asks its install path before any fault, as temperd's own
+storm starts from ready actors, so no storm seed installs nothing. At 3108a7723 every seed's setup of 0-63 went through
+with the seed's faults held, the outside world's seeded failures among them: each request was asked once, but at seed
+33, where 4 of its 147 were asked twice (`SETUP_ASKS_EACH`: two asks of a request in all, the start's own pass among
+them). At fd400c4c6, with the outside world's failures still on in the setup, seed 9 asked two adoption reads twice
+(DST-FINDINGS 230). The class stays the written schedules': their setups ask the install path under the seed's faults
+(`Run::start`, `Run::start_holding`), and their lines here and in 60-dst say so. No schedule's subject is installing
+under faults: that is the installs-under-faults storm's, which the reshape design holds and which is not built yet. It
+must exist before every written schedule's setup is before its faults, or nothing would ask the install path under
+faults. The cut-off schedules (grants_cut_off.rs, DST-FINDINGS 209), whose subject is a grant's window, set up before
+their faults (`Run::start_set_up_before_the_faults`, decision 207, Sesh's confirmation of 13 November); the schedules
+C-09's row names still ask the install path under them. The storm's lines this section held, at 1be88eb66, are gone with
+the class.
+
+What the storm's faults reach falls with it (run/logs/dstp-B/setup-first-coverage-3108a7723-vs-e58e930bb.log in the
+records): the install path, 98 or 147 requests a seed, now runs with the faults held, so the storm's faulted stretch is
+shorter (2.76 million transitions over seeds 0-63 at 3108a7723, against 4.84 million at main e58e930bb, and 0.97
+million against 1.77 million over the 30 seeds that installed at main). CrashInCommit lands on 3 seeds against 25,
+TornWrite 149 times against 460, Takeover 252 against 914, and the outside world's failures on 41 seeds against 60;
+StoreConflict rises, 28 seeds against 15. The focused storms and the installs-under-faults storm win this reach back,
+each with a reach floor the lead set from main's numbers; the storm's STEPS stay as they are.
 
 ## The storm committed nothing (B, the suite's base)
 
@@ -84,6 +100,12 @@ nothing have main's traces. Seed 6 passes at both (11 receipts there, 7 at main)
 22409, on suite-tenant-auth's run at e60b278ae (covers-e60b278ae.log in the records), a tree with more than main
 545917022's. The seeds' runs: run/logs/dstp-B/status-draws-storm-0-63.log in the records.
 
+At 209's head e6c227a86 (main 19faf29d3 merged), storm seeds 9 (trace 9a1534e2f3f8bcc2) and 25 (1533de64bf23f299)
+hold no receipt where main 19faf29d3 passes them, and seeds 14 and 46 pass where main holds none: 209 moves every seed
+that asks a tenant's log or a grant, and the class is the seed's faults on its moves, as above. Of seeds 0-63, 35 pass
+there and 37 at main, 21 on the same trace (run/logs/main-green/209-storm-0-63-e6c227a86-vs-19faf29d3.log in the
+records); no other seed changes its class.
+
 The storm's fix (made-ids, B's): a move but a make is drawn on a record the client heard one of its moves commit on, or
 on one slot beside those (a record asked of and not heard made, or a fresh one), and a make names a record of its type
 no one made yet. At a94723abc, made-ids on main 12d937200, 11 of seeds 0-63 failed so (1, 4, 15, 19, 27, 31, 38, 46, 51,
@@ -96,10 +118,65 @@ records, its finding 11): the audit read a platform log's reply as a record read
 by its own form; at 12d937200 seeds 2 and 27 hold no receipt instead and seed 11 passes, and at 9a6830b89 seed 2 passes
 and seed 27 installs nothing.
 
-scenario=a_storm_holds_every_invariant seed=9 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 56796: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 104, claim_nothing: 1, unjudged: 95 }
-scenario=a_storm_holds_every_invariant seed=34 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 57517: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 76, claim_nothing: 1, unjudged: 77 }
-scenario=a_storm_holds_every_invariant seed=2 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 30849: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 4, reads: 289, claim_nothing: 0, unjudged: 225 }
-scenario=a_storm_holds_every_invariant seed=14 commit=1be88eb66d46c00d1a06ee31e96962d6fa535168 assertion=transition 25946: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 207, claim_nothing: 0, unjudged: 148 }
+At 3108a7723, with the setup before the faults, 26 of seeds 0-63 hold no receipt after the storm (5, 10, 13, 14, 17,
+18, 20, 22, 23, 26, 27, 31, 32, 33, 34, 36, 44, 46, 47, 48, 49, 50, 51, 52, 61 and 63), against 8 at main e58e930bb
+beside it, whose 34 seeds that installed nothing install there. Of the 26, 19 installed nothing at main, 14, 34, 36
+and 51 held no receipt there too, and 23, 33 and 50 passed there; main's other four that held none (2, 9, 37 and 58)
+pass. Every one of them installed its apps, and the storm's moves under its faults committed nothing the client heard;
+the logs show only `receipts: 0`, and no trace at 3108a7723 is taken, so whether this is DST-FINDINGS 202's class there
+is not shown. At fd400c4c6, the outside world's failures still on in the setup, 24 held none. The seeds' runs:
+run/logs/dstp-B/setup-first-tip-storm-0-63.log in the records.
+
+scenario=a_storm_holds_every_invariant seed=13 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 16755: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 316, claim_nothing: 0, unjudged: 224 }
+scenario=a_storm_holds_every_invariant seed=22 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 49020: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 536, claim_nothing: 0, unjudged: 348 }
+scenario=a_storm_holds_every_invariant seed=33 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 40206: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 737, claim_nothing: 0, unjudged: 445 }
+scenario=a_storm_holds_every_invariant seed=34 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 23587: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 507, claim_nothing: 0, unjudged: 330 }
+scenario=a_storm_holds_every_invariant seed=61 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 19035: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): its look after the storm held no receipt to the bucket: AuditCounts { receipts: 0, refusals: 0, reads: 494, claim_nothing: 0, unjudged: 320 }
+
+## A tell's resend past its destination's keys window (DST-FINDINGS 228)
+
+At fd400c4c6 (decision 207's setup before the faults), storm seed 4 failed `effects_run_after_the_commit` (S-WORK-07):
+a tell's second attempt to `brief` began 12,106 ms after the first look that saw its asking commit, past the 10,000 ms
+its target keeps keys. At its base, status draws c28a0cf2e, the seed passed with 19 receipts, and at 3108a7723 it
+passes with 20. Not traced here (the lead's tracer has it); DST-FINDINGS 228 says what the judge saw.
+
+At 3108a7723 storm seed 55 fails so, trace 6ddb58fcd3d75c3a: a tell's third attempt to `brief` began 10,547 ms after the
+first look that saw its asking commit, on a clock with no skew, past the 10,000 ms its target keeps keys. At main
+e58e930bb the seed installed nothing. Not traced here; the lead passes it to 228's fixer.
+
+scenario=a_storm_holds_every_invariant seed=55 commit=3108a772397ea2225c9aa99cbf186a9d74b01503 assertion=transition 57357: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of td48f3ce7a954f0458dbd04ed6106a417-a3d92be969ed8b3ed50740072bc68abda-Tell-t111's effect 3f3acf3feaf51b786af15b8424d3942bbdad50cc4e5ed52c7dedd99ef02f83a0 to brief, begun no earlier than its 1000 ms deadline before: 10547 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
+
+At 209's head, work/main-green-209 @ 37a9ab457 (209 on main a77e60e32: the grants' and tenant log's windows counted from
+the ask, decision 210), each seed run alone as `temper-v2 dst` runs one (opt-level 2, `env -i`, an empty directory), two
+runs break on the effects judge (records: run/logs/main-green/209-storm-0-63-37a9ab457-vs-a77e60e32.log and
+209-green-and-handbreak-37a9ab457.log):
+
+a_storm_holds_every_invariant seed 45 (trace 9f7e2408826ea818): transition 125309: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 3 of tc26797726ef2b8f45b31cad3db72bf11-a0baf36da0a8823162aa310707dc9c04c-Tell-t105's effect dc404fdefaaf8b8b... to brief, begun no earlier than its 1000 ms deadline before: 10186 ms, on a clock with no skew, after the first look that saw its asking commit
+
+a_grant_revoked_while_its_holder_is_cut_off seed 5 (trace 3b1c724547dc5584): transition 46419: effects_run_after_the_commit (S-WORK-07) broke: the outside world heard attempt 2 of t477862f94645b399ad82be029b0f462d-acaca4f7d71918bc33262362056950926-Tell-t463's effect 09b5abc0f0fca171... to brief, begun no earlier than its 1000 ms deadline before: 10088 ms, on a clock with no skew, after the first look that saw its asking commit as the bucket holds it: past the 10000 ms its target keeps keys (or the dedup window)
+
+Main a77e60e32's seeds 0-63 show no such break; seed 45 passes there on another trace, since 209 moves every seed that
+asks a tenant's log or a grant. Both are DST-FINDINGS 228's class (the lead's reading, 14 November): a resend the host
+sends past its target's keys window, since the window is checked only at the start's commit and the go-ahead came late.
+It is the effect worker's, not the grants' window, and does not block 209. 228's fix is to turn both traces green.
+
+At 209's final head, e6c227a86 (main 19faf29d3, setup-first, merged), storm seeds 15 and 40 fail so where main
+19faf29d3 passes them, and seed 45 passes at both (run/logs/main-green/209-storm-0-63-e6c227a86-vs-19faf29d3.log in the
+records): seed 15 (trace 959681e6676e56fa) a tell's attempt 2 to `brief` begun 10,949 ms after the first look that saw
+its asking commit, seed 40 (trace 6522836c0e282eb4) attempt 3 at 10,231 ms, each on a clock with no skew, past the
+10,000 ms its target keeps keys. The first cut-off schedule's seed 5 places no race there and passes the effects judge.
+
+## A failed answer held against a commit a later try made (the audit's, DST-FINDINGS 229)
+
+At fd400c4c6 storm seed 38 fails the audit's rule B: a wait's open under storm-102 was told `Failed { code: Store }`,
+and the bucket holds its move applied at position 0. Traced (the lead's seed-38 tracer): production answered right,
+three tries failing on node 1's full disk and rolling back with nothing committed, and a fourth, told `Unknown`, making
+the commit, which a fifth was told `Replayed`; the audit's `made_later` names a commit's maker only when it was told
+`Applied`. DST-FINDINGS 229 (Part 2); the judge's fix is its own landing (decision 208), whose log runs fd400c4c6's
+tree with and without it. At c28a0cf2e the seed passed with 2 receipts, and at 3108a7723 it passes with 19; the line
+below is fd400c4c6's, where it was red.
+
+scenario=a_storm_holds_every_invariant seed=38 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 13734: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6", position: None } }
 
 ## A move no node showed again (`grants_reach_in_time` at the run's end)
 

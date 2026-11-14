@@ -21,17 +21,18 @@
 //!   or, for the platform's issuer, the commit is the platform's.
 //! - (b, kept) Where no try of it shows its verifying, its node decided under an answer it kept, which decision 200
 //!   allows for 10 s and no more, so that is held: its person is one a try presenting the same issuer, audience and
-//!   subject was verified as, in that tenant's log, which is of the actor's tenant; and the try's node, in the same life
-//!   (`FrontTry::life`), had taken that log's answer of that person's standing, found, before its shell made its first
-//!   ask past verifying, no more than 10 s before on the node's own monotonic clock (`Heard::ended_mono` of that answer
-//!   against `made_mono` of that ask), read at or past the last write or Gone of that log it took, with no refusal of
-//!   that standing, and no write or Gone of that log, taken since. What came before the decision is told by the
-//!   shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts only if a shell of that node took it
-//!   before the deciding shell made its ask, as production keeps what a shell takes when it takes it. The decision is
-//!   taken to be that first ask past verifying: production makes it in the same poll of its shell as its last kept
-//!   answer (the standing, verifying's last stage), with no wait between, so no answer can be taken in between. Each
-//!   such match is counted apart from those held to their own try's verifying. One with no credential, or whose subject
-//!   no try's verifying has shown, is counted, not judged.
+//!   subject was verified as, in that tenant's log, which is of the actor's tenant; and the try's node, in the same
+//!   life (`FrontTry::life`), had taken that log's answer of that person's standing, found, before its shell made its
+//!   first ask past verifying, its window counted from when the answer's own ask was made, no more than 10 s before
+//!   that ask on the node's own monotonic clock (`made_mono` of the answer's ask against `made_mono` of the deciding
+//!   ask: decision 210, that the window counts from the ask, not the answer heard), read at or past the last write or
+//!   Gone of that log it took, with no refusal of that standing, and no write or Gone of that log, taken since. What
+//!   came before the decision is told by the shells' own moments (`Heard::made_at`, `Sees::taken`): an answer counts
+//!   only if a shell of that node took it before the deciding shell made its ask, as production keeps what a shell
+//!   takes when it takes it. The decision is taken to be that first ask past verifying: production makes it in the same
+//!   poll of its shell as its last kept answer (the standing, verifying's last stage), with no wait between, so no
+//!   answer can be taken in between. Each such match is counted apart from those held to their own try's verifying. One
+//!   with no credential, or whose subject no try's verifying has shown, is counted, not judged.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
@@ -86,10 +87,12 @@
 //! covers = ["S-AUTH-08"] owner = "suite-tenant-auth"
 //! route = "dst"
 //!
-//! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay, is deferred,
-//! never skipped (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at
-//! the run's end, after the quiet phase, one still unread breaks this. Known gap: a commit compaction takes from a log
-//! before any look reads it is never seen.
+//! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision
+//! 208: `Seen::shown`, `Unread::look_at`), and at the run's end every log a node serves. A log a look can't read,
+//! whatever failed, and every log of a node whose disk a fault changed where it lay, is deferred, never skipped
+//! (scenarios/suite/unread.rs): read again at every later look and judged at the first that reads it; at the run's end,
+//! after the quiet phase, one still unread breaks this. Known gap: a commit compaction takes from a log before any look
+//! reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,7 +110,7 @@ use temper_sim::Event;
 
 use super::front;
 use super::inv_acts_in::{Shown, shown_in};
-use super::invariant::{Broken, FrontTry, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, FrontTry, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 
 #[derive(Debug, Default)]
@@ -252,11 +255,14 @@ impl Invariant for MovesRecordTheirCaller {
     fn covers(&self) -> &'static [SpecId] {
         &["S-AUTH-08"]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
     /// Only S-AUTH-08's judgment, the one ID it names in `covers()`: what the storm's `judged:` line sums, and the ledger
@@ -310,9 +316,10 @@ impl MovesRecordTheirCaller {
         }
     }
 
-    /// One look: the client's asks finished since the last, then each log that reads now, and each kept from an earlier
+    /// One look: the client's asks finished since the last, then each log a commit or a restore of this transition
+    /// changed (`new`, decision 208), or at the run's end each log every node serves, and each kept from an earlier
     /// look, its rows past those judged before judged, then each follow-on still waiting for its cause.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
         kept.hear(seen.heard());
         kept.learn(seen.tried());
@@ -321,7 +328,11 @@ impl MovesRecordTheirCaller {
             .map_err(|what| self.broken(what))?;
         kept.were_told(seen.tried()).map_err(|what| self.broken(what))?;
         let no_look = |node| seen.disk_damaged(node).then(|| damaged(node));
-        let read = self.unread.look(seen, no_look).map_err(|what| self.broken(what))?;
+        let read = match new {
+            Some(new) => self.unread.look_at(new, seen, no_look),
+            None => self.unread.look(seen, no_look),
+        }
+        .map_err(|what| self.broken(what))?;
         let mut new = vec![];
         for (node, actor, rows) in read {
             let mut log = kept.logs.remove(&(node, actor.clone())).unwrap_or_default();
@@ -1009,8 +1020,9 @@ fn log_answer(heard: &Heard, taken_at: u64) -> Option<LogAnswer> {
     let Some(Event::Answered { reply, .. }) = &heard.ended else {
         return None;
     };
-    // An end that came with no clock read is one the node's shell keeps nothing of, and clears nothing by.
-    let heard_mono = heard.ended_mono?;
+    // An ask made with no clock read is one the node's shell keeps nothing of the answer of, and clears nothing by: its
+    // window counts from when it was made.
+    let heard_mono = heard.made_mono?;
     let asked = PlatformRequest::from_bytes(&heard.body).ok()?;
     let at_this = |read: &[LogPosition]| read.iter().find(|one| one.log == heard.actor).map(|one| one.position);
     let user = asked.input.iter().find_map(|(name, value)| match value {

@@ -132,22 +132,26 @@ fn imports(program: &Program<'_>, module: &Indexed<'_>, other: &Indexed<'_>) -> 
     all.chain(&module.everything_of).any(|index| Some(*index) == at)
 }
 
+/// The modules that declare a record of this wire name.
+fn records_named<'p, 'a>(program: &'p Program<'a>, wire: &str) -> impl Iterator<Item = &'p Indexed<'a>> {
+    program
+        .modules
+        .iter()
+        .filter(move |other| record_of(other).is_some_and(|(named, _)| named == wire))
+}
+
 /// The records whose tables a View holds: a parent's children, or a child's parent and siblings, that its module imports,
-/// so a child that reads its parent imports it and the parent leaves that child out (decision 204 (c)).
+/// so a child that reads its parent imports it and the parent leaves that child out, and a child's own type, which it
+/// needs no import for (S-IR-04, decision 204 (c)).
 fn viewed<'p, 'a>(program: &'p Program<'a>, module: &Indexed<'a>, wire_name: &str) -> Vec<&'p Indexed<'a>> {
     let mut viewed = children_of(program, wire_name);
     if viewed.is_empty()
         && let Some(parent) = parent_of(module)
     {
         viewed = children_of(program, parent);
-        viewed.extend(
-            program
-                .modules
-                .iter()
-                .filter(|other| record_of(other).is_some_and(|(wire, _)| wire == parent)),
-        );
+        viewed.extend(records_named(program, parent));
     }
-    viewed.retain(|other| other.name != module.name && imports(program, module, other));
+    viewed.retain(|other| other.name == module.name || imports(program, module, other));
     viewed
 }
 
@@ -257,10 +261,10 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
             let Some((child_wire, _)) = record_of(child) else {
                 return refuse_missing(child, "record");
             };
-            out.push_str("    ");
-            out.push_str(child.name);
-            out.push_str("_rows: ");
-            out.extend([child.name, "::", child_wire, "Id -> ", child.name, "::Row,\n"]);
+            // Its own type's names are its module's own, which it can't qualify.
+            let of = format!("{}::", child.name);
+            let at = if child.name == module.name { "" } else { of.as_str() };
+            out.push_str(&format!("    {}_rows: {at}{child_wire}Id -> {at}Row,\n", child.name));
         }
         out.push_str("  }\n");
     }
@@ -285,11 +289,7 @@ fn write_record_part(program: &Program<'_>, module: &Indexed<'_>, out: &mut Stri
         })
         .collect();
     let parents = core::iter::successors(parent_of(module), |parent| {
-        let above = program
-            .modules
-            .iter()
-            .find(|other| record_of(other).is_some_and(|(wire, _)| wire == *parent));
-        above.and_then(|above| parent_of(above))
+        records_named(program, parent).next().and_then(parent_of)
     });
     let part = RecordPart {
         module,
@@ -454,17 +454,19 @@ fn write_template(
         out.push_str("    val v: View = {\n      id: id,\n      self: ");
         out.push_str(row);
         out.push_str(",\n");
+        // A root's children are every record of their type in its group, as the step's table in its move is; a middle
+        // record's own children are fewer than that table, so it reads its group's records of each type (S-IR-04).
         for child in children {
             out.extend([
                 "      ",
                 child.name,
-                if has_children {
+                if has_children && parents == 0 {
                     "_rows: children_of("
                 } else {
                     "_rows: in_group("
                 },
-                child.name,
-                "::",
+                if child.name == table { "" } else { child.name },
+                if child.name == table { "" } else { "::" },
                 child.name,
                 "_rows, id),\n",
             ]);
@@ -590,7 +592,9 @@ fn write_step(
         out.push_str("_keep\n");
         return Ok(());
     }
-    out.push_str("{\n    nondet id = oneOf(wrapper_ids)\n    any {\n");
+    // A child's id is its parent's and a part, so Quint picks one among the children its parent made too.
+    let union = parent_of(module).map_or(String::new(), |_| format!(".union({table}_rows.keys())"));
+    out.extend(["{\n    nondet id = oneOf(wrapper_ids", union.as_str(), ")\n    any {\n"]);
     let index = program.module_named(module.name).unwrap_or_default();
     for (one, (name, _)) in moves.iter().zip(inputs) {
         write_move_pick(program, index, module, name, "", out)?;

@@ -61,7 +61,7 @@ module item_record {
     }
   }
   action item_record_step(c: Ctx): bool = {
-    nondet id = oneOf(wrapper_ids)
+    nondet id = oneOf(wrapper_ids.union(item_record_rows.keys()))
     any {
       { nondet k_quantity = oneOf(Set(0, 1)) do_change_item(id, { quantity: k_quantity, }, c) },
       { nondet k_file = oneOf(wrapper_blobs) do_attach(id, { file: k_file, }, c) },

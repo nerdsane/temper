@@ -8,8 +8,10 @@
 //! (`Heard::front_try`), and the issuer bindings as the platform logs hold them, on every node that serves one: the
 //! cluster's log's claim of each pair, which names the tenant and its log, and the issuer the cluster recorded at its
 //! first start; and each tenant's log's bindings. What the cluster's log answered a shell of a pair (`ResolveIssuer`)
-//! counts too. A pair is a tenant's if a claim of it names that tenant; else the platform's if its issuer is the one the
-//! cluster recorded; else not known yet, and what turns on it waits for a later look:
+//! counts too. A platform log is read, while the run goes on, after each transition that a commit or a restore changed
+//! it in (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end on every node that serves one. A pair
+//! is a tenant's if a claim of it names that tenant; else the platform's if its issuer is the one the cluster recorded;
+//! else not known yet, and what turns on it waits for a later look:
 //!
 //! - (a) A try whose credential's pair is a tenant's asks nothing of another tenant's platform log or actors: every ask
 //!   its shell makes is of the cluster's log, or of that tenant's, judged at the first look after it is sent.
@@ -56,11 +58,15 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, Platfo
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
 
-use super::invariant::{Broken, FrontTry, Heard, Invariant, LogUnread, Observed, Sees, Snapshot, SpecId};
+use super::invariant::{Broken, FrontTry, Heard, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId};
+use super::unread::Changed;
 
 #[derive(Debug, Default)]
 pub struct ActsInItsTenant {
     kept: RefCell<ActsSoFar>,
+    /// Which platform logs a look reads (decision 208): while the run goes on, each a commit or a restore of the
+    /// transition changed, and at the run's end each every node has a place for.
+    changed: Changed,
 }
 
 /// What a look carries to the next.
@@ -138,11 +144,14 @@ impl Invariant for ActsInItsTenant {
     fn covers(&self) -> &'static [SpecId] {
         &[]
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen)
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen)?;
+        self.look(None, seen)?;
         let kept = self.kept.try_borrow().map_err(|_| self.broken(in_use()))?;
         match kept.platform_unread.iter().next() {
             Some(((node, log), why)) => Err(self.broken(format!(
@@ -191,11 +200,15 @@ impl ActsInItsTenant {
         }
     }
 
-    /// One look: the client's asks finished since the last, the tries begun since, each ask sent since (a), then each
-    /// try ended since the last, and each set aside whose credential's pair an answer has now resolved.
-    fn look(&self, seen: &dyn Sees) -> Result<(), Broken> {
+    /// One look: the platform logs a commit or a restore of this transition changed (`new`, decision 208), or at the
+    /// run's end each every node serves, and each kept from an earlier look; the client's asks finished since the last,
+    /// the tries begun since, each ask sent since (a), then each try ended since the last, and each set aside whose
+    /// credential's pair an answer has now resolved.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
-        kept.read_platform_logs(seen).map_err(|what| self.broken(what))?;
+        let to_read = self.changed.to_read(new, seen).map_err(|what| self.broken(what))?;
+        kept.read_platform_logs(seen, to_read, (new.is_some(), &self.changed))
+            .map_err(|what| self.broken(what))?;
         kept.hear(seen.heard());
         let tried = seen.tried();
         for (at, one) in tried.iter().enumerate().skip(kept.tries_read) {
@@ -243,16 +256,20 @@ impl ActsSoFar {
         (self.platform_issuer.as_deref() == Some(issuer)).then_some(Whose::Platform)
     }
 
-    /// Each node's platform logs, the cluster's and each tenant's, as the node serves them now: the rows past those read
-    /// before, each read for what it holds of issuers and bindings, (c) held for each binding read. One that does not
-    /// read is kept and read again at a later look.
-    fn read_platform_logs(&mut self, seen: &dyn Sees) -> Result<(), String> {
+    /// Each node's platform logs, the cluster's and each tenant's, among these (`changed`, `Changed::to_read`), as the
+    /// node serves them now: the rows past those read before, each read for what it holds of issuers and bindings, (c)
+    /// held for each binding read. One that does not read is kept and read again at a later look, and one its node
+    /// shows none of while the run goes on is read again at a later look while its node has a place for it (`Changed`).
+    fn read_platform_logs(
+        &mut self,
+        seen: &dyn Sees,
+        changed: BTreeSet<(u64, String)>,
+        (going_on, shown): (bool, &Changed),
+    ) -> Result<(), String> {
         let mut to_read: BTreeSet<(u64, String)> = self.platform_unread.keys().cloned().collect();
-        for node in seen.nodes() {
-            for actor in seen.held(node) {
-                if actor == CLUSTER_LOG || matches!(mint_running(&actor), Ok(RunningScope::PlatformLog(_))) {
-                    to_read.insert((node, actor));
-                }
+        for (node, actor) in changed {
+            if actor == CLUSTER_LOG || matches!(mint_running(&actor), Ok(RunningScope::PlatformLog(_))) {
+                to_read.insert((node, actor));
             }
         }
         for (node, log) in to_read {
@@ -265,7 +282,12 @@ impl ActsSoFar {
             }
             let rows = match seen.log_rows(node, &log) {
                 Ok(Some(rows)) => rows,
-                Ok(None) => continue,
+                Ok(None) => {
+                    if going_on {
+                        shown.read(seen, (node, &log), false)?;
+                    }
+                    continue;
+                }
                 Err(LogUnread::Poisoned(why)) => return Err(why),
                 Err(LogUnread::Failed(why)) => {
                     self.platform_unread.insert((node, log), why);
@@ -273,6 +295,7 @@ impl ActsSoFar {
                 }
             };
             self.platform_unread.remove(&(node, log.clone()));
+            shown.read(seen, (node, &log), true)?;
             let mut kept = self.platform_logs.remove(&(node, log.clone())).unwrap_or_default();
             let same = kept.iter().zip(&rows).take_while(|(one, other)| one == other).count();
             kept.truncate(same);

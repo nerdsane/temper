@@ -1,9 +1,11 @@
-//! The door holds: nothing commits that the real door would refuse.
+//! The door holds: nothing commits that the app's door, as production builds it, would refuse.
 //!
-//! After every step, each write of each commit in every node's log of an actor, as that node serves it, is asked again of
-//! the app's real door, made as a host makes a machine's (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`),
-//! about that write at the commit's position. It is asked through production's own `UnderPolicy`, the one `PolicySide`
-//! a machine's writes pass through, which asks production's request for a write, `PolicyRequest::for_write`, over:
+//! After each transition, each write of each commit in each node's log of an actor that a commit or a restore of that
+//! transition changed (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end in every node's log of
+//! every actor, as that node serves it, is asked again of the app's door, made as a host makes a machine's
+//! (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`), about that write at the commit's position. It is
+//! asked through production's own `UnderPolicy`, the one `PolicySide` a machine's writes pass through, which asks
+//! production's request for a write, `PolicyRequest::for_write`, over:
 //! - the move the machine builds from the request the client sent, by production's own `move_of`, found by the commit's
 //!   caller key among what the client sent, with the principal the commit's row names;
 //! - the record as the move found it: its fields as the log last wrote them, or, for a record the move made, as it wrote
@@ -52,27 +54,28 @@
 //! grant yet.
 //!
 //! A move the client heard refused by the policy writes nothing, and this file judges none: inv_grants judges each
-//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
+//! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked` and `heard_committed`.
 //!
-//! A look reads every log it read before, as it did, and judges only what is new: what it carries to the next is what
-//! later looks need. Each ask the client finished is read once, for its key, its move and the position its answer is a
-//! receipt at, and when it was sent and its end heard: what the client heard is only ever added to, each ask as it
-//! finished (`HeardLog`), so an ask read once reads the same at every later look. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows wrote it, so a
-//! later look that reads those same rows first, their commits at positions that rose, goes on from past them: `door_holds`
-//! puts each commit it passes in `judged_at` at its position, judged or counted as one it can't judge, so each of theirs
-//! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
-//! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
-//! what they hold, and is decoded again only when its rows are not the same.
+//! A look reads each log a commit or a restore changed, as it read every log after every step before, and judges only
+//! what is new: what it carries to the next is what later looks need. Each ask the client finished is read once, for
+//! its key, its move and the position its answer is a receipt at, and when it was sent and its end heard: what the
+//! client heard is only ever added to, each ask as it finished (`HeardLog`), so an ask read once reads the same at
+//! every later look. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows
+//! wrote it, so a later look that reads those same rows first, their commits at positions that rose, goes on from past
+//! them: `door_holds` puts each commit it passes in `judged_at` at its position, judged or counted as one it can't
+//! judge, so each of theirs is the commit there that a walk from the first row would find and pass over, writing what
+//! it wrote. Any other log, and one whose last walk broke, is walked from its first row, as before. Each control log
+//! keeps the rows it decoded and what they hold, and is decoded again only when its rows are not the same.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use super::invariant::{Broken, Heard, Invariant, Observed, Sees, Snapshot, SpecId, decoded_row, plain_move};
+use super::invariant::{Broken, Heard, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row, plain_move};
+use super::unread::Changed;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
-use temper_ir::limits::{ALLOWED_CLOCK_SKEW, GRANTS_ASK_AGAIN};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, MoveRequest, asked_first, move_of};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, grants_in};
@@ -254,6 +257,9 @@ pub struct DoorHolds {
     controls: RefCell<BTreeMap<(u64, String), Decoded>>,
     /// How many writes the looks so far judged, and how many they could not, each counted on each node that serves it.
     counts: Cell<DoorCounts>,
+    /// Which logs a look reads (decision 208): while the run goes on, each a commit or a restore of the transition
+    /// changed, and at the run's end each every node has a place for.
+    changed: Changed,
 }
 
 impl Invariant for DoorHolds {
@@ -263,11 +269,14 @@ impl Invariant for DoorHolds {
     fn covers(&self) -> &'static [SpecId] {
         covers()
     }
-    fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now).map_err(|what| self.broken(what))
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(seen).map_err(|what| self.broken(what))?;
+        self.look(None, seen).map_err(|what| self.broken(what))?;
         let unread = self
             .unread
             .try_borrow_mut()
@@ -300,8 +309,9 @@ impl DoorHolds {
         }
     }
 
-    /// One look: each log each node holds, and each one a look could not read before, read now and judged where it reads.
-    fn look(&self, seen: &dyn Sees) -> Result<(), String> {
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log each node holds, and each one a look could not read before, read now and judged where it reads.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), String> {
         let in_use = || "this check's state is already in use by another look".to_owned();
         // Each ask the client made, read once: those it finished, past those read before, and those it is making now.
         let mut asks = self.asks.try_borrow_mut().map_err(|_| in_use())?;
@@ -315,11 +325,9 @@ impl DoorHolds {
         let mut walked = self.walked.try_borrow_mut().map_err(|_| in_use())?;
         let mut decoded = self.controls.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = unread.keys().cloned().collect();
-        // Each node, and each actor it has a place for, read once for the look.
+        to_read.extend(self.changed.to_read(new, seen)?);
+        // Each node, and each actor it has a place for, read once for the look, for where each app's control actor is.
         let held: Vec<(u64, Vec<String>)> = seen.nodes().into_iter().map(|node| (node, seen.held(node))).collect();
-        for (node, actors) in &held {
-            to_read.extend(actors.iter().map(|actor| (*node, actor.clone())));
-        }
         let controls = controls_held(&held);
         for (node, actor) in to_read {
             if seen.disk_damaged(node) {
@@ -341,8 +349,14 @@ impl DoorHolds {
             };
             let rows = match seen.served_rows(node, &actor) {
                 Ok(Some(rows)) => rows,
-                // A node serving no log of it now has shown none of what it held: an unread log stays unread.
-                Ok(None) => continue,
+                // A node serving no log of it now has shown none of what it held: an unread log stays unread, and one a
+                // commit or a restore changed is read again at a later look while its node has a place for its actor.
+                Ok(None) => {
+                    if new.is_some() {
+                        self.changed.read(seen, (node, &actor), false)?;
+                    }
+                    continue;
+                }
                 Err(why) => {
                     unread.insert((node, actor), why);
                     continue;
@@ -367,6 +381,7 @@ impl DoorHolds {
                 continue;
             }
             unread.remove(&(node, actor.clone()));
+            self.changed.read(seen, (node, &actor), true)?;
             let served = Served {
                 node,
                 actor: &actor,
@@ -628,39 +643,22 @@ fn control_log_of(
     Ok(longest)
 }
 
-/// How long after a grant's change was answered a node that doesn't hold its app's control actor may still decide a
-/// caller's request without it, on a clock with no skew (S-POLICY-04, decision 178). That node asks again before it
-/// decides once `GRANTS_ASK_AGAIN` has passed on its own clock since it last asked, and a node's clock may run up to the
-/// stated skew either side of true time (S-WORK-02), so its own clock can be read back by twice that over the window.
-pub(super) const WINDOW_MS: u64 = GRANTS_ASK_AGAIN
-    .value()
-    .0
-    .saturating_add(ALLOWED_CLOCK_SKEW.value().0.saturating_mul(2));
-
 /// The length of the shortest prefix of the control log that holds every change of it the client heard committed
-/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), or with a window, by more than it before.
-pub(super) fn heard_committed(
-    heard: &[Heard],
-    control: &str,
-    (sent_at, sent_after, window): (usize, u64, Option<u64>),
-    ended_by: &BTreeMap<u64, u64>,
-) -> usize {
+/// before an ask was sent at the moment `sent_at` (`Heard::sent_at`), each as a look saw it end (`ended_by`).
+pub(super) fn heard_committed(heard: &[Heard], control: &str, sent_at: usize, ended_by: &BTreeMap<u64, u64>) -> usize {
     // Each ask whose end was heard before this one was sent, and the time of the look that first saw it end.
     let before = heard
         .iter()
         .filter(|one| one.ended_at.is_some_and(|ended| ended < sent_at));
-    let committed = before
-        .filter_map(|one| Some((one, *ended_by.get(&one.id)?)))
-        .filter_map(|(one, ended)| {
-            let Some(Event::Answered { reply, .. }) = &one.ended else {
-                return None;
-            };
-            let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
-                return None;
-            };
-            let long_before = window.is_none_or(|window| sent_after.saturating_sub(ended) > window);
-            (one.actor == control && long_before).then_some(position)
-        });
+    let committed = before.filter(|one| ended_by.contains_key(&one.id)).filter_map(|one| {
+        let Some(Event::Answered { reply, .. }) = &one.ended else {
+            return None;
+        };
+        let ControlReply::Committed { position } = ControlReply::from_bytes(reply).ok()? else {
+            return None;
+        };
+        (one.actor == control).then_some(position)
+    });
     committed.max().map_or(0, |position| {
         usize::try_from(position).unwrap_or(usize::MAX).saturating_add(1)
     })
