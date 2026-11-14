@@ -111,8 +111,8 @@ const ONE_IN: usize = 4;
 /// How many people each tenant has, each as likely: its app's maker, person 0, and those it lets in: a storm draw.
 const PEOPLE: [usize; 2] = [2, 3];
 /// One grant step in this many asks for a role, which no app of the storm's declares, so it is refused as no grant its
-/// bundle can give; the rest an approver, which a bundle need not declare, or, on the ledger, as likely the clerk role
-/// its bundle declares: a storm draw.
+/// bundle can give; the rest an approver, which a bundle need not declare, or, on the ledger, the clerk role its bundle
+/// declares: a storm draw.
 const ROLE_ONE_IN: usize = 4;
 /// The role a grant step asks for, which no app of the storm's declares: a name, not a bound.
 const UNDECLARED_ROLE: &str = "reader";
@@ -341,12 +341,12 @@ const TENANTS_STEPS: [usize; 1] = [160];
 /// entries, and an entry is posted, amended and settled more than once.
 const TENANTS_RECORDS: [usize; 2] = [2, 4];
 /// How often the tenants storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the seed's
-/// own schedule as the storm of every invariant draws them, the platform's grants twice as often as there, since they
-/// are its subject, and time passing, so a posted entry's settle comes due under the faults.
+/// own schedule as the storm of every invariant draws them, the platform's grants four times as often as there and as
+/// often as a move, since they are its subject, and time passing, so a posted entry's settle comes due under the faults.
 const TENANTS_KINDS: [(Kind, u32); 4] = [
     (Kind::Request, 2_000),
     (Kind::Schedule, 8_000),
-    (Kind::Grant, 1_000),
+    (Kind::Grant, 2_000),
     (Kind::Time, 1_000),
 ];
 /// How often it draws a read, on the same scale: the storm of every invariant's.
@@ -3122,7 +3122,7 @@ impl Run {
     /// a node's front (`POST /tenants/<tenant>/apps/<app>/grants`, and its `/take`; S-POLICY-03, S-POLICY-09,
     /// S-POLICY-10), its choices on a stream of its own. It asks for an approver, which a bundle need not declare, or now
     /// and then for a role no app of the storm's declares, which is refused as no grant its bundle can give, and its take
-    /// as no such grant. On the ledger it asks, as likely as an approver, the clerk role its bundle declares, which its
+    /// as no such grant. On the ledger it asks, in place of an approver, the clerk role its bundle declares, which its
     /// policy lets post an entry, so a grant given or taken changes what a node decides of that move (S-POLICY-04,
     /// `grants_reach_in_time`). What the app's control actor answers, grant by grant, is held to what it told before by
     /// `grants_held_as_told` (inv_grants_told.rs); this step holds the front's answer to the platform to that actor's reply,
@@ -3156,15 +3156,11 @@ impl Run {
         let person = self.grants_draw.choose(self.swarm.people.max(1));
         let take = self.grants_draw.choose(2) == 0;
         let role = self.grants_draw.choose(ROLE_ONE_IN) == 0;
-        // On the ledger, as likely as an approver, the role it declares; drawn only there, so no other app's draws move.
-        let on_the_ledger = self
-            .places
-            .iter()
-            .any(|tenant| tenant.ledger == Some(place));
-        let clerk = !role && on_the_ledger && self.grants_draw.choose(2) == 0;
+        // On the ledger, the role it declares in place of an approver, which no move of the storm's asks for there.
+        let on_the_ledger = self.places.iter().any(|tenant| tenant.ledger == Some(place));
         let gives = if role {
             format!(r#""role":"{UNDECLARED_ROLE}""#)
-        } else if clerk {
+        } else if on_the_ledger {
             format!(r#""role":"{CLERK}""#)
         } else {
             r#""approver":true"#.to_owned()
