@@ -101,11 +101,10 @@ fn exploration_of_rule<M>(rule: &Rule, ending: &Ending<M>) -> Exploration {
 
 fn exploration_of<M>(ending: &Ending<M>) -> Exploration {
     match ending {
-        Ending::Broken(_) | Ending::NeverAnswered(_) => Exploration::FoundARun,
+        Ending::Broken(_) | Ending::NeverAnswered(_) | Ending::SendRefused(_) => Exploration::FoundARun,
         Ending::Exhausted | Ending::HitDepthBound => Exploration::NoRunWithinItsBounds,
         Ending::RanOutOfBudget(_) | Ending::AssignmentsPastBudget { .. } => Exploration::StoppedOnABudget,
-        // A refused send is the send's claim shown false, not the rule's: the bundle is refused for the send.
-        Ending::CheckerDefect(_) | Ending::SendRefused(_) => Exploration::DidNotFinish,
+        Ending::CheckerDefect(_) => Exploration::DidNotFinish,
     }
 }
 
@@ -166,14 +165,6 @@ pub fn judge_rules_under(
     for searched in report.rules.iter().chain(&report.sends) {
         if matches!(searched.ending, Ending::CheckerDefect(_)) {
             defect = Some(format!("a checker defect: {}", said_by(searched)));
-        }
-    }
-    for searched in &report.rules {
-        if let (Ending::SendRefused(run), Some(rule)) = (&searched.ending, &searched.rule) {
-            let moves = &run.moves;
-            defect = Some(format!(
-                "the sends in {rule}'s search: false: its receiver refuses a send, on this run: {moves:?}"
-            ));
         }
     }
     let mut sends = Vec::new();

@@ -29,8 +29,9 @@
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each seat the state holds, since a
 #   child's id is made of its parent's and no slot names one.
-# - pick-any-seat.qnt, the same with `pick` unguarded and a rule beside it that holds: refused for the intent to a seat
-#   that isn't there, which names no path for a refusal (S-WORK-12), by that send and not by the rule.
+# - pick-any-seat.qnt, the same with `pick` unguarded and a rule beside it that holds: its search finds the intent to a
+#   seat that isn't there, which names no path for a refusal, so the rule is rejected as false (S-WORK-12), and the fix
+#   it gives names that send: guard the move, give the send a path, or mark it journal-only.
 # - the suite's pager (scenarios/suite/apps/pager.qnt and its module's source, pager.rs, read where they are), a spec with
 #   a module, bundled as an author's tooling writes it (checks/serve-modules/bundle.rs) and its module passed by the
 #   stand-in module reviewer, for our own test module only (decision 115 (1)), handed its source's hash: admitted, every
@@ -236,14 +237,14 @@ case "$first" in
 esac
 grep -qE "^bound vacuity: .*seat of pick \(and each stored Seat\) in \[" <<<"$said" ||
     fail "pick-a-seat.qnt's basis does not name its seat input as tried at each stored seat"
-# The same unguarded, with a rule that holds: the refusal names the send its receiver refuses, not the rule.
+# The same unguarded, with a rule that holds: the rule's search finds the send refused, and the fix names the send.
 said="$(admit pick-any-seat.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in
-    *"rejected open_stays_open"*) fail "pick-any-seat.qnt was refused as if its rule were false, for a refused send: $first" ;;
-    *"refused "*": a verdict for every rule: the sends in open_stays_open's search: false: its receiver refuses a send, on this run: "*)
-        echo "vacuity-and-seeds: pick-any-seat.qnt: refused for its intent to a seat that isn't there, by the send" ;;
-    *) fail "pick-any-seat.qnt was not refused for its intent to a seat that isn't there, by the send: $first" ;;
+    *"change the rule"*) fail "pick-any-seat.qnt's refusal tells its author to change the rule, for a refused send: $first" ;;
+    *"refused "*": a verdict for every rule: rejected open_stays_open (rejected-false: its search found a send its receiver refuses, where the send names no path for a refusal: guard the move, give the send a path, or mark it journal-only)"*)
+        echo "vacuity-and-seeds: pick-any-seat.qnt: refused for its intent to a seat that isn't there, its fix naming the send" ;;
+    *) fail "pick-any-seat.qnt was not refused for its intent to a seat that isn't there, with a fix that names the send: $first" ;;
 esac
 
 # A spec with a module, the suite's pager where it is: its seeds run its module, so each names the module calls its nodes
