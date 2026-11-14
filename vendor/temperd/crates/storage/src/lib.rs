@@ -17,6 +17,7 @@ mod lz4_block;
 pub mod names;
 pub mod node;
 mod wal;
+pub mod written;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {

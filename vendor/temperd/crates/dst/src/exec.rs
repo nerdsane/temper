@@ -1174,9 +1174,19 @@ impl<A: SimActor> Cluster<A> {
                         None => self.audit.commit_with_no_call(&activation, saved.seq),
                     }
                     if self.audit.opaque && !slot.is_closed() {
-                        let rows = slot.call(true, |txn| txn.list(b""))?;
-                        let rows = replay::hash_rows(rows.iter());
-                        self.audit.owner_rows(&activation, saved.seq, rows);
+                        // A read that finds the disk changed what the owner wrote leaves this commit's rows unread:
+                        // the owner's capturer then refuses every pass, so no file holds this commit for the
+                        // audit to hold to them.
+                        match slot.call(true, |txn| txn.list(b"")) {
+                            Ok(rows) => {
+                                let rows = replay::hash_rows(rows.iter());
+                                self.audit.owner_rows(&activation, saved.seq, rows);
+                            }
+                            Err(_) if slot.damaged() => {
+                                self.coverage.insert("a commit's rows read back changed on its disk");
+                            }
+                            Err(failure) => return Err(failure.into()),
+                        }
                     }
                     if slot.is_closed() {
                         self.coverage.insert("a commit landed after a fence");

@@ -313,6 +313,16 @@ impl PageSums {
     pub const fn rolling(&self) -> u64 {
         self.rolling
     }
+    /// Whether this page holds what these sums say page `number` holds: `None` for the lock page and for a page past
+    /// the database's end, which they say nothing of.
+    #[must_use]
+    pub fn holds(&self, number: u32, page: &[u8]) -> Option<bool> {
+        if number == LOCK_PAGE {
+            return None;
+        }
+        let sum = *self.sums.get((number as usize).checked_sub(1)?)?;
+        Some(sum == page_sum(number, page))
+    }
     /// Change the database's size, then replace these pages. A page added to the size
     /// that is not among them reads as zeros, as it would in the database file.
     pub fn apply(&mut self, db_pages: u32, pages: &BTreeMap<u32, Vec<u8>>) {
