@@ -8,10 +8,10 @@
 //! (`Heard::front_try`), and the issuer bindings as the platform logs hold them, on every node that serves one: the
 //! cluster's log's claim of each pair, which names the tenant and its log, and the issuer the cluster recorded at its
 //! first start; and each tenant's log's bindings. What the cluster's log answered a shell of a pair (`ResolveIssuer`)
-//! counts too. A platform log is read, while the run goes on, after each transition that a commit or a restore changed it
-//! in (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end on every node that serves one. A pair is a
-//! tenant's if a claim of it names that tenant; else the platform's if its issuer is the one the cluster recorded; else
-//! not known yet, and what turns on it waits for a later look:
+//! counts too. A platform log is read, while the run goes on, after each transition that a commit or a restore changed
+//! it in (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end on every node that serves one. A pair
+//! is a tenant's if a claim of it names that tenant; else the platform's if its issuer is the one the cluster recorded;
+//! else not known yet, and what turns on it waits for a later look:
 //!
 //! - (a) A try whose credential's pair is a tenant's asks nothing of another tenant's platform log or actors: every ask
 //!   its shell makes is of the cluster's log, or of that tenant's, judged at the first look after it is sent.
@@ -251,8 +251,8 @@ impl ActsSoFar {
 
     /// Each node's platform logs, the cluster's and each tenant's, among these (`changed`, `Changed::to_read`), as the
     /// node serves them now: the rows past those read before, each read for what it holds of issuers and bindings, (c)
-    /// held for each binding read. One that does not read is kept and read again at a later look, and one its node shows
-    /// none of while the run goes on is read again at a later look while its node has a place for it (`Changed`).
+    /// held for each binding read. One that does not read is kept and read again at a later look, and one its node
+    /// shows none of while the run goes on is read again at a later look while its node has a place for it (`Changed`).
     fn read_platform_logs(
         &mut self,
         seen: &dyn Sees,

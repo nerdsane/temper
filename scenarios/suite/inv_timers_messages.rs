@@ -18,8 +18,9 @@
 //! log that look reads, at the first that reads it; at the run's end, after the quiet phase, one still unread breaks
 //! each invariant here that kept it, a log that left its node before a read of it there succeeded among them. While the
 //! run goes on, `each_arming_ends_once` reads, after each transition, each node's log of each actor a commit or a
-//! restore of that transition changed (decision 208: `Seen::shown`), and every log at the run's end; what changes a log
-//! with no commit or restore, if anything did, it sees at that log's next commit or at the end.
+//! restore of that transition changed (decision 208: `Seen::shown`), and every log at the run's end; a log changed
+//! with no commit or restore heard, by a restore before its report or by a fault on its node's disk, it reads at every
+//! look while that lasts (`Seen::changed`).
 //! `messages_in_their_senders_order` reads the same logs, and keeps each it read, while its node has a place for its
 //! actor, so that each receiver's log is held to every sender's whenever either changes. Known gap: a commit compaction
 //! takes from a log before any look reads it is never seen.
@@ -147,11 +148,11 @@ impl Invariant for MessagesInTheirSendersOrder {
 }
 
 impl MessagesInTheirSendersOrder {
-    /// One look. The logs it reads: while the run goes on (`new`), each a commit or a restore of this transition changed,
-    /// and at the run's end each every node serves; each with each kept from an earlier look. Each log read is kept, with
-    /// where it decided each message, beside each kept before whose node still has a place for its actor. Each kept
-    /// receiver's log is held to each kept sender's, where either was read now, as a look after every step held every
-    /// log a node had a place for to every other: a pair neither of whose logs changed was held so before.
+    /// One look. The logs it reads: while the run goes on (`new`), each a commit or a restore of this transition
+    /// changed, and at the run's end each every node serves; each with each kept from an earlier look. Each log read is
+    /// kept, with where it decided each message, beside each kept before whose node still has a place for its actor.
+    /// Each kept receiver's log is held to each kept sender's, where either was read now, as a look after every step
+    /// held every log a node had a place for to every other: a pair neither of whose logs changed was held so before.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let logs = served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))?;
         let mut kept = self.kept.try_borrow_mut().map_err(|_| {
@@ -203,10 +204,10 @@ const fn broken(invariant: &'static str, what: String) -> Broken {
 /// One log `served` gives: the node that serves it, its actor, and its commits.
 type HeldLog = (u64, String, Rc<Vec<CommitRecord>>);
 
-/// Each node's log of each actor it holds, as that node serves it, or, while the run goes on (`new`), each a commit or a
-/// restore of this transition changed (`Seen::shown`, `Unread::look_at`), and each one an earlier look could not read: a
-/// read that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
-/// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
+/// Each node's log of each actor it holds, as that node serves it, or, while the run goes on (`new`), each a commit or
+/// a restore of this transition changed (`Seen::shown`, `Unread::look_at`), and each one an earlier look could not
+/// read: a read that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode
+/// is broken. Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
 fn served(new: Option<&Seen<'_>>, seen: &dyn Sees, unread: &Unread) -> Result<Vec<HeldLog>, String> {
     let mut logs = vec![];
     let read = match new {

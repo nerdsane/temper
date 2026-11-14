@@ -1,11 +1,11 @@
-//! The door holds: nothing commits that the real door would refuse.
+//! The door holds: nothing commits that the app's door, as production builds it, would refuse.
 //!
 //! After each transition, each write of each commit in each node's log of an actor that a commit or a restore of that
-//! transition changed (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end in every node's log of every
-//! actor, as that node serves it, is asked again of
-//! the app's real door, made as a host makes a machine's (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`),
-//! about that write at the commit's position. It is asked through production's own `UnderPolicy`, the one `PolicySide`
-//! a machine's writes pass through, which asks production's request for a write, `PolicyRequest::for_write`, over:
+//! transition changed (decision 208: `Seen::shown`, `unread::Changed`), and at the run's end in every node's log of
+//! every actor, as that node serves it, is asked again of the app's door, made as a host makes a machine's
+//! (`UnderPolicy::of_the_host` over `temper_policy::CedarDoors`), about that write at the commit's position. It is
+//! asked through production's own `UnderPolicy`, the one `PolicySide` a machine's writes pass through, which asks
+//! production's request for a write, `PolicyRequest::for_write`, over:
 //! - the move the machine builds from the request the client sent, by production's own `move_of`, found by the commit's
 //!   caller key among what the client sent, with the principal the commit's row names;
 //! - the record as the move found it: its fields as the log last wrote them, or, for a record the move made, as it wrote
@@ -57,15 +57,15 @@
 //! against the grants and their window (S-POLICY-04), and inv_policy (policy_holds) against the policy's text. inv_grants asks the door through this file's `Asked`, `heard_committed` and `WINDOW_MS`.
 //!
 //! A look reads each log a commit or a restore changed, as it read every log after every step before, and judges only
-//! what is new: what it carries to the next is what
-//! later looks need. Each ask the client finished is read once, for its key, its move and the position its answer is a
-//! receipt at, and when it was sent and its end heard: what the client heard is only ever added to, each ask as it
-//! finished (`HeardLog`), so an ask read once reads the same at every later look. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows wrote it, so a
-//! later look that reads those same rows first, their commits at positions that rose, goes on from past them: `door_holds`
-//! puts each commit it passes in `judged_at` at its position, judged or counted as one it can't judge, so each of theirs
-//! is the commit there that a walk from the first row would find and pass over, writing what it wrote. Any other log, and
-//! one whose last walk broke, is walked from its first row, as before. Each control log keeps the rows it decoded and
-//! what they hold, and is decoded again only when its rows are not the same.
+//! what is new: what it carries to the next is what later looks need. Each ask the client finished is read once, for
+//! its key, its move and the position its answer is a receipt at, and when it was sent and its end heard: what the
+//! client heard is only ever added to, each ask as it finished (`HeardLog`), so an ask read once reads the same at
+//! every later look. Each node's log of an actor keeps the rows a walk of it came to, with each record as those rows
+//! wrote it, so a later look that reads those same rows first, their commits at positions that rose, goes on from past
+//! them: `door_holds` puts each commit it passes in `judged_at` at its position, judged or counted as one it can't
+//! judge, so each of theirs is the commit there that a walk from the first row would find and pass over, writing what
+//! it wrote. Any other log, and one whose last walk broke, is walked from its first row, as before. Each control log
+//! keeps the rows it decoded and what they hold, and is decoded again only when its rows are not the same.
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -310,8 +310,8 @@ impl DoorHolds {
         }
     }
 
-    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end each
-    /// log each node holds, and each one a look could not read before, read now and judged where it reads.
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log each node holds, and each one a look could not read before, read now and judged where it reads.
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), String> {
         let in_use = || "this check's state is already in use by another look".to_owned();
         // Each ask the client made, read once: those it finished, past those read before, and those it is making now.
