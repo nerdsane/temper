@@ -3608,7 +3608,7 @@ impl<M: MakesMachine> Sim<M> {
     /// The lease this seed drew.
     #[must_use]
     pub const fn lease_ms(&self) -> u64 {
-        self.cluster.timing().lease_ms
+        self.cluster.cluster.timing().lease_ms
     }
     /// How often each kind did harm, and how often a roll began.
     #[must_use]
