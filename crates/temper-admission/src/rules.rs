@@ -171,7 +171,9 @@ pub fn judge_rules_under(
     for searched in &report.rules {
         if let (Ending::SendRefused(run), Some(rule)) = (&searched.ending, &searched.rule) {
             let moves = &run.moves;
-            defect = Some(format!("the sends in {rule}'s search: false: its receiver refuses a send, on this run: {moves:?}"));
+            defect = Some(format!(
+                "the sends in {rule}'s search: false: its receiver refuses a send, on this run: {moves:?}"
+            ));
         }
     }
     let mut sends = Vec::new();

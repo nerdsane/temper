@@ -1312,7 +1312,8 @@ fn kind_of_key(
 /// tries each a state holds (S-IR-05).
 fn child_type<'a>(app: &App, ty: &'a Type) -> Option<&'a Name> {
     let Type::Id(record) = ty else { return None };
-    app.records.iter().any(|one| one.name == *record && one.parent.is_some()).then_some(record)
+    let declared = app.records.iter().find(|one| one.name == *record)?;
+    declared.parent.as_ref().map(|_| record)
 }
 
 fn caller_keys(input: &InputSchema) -> impl Iterator<Item = (&Name, &Type)> {
@@ -1352,7 +1353,8 @@ fn facts_of(
     for (index, action) in app.actions.iter().enumerate() {
         for (key, ty) in caller_keys(&action.input) {
             action_inputs.push((index, inputs.len()));
-            let stored = child_type(app, ty).map_or(String::new(), |child| format!(" (and each stored {child})"));
+            let stored = child_type(app, ty).map(|child| format!(" (and each stored {})", child.as_str()));
+            let stored = stored.unwrap_or_default();
             inputs.push(InputFacts {
                 // Words for a report's reader: no code reads this back, so it is no identifier.
                 name: format!("{} of {}{stored}", key.as_str(), action_label(app, action)),
@@ -2213,13 +2215,14 @@ impl AppOnTheStep {
 fn widened(app: &App, action: &Action, assignments: &[Input], state: &AppState) -> Option<Vec<Input>> {
     let mut all: Option<Vec<BTreeMap<Name, Value>>> = None;
     for (key, record) in caller_keys(&action.input).filter_map(|(key, ty)| Some((key, child_type(app, ty)?))) {
-        let stored = state.records.get(record).into_iter().flat_map(BTreeMap::keys);
-        let ids: Vec<Value> = stored.map(|id| Value::Id { record: record.clone(), id: id.clone() }).collect();
+        let rows = state.records.get(record).into_iter().flatten();
+        let ids: Vec<Value> = rows.map(|(id, row)| this_and_id(record, id, row).1).collect();
         let all = all.get_or_insert_with(|| assignments.iter().map(|input| (**input).clone()).collect());
         let more = extended(all, key, &ids);
         all.extend(more);
     }
-    all.filter(|all| all.len() > assignments.len()).map(|all| all.into_iter().map(Arc::new).collect())
+    all.filter(|all| all.len() > assignments.len())
+        .map(|all| all.into_iter().map(Arc::new).collect())
 }
 
 /// These assignments with this key at each of these values.
