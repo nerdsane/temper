@@ -155,9 +155,10 @@ pub trait FindsTables {
     fn grants_of(&self, _app: &ScopeHandle<AppScope>, _wants: bool) -> Option<Option<AdoptedGrants>> {
         None
     }
-    /// Whether this life heard an answer of this app's grants within S-POLICY-04's window (decision 178), by its node's
-    /// own elapsed time, at the time a run is decided: a caller's request is decided under them only while it did. Read
-    /// before [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
+    /// Whether the ask of the answer of this app's grants this life adopted was sent within S-POLICY-04's window
+    /// (decision 178; counted from that ask, the lead's ruling on decision 200), by its node's own monotonic clock, at
+    /// the time a run is decided: a caller's request is decided under them only while it was. Read before
+    /// [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
     fn grants_in_their_window(&self, _app: &ScopeHandle<AppScope>) -> bool {
         true
     }
@@ -280,7 +281,7 @@ impl FindsTables for NodeBundles {
 }
 
 /// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
-const PAST_ITS_WINDOW: &str = "this node last heard its app's grants more than their window ago";
+const PAST_ITS_WINDOW: &str = "this node last asked for its app's grants more than their window ago";
 
 /// The one real machine for an actor of whichever app its name is in, serving what its node was started with for that
 /// app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and every
@@ -298,8 +299,8 @@ pub struct ServedMachine {
     /// What its node held of its app's grants as this run began, if its program follows them: `Some(None)` until it has
     /// adopted any. Its host hands it in before each run (`hand_in`).
     grants: Option<Option<AdoptedGrants>>,
-    /// Its node heard those grants last more than their window ago, as its host hands it in with them at the run's time
-    /// ([`FindsTables::grants_in_their_window`]), so it decides no caller's request under them.
+    /// Its node sent the ask of the grants it adopted more than their window ago, as its host hands it in with them at
+    /// the run's time ([`FindsTables::grants_in_their_window`]), so it decides no caller's request under them.
     past_window: bool,
     /// How its node keeps this actor's overdue timers to a pace.
     overdue: Option<OverduePace>,
@@ -381,8 +382,8 @@ impl ServedMachine {
         self.grants = Some(given.grants_of(&actor.app(), wants).flatten());
     }
 
-    /// Why its node may not decide this caller's request under the grants it holds: they were last heard more than their
-    /// window ago (S-POLICY-04, decision 178). A message, an answer, a claim's own steps and the kernel's own moves are
+    /// Why its node may not decide this caller's request under the grants it holds: the ask they answered was sent more
+    /// than their window ago (S-POLICY-04, decision 178). A message, an answer, a claim's own steps and the kernel's own moves are
     /// no caller's, and go under the grants it last heard, as S-POLICY-04's Status says.
     fn past_its_window(&self, request: &[u8]) -> Option<MachineError> {
         let past = matches!(self.grants, Some(Some(_))) && self.past_window;

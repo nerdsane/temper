@@ -86,8 +86,9 @@ pub trait FollowsGrants: core::fmt::Debug + Send + Sync {
     /// a run of this app's actor `wants` them, as one that is to decide does, and none is adopted, the life asks for them at
     /// its program's next turn.
     fn of_app(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>>;
-    /// Whether this life heard an answer of this app's grants within S-POLICY-04's window by this reading of its node's
-    /// monotonic clock (decision 178, DST-FINDINGS 209): a wall clock can step back, and the window with it.
+    /// Whether this life sent the ask of the answer of this app's grants it adopted within S-POLICY-04's window, by this
+    /// reading of its node's monotonic clock (decision 178, DST-FINDINGS 209; counted from the ask, the lead's ruling on
+    /// decision 200): a wall clock can step back, and the window with it.
     fn in_window(&self, app: &ScopeHandle<AppScope>, mono_ms: u64) -> bool;
     /// Wake this start, of the actor the runtime holds under `start`, once this life adopts any of this app's grants
     /// (S-CLUSTER-03). Each start is kept by its actor, with the waker of its latest look.
