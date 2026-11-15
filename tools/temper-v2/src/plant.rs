@@ -2243,7 +2243,10 @@ impl<'a> Left<'a> {
             return Job::Clean(check);
         }
         let ready = |plant: &&Plant| !self.waiting.contains(plant.check.as_str());
-        let warm = self.plants.iter().position(|plant| ready(plant) && ran.contains(plant.check.as_str()));
+        let warm = self
+            .plants
+            .iter()
+            .position(|plant| ready(plant) && ran.contains(plant.check.as_str()));
         match warm.or_else(|| self.plants.iter().position(ready)) {
             Some(at) => Job::Plant(self.plants.remove(at)),
             None if self.plants.is_empty() => Job::Done,
