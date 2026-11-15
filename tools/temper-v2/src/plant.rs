@@ -16,8 +16,8 @@ use crate::dst::{BINARY, DstLine, RAISED_TARGET, seeds_in, twice_first_in};
 use crate::ledger::{Tree, suite_scenarios};
 use crate::source::is_plain_name;
 use crate::{
-    IN_BOX, IN_PLANT, Result, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now, passed_at, repo_root,
-    run_in_box, state_dir, structure, toml, tree_hash, tree_is_commit,
+    IN_BOX, IN_PLANT, OWN_BUILDS, Result, SHARED_BUILD, STOP_AT_RED, clean_env, git, git_paths, is_build_setting, now,
+    passed_at, repo_root, run_in_box, state_dir, structure, toml, tree_hash, tree_is_commit,
 };
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
@@ -384,6 +384,12 @@ impl Bench {
             .env(IN_PLANT, "1")
             .env(IN_BOX, "1")
             .stdin(Stdio::null());
+        // The bench's target is where its checks share their builds, as `check` names a tree's target to the tree's
+        // checks (`run_boxed`, TEMPER_V2_OWN_BUILDS turning it off for both): a crate one of its checks builds with one
+        // set of features compiles once on the bench, where each check's own directory compiled it again.
+        if env::var_os(OWN_BUILDS).is_none() {
+            command.env(SHARED_BUILD, &self.target);
+        }
         command
     }
 
