@@ -719,11 +719,11 @@ at the run's end alone, gains a floor of what it judged under the faults, at see
 lead's rulings on 7b's delta review, 14 Nov, with every floor before kept): the commits, follow-ons and outside-work
 storms' from 06ad6a2fe (run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt, -follow-ons- and -outside- beside it,
 in the records), the tenants storm's from 540811a39 (reach-faulted-tenants-540811a39-0-31.txt), 128 floors in all. Over
-the four storms' seeds 0-63 at 540811a39 (main 7b48d5832 merged), 300 s each, ws-5, every one of them holds
-(reach-faulted-all-540811a39-64.txt, its seeds read again by the tip's reader), and at the landing's tip check 62 holds
-them (FINAL_62). Red there, each in a class above: the commits storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants
-storm's 42 and 53 (`policy_holds` on a repeat's receipt, held for Sesh) and the outside-work storm's 60 (its setup,
-DST-FINDINGS 230's class); the follow-ons storm passes 64 of 64.
+the four storms' seeds 0-63 at 540811a39 (main 7b48d5832 merged), 300 s each, ws-5, every one of them holds (those
+seeds, reach-faulted-all-540811a39-64.txt, read by this landing's reader: reach-floors-128-540811a39.txt), and check 62
+at the landing's own tree holds them (its commit message gives the run). Red there, each in a class above: the commits
+storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants storm's 42 and 53 (`policy_holds` on a repeat's receipt, held
+for Sesh) and the outside-work storm's 60 (its setup, DST-FINDINGS 230's class); the follow-ons storm passes 64 of 64.
 
 The follow-ons storm gains `every_move_checked_at_its_position`'s fires half as a floor of its own (12 of 64),
 S-LOG-01's judge on fires at home there. Seven plants written for its home judges are kept in the records, not filed
