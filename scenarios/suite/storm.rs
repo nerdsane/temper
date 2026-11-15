@@ -1156,6 +1156,33 @@ impl Judge {
         Ok(())
     }
 
+    /// What each invariant has judged so far, by its kinds (`Invariant::judged`), in the order of `invariants`.
+    fn judged_now(&self) -> Vec<Vec<(&'static str, u64)>> {
+        self.invariants.iter().map(|invariant| invariant.judged()).collect()
+    }
+
+    /// What each invariant that names what it judges has judged since `before` (`judged_now`), as `<invariant> judged
+    /// <count> <kind>, ...`, every kind of its own named, those it judged none of since as 0.
+    fn judged_since(&self, before: &[Vec<(&'static str, u64)>]) -> Vec<String> {
+        let mut said = vec![];
+        for (at, invariant) in self.invariants.iter().enumerate() {
+            let now = invariant.judged();
+            if now.is_empty() {
+                continue;
+            }
+            let was = before.get(at).map_or(&[][..], Vec::as_slice);
+            let each: Vec<String> = now
+                .iter()
+                .map(|(kind, count)| {
+                    let then = was.iter().find(|(one, _)| one == kind).map_or(0, |(_, then)| *then);
+                    format!("{} {kind}", count.saturating_sub(then))
+                })
+                .collect();
+            said.push(format!("{} judged {}", invariant.name(), each.join(", ")));
+        }
+        said
+    }
+
     /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
     /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
     /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing. And for each
@@ -2585,6 +2612,8 @@ impl Run {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
         self.across.begin();
+        // What each invariant had judged as the faults began, so the storm can say what each judged under them.
+        let as_the_faults_began = self.judge.judged_now();
         if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach {
                 steps_back: self.shape.steps_a_new_holder_back,
@@ -2611,6 +2640,11 @@ impl Run {
         // `temper-v2 dst` reads past as a note, and which the trace holds nothing of (the reach floors read it).
         if let Some(reach) = self.reach.take() {
             eprintln!("note: seed {} reach: {}", self.swarm.seed, reach.summary());
+        }
+        // What each invariant judged from the faults' beginning to here, the storm's end, not the setup's work before
+        // them nor the quiet phase's after: one line each on stderr, read past as a note (the reach floors read it).
+        for said in self.judge.judged_since(&as_the_faults_began) {
+            eprintln!("note: seed {} judged under faults: {said}", self.swarm.seed);
         }
         Ok(())
     }
@@ -2906,7 +2940,9 @@ impl Run {
     /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
     /// its work done and the seed's faults drawn meanwhile (`Sim::pass`), so that a timer the storm's apps arm comes due
     /// under them. It names every node of the run, not only those up as it begins, so that one that comes back meanwhile
-    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends.
+    /// runs as soon as it is up, as grants_wait.rs passes its time. The fronts take no turn until the pass ends, as in
+    /// temperd's own storm a time step is one step of its own (vendor/temperd/crates/dst/src/scenarios/mod.rs,
+    /// `StormKind::Advance` and `StormKind::LeaseJump`), in which its client takes no step of its own.
     fn time_passes(&mut self) -> Result<(), Failure> {
         let ms = TIME_MS[self.time_draw.choose(TIME_MS.len())];
         let every = self.swarm.nodes.clone();
