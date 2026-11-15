@@ -2087,7 +2087,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         })
         .collect();
     // The longest first, by each plant's seconds in the newest record of it here, and one with none before all of
-    // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it.
+    // those; the clean runs before any plant, each ordered by the seconds of the plants that wait on it. A bench then
+    // takes the first of a check it has run before the first, once some bench has started the first's check
+    // (`Left::next`).
     let secs = last_secs(&state, None);
     let took = |plant: &Plant| {
         secs.get(&format!("{}/{}", plant.id, plant.name))
@@ -2109,6 +2111,7 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         clean: clean.into(),
         plants,
         waiting: to_run.iter().copied().collect(),
+        started: BTreeSet::new(),
         failed: None,
     });
     let answered = Condvar::new();
@@ -2130,8 +2133,8 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
                         Job::Wait => drop(answered.wait(now).unwrap_or_else(PoisonError::into_inner)),
                         Job::Clean(check) => {
                             drop(now);
-                            ran.insert(check);
                             let running = Running { left, answered, check };
+                            ran.insert(check);
                             let started = Instant::now();
                             match bench.clean_answer(check, results, is_storm(check), by_line(check)) {
                                 Ok(base) => {
@@ -2207,11 +2210,13 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
 }
 
 /// What is left of a plant run, which its benches share: the checks still to run on the clean tree, the plants not yet
-/// started, the checks whose clean answer is not in yet, and the first error a clean run ended with.
+/// started, the checks whose clean answer is not in yet, the checks some bench has started a run of, and the first
+/// error a clean run ended with.
 struct Left<'a> {
     clean: VecDeque<&'a str>,
     plants: Vec<&'a Plant>,
     waiting: BTreeSet<&'a str>,
+    started: BTreeSet<&'a str>,
     failed: Option<String>,
 }
 
@@ -2223,32 +2228,41 @@ enum Job<'a> {
 }
 
 impl<'a> Left<'a> {
-    /// A bench's next job: a check's clean run while one is left to start, else the first plant left whose check's
-    /// answer is in, so that no plant waits on another check's clean run, and the first of those whose check this
-    /// bench has run (`ran`) while one is left. A check's own builds (47-determinism's linted targets, 45-app-input's
-    /// MIR build, the libraries a script builds under its own name) stay in the bench's target, so its first run on a
-    /// bench builds them whole and a later one only what changed since: at d07334995 a check's first runs on a bench
-    /// took 16,467 bench-seconds of 70-plants and its later runs 6,571. A bench waits while every plant left waits on
-    /// a clean run still going, and is done once nothing is left or a clean run failed. A failed clean run ends the
-    /// plant run with that error and records no verdict, as before; the plants already going finish first, and what
-    /// they print counts for nothing. Which bench runs what, and when, changes how a plant is judged in nothing: it is
-    /// judged against its own check's clean answer, on a bench of its own. Only an answer that rests on time or memory
-    /// (a script's own time limit, `SEED_MINUTES`, the box's memory) can fall another way under other load, as it can
-    /// between two runs of one tool.
+    /// A bench's next job: a check's clean run while one is left to start, else a plant whose check's answer is in, so
+    /// that no plant waits on another check's clean run: the first left (the longest by the records) when no bench has
+    /// started a run of its check, else the first of a check this bench has run (`ran`), else the first. A check's own
+    /// builds (47-determinism's linted targets, 45-app-input's MIR build, the libraries a script builds under its own
+    /// name) stay in the bench's target, so a plant run's first run of a check on a bench builds what changed since
+    /// that bench last ran it, often all of it, and a later one only what the plant before changed: in the 70-plants
+    /// split at d07334995 (ws-4 and ws-10, four benches each), by phase samples every 5 s, 47-determinism's 4 first
+    /// runs on a bench took 769 s each and its 10 later ones 183 s, 45-app-input's 553 s and 130 s. A bench waits while
+    /// every plant left waits on a clean run still going, and is done once nothing is left or a clean run failed. A
+    /// failed clean run ends the plant run with that error and records no verdict, as before; the plants already going
+    /// finish first, and what they print counts for nothing. Which bench runs what, and when, changes how a plant is
+    /// judged in nothing: it is judged against its own check's clean answer, on a bench of its own. Only an answer that
+    /// rests on time or memory (a script's own time limit, `SEED_MINUTES`, the box's memory) can fall another way under
+    /// other load, as it can between two runs of one tool.
     fn next(&mut self, ran: &BTreeSet<&str>) -> Job<'a> {
         if self.failed.is_some() {
             return Job::Done;
         }
         if let Some(check) = self.clean.pop_front() {
+            self.started.insert(check);
             return Job::Clean(check);
         }
         let ready = |plant: &&Plant| !self.waiting.contains(plant.check.as_str());
+        let first = self.plants.iter().position(ready);
         let warm = self
             .plants
             .iter()
             .position(|plant| ready(plant) && ran.contains(plant.check.as_str()));
-        match warm.or_else(|| self.plants.iter().position(ready)) {
-            Some(at) => Job::Plant(self.plants.remove(at)),
+        let unstarted = first.filter(|&at| !self.started.contains(self.plants[at].check.as_str()));
+        match unstarted.or(warm).or(first) {
+            Some(at) => {
+                let plant = self.plants.remove(at);
+                self.started.insert(plant.check.as_str());
+                Job::Plant(plant)
+            }
             None if self.plants.is_empty() => Job::Done,
             None => Job::Wait,
         }
