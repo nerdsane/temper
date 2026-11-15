@@ -2587,9 +2587,9 @@ impl Run {
     pub fn storm(&mut self) -> Result<(), Failure> {
         self.set_up_before_the_faults()?;
         self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        self.across.begin();
         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
         let as_the_faults_began = self.judge.judged_now();
-        self.across.begin();
         if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach::default());
         }

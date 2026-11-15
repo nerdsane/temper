@@ -2,14 +2,14 @@
 # after the setup is still begin_faults; the guard must fail it by what the storm runs before its faults begin.
 # expect: decision 207: scenarios/suite/storm.rs reaches a_step before the storm's faults begin, by way of storm
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
-index f081f9de5..94234efce 100644
+index d14a126f5..e64b9c045 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
-@@ -1943,6 +1943,7 @@ impl Run {
+@@ -2585,6 +2585,7 @@ impl Run {
      /// install path asked under faults is the written schedules' setups', which start under the seed's faults
      /// (`Run::start`, `Run::start_holding`).
      pub fn storm(&mut self) -> Result<(), Failure> {
 +        self.a_step()?;
          self.set_up_before_the_faults()?;
          self.sim.begin_faults().map_err(|why| self.failed(why))?;
-         self.across.begin();
+         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
