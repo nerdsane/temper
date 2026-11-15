@@ -2,7 +2,7 @@
 # after the setup is still begin_faults; the guard must fail it by what the storm runs before its faults begin.
 # expect: decision 207: scenarios/suite/storm.rs reaches a_step before the storm's faults begin, by way of storm
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
-index d14a126f5..e64b9c045 100644
+index 24429c2c8..4370bed7a 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
 @@ -2585,6 +2585,7 @@ impl Run {
@@ -12,4 +12,4 @@ index d14a126f5..e64b9c045 100644
 +        self.a_step()?;
          self.set_up_before_the_faults()?;
          self.sim.begin_faults().map_err(|why| self.failed(why))?;
-         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
+         self.across.begin();

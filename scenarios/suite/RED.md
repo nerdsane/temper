@@ -714,27 +714,31 @@ whether the setup may wait again on a change that is not its adoption is the set
 Each storm that sets up before its faults says, once its steps drain, what each invariant judged from the faults'
 beginning to the storm's end (`note: seed <n> judged under faults: ...`, storm.rs `Judge::judged_since`), so neither the
 setup's work before them nor the quiet phase's after counts; checks/storm-reach/reach.py reads it as `faulted:`. Every
-home-judge floor of the four storms reads it now, at seeds 0-31's count asked of 0-63 (the lead's ruling on 7b's delta
-review, 14 Nov): the commits, follow-ons and outside-work storms' from 06ad6a2fe
-(run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt, -follow-ons- and -outside- beside it, in the records), the
-tenants storm's from 540811a39 (reach-faulted-tenants-540811a39-0-31.txt). At 540811a39 (main 7b48d5832 merged) the 93
-floors hold over the four storms' seeds 0-63, 300 s each, ws-5 (reach-faulted-all-540811a39-64.txt); with the
-failed-listing fault merged as well (d398be555) they hold too (reach-faulted-all-d398be555-64.txt). Red there, each in a
-class above: the commits storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants storm's 42 and 53 (`policy_holds` on a
-repeat's receipt, held for Sesh) and the outside-work storm's 60 (its setup, DST-FINDINGS 230's class); the follow-ons
-storm passes 64 of 64.
+home-judge floor of the four storms reads it now but `the_key_stays_inside`'s, which judges at the run's end alone, at
+seeds 0-31's count asked of 0-63 (the lead's ruling on 7b's delta review, 14 Nov): the commits, follow-ons and
+outside-work storms' from 06ad6a2fe (run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt, -follow-ons- and
+-outside- beside it, in the records), the tenants storm's from 540811a39 (reach-faulted-tenants-540811a39-0-31.txt). The
+93 floors as they land hold over the four storms' seeds 0-63 at 540811a39 (main 7b48d5832 merged), 300 s each, ws-5, the
+seeds kept in reach-faulted-all-540811a39-64.txt read again by the tip's reader (its rule-11 review's count), and at the
+landing's tip by check 62 itself (FINAL_62); with the failed-listing fault merged as well (d398be555) they hold too. Red
+there, each in a class above: the commits storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants storm's 42 and 53
+(`policy_holds` on a repeat's receipt, held for Sesh) and the outside-work storm's 60 (its setup, DST-FINDINGS 230's
+class); the follow-ons storm passes 64 of 64.
 
-The follow-ons storm gains `every_move_checked_at_its_position`'s fires half as a floor of its own (12 of 64), S-LOG-01's
-judge on fires at home there. Two of its home judges are shown failing by plants filed with their covers lines (route
-`dst`): plants/S-COMMIT-03/a-messages-key-is-worked-out-again.patch, a follow-on's key worked out again from its parent's
-key and step rather than read from its commit, breaks `messages_in_their_senders_order` first on 20 of the 64 clean seeds
-at 540811a39 (7 of 0-31), and plants/S-COMMIT-04/a-message-makes-the-record-it-names.patch, a message to a record nobody
-made running its type's initial move on it, breaks `records_begin_with_their_first_move` first on 11 of them (4 of 0-31), every one a seed where the first plant broke too
-(run/logs/storms/follow-ons-plants-540811a39.log in the records). Five plants of judges whose IDs are routed `proven` or
-`structure` (S-WORK-01 once, S-WORK-02 and S-LOG-01 twice each), which a suite covers line can't name, are kept in the
-records (run/logs/storms/plants-7b/). On the follow-ons storm at 308c0a8c7 (seeds 0-31) and b92b72d8a (32-63) each broke
-its own judge first (plants-7b-1-308c0a8c7.log, plants-7b-2-b92b72d8a.log), and the-fold-reads-two-rows also broke
-`a_later_answer_sees_a_receipt` first on 2 seeds.
+The follow-ons storm gains `every_move_checked_at_its_position`'s fires half as a floor of its own (12 of 64),
+S-LOG-01's judge on fires at home there. Seven plants written for its home judges are kept in the records, not filed
+(run/logs/storms/plants-7b/). Two are of `dst` IDs: plantwriter-7b's S-COMMIT-03
+a-messages-key-is-worked-out-again.patch, a follow-on's key worked out again from its parent's key and step rather than
+read from its commit, breaks `messages_in_their_senders_order` first on 20 of the 64 clean seeds at 540811a39 (7 of
+0-31), and S-COMMIT-04 a-message-makes-the-record-it-names.patch, a message to a record nobody made running its type's
+initial move on it, breaks `records_begin_with_their_first_move` first on 11 of them (4 of 0-31), every one a seed where
+the first plant broke too (run/logs/storms/follow-ons-plants-540811a39.log in the records). Neither breaks its judge on
+seeds 0-3, the clean seeds the plant tool judges a storm plant on (tools/temper-v2/src/plant.rs `clean_seeds`), so
+filed, each would be recorded missed by 70-plants and keep its ID's row from counting; they wait for a cut that breaks
+there, or a ruling on how many clean seeds a storm plant gets. Five are of judges whose IDs are routed `proven` or
+`structure` (S-WORK-01 once, S-WORK-02 and S-LOG-01 twice each), which a suite covers line can't name: on the follow-ons
+storm at 308c0a8c7 (seeds 0-31) and b92b72d8a (32-63) each broke its own judge first (plants-7b-1-308c0a8c7.log,
+plants-7b-2-b92b72d8a.log), and the-fold-reads-two-rows also broke `a_later_answer_sees_a_receipt` first on 2 seeds.
 
 CrashInCommit has no floor at its own measure anywhere on main. The follow-ons storm's floor of it (3 of 64) is dropped
 here, by the lead's ruling under decision 213's update: CrashInCommit's floor, 25 of 64, is the installs storm's (7e),

@@ -65,9 +65,9 @@ commits_and_logs_hold_through_a_storm faulted:every_move_checked_at_its_position
 # fault kind of the families it raises or the design names (the network, stalls, the handler's among them, takeovers,
 # clock skew, the store's conflict and losses, crashes), each held at the seeds the first half of its seed set reached it
 # on, asked of the whole set, as the commits storm's key-again floors were set from a calibration over fewer seeds; its
-# writes under faults the same way; each of its home judges judging something over its seed set; and the messages its
-# own runners send judged in their senders' order the same way, since the install path's two decided messages meet
-# that judge's floor on every seed, whatever the storm's runners do.
+# writes under faults the same way; and each of its home judges judging something under its faults over its seed set
+# (faulted:, the lead's ruling on 7b's delta review), the messages its own runners send judged in their senders' order
+# among them, and the fires half of every_move_checked_at_its_position.
 follow_ons_hold_through_a_storm fired:Partition 24 of 64 | decision 208: the design's storm 2 leans on it (seeds 0-31 at 9cb089004 reached it on 24, asked of 0-63, which reached it on 51: run/logs/storms/reach-follow-ons-9cb089004-0-31.txt in the records)
 follow_ons_hold_through_a_storm fired:MessageLost 23 of 64 | decision 208: the design's storm 2 leans on it (seeds 0-31 at 9cb089004 reached it on 23, asked of 0-63, which reached it on 49: run/logs/storms/reach-follow-ons-9cb089004-0-31.txt in the records)
 follow_ons_hold_through_a_storm fired:MessageDelayed 24 of 64 | decision 208: the design's storm 2 leans on it (seeds 0-31 at 9cb089004 reached it on 24, asked of 0-63, which reached it on 51: run/logs/storms/reach-follow-ons-9cb089004-0-31.txt in the records)
@@ -132,8 +132,9 @@ tenants_and_sign_in_hold_through_a_storm faulted:grants_held_as_told 29 of 64 | 
 # The outside-work storm (decision 208, the design's storm 3: run/audit-13-nov/H-temperd-way-design.md section 2, 7c):
 # each fault kind of the families it raises (crashes, a takeover, the network, the store's losses, slowness), each held
 # at the seeds the first half of its seed set reached it on, asked of the whole set; its writes under faults the same
-# way; and each of its home judges judging something over its seed set, the effects judges on the outside world's
-# attempts and resends, which the storm of every invariant's seed 2 judged none of.
+# way; and each of its home judges judging something under its faults over its seed set (faulted:, the lead's ruling on
+# 7b's delta review), the effects judges on the outside world's attempts and resends, which the storm of every
+# invariant's seed 2 judged none of; the_key_stays_inside judges at the run's end alone, so its floor reads its note.
 outside_work_holds_through_a_storm fired:CrashRestart 31 of 64 | decision 208: the design's storm 3 leans on its family (seeds 0-31 at 46cc355ac reached it on 31, asked of 0-63: run/logs/storms/reach-outside-46cc355ac-0-31.txt in the records)
 outside_work_holds_through_a_storm fired:CrashInCommit 5 of 64 | decision 208: the design's storm 3 names it (seeds 0-31 at 46cc355ac reached it on 5, asked of 0-63: run/logs/storms/reach-outside-46cc355ac-0-31.txt in the records)
 outside_work_holds_through_a_storm fired:CrashBetweenWrites 19 of 64 | decision 208: the design's storm 3 names it (seeds 0-31 at 46cc355ac reached it on 19, asked of 0-63: run/logs/storms/reach-outside-46cc355ac-0-31.txt in the records)

@@ -1141,11 +1141,6 @@ impl Judge {
         Ok(())
     }
 
-    /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
-    /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
-    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing. And for each
-    /// invariant that covers a SPEC ID, how many events it judged in all, in the one form `temper-v2 dst` keeps
-    /// (`judged: <invariant> <count>`), so that a pass on which it judged none counts for none of its covers.
     /// What each invariant has judged so far, by its kinds (`Invariant::judged`), in the order of `invariants`.
     fn judged_now(&self) -> Vec<Vec<(&'static str, u64)>> {
         self.invariants.iter().map(|invariant| invariant.judged()).collect()
@@ -1173,6 +1168,11 @@ impl Judge {
         said
     }
 
+    /// The seed's report of how much each invariant that counts judged, at the run's end: a line on stderr for each,
+    /// which `temper-v2 dst` reads past as a note, and which the trace holds nothing of. One that judged nothing says so
+    /// (`invariant::said_of`). A run that fails before its end look reports nothing, as it passes nothing. And for each
+    /// invariant that covers a SPEC ID, how many events it judged in all, in the one form `temper-v2 dst` keeps
+    /// (`judged: <invariant> <count>`), so that a pass on which it judged none counts for none of its covers.
     fn report(&self, seed: u64) {
         for said in self
             .invariants
