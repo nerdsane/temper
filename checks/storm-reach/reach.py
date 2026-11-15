@@ -72,8 +72,14 @@ JUDGED = re.compile(r'judged: (?P<invariant>\S+) (?P<count>\d+)')
 # count is 0; otherwise each kind as "<count> <kind>" or "<kind>: judged nothing", joined by ", ", and what it counted
 # but did not judge after "; ".
 NOTED = re.compile(r'note: seed (?P<seed>\d+) judged: (?P<invariant>\S+) judged (?P<said>.*)')
+# `note: seed <n> judged under faults: <invariant> judged <count> <kind>, ...`, by scenarios/suite/storm.rs
+# `Run::storm` (`Judge::judged_since`): said once the storm's steps have drained, by every storm that sets up before its
+# faults, for each invariant that names what it judges: how much of each kind it judged from the faults' beginning to
+# the storm's end, so neither the setup's work before them nor the quiet phase's after counts. Each of its kinds is
+# named, as "<count> <kind>", 0 among them.
+FAULTED = re.compile(r'note: seed (?P<seed>\d+) judged under faults: (?P<invariant>\S+) judged (?P<said>.*)')
 
-TAGS = ('fired', 'judged', 'noted', 'reach', 'path')
+TAGS = ('fired', 'judged', 'noted', 'faulted', 'reach', 'path')
 
 
 class Unreadable(Exception):
@@ -99,7 +105,7 @@ class Floor:
         self.decision, self.why = decision, why
         self.kind, _, self.name = tag.partition(':')
         self.what = None
-        if self.kind == 'noted':
+        if self.kind in ('noted', 'faulted'):
             invariant, _, what = self.name.partition(':')
             self.name, self.what = invariant, what or None
 
@@ -153,6 +159,7 @@ class Seed:
         self.reach = None
         self.judged = {}
         self.noted = {}
+        self.faulted = None
 
 
 def landed(field, at):
@@ -214,6 +221,13 @@ def read_seed(path, seed):
             name = judged['invariant']
             said.judged[name] = said.judged.get(name, 0) + int(judged['count'])
             continue
+        faulted = FAULTED.fullmatch(line)
+        if faulted:
+            if int(faulted['seed']) != seed:
+                raise Unreadable(f'{at}: a note of seed {faulted["seed"]}, in the file of seed {seed}')
+            said.faulted = said.faulted or {}
+            said.faulted.setdefault(faulted['invariant'], []).append((at, faulted['said']))
+            continue
         noted = NOTED.fullmatch(line)
         if noted:
             if int(noted['seed']) != seed:
@@ -246,6 +260,24 @@ def noted_count(seed, floor):
     return total
 
 
+def faulted_count(seed, floor):
+    """How many the seed's note says the invariant judged under the faults: in all, or of the floor's kind; None when
+    the seed said no such note at all (it ended before its storm's steps drained), 0 when it said none of this one."""
+    if seed.faulted is None:
+        return None
+    total = 0
+    for at, said in seed.faulted.get(floor.name, []):
+        counts = re.findall(r'(?:^|, )(\d+) ', said)
+        if floor.what is None:
+            total += sum(int(n) for n in counts)
+            continue
+        count = re.search(rf'(?:^|, )(\d+) {re.escape(floor.what)}(?=, |$)', said)
+        if not count:
+            raise Unreadable(f'{at}: {floor.name} names no kind {floor.what!r}: {said[:300]}')
+        total += int(count[1])
+    return total
+
+
 def count_of(seed, floor):
     """How far the seed reached the floor's tag: a count, 0 for none, or None when the seed said no line it is read
     from (a reach line, or the end look's judged lines and notes)."""
@@ -258,6 +290,8 @@ def count_of(seed, floor):
         return int(floor.name in seed.paths)
     if floor.kind == 'reach':
         return None if seed.reach is None else seed.reach[REACH_NAMES[floor.name]]
+    if floor.kind == 'faulted':
+        return faulted_count(seed, floor)
     if floor.kind == 'judged':
         if not seed.judged and not seed.noted:
             return None
@@ -311,6 +345,11 @@ def judge(storm, floors, seeds, directory):
         if none:
             print(f'  said no reach line (ended before the storm\'s steps drained), so they reach no reach: tag: '
                   f'seeds {ranges(none)}')
+    if 'faulted' in wants:
+        none = [s for s, said in finished.items() if said.faulted is None]
+        if none:
+            print(f'  said no note of what was judged under faults (ended before the storm\'s steps drained), so they '
+                  f'reach no faulted: tag: seeds {ranges(none)}')
     if wants & {'judged', 'noted'}:
         none = [s for s, said in finished.items() if not said.judged and not said.noted]
         if none:
@@ -350,6 +389,8 @@ def judge(storm, floors, seeds, directory):
                       f'invariant whose covers name a SPEC ID')
         if floor.kind == 'noted' and not any(floor.name in said.noted for said in finished.values()):
             extra += f'; no finished seed said a note of what {floor.name} judged'
+        if floor.kind == 'faulted' and not any(floor.name in (said.faulted or {}) for said in finished.values()):
+            extra += f'; no finished seed said a note of what {floor.name} judged under faults'
         print(f'{line}: {verdict}{extra}')
     return failed
 
