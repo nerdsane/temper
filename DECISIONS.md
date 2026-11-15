@@ -487,3 +487,11 @@ Marked **Sesh** where Sesh said it. Marked **lead** where Sesh left it to me; ev
    - (g) The pre-push hook allows main, refs/heads/records and branch removals, and nothing else.
 
 219. **Sesh's yes, 14 November, about 12:39 PM New York: "yes to spec on min", then "on main".** Asked as: may two checks skip the root's SPEC.md and DECISIONS.md when they search the whole tree? checks/45-assertion-backends would otherwise find C-10's "antithesis" lines, and 50-ledger's MAY_MENTION_COVERS would otherwise find SPEC's example covers line. Held by review run/reviews/work-spec-on-main-a4a8739d7.md under rule 11's questions 1 and 3. So SPEC.md and DECISIONS.md land on main at the root (work/spec-on-main), with DECISIONS.md re-copied from the records at landing.
+
+220. **Sesh's words, 14 November, about 9:28 PM New York: "ok im goignto sleep keep wotking and oppushing to repo anything thats done dont keep it local and byt morning everything should be in repo cause we will pause work here and team should be able to access what we did so far".** The lead reads them as follows, and Sesh may correct any part:
+   - (a) Work pauses after tonight. By morning, nothing done stays only on the laptop or the workspaces.
+   - (b) Everything that can land lands on main through pushf, with its reviews, tonight.
+   - (c) Work that is built but held, waiting on one of Sesh's answers or on rule 11, can't go to main. It goes onto the `records` branch as a complete git bundle of every local branch with unlanded commits, plus a patch series and a one-line index entry per held branch (what it is, its tip, what it waits on), so the team can read it and land it later.
+   - (d) The records branch is synced again at the end of the night: decisions, held-for-sesh, the board, reviews, logs, handoff notes and the morning page. DECISIONS.md on main is re-copied too.
+   - (e) Docs on main are refreshed one last time against what's on main by morning.
+   - (f) Nothing goes to GitHub as a branch other than main and records (decision 218), and the corpus clones on records stay as they are until Sesh answers.
