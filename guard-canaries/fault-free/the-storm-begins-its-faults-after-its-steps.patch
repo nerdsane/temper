@@ -2,20 +2,20 @@
 # fail it: the call after the storm's setup must be begin_faults.
 # expect: decision 207: in scenarios/suite/storm.rs storm, the call after set_up_before_the_faults must be begin_faults; it is begin
 diff --git a/scenarios/suite/storm.rs b/scenarios/suite/storm.rs
-index f571367c4..eec76390c 100644
+index aac20d4fc..a427f89e8 100644
 --- a/scenarios/suite/storm.rs
 +++ b/scenarios/suite/storm.rs
-@@ -2317,7 +2317,6 @@ impl Run {
+@@ -2583,7 +2583,6 @@ impl Run {
      /// (`Run::start`, `Run::start_holding`).
      pub fn storm(&mut self) -> Result<(), Failure> {
          self.set_up_before_the_faults()?;
 -        self.sim.begin_faults().map_err(|why| self.failed(why))?;
          self.across.begin();
          if self.shape.asks_again_in_the_quiet {
-             self.reach = Some(Reach::default());
-@@ -2325,6 +2324,7 @@ impl Run {
-         for _ in 0..self.swarm.steps {
-             self.a_step()?;
+             self.reach = Some(Reach {
+@@ -2597,6 +2596,7 @@ impl Run {
+                 self.after_a_takeover()?;
+             }
          }
 +        self.sim.begin_faults().map_err(|why| self.failed(why))?;
          eprintln!("note: seed {} callers across: {}", self.swarm.seed, self.across.said());
