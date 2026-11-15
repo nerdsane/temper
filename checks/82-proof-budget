@@ -24,9 +24,17 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
 # Built from a copy, as checks/48-explorer-search builds it, and for the same reason.
-program="$scratch/program"
-mkdir -p "$program" || exit 2
-cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
-sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
+# The copy stays in one place in the build directory, each file with its time in the tree, so cargo builds the program
+# again only when what it is built from changed: copied to a new directory each run, it was built whole every time
+# (111 CPU seconds, 23 s, at d941ed695 on ws-8).
+program="$CARGO_TARGET_DIR/checks/${0##*/}/program"
+rm -rf "$program/src" && mkdir -p "$program" || exit 2
+cp -rp checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
+sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml.new" || exit 2
+if cmp -s "$program/Cargo.toml.new" "$program/Cargo.toml"; then
+    rm "$program/Cargo.toml.new" || exit 2
+else
+    mv "$program/Cargo.toml.new" "$program/Cargo.toml" || exit 2
+fi
 cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
 "$CARGO_TARGET_DIR/release/explorer-check" proof-budget "$tools" "$scratch"
