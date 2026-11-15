@@ -27,6 +27,6 @@ trap 'rm -rf "$scratch"' EXIT
 # Built from a copy, starting from its pinned lock file. So a crate of ours gaining a dependency neither
 # stops this program from building nor changes the tree.
 # One copy for the three scripts that build it, under a lock held to the end (checks/explorer/program.sh).
-. checks/explorer/program.sh
+. checks/explorer/program.sh || exit 2
 cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
 "$CARGO_TARGET_DIR/release/explorer-check" "${1:-search}" "$scratch"

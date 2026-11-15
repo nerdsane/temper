@@ -5,7 +5,8 @@
 # file its last build read is newer than that build. So a file of the copy is written again only when its content
 # differs from the tree's, and then carries the time it was written, after any build that read the one before; a file
 # the tree no longer has is removed. The copy, the build and the run hold one lock (descriptor 9, until the script
-# ends), so no other run changes the copy or the program between them.
+# ends), so no other run changes the copy or the program between them. A failing `find` stops it only under the
+# caller's `set -o pipefail`, which each of the three sets.
 program="$CARGO_TARGET_DIR/checks/explorer-program"
 mkdir -p "$program" || exit 2
 exec 9>"$program.lock" || exit 2
