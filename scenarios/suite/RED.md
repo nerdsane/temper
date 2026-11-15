@@ -713,17 +713,17 @@ whether the setup may wait again on a change that is not its adoption is the set
 
 Each storm that sets up before its faults says, once its steps drain, what each invariant judged from the faults'
 beginning to the storm's end (`note: seed <n> judged under faults: ...`, storm.rs `Judge::judged_since`), so neither the
-setup's work before them nor the quiet phase's after counts; checks/storm-reach/reach.py reads it as `faulted:`. Every
-home-judge floor of the four storms reads it now but `the_key_stays_inside`'s, which judges at the run's end alone, at
-seeds 0-31's count asked of 0-63 (the lead's ruling on 7b's delta review, 14 Nov): the commits, follow-ons and
-outside-work storms' from 06ad6a2fe (run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt, -follow-ons- and
--outside- beside it, in the records), the tenants storm's from 540811a39 (reach-faulted-tenants-540811a39-0-31.txt). The
-93 floors as they land hold over the four storms' seeds 0-63 at 540811a39 (main 7b48d5832 merged), 300 s each, ws-5, the
-seeds kept in reach-faulted-all-540811a39-64.txt read again by the tip's reader (its rule-11 review's count), and at the
-landing's tip by check 62 itself (FINAL_62); with the failed-listing fault merged as well (d398be555) they hold too. Red
-there, each in a class above: the commits storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants storm's 42 and 53
-(`policy_holds` on a repeat's receipt, held for Sesh) and the outside-work storm's 60 (its setup, DST-FINDINGS 230's
-class); the follow-ons storm passes 64 of 64.
+setup's work before them nor the quiet phase's after counts; checks/storm-reach/reach.py reads it as `faulted:`. Beside
+every floor the four storms held before, each kept as it was, each home judge but `the_key_stays_inside`, which judges
+at the run's end alone, gains a floor of what it judged under the faults, at seeds 0-31's count asked of 0-63 (the
+lead's rulings on 7b's delta review, 14 Nov, with every floor before kept): the commits, follow-ons and outside-work
+storms' from 06ad6a2fe (run/logs/storms/reach-faulted-commits-06ad6a2fe-0-31.txt, -follow-ons- and -outside- beside it,
+in the records), the tenants storm's from 540811a39 (reach-faulted-tenants-540811a39-0-31.txt), 128 floors in all. Over
+the four storms' seeds 0-63 at 540811a39 (main 7b48d5832 merged), 300 s each, ws-5, every one of them holds
+(reach-faulted-all-540811a39-64.txt, its seeds read again by the tip's reader), and at the landing's tip check 62 holds
+them (FINAL_62). Red there, each in a class above: the commits storm's 28, 34 and 59 (`a_log_has_no_gap`), the tenants
+storm's 42 and 53 (`policy_holds` on a repeat's receipt, held for Sesh) and the outside-work storm's 60 (its setup,
+DST-FINDINGS 230's class); the follow-ons storm passes 64 of 64.
 
 The follow-ons storm gains `every_move_checked_at_its_position`'s fires half as a floor of its own (12 of 64),
 S-LOG-01's judge on fires at home there. Seven plants written for its home judges are kept in the records, not filed
@@ -740,9 +740,10 @@ there, or a ruling on how many clean seeds a storm plant gets. Five are of judge
 storm at 308c0a8c7 (seeds 0-31) and b92b72d8a (32-63) each broke its own judge first (plants-7b-1-308c0a8c7.log,
 plants-7b-2-b92b72d8a.log), and the-fold-reads-two-rows also broke `a_later_answer_sees_a_receipt` first on 2 seeds.
 
-CrashInCommit has no floor at its own measure anywhere on main. The follow-ons storm's floor of it (3 of 64) is dropped
-here, by the lead's ruling under decision 213's update: CrashInCommit's floor, 25 of 64, is the installs storm's (7e),
-and 7e waits on Sesh's answer to run/held-for-sesh.md's 5:03 PM row. Until 7e lands, the focused storms floor it only at
-what each reached: the outside-work storm at 5 of 64 and the tenants storm at 2 of 64. Its last measures: the commits
-storm 6 of 64 at 91537d884 and 3 of 64 at 540811a39 (0 of 0-31 there); the follow-ons storm 6 of 64 at 9cb089004 and at
-540811a39, 1 of 64 with the failed-listing fault in (d398be555); the installs storm 13 of 32 at 3f7f94753.
+CrashInCommit's floor of 25 of 64 is still met nowhere on main (the commits storm's section above): it is the installs
+storm's (7e), which waits on Sesh's answer to run/held-for-sesh.md's 5:03 PM row. The focused storms floor it at what
+each reached: the follow-ons storm at 3 of 64, kept here, the outside-work storm at 5 and the tenants storm at 2. With
+the failed-listing fault merged (d398be555) the follow-ons storm reaches it on 1 seed of 64, below its 3, so that fault
+lands only with Sesh's answer to the 7:18 PM row. Its last measures: the commits storm 6 of 64 at 91537d884 and 3 of 64
+at 540811a39 (0 of 0-31 there); the follow-ons storm 6 of 64 at 9cb089004 and at 540811a39; the installs storm 13 of 32
+at 3f7f94753.
