@@ -2196,7 +2196,9 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         .map(|(check, secs)| format!("{check} {} {secs}\n", now()))
         .collect();
     // Only the split's weights read it, so a run whose verdicts are recorded ends as before even if this can't be.
-    record(&state, CLEAN_RECORDS, &head, &cleaned).ok();
+    if !cleaned.is_empty() {
+        record(&state, CLEAN_RECORDS, &head, &cleaned).ok();
+    }
     Ok(ok)
 }
 
@@ -2288,11 +2290,11 @@ fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
 /// happens on one machine only, once, and each plant is judged there against its own check's clean answer, as in a run
 /// of all of them on one machine. Each plant counts as its seconds in the newest record of it here (`last_secs`); one
 /// with none as the mean of its check's plants that have one, or with none of those as the median of every chosen plant
-/// that has one, and each as at least 1; and each check's clean run as its newest record gives it (`clean_secs`, none
-/// without one). The checks go longest first by that sum, the name first on a tie, each to the share with the fewest
-/// seconds so far, the lowest on a tie. Every share reads the same plants at the same
-/// commit, and the same records once the background checks give each machine the records of the machine that keeps
-/// them, so the shares together take each check once. Which share takes a check changes how its plants are judged in
+/// that has one, and each as at least 1; and each check's newest clean run recorded here, at any commit (`clean_secs`,
+/// none without one). The checks go longest first by that sum, the name first on a tie, each to the share with the
+/// fewest seconds so far, the lowest on a tie. Every share reads the same plants at the same commit, and the same
+/// records once the background checks give each machine the records of the machine that keeps them, so the shares
+/// together take each check once. Which share takes a check changes how its plants are judged in
 /// nothing: it is the split of one run's work over machines, as the benches split a run's on one machine.
 fn share_of<'a>(
     chosen: &[&'a Plant],
@@ -2319,7 +2321,7 @@ fn share_of<'a>(
         let sum = by_check.entry(plant.check.as_str()).or_default();
         *sum = sum.saturating_add(took);
     }
-    // And each check's run on the clean tree, which its share makes once, as its newest record gives it.
+    // And each check's newest run on the clean tree recorded here, which its share makes once where it runs one.
     for (check, sum) in &mut by_check {
         *sum = sum.saturating_add(clean.get(*check).copied().unwrap_or(0));
     }
