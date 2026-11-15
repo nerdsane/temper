@@ -2012,7 +2012,11 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     let chosen = match share {
         Some((at, of)) => {
             // The split reads every record but this commit's own, which a share's run adds to as it ends.
-            let (checks, split) = share_of(&chosen, &last_secs(&state, Some(head.as_str())), at, of);
+            let records = (
+                &last_secs(&state, Some(head.as_str())),
+                &clean_secs(&state, Some(head.as_str())),
+            );
+            let (checks, split) = share_of(&chosen, records, at, of);
             let named: Vec<&str> = checks
                 .iter()
                 .map(|check| if check.is_empty() { "-" } else { check })
@@ -2109,10 +2113,12 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
     });
     let answered = Condvar::new();
     let done = Mutex::new(Vec::new());
+    let cleaned = Mutex::new(Vec::new());
     let working = AtomicUsize::new(benches.len());
     thread::scope(|scope| {
         for (slot, bench) in benches.iter().enumerate() {
             let (left, answered, done, bases, working) = (&left, &answered, &done, &bases, &working);
+            let cleaned = &cleaned;
             let (results, is_storm, by_line, head) = (&results, &is_storm, &by_line, &head);
             scope.spawn(move || {
                 while bench.room(slot, working) {
@@ -2123,8 +2129,12 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
                         Job::Clean(check) => {
                             drop(now);
                             let running = Running { left, answered, check };
+                            let started = Instant::now();
                             match bench.clean_answer(check, results, is_storm(check), by_line(check)) {
                                 Ok(base) => {
+                                    if let Ok(mut cleaned) = cleaned.lock() {
+                                        cleaned.push((check, started.elapsed().as_secs()));
+                                    }
                                     if let Base::Seeds(clean) = &base {
                                         println!("{}", clean.shown(check, head));
                                     }
@@ -2179,7 +2189,16 @@ pub fn plant_cmd(args: &[String]) -> Result<bool> {
         ));
         ok &= *verdict == "caught" || *verdict == UNCONFIRMED;
     }
-    record(&state, &head, &lines)?;
+    record(&state, "plants", &head, &lines)?;
+    let cleaned = cleaned.into_inner().unwrap_or_default();
+    let cleaned: String = cleaned
+        .iter()
+        .map(|(check, secs)| format!("{check} {} {secs}\n", now()))
+        .collect();
+    // Only the split's weights read it, so a run whose verdicts are recorded ends as before even if this can't be.
+    if !cleaned.is_empty() {
+        record(&state, CLEAN_RECORDS, &head, &cleaned).ok();
+    }
     Ok(ok)
 }
 
@@ -2271,14 +2290,15 @@ fn share_arg(rest: &[String]) -> Result<Option<(usize, usize)>> {
 /// happens on one machine only, once, and each plant is judged there against its own check's clean answer, as in a run
 /// of all of them on one machine. Each plant counts as its seconds in the newest record of it here (`last_secs`); one
 /// with none as the mean of its check's plants that have one, or with none of those as the median of every chosen plant
-/// that has one, and each as at least 1. The checks go longest first by their plants' sum, the name first on a tie, each
-/// to the share with the fewest seconds so far, the lowest on a tie. Every share reads the same plants at the same
-/// commit, and the same records once the background checks give each machine the records of the machine that keeps
-/// them, so the shares together take each check once. Which share takes a check changes how its plants are judged in
+/// that has one, and each as at least 1; and each check's newest clean run recorded here, at any commit (`clean_secs`,
+/// none without one). The checks go longest first by that sum, the name first on a tie, each to the share with the
+/// fewest seconds so far, the lowest on a tie. Every share reads the same plants at the same commit, and the same
+/// records once the background checks give each machine the records of the machine that keeps them, so the shares
+/// together take each check once. Which share takes a check changes how its plants are judged in
 /// nothing: it is the split of one run's work over machines, as the benches split a run's on one machine.
 fn share_of<'a>(
     chosen: &[&'a Plant],
-    secs: &HashMap<String, u64>,
+    (secs, clean): (&HashMap<String, u64>, &HashMap<String, u64>),
     at: usize,
     of: usize,
 ) -> (BTreeSet<&'a str>, (usize, u64)) {
@@ -2301,6 +2321,10 @@ fn share_of<'a>(
         let sum = by_check.entry(plant.check.as_str()).or_default();
         *sum = sum.saturating_add(took);
     }
+    // And each check's newest run on the clean tree recorded here, which its share makes once where it runs one.
+    for (check, sum) in &mut by_check {
+        *sum = sum.saturating_add(clean.get(*check).copied().unwrap_or(0));
+    }
     let mut checks: Vec<(&str, u64)> = by_check.into_iter().collect();
     checks.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let split = (
@@ -2321,6 +2345,33 @@ fn share_of<'a>(
         }
     }
     (taken, split)
+}
+
+/// Where a plant run records how long each check's run on the clean tree took, one line a clean run,
+/// `<check> <time> <secs>`, under the commit: read only by `share_of`, to weigh each check, never by a verdict or the
+/// ledger.
+const CLEAN_RECORDS: &str = "plants-clean";
+
+/// Each check's seconds on the clean tree as the newest record of it here gives them (`CLEAN_RECORDS`), but for the
+/// record of the commit `leave_out` names.
+fn clean_secs(state: &Path, leave_out: Option<&str>) -> HashMap<String, u64> {
+    let entries = fs::read_dir(state.join(CLEAN_RECORDS)).into_iter().flatten().flatten();
+    let entries = entries.filter(|entry| leave_out.is_none_or(|commit| entry.file_name() != commit));
+    let mut records: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    records.sort();
+    let mut secs = HashMap::new();
+    for (_, record) in records {
+        for line in fs::read_to_string(record).unwrap_or_default().lines() {
+            if let [check, _, took] = line.split(' ').collect::<Vec<_>>()[..]
+                && let Ok(took) = took.parse()
+            {
+                secs.insert(check.to_string(), took);
+            }
+        }
+    }
+    secs
 }
 
 /// Each plant's seconds as the newest record of it here gives them (`record`), by its ID and name, but for the record of
@@ -2346,8 +2397,10 @@ fn last_secs(state: &Path, leave_out: Option<&str>) -> HashMap<String, u64> {
     secs
 }
 
-fn record(state: &Path, commit: &str, lines: &str) -> Result<()> {
-    let dir = state.join("plants");
+/// Adds these lines to this commit's record in this directory of the state directory: `plants`, each plant's verdict
+/// (`<ID>/<name> <check> <verdict> <time> <secs>`), which the ledger reads; `CLEAN_RECORDS`, each clean run's seconds.
+fn record(state: &Path, dir: &str, commit: &str, lines: &str) -> Result<()> {
+    let dir = state.join(dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut file = fs::OpenOptions::new()
         .create(true)
