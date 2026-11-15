@@ -2229,19 +2229,20 @@ enum Job<'a> {
 
 impl<'a> Left<'a> {
     /// A bench's next job: a check's clean run while one is left to start, else a plant whose check's answer is in, so
-    /// that no plant waits on another check's clean run: the first left (the longest by the records) when no bench has
-    /// started a run of its check, else the first of a check this bench has run (`ran`), else the first. A check's own
-    /// builds (47-determinism's linted targets, 45-app-input's MIR build, the libraries a script builds under its own
-    /// name) stay in the bench's target, so a plant run's first run of a check on a bench builds what changed since
-    /// that bench last ran it, often all of it, and a later one only what the plant before changed: in the 70-plants
-    /// split at d07334995 (ws-4 and ws-10, four benches each), by phase samples every 5 s, 47-determinism's 4 first
-    /// runs on a bench took 769 s each and its 10 later ones 183 s, 45-app-input's 553 s and 130 s. A bench waits while
-    /// every plant left waits on a clean run still going, and is done once nothing is left or a clean run failed. A
-    /// failed clean run ends the plant run with that error and records no verdict, as before; the plants already going
-    /// finish first, and what they print counts for nothing. Which bench runs what, and when, changes how a plant is
-    /// judged in nothing: it is judged against its own check's clean answer, on a bench of its own. Only an answer that
-    /// rests on time or memory (a script's own time limit, `SEED_MINUTES`, the box's memory) can fall another way under
-    /// other load, as it can between two runs of one tool.
+    /// that no plant waits on another check's clean run: the first left (the longest by the records, one with none
+    /// first) when no bench has started a run of its check, else the first of a check this bench has run (`ran`), else
+    /// the first. A check's own builds (47-determinism's linted targets, 45-app-input's MIR build, the libraries a
+    /// script builds under its own name) stay in the bench's target, so a plant run's first run of a check on a bench
+    /// builds what changed since that bench last ran it, often all of it, and a later one only what the plants since
+    /// its last run there, and this one, changed: in the 70-plants split at d07334995 (ws-4 and ws-10, four benches
+    /// each), by phase samples every 5 s, 47-determinism's 4 first runs on a bench took 769 s on average and its 10
+    /// later ones 183 s, 45-app-input's 4 first runs 553 s and its 4 later ones 130 s. A bench waits while every plant
+    /// left waits on a clean run still going, and is done once nothing is left or a clean run failed. A failed clean
+    /// run ends the plant run with that error and records no verdict, as before; the plants already going finish first,
+    /// and what they print counts for nothing. Which bench runs what, and when, changes how a plant is judged in
+    /// nothing: it is judged against its own check's clean answer, on a bench of its own. Only an answer that rests on
+    /// time or memory (a script's own time limit, `SEED_MINUTES`, the box's memory) can fall another way under other
+    /// load, as it can between two runs of one tool.
     fn next(&mut self, ran: &BTreeSet<&str>) -> Job<'a> {
         if self.failed.is_some() {
             return Job::Done;
