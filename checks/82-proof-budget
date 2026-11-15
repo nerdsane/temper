@@ -24,9 +24,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
 # Built from a copy, as checks/48-explorer-search builds it, and for the same reason.
-program="$scratch/program"
-mkdir -p "$program" || exit 2
-cp -r checks/explorer/Cargo.lock checks/explorer/src "$program" || exit 2
-sed "s|\.\./\.\./crates|$PWD/crates|" checks/explorer/Cargo.toml >"$program/Cargo.toml" || exit 2
+# One copy for the three scripts that build it, under a lock held to the end (checks/explorer/program.sh).
+. checks/explorer/program.sh || exit 2
 cargo build -q --release --offline --manifest-path "$program/Cargo.toml" || exit 2
 "$CARGO_TARGET_DIR/release/explorer-check" proof-budget "$tools" "$scratch"

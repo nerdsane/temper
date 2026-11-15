@@ -1000,7 +1000,7 @@ fn what_broke(line: &str, check: &str) -> String {
     let said = after_transition(said);
     let named = said
         .split_once(" (")
-        .filter(|(name, rest)| is_plain_name(name) && rest.contains(") broke: "));
+        .filter(|(name, rest)| is_plain_name(name) && BROKE.iter().any(|words| rest.contains(words)));
     named.map_or_else(|| said.to_string(), |(name, _)| name.to_string())
 }
 
@@ -1203,6 +1203,12 @@ fn after_transition(said: &str) -> &str {
     tail.unwrap_or(said)
 }
 
+/// What a suite scenario says past an invariant's covers when it broke: at a step, or at the run's end, where the storm
+/// judges what it holds once its quiet phase is over (scenarios/suite/storm.rs, "broke at the run's end"; since
+/// 7b464801e, 11 November). Each is a break of that invariant.
+const BROKE: [&str; 2] = [") broke: ", ") broke at the run's end: "];
+
+/// Whether a failed seed's line says this invariant broke first: its name, then its covers, then `BROKE`'s words.
 fn broke(line: &str, check: &str, invariant: &str) -> bool {
     let Some(said) = failed_seed(line, check) else {
         return false;
@@ -1211,7 +1217,11 @@ fn broke(line: &str, check: &str, invariant: &str) -> bool {
     let Some(covers) = said.strip_prefix(&format!("{invariant} (")) else {
         return false;
     };
-    covers.find(") broke: ").is_some_and(|end| !covers[..end].contains('('))
+    BROKE
+        .iter()
+        .filter_map(|words| covers.find(words))
+        .min()
+        .is_some_and(|end| !covers[..end].contains('('))
 }
 
 type Case<'a> = (&'a str, &'a str, Option<&'a str>, i32, &'a str, &'a str);
@@ -1227,7 +1237,16 @@ pub fn judged_cases() -> (usize, Vec<String>) {
         "another_scenario seed 1 trace h FAILED: transition 3: one_holder_at_a_position (S-LOG-01) broke: two";
     let crashed = "a_storm_holds_every_invariant seed 2 CRASHED, which is not red: exit 1 with no failed assertion: \
                    x trace h FAILED: transition 3: one_holder_at_a_position (S-LOG-01) broke: two";
-    let cases: [Case<'_>; 12] = [
+    // A break the storm's end look found (storm.rs `Judge::at_the_end`), in the words it says it in.
+    let at_the_end = "a_storm_holds_every_invariant seed 3 trace h FAILED: transition 41: \
+                      values_sealed_at_their_version (S-DOOR-03) broke at the run's end: two";
+    let inside_at_the_end = "a_storm_holds_every_invariant seed 1 trace h FAILED: transition 3: a_log_has_no_gap () \
+                             broke at the run's end: its text says values_sealed_at_their_version (S-DOOR-03) broke at \
+                             the run's end: two";
+    let crashed_at_the_end = "a_storm_holds_every_invariant seed 2 CRASHED, which is not red: exit 1 with no failed \
+                              assertion: x trace h FAILED: transition 3: values_sealed_at_their_version (S-DOOR-03) \
+                              broke at the run's end: two";
+    let cases: [Case<'_>; 16] = [
         (
             "an assertion, for a plant that names no invariant and no line",
             storm,
@@ -1315,6 +1334,38 @@ pub fn judged_cases() -> (usize, Vec<String>) {
             Some("one_holder_at_a_position"),
             1,
             crashed,
+            "missed",
+        ),
+        (
+            "its invariant broke at the run's end",
+            storm,
+            Some("values_sealed_at_their_version"),
+            1,
+            at_the_end,
+            "caught",
+        ),
+        (
+            "another invariant broke at the run's end",
+            storm,
+            Some("a_log_has_no_gap"),
+            1,
+            at_the_end,
+            "missed",
+        ),
+        (
+            "a break at the run's end named inside another invariant's words",
+            storm,
+            Some("values_sealed_at_their_version"),
+            1,
+            inside_at_the_end,
+            "missed",
+        ),
+        (
+            "a crashed seed whose text holds a break at the run's end",
+            storm,
+            Some("values_sealed_at_their_version"),
+            1,
+            crashed_at_the_end,
             "missed",
         ),
     ];
