@@ -26,18 +26,21 @@
 //! actor writes, which no bundle declares, and of a commit under a bundle the storm did not load, which it counts.
 //!
 //! It names S-COMMIT-01, in part, on plant writer 2's `a-commit-is-stamped-with-its-holders-clock-alone`
-//! (plants/S-COMMIT-01), which stamps every commit of an app actor's log with its holder's clock alone. The written
-//! schedule `a_commit_after_its_new_holders_clock_steps_back` (schedules.rs) places a commit on a new holder whose clock
-//! stepped back behind its actor's last commit time, and with the plant in this judge broke at that commit on each seed
-//! that placed it: seeds 2, 6, 16 and 19 at c1d3c8b0c, and 2 and 6 at main's tree 26951de46 (records:
-//! run/logs/clock-back/). Those runs were the scenarios binary's, by hand: `temper-v2 plant` answers "error" for this
-//! plant today, since the schedule fails clean on most of its seeds (nothing installed or none placed, and seed 2 on
-//! `made_keys_in_the_table`, DST-FINDINGS 227). What the schedule doesn't reach of what it names: the "across a
-//! takeover" half, a new holder's first commit behind its old holder's last, which a claim after a handoff could give
-//! and the schedule doesn't draw; and a registry actor's commits, on this same machine, since no suite app declares a
-//! unique key. Nor does it judge the `now` of reads, who-holds, history and asked moves on these logs, which commit
-//! nothing.
-//! check = "a_commit_after_its_new_holders_clock_steps_back"
+//! (plants/S-COMMIT-01), which stamps every commit of an app actor's log with its holder's clock alone, on the commits
+//! storm, its home. That storm follows one takeover of a counter's record in two with a commit at the new holder, that
+//! holder's clock stepped back and another commit there (storm.rs `Run::a_new_holders_clock_steps_back`), the written
+//! schedule `a_commit_after_its_new_holders_clock_steps_back`'s order, and with the plant in, this judge broke first on
+//! 18 of the 61 clean seeds of 0-63 at 1513833c0: each of the 17 where that race placed, and seed 11, where it placed
+//! none on the clean tree (run/logs/storms/clockback-commits-1513833c0-64.log in the records). Before, on the schedule
+//! alone, it broke at the commit the schedule placed on seeds 2, 6, 16 and 19 at c1d3c8b0c, and 2 and 6 at 26951de46
+//! (run/logs/clock-back/), where `temper-v2 plant` answered "error", the schedule failing clean on most of its seeds.
+//! What the race is not shown to reach of what it names: the "across a takeover" half, a new holder's first commit
+//! behind its old holder's last, which a claim after a handoff, or a clock stepped back between a takeover and the new
+//! holder's first commit, could give; the race draws neither, and the claims after a roll's handoffs the storm reaches
+//! are not shown to commit behind the old holder; and a registry actor's commits, on this same machine, since no suite
+//! app declares a unique key. Nor does it judge the `now` of reads, who-holds, history and asked moves on these
+//! logs, which commit nothing.
+//! check = "commits_and_logs_hold_through_a_storm"
 //! invariant = "commit_time_moves_only_forward"
 //! covers = ["S-COMMIT-01"] owner = "suite-commit-log"
 //! route = "dst"

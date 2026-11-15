@@ -3677,6 +3677,13 @@ impl<M: MakesMachine> Sim<M> {
     pub const fn lease_ms(&self) -> u64 {
         self.cluster.cluster.timing().lease_ms
     }
+    /// How far this node's wall clock is skewed, by the skew steps taken on it since its machine was new, without a
+    /// creep's jump ahead, which is its own and ends by itself: what `FaultKind::ClockSkew` steps a clock from, as
+    /// temperd measures a skew without the jump (vendor/temperd/crates/dst/src/lib.rs, `Step::SkewWall`).
+    #[must_use]
+    pub fn skew_ms(&self, node: u64) -> i64 {
+        self.skews.get(&node).copied().unwrap_or(0)
+    }
     /// How often each kind did harm, and how often a roll began.
     #[must_use]
     pub fn fired(&self) -> BTreeMap<FaultKind, u64> {

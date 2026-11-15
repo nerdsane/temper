@@ -1,4 +1,4 @@
-check: a_commit_after_its_new_holders_clock_steps_back
+check: commits_and_logs_hold_through_a_storm
 invariant: commit_time_moves_only_forward
 by: plantwriter-2
 why: S-COMMIT-01, the entry's variant, made broader than a move: every commit to an app actor's log, a move's and each one the kernel makes there, is stamped with its holder's clock alone, not the later of that clock and the actor's last commit time, so with that clock stepped back within the skew, or after a takeover by a node whose clock is behind, a later commit of the actor carries an earlier time.
