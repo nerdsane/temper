@@ -13,9 +13,10 @@
 set -euo pipefail
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
-# Exit 1 means a rule is broken, so a build that fails has to say something else. At opt-level 2, with debug assertions
-# and overflow checks on as rustc has them at opt-level 0, so the program reads and says the same: at d07334995 its run
-# took 109 s at opt-level 0 and 30 s at 2, and its build 1.4 s and 6.2 s (ws-8, a warm tree).
+# Exit 1 means a rule is broken, so a build that fails has to say something else. The program is built at opt-level 2,
+# with debug assertions and overflow checks on as rustc has them at opt-level 0, so on any input that does not run it
+# out of stack at opt-level 0 it reads and says the same: at d07334995 its run took 109 s at opt-level 0 and 30 s at 2,
+# and its build 1.4 s and 6.2 s (ws-8, a warm tree).
 rustc --edition 2024 -C opt-level=2 -C debug-assertions=on -C overflow-checks=on -o "$built/app-input" \
     tools/temper-v2/src/structure/app_input.rs || exit 2
 "$built/app-input"
