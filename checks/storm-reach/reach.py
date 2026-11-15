@@ -43,13 +43,17 @@ KIND = re.compile(r'[A-Za-z]+')
 
 # The storm's reach line, by scenarios/suite/storm.rs `Reach::summary`, said once its storm's steps have drained, by the
 # storms that ask again in their quiet phase. Each count is named by its own words; a line not in this form stops this.
+# A storm that steps a new holder's clock back (storm.rs `Storm::steps_a_new_holder_back`, the commits storm) says two
+# more at its end, how many times S-COMMIT-01's race stepped a new holder's clock back, once a bump was told committed
+# there, and on how many the race was placed; another storm's line has neither, and reads as 0 of each.
 REACH_LINE = re.compile(r'note: seed (?P<seed>\d+) reach: (?P<said>.*)')
 REACH = re.compile(
     r'storm writes (?P<writes>\d+), reached their record (?P<reached>\d+), committed under faults (?P<committed>\d+); '
     r'key again: the same request (?P<same>\d+) \((?P<same_committed>\d+) on a committed key\), '
     r'other input (?P<input>\d+) \((?P<input_committed>\d+)\), '
     r'another action (?P<action>\d+) \((?P<action_committed>\d+)\); '
-    r'new records made (?P<makes>\d+) \((?P<makes_committed>\d+) committed\)')
+    r'new records made (?P<makes>\d+) \((?P<makes_committed>\d+) committed\)'
+    r'(?:; a new holder\'s clock stepped back (?P<backs>\d+) \((?P<backs_placed>\d+) placed\))?')
 REACH_NAMES = {
     'storm writes': 'writes',
     'reached their record': 'reached',
@@ -62,6 +66,8 @@ REACH_NAMES = {
     'key again: another action on a committed key': 'action_committed',
     'new records made': 'makes',
     'new records made, told committed': 'makes_committed',
+    "a new holder's clock stepped back": 'backs',
+    "a new holder's clock stepped back, placed": 'backs_placed',
 }
 
 # `judged: <invariant> <count>`, by storm.rs `Judge::report` (and tools/temper-v2/src/dst.rs `judged_said`): said at the
@@ -212,7 +218,7 @@ def read_seed(path, seed):
                                  f'{line[:300]}')
             said.reach = said.reach or dict.fromkeys(REACH_NAMES.values(), 0)
             for name, count in counts.groupdict().items():
-                said.reach[name] += int(count)
+                said.reach[name] += int(count or 0)
             continue
         if line.startswith('judged: '):
             judged = JUDGED.fullmatch(line.strip())
