@@ -34,11 +34,11 @@
 //! none on the clean tree (run/logs/storms/clockback-commits-34e9ffdda-64.log in the records). Before, on the schedule
 //! alone, it broke at the commit the schedule placed on seeds 2, 6, 16 and 19 at c1d3c8b0c, and 2 and 6 at 26951de46
 //! (run/logs/clock-back/), where `temper-v2 plant` answered "error", the schedule failing clean on most of its seeds.
-//! What the race doesn't reach of what it names: a new holder's first commit behind
-//! its old holder's last, which bounded skew can't give, since a claimant takes a record over only once its own clock
-//! reads past the old holder's lease and the old holder commits within it (vendor/temperd ownership's actor.rs and
-//! lease.rs); and a registry actor's commits, on this same machine, since no suite app declares a unique key. Nor does
-//! it judge the `now` of reads, who-holds, history and asked moves on these logs, which commit nothing.
+//! What the race doesn't reach of what it names: the "across a takeover" half, a new holder's first commit behind its
+//! old holder's last, which a claim after a handoff, or a clock stepped back between a takeover and the new holder's
+//! first commit, could give, and the race draws neither; and a registry actor's commits, on this same machine, since no
+//! suite app declares a unique key. Nor does it judge the `now` of reads, who-holds, history and asked moves on these
+//! logs, which commit nothing.
 //! check = "commits_and_logs_hold_through_a_storm"
 //! invariant = "commit_time_moves_only_forward"
 //! covers = ["S-COMMIT-01"] owner = "suite-commit-log"

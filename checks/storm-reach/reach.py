@@ -44,8 +44,8 @@ KIND = re.compile(r'[A-Za-z]+')
 # The storm's reach line, by scenarios/suite/storm.rs `Reach::summary`, said once its storm's steps have drained, by the
 # storms that ask again in their quiet phase. Each count is named by its own words; a line not in this form stops this.
 # A storm that steps a new holder's clock back (storm.rs `Storm::steps_a_new_holder_back`, the commits storm) says two
-# more at its end, how many takeovers it followed with S-COMMIT-01's race and on how many the race was placed; another
-# storm's line has neither, and reads as 0 of each.
+# more at its end, how many times S-COMMIT-01's race stepped a new holder's clock back, once a bump was told committed
+# there, and on how many the race was placed; another storm's line has neither, and reads as 0 of each.
 REACH_LINE = re.compile(r'note: seed (?P<seed>\d+) reach: (?P<said>.*)')
 REACH = re.compile(
     r'storm writes (?P<writes>\d+), reached their record (?P<reached>\d+), committed under faults (?P<committed>\d+); '

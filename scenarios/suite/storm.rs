@@ -2842,29 +2842,29 @@ impl Run {
 
     /// S-COMMIT-01's race at a counter record's new holder, in the written schedule's order (schedules.rs
     /// `taken_over_then_stepped_back`), each step under the seed's faults: a bump at the holder's front, which its epoch
-    /// commits at its clock; the holder's wall clock stepped back, to a skew drawn below where it reads now, down to the
-    /// widest a skew goes, as the seed's own clock skew steps a clock (crates/temper-sim/src/lib.rs `FaultKind::ClockSkew`,
-    /// temperd's `skew_steps`); and another bump there. A claimant takes a record over only once its own wall clock reads
+    /// commits at its clock; the holder's wall clock stepped back, to a skew drawn below the one it has now, down to the
+    /// widest a skew goes, both read without a creep's jump ahead, which is its own and ends by itself (`Sim::skew_ms`),
+    /// as the seed's own clock skew steps a clock (crates/temper-sim/src/lib.rs `FaultKind::ClockSkew`, temperd's
+    /// `skew_steps`), so the skew stays within the widest; and another bump there. A claimant takes a record over only once its own wall clock reads
     /// past the old holder's lease, which the old holder commits within (vendor/temperd/crates/ownership/src/lease.rs,
     /// actor.rs), so a clock stepped back before the takeover leaves the new holder's first commit after the old one's:
     /// the step back comes after the new holder commits. It is placed when the second bump's commit, on the holder's log,
     /// is stamped no later than the commit before it: the holder's clock read behind that commit, so its time is the
     /// record's last commit time (S-COMMIT-01: "the later of the holder's clock and the actor's last commit time"),
     /// which `commit_time_moves_only_forward` judges at every step. A bump not told committed there, a holder with no
-    /// clock to step back, or a log that does not read is a race not placed, and the storm goes on.
+    /// clock to step back or with its skew already at the widest behind, or a log that does not read is a race not
+    /// placed, and the storm goes on. The reach line counts each step back taken (`Reach::backs`), and each race placed.
     fn a_new_holders_clock_steps_back(&mut self, actor: &str, holder: u64) -> Result<(), Failure> {
-        if let Some(reach) = self.reach.as_mut() {
-            reach.backs = reach.backs.saturating_add(1);
-        }
         let Some(first) = self.a_write(actor) else {
             return Ok(());
         };
         if self.a_bump_told_committed(holder, &first)?.is_none() {
             return Ok(());
         }
-        let Some(now) = self.wall_offset(holder) else {
+        if !self.has_a_clock(holder) {
             return Ok(());
-        };
+        }
+        let now = self.sim.skew_ms(holder);
         let widest = i64::try_from(WIDEST_SKEW_MS).unwrap_or(i64::MAX);
         let Some(below) = usize::try_from(now.saturating_add(widest))
             .ok()
@@ -2876,6 +2876,9 @@ impl Run {
             .unwrap_or(0)
             .saturating_sub(widest);
         self.apply(Step::SkewWall(holder, to.saturating_sub(now)))?;
+        if let Some(reach) = self.reach.as_mut() {
+            reach.backs = reach.backs.saturating_add(1);
+        }
         let Some(second) = self.a_write(actor) else {
             return Ok(());
         };
@@ -2905,7 +2908,7 @@ impl Run {
             }
             let ms = |commit: &CommitRecord| commit.commit_time.0.small();
             eprintln!(
-                "note: seed {} clock back: {actor} at {position} on node {holder}, its clock stepped back to {to} ms, \
+                "note: seed {} clock back: {actor} at {position} on node {holder}, its clock's skew stepped back to {to} ms, \
                  committed at {:?} ms, the time of the commit at {} before it",
                 self.swarm.seed,
                 ms(this),
@@ -2925,16 +2928,15 @@ impl Run {
         })
     }
 
-    /// How far this node's wall clock reads from the run's own, a jump ahead in force included, if it has a clock.
-    fn wall_offset(&self, node: u64) -> Option<i64> {
+    /// Whether this node has a wall clock: it has booted.
+    fn has_a_clock(&self, node: u64) -> bool {
         let world = self.sim.world();
-        let run_ms = i64::try_from(world.wall_ms()).unwrap_or(i64::MAX);
-        let node_ms = world
+        world
             .nodes()
             .iter()
             .find(|view| view.id() == node)
-            .and_then(|view| view.wall_ms())?;
-        Some(i64::try_from(node_ms).unwrap_or(i64::MAX).saturating_sub(run_ms))
+            .and_then(|view| view.wall_ms())
+            .is_some()
     }
 
     /// Time passes for one of `TIME_MS`, drawn from a stream of its own (`time_draw`), with every node's timers running,
@@ -3793,8 +3795,9 @@ struct Reach {
     makes: u64,
     make_keys: BTreeSet<String>,
     makes_committed: u64,
-    /// Of a storm that steps a new holder's clock back (`Storm::steps_a_new_holder_back`): how many takeovers it followed
-    /// with S-COMMIT-01's race, and on how many the race was placed (`Run::a_new_holders_clock_steps_back`).
+    /// Of a storm that steps a new holder's clock back (`Storm::steps_a_new_holder_back`): how many times S-COMMIT-01's
+    /// race at a new holder stepped its clock back, once the bump before was told committed there, and on how many the
+    /// race was placed (`Run::a_new_holders_clock_steps_back`).
     steps_back: bool,
     backs: u64,
     backs_placed: u64,
