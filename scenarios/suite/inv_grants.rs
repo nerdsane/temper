@@ -143,8 +143,9 @@ pub const fn covers() -> &'static [SpecId] {
     &["S-POLICY-04"]
 }
 
-/// The actors each node held at one look, by their runtime names.
-type HeldAt = BTreeMap<u64, BTreeSet<String>>;
+/// The actors each node held at one look, by their runtime names, as the look gives them (`Sees::holding`): only whether
+/// a node holds an actor is ever asked of them.
+type HeldAt = BTreeMap<u64, Vec<String>>;
 
 /// How many moves were judged, by what the client heard of each, and how many of them under a policy that reads a grant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -205,7 +206,9 @@ impl Steady {
 
 /// The nodes that hold this actor.
 fn holders(held: &HeldAt, actor: &str) -> BTreeSet<u64> {
-    let holding = held.iter().filter(|(_, actors)| actors.contains(actor));
+    let holding = held
+        .iter()
+        .filter(|(_, actors)| actors.iter().any(|held| held == actor));
     holding.map(|(node, _)| *node).collect()
 }
 
@@ -289,7 +292,7 @@ impl GrantsReachInTime {
         let holding: HeldAt = seen
             .nodes()
             .into_iter()
-            .map(|node| (node, seen.holding(node).into_iter().collect()))
+            .map(|node| (node, seen.holding(node)))
             .collect();
         let mut watched = self
             .watched
@@ -587,7 +590,10 @@ fn served(seen: &dyn Sees, node: u64, actor: &str) -> Read {
 /// the node holding it shows none, or before the end, the bucket holds some of a log no node holds, since a copy
 /// another node serves may be short of it.
 fn held_log(seen: &dyn Sees, held_now: &HeldAt, actor: &str, bucket: Option<&Snapshot>) -> Read {
-    if let Some((&node, _)) = held_now.iter().find(|(_, actors)| actors.contains(actor)) {
+    if let Some((&node, _)) = held_now
+        .iter()
+        .find(|(_, actors)| actors.iter().any(|held| held == actor))
+    {
         return served(seen, node, actor);
     }
     match bucket {
