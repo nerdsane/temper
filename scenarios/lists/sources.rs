@@ -111,14 +111,23 @@ fn installed_from_its_source(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let made_app = answered(run, &made, move |credential: &str| {
         front::post("/apps", &make_key, Some(credential), body)
     })?;
-    let Some(app) = made_app.as_ref().filter(|answer| front::done(answer)).and_then(|answer| front::said(answer, "app"))
+    let Some(app) = made_app
+        .as_ref()
+        .filter(|answer| front::done(answer))
+        .and_then(|answer| front::said(answer, "app"))
     else {
         let said = made_app.map_or_else(|| "nothing".to_owned(), |answer| text_of(&answer));
-        return Err(failure_of(run, format!("nothing tested: making the app was answered {said}")));
+        return Err(failure_of(
+            run,
+            format!("nothing tested: making the app was answered {said}"),
+        ));
     };
     let hex = |id: &str| u128::from_str_radix(id, 16).ok();
     let (Some(tenant), Some(app_number)) = (hex(&made.tenant), hex(&app)) else {
-        return Err(failure_of(run, format!("the made app {app} or its tenant {} is no hex id", made.tenant)));
+        return Err(failure_of(
+            run,
+            format!("the made app {app} or its tenant {} is no hex id", made.tenant),
+        ));
     };
     let place = Place {
         tenant,
@@ -137,7 +146,13 @@ fn installed_from_its_source(run: &mut Run, seed: u64) -> Result<(), Failure> {
         &fixture.written,
         vec![header(SOURCE_HEADER, &pinned), header(CLAIMED_HEADER, &other_hash)],
     );
-    refused_as(run, &made, tampered, "claimed_hash_differs", "a pinned ref beside a claim of other bytes")?;
+    refused_as(
+        run,
+        &made,
+        tampered,
+        "claimed_hash_differs",
+        "a pinned ref beside a claim of other bytes",
+    )?;
     // A ref that names a branch, which can move.
     let branch = format!("git {LOCATOR} app main");
     let moving = proposal(
@@ -146,10 +161,27 @@ fn installed_from_its_source(run: &mut Run, seed: u64) -> Result<(), Failure> {
         &fixture.written,
         vec![header(SOURCE_HEADER, &branch), claimed.clone()],
     );
-    refused_as(run, &made, moving, "malformed_source", "a pinned ref naming a branch, not a commit's id")?;
+    refused_as(
+        run,
+        &made,
+        moving,
+        "malformed_source",
+        "a pinned ref naming a branch, not a commit's id",
+    )?;
     // A ref with no claim beside it.
-    let unclaimed = proposal(&app, &key("unclaimed"), &fixture.written, vec![header(SOURCE_HEADER, &pinned)]);
-    refused_as(run, &made, unclaimed, "malformed_source", "a pinned ref with no claimed hash beside it")?;
+    let unclaimed = proposal(
+        &app,
+        &key("unclaimed"),
+        &fixture.written,
+        vec![header(SOURCE_HEADER, &pinned)],
+    );
+    refused_as(
+        run,
+        &made,
+        unclaimed,
+        "malformed_source",
+        "a pinned ref with no claimed hash beside it",
+    )?;
 
     // The ref beside its own claim: deployed, and named.
     let sourced = proposal(
@@ -158,9 +190,9 @@ fn installed_from_its_source(run: &mut Run, seed: u64) -> Result<(), Failure> {
         &fixture.written,
         vec![header(SOURCE_HEADER, &pinned), claimed],
     );
-    let deployed = answered(run, &made, sourced)?;
-    let Some(deployed) = deployed.filter(front::done) else {
-        let said = deployed.map_or_else(|| "nothing".to_owned(), |answer| text_of(&answer));
+    let answer = answered(run, &made, sourced)?;
+    let Some(deployed) = answer.clone().filter(front::done) else {
+        let said = answer.map_or_else(|| "nothing".to_owned(), |answer| text_of(&answer));
         return Err(failure_of(
             run,
             format!("nothing tested: the pinned ref beside its own claim was not deployed in {ROUNDS} rounds: {said}"),
@@ -171,7 +203,10 @@ fn installed_from_its_source(run: &mut Run, seed: u64) -> Result<(), Failure> {
     if !names_the_ref(&deployed) {
         return Err(failure_of(
             run,
-            format!("the deploy of a pinned ref does not name it ({pinned}): {}", text_of(&deployed)),
+            format!(
+                "the deploy of a pinned ref does not name it ({pinned}): {}",
+                text_of(&deployed)
+            ),
         ));
     }
     let Some(position) = front::number(&deployed, "proposal") else {
@@ -211,7 +246,11 @@ fn refused_as(
         Some(answer) if !front::done(&answer) && front::said(&answer, "code").as_deref() == Some(code) => Ok(()),
         Some(answer) => Err(failure_of(
             run,
-            format!("{what} was answered {}, not refused {code}: {}", answer.status, text_of(&answer)),
+            format!(
+                "{what} was answered {}, not refused {code}: {}",
+                answer.status,
+                text_of(&answer)
+            ),
         )),
         None => Err(failure_of(
             run,
