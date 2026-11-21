@@ -7,11 +7,14 @@
 //! That listing is `temperd_storage::names::Listing`, which does no I/O: a node asks the bucket what it says and tells it
 //! what came, on an S3 bucket or on the simulator's, so what a node makes of the answer is one piece of code.
 
+use temper_api::shell::AskEnded;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
+use crate::grants::{GrantsAsk, NodeGrants};
+use crate::node_io::{DoorIo, NodeIo};
 use crate::pointers::board_key;
 use crate::{AtItsTime, Given, told_what_it_serves};
 
@@ -70,4 +73,56 @@ pub fn at_the_door<M: MakesMachine>(
             }
         }
     }
+}
+
+/// One caller's ask of an actor through this node's door, as a node's shell asks it, the one `temper-serve` and the
+/// simulator both run: an actor of an app this node found as it ran has that app's grants asked first, if this life's
+/// following says to (S-POLICY-04); then the bucket's listing of the actor's files and [`at_the_door`] say what comes of
+/// it. On an actor with no files, what leaves nothing gets its answer with no claim, and a listing that failed is no
+/// answer, so nothing is said to be absent (S-CLUSTER-02). The clocks are read once, before the grants' ask. `running`
+/// is what the door (`mint_running`) made of the actor's name, which the caller mints where the scope rules let it.
+pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+    io: &N,
+    (given, grants): (&Given, &NodeGrants),
+    (actor, running): (&str, Result<RunningScope, InputError>),
+    body: &[u8],
+) -> AskEnded {
+    let now_ms = io.now_ms();
+    if let Ok(running) = &running
+        && let Some(ask) = grants.before_asking(running, now_ms)
+    {
+        adopt_grants(io, grants, &ask).await;
+    }
+    let listed = io.has_files(actor).await;
+    let on_board = |key: &[u8]| io.board_get(key);
+    match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
+        AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,
+        AtTheDoor::Answered(reply) => AskEnded::Replied(reply),
+        AtTheDoor::ListingFailed => {
+            io.say(&format!("a listing of {actor} failed"));
+            AskEnded::NeverRan
+        }
+        AtTheDoor::Unreadable(why) => {
+            io.say(&format!(
+                "the door of {actor} could not read what it was asked: {why:?}"
+            ));
+            AskEnded::HandlerFailed
+        }
+    }
+}
+
+/// What a node's shell asks before it answers a request (S-POLICY-04): each ask `NodeGrants::before_a_request` says,
+/// each reply adopted.
+pub async fn before_a_request<N: NodeIo>(io: &N, grants: &NodeGrants) {
+    for ask in grants.before_a_request(io.now_ms()) {
+        adopt_grants(io, grants, &ask).await;
+    }
+}
+
+/// Asks a control actor what its log holds of its app's grants, and adopts the answer, its window counted from the ask
+/// (decision 210), so the clock is read before it is sent.
+pub async fn adopt_grants<N: NodeIo>(io: &N, grants: &NodeGrants, ask: &GrantsAsk) {
+    let asked_ms = io.mono_ms();
+    let ended = io.ask(&ask.control, ask.body.clone()).await;
+    grants.heard(ask, ended.ended().reply(), asked_ms);
 }

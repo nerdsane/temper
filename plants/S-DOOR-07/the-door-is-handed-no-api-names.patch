@@ -1,20 +1,17 @@
 check: 44-serve-own-api
 line: a call to this cluster's own API reached the door's address check
-why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work, but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the check on a running node must fail.
+why: S-DOOR-07: serve still takes and checks each --api-name and carries the names to every app's outside work (temper_host::outside), but makes that app's egress door with none of them, as before decision 191 (h), so an app's call to this cluster's own API is never refused as the cluster's API; the check on a running node must fail.
 
-diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
-index 02277f90d..93831ab30 100644
---- a/crates/temper-serve/src/bin/temper-serve.rs
-+++ b/crates/temper-serve/src/bin/temper-serve.rs
-@@ -1115,10 +1115,9 @@ mod outside {
-         /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
-         /// caller's to make.
-         fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
--            let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
-             Self {
-                 node,
--                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
-+                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &[]),
-                 doors: doors.to_vec(),
-                 modules,
-                 jitter,
+diff --git a/crates/temper-host/src/outside.rs b/crates/temper-host/src/outside.rs
+--- a/crates/temper-host/src/outside.rs
++++ b/crates/temper-host/src/outside.rs
+@@ -120,8 +120,7 @@
+ 
+     /// Through a door of its own, over its app's destinations, refusing this cluster's own API names.
+     fn send(&self, call: DoorCall) -> DoorCalling<'_> {
+-        let refused: Vec<&str> = self.held.api_names.iter().map(String::as_str).collect();
+-        self.io.beside(self.io.send((&self.doors, &refused), call))
++        self.io.beside(self.io.send((&self.doors, &[]), call))
+     }
+ 
+     /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
