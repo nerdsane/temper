@@ -147,12 +147,18 @@
 //! holder's own disk is stopped by temperd's own audit ("reply 1 not eligible", vendor/temperd/crates/dst/src/audit.rs)
 //! before any tell (the plant writer's run at seed 6).
 //!
-//! check = "a_storm_holds_every_invariant"
+//! Both are declared on the outside-work storm, which draws outside work under faults on about 25 of 64 seeds
+//! (62-storm-reach at d398be555, `faulted:effects_run_after_the_commit` and `faulted:effects_that_may_repeat_say_so`),
+//! where the storm of every invariant judged nothing on passing seeds 1 and 38 at 9fd95fbc (the DST audit of 21
+//! November). The four plants above are filed against that storm (re-filed by v2-dst-claims), and each broke its own
+//! judge first on that storm's clean seed 0 at f53e94bf (`temper-v2 plant`, 21 November).
+//!
+//! check = "outside_work_holds_through_a_storm"
 //! invariant = "effects_run_after_the_commit"
 //! covers = ["S-WORK-07"] owner = "inv_outside"
 //! route = "dst"
 //!
-//! check = "a_storm_holds_every_invariant"
+//! check = "outside_work_holds_through_a_storm"
 //! invariant = "effects_that_may_repeat_say_so"
 //! covers = ["S-DOOR-12"] owner = "inv_outside"
 //! route = "dst"

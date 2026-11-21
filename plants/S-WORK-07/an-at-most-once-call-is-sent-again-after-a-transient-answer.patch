@@ -1,4 +1,4 @@
-check: a_storm_holds_every_invariant
+check: outside_work_holds_through_a_storm
 invariant: effects_run_after_the_commit
 by: plantwriter
 why: S-WORK-07's planted variant, a resend after a transient answer at a destination that declares at most once: a transient answer there is taken as at any destination, so its effect is tried again with a backoff where it should end failed, and the target sees a second request.
