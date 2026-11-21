@@ -8,7 +8,9 @@
 //! - each pointer is one deploy's: a commit writes at most one, and no two commits under one key write one, so a
 //!   deploy asked again under its key flips nothing again;
 //! - each pointer's bundle and parent are those of a proposal earlier in the log whose admission ended admitted: a
-//!   deploy flips from no parent its bundle wasn't admitted against.
+//!   deploy flips from no parent its bundle wasn't admitted against. That is also S-VERIFY-02's "the serving pointer
+//!   moves only to an admitted hash", as far as the control log shows it; this holds none of S-VERIFY-02's other
+//!   parts (the commits an actor makes under the hash the pointer named, and the positions messages run at).
 //!
 //! It reads each control log once a transition changed it (`Unread::look_at`), and every one at the run's end; a log
 //! only grows, so each read judges the whole log, which a control actor keeps small. The storm deploys each app's
@@ -16,7 +18,7 @@
 //! says how many pointers it judged.
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_deploy_flips_from_its_parent"
-//! covers = ["S-EVOLVE-03"] owner = "kernel-a"
+//! covers = ["S-EVOLVE-03", "S-VERIFY-02"] owner = "kernel-a"
 //! route = "dst"
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -215,7 +217,7 @@ impl Invariant for ADeployFlipsFromItsParent {
         "a_deploy_flips_from_its_parent"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-EVOLVE-03"]
+        &["S-EVOLVE-03", "S-VERIFY-02"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
