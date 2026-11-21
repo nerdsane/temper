@@ -2052,3 +2052,31 @@ Each entry's row is in audit G.
   actor down or cut off), is still refused before its key, and a keyed move refused so is still told unknown, as
   S-COMMIT-02 prescribes for "a try ... that failed before its key was looked up". needs-sesh.md, W-hotpath, says what
   naming that cause in the answer would need.
+
+## 242. A pass after a restart took up again every record it had ever asked, and the last records of an app never caught up
+
+- **Scenario:** `a_pass_after_a_restart_asks_only_what_moved` (`scenarios/lists/restarts.rs`), seed 0 at a677750c:
+  five settled waits, every node restarted three times with no move between, and after the second start "a pass took
+  up 5 of the 5 waits again", each a new epoch of files (scenarios/lists/RED.md). Seed 1 passed.
+- **Found at:** the staging node, 21 November 2026 (v2-index2, the 8-writer kill -9 run of
+  r2-benchmark-2026-11-21.md): eight records `sep-00000` to `sep-00007`, the last of the bench app's 10,134 in name
+  order, stayed one move behind in the index from 18:24 to past 18:51, across two deploys. The bucket showed why: after
+  the 18:27 deploy 9,024 bulk records, none of them moved, got a new epoch's snapshot (from 18:38:58), one take-up each;
+  the pass walking them was still going when the next restarts came (18:43, 18:47), and each began the walk again from
+  the first name. Not by a DST run: no scenario restarted a cluster more than once with the index caught up.
+- **Wrong:** S-READ-04 says a pass asks the actors the index is behind on. The index kept, per actor, the newest file
+  the listing named before the ask, and the ask itself takes the actor up: its new holder writes a snapshot as the first
+  file of its epoch before its first reply (S-STORE's rule for a new holder). So at the next start that snapshot was
+  newer than the place kept, every record the index had ever been fed by a pass read as behind, and each was taken up
+  again: a take-up and a snapshot PUT per record per restart, in name order, longer than the deploys apart.
+- **Where:** `crates/temper-kernel/src/commit/index.rs` (`run_feed`, the place kept), and the listing in
+  `temper_host::node_task::files_for_the_index`.
+- **Fixed:** this push. A record's rows now carry the epoch its holder answered under (`ActorRows::epoch`, from the
+  ask's own `Txn::epoch`), and the index keeps the later of the place listed and that epoch's first file (`FIRST_TXID`,
+  the snapshot before the first reply), so the take-up's own snapshot never reads as behind; a later move is a later
+  txid and still does. Green on seeds 0-3 on the commit after, with `a_list_catches_up_with_no_move_left`,
+  `lists_match_single_reads` and `a_wait_answers_the_move_it_waits_for` green on seeds 0-3. Also a listing that a page
+  or an owner record of went unanswered is no listing (`None`), and the pass lists again after `INDEX_PASS_RELIST`,
+  never taking a short listing for the whole; temperd's own `facts::listed`, which `stored_under` and `standing` read,
+  still returns what it had when a page fails; under decision 169 that goes to its author as a report, not a patch here. No scenario shows that one red: the simulator's store
+  answers every read a node makes of it (`OnThisNode::of_store`), so its listings never fail.

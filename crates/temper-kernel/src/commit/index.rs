@@ -125,6 +125,10 @@ pub struct StoredAt {
     pub txid: u64,
 }
 
+/// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply: each holding
+/// numbers its files from one (temperd storage's `Activation`, whose built transaction starts at none).
+const FIRST_TXID: u64 = 1;
+
 /// What a pass asks an index: which of these actors, each with where its files stand, it has not caught up with.
 pub fn behind_ask(listed: &[(String, StoredAt)]) -> Result<Vec<u8>, InputError> {
     let mut out = vec![BEHIND];
@@ -187,6 +191,9 @@ pub fn fed_something(reply: &[u8]) -> bool {
 struct ActorRows {
     actor: String,
     position: u64,
+    /// The epoch its holder answered under. A holder's first file of its epoch is the snapshot it stores before its first
+    /// reply (SPEC section 0, the host's facts), so where the actor's files stand is that file or later.
+    epoch: u64,
     head: Vec<u8>,
     records: Vec<(Name, OpaqueId, BTreeMap<Name, Value>)>,
 }
@@ -760,6 +767,7 @@ impl ActorRows {
         out.push(ROWS);
         put_text(&self.actor, out)?;
         write_u64(self.position, out);
+        write_u64(self.epoch, out);
         put_bytes(&self.head, out)?;
         put_count(self.records.len(), out);
         for (record, id, fields) in &self.records {
@@ -777,6 +785,7 @@ impl ActorRows {
         }
         let actor = reader.text()?;
         let position = reader.number()?;
+        let epoch = reader.number()?;
         let head = reader.bytes()?;
         let mut records = Vec::new();
         for _ in 0..reader.number()? {
@@ -791,6 +800,7 @@ impl ActorRows {
         Ok(Self {
             actor,
             position,
+            epoch,
             head,
             records,
         })
@@ -1157,6 +1167,7 @@ impl MoveMachine {
         let rows = ActorRows {
             actor,
             position,
+            epoch: txn.epoch(),
             head,
             records,
         };
@@ -1207,6 +1218,16 @@ impl MoveMachine {
         let mut newest: BTreeMap<(Name, OpaqueId), (BTreeMap<Name, Value>, Source)> = BTreeMap::new();
         let mut places: BTreeMap<String, StoredAt> = BTreeMap::new();
         for (listed, rows) in fed {
+            // An actor asked by a pass is taken up first if no node held it, and its holder's first snapshot of that epoch
+            // is newer than what the pass listed, with no commit in it but what the answer holds; so its place is that
+            // snapshot, if newer, and the next pass does not take it for an actor that moved.
+            let listed = listed.map(|(actor, at)| {
+                let answered = rows.as_ref().map(|rows| StoredAt {
+                    epoch: rows.epoch,
+                    txid: FIRST_TXID,
+                });
+                (actor, answered.map_or(at, |answered| at.max(answered)))
+            });
             if let Some((actor, at)) = listed
                 && view.stored_at.get(&actor).is_none_or(|held| *held < at)
                 && places.get(&actor).is_none_or(|pending| *pending < at)

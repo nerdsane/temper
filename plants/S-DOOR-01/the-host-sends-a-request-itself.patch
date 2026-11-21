@@ -3,7 +3,7 @@ line: temper-host links the HTTP client hyper; only the door may
 why: S-DOOR-01: the entry's defect (L2-L01): a second kernel crate, the host, adds an HTTP client of its own, hyper, and sends an effect's request itself, the shape of v1's native http adapter, so a way out stands beside the door; the crate-graph check must fail.
 
 diff --git a/crates/temper-host/Cargo.toml b/crates/temper-host/Cargo.toml
-index 94bad0a2c..074e4ee60 100644
+index 6e3472ff6..e7e987a20 100644
 --- a/crates/temper-host/Cargo.toml
 +++ b/crates/temper-host/Cargo.toml
 @@ -10,6 +10,7 @@ publish.workspace = true
@@ -11,11 +11,11 @@ index 94bad0a2c..074e4ee60 100644
  
  [dependencies]
 +hyper = { version = "1", default-features = false, features = ["client", "http1"] }
+ temper-api = { path = "../temper-api" }
  temper-egress = { path = "../temper-egress" }
  temper-ir = { path = "../temper-ir" }
- temper-kernel = { path = "../temper-kernel" }
 diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
-index fd515bb6b..4fd5341cc 100644
+index a905f65f8..dddccaa3a 100644
 --- a/crates/temper-host/src/lib.rs
 +++ b/crates/temper-host/src/lib.rs
 @@ -3,6 +3,7 @@

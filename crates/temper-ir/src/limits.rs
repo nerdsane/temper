@@ -1133,6 +1133,16 @@ pub const INDEX_PASS_AFTER_START: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a pass lists the app's files in the store, which a start's own reads should not wait behind"),
 );
 
+/// How long after a pass's listing of the store failed it lists again (S-READ-04): a pass with a page of its listing not
+/// answered has no listing, since the actors it would have named are the ones the index may be behind on.
+pub const INDEX_PASS_RELIST: Limit<Milliseconds> = Limit::new(
+    "the wait before a pass whose listing of the store failed lists it again",
+    Milliseconds(10_000),
+    Reason::Resource(
+        "a store that did not answer a page is asked again once it may, not at once into the same failure",
+    ),
+);
+
 /// How long after one pass over an app's actors for its index ends a node begins the next (S-READ-04): a feed lost with
 /// a node that does not come back is caught up by a node that lives on within this long.
 pub const INDEX_PASS_EVERY: Limit<Milliseconds> = Limit::new(

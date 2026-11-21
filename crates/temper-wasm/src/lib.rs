@@ -507,6 +507,8 @@ pub struct AppModulesRefused {
 
 /// Every module of one app a node runs, each loaded from what a verdict named, reached only through that app's handle. A
 /// module the app's contracts declare with no artefact, or with one that does not load, leaves the app with none (C-15).
+/// Its default is an app's that declares no module.
+#[derive(Default)]
 pub struct AppModules {
     /// The app's contracts as its bundle declares them, copied whole and never changed here (S-EVOLVE-08).
     contracts: Vec<ModuleContract>,
