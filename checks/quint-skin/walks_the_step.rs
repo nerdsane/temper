@@ -29,7 +29,7 @@ const CEILINGS: Ceilings = Ceilings {
     destination_deadline: Milliseconds(30_000),
 };
 /// The samples walked, each with its own file, and how many seeds and steps each takes.
-const SAMPLES: [(&str, &[&str]); 12] = [
+const SAMPLES: [(&str, &[&str]); 13] = [
     ("checks/quint-skin/apps/parcels.qnt", &[]),
     ("checks/quint-skin/apps/shelves.qnt", &[]),
     ("checks/quint-skin/apps/pagers.qnt", &[]),
@@ -47,6 +47,8 @@ const SAMPLES: [(&str, &[&str]); 12] = [
     ("checks/group-reads/hall.qnt", &[]),
     // A timer on a status, whose arming and cancel the step works out and the generator's wrapper writes too.
     ("checks/status-timers/waits.qnt", &[]),
+    // A wait counted from other waits: a sum and a difference of two durations, and a choice between them.
+    ("checks/quint-skin/apps/waits_counted.qnt", &[]),
     (
         "checks/quint-skin/shop/shop.qnt",
         &["checks/quint-skin/shop/score.rs", "checks/quint-skin/shop/charge.rs"],
