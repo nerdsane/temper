@@ -35,7 +35,9 @@ use crate::scope::{name_under, running_scope};
 
 pub mod grants;
 pub mod modules;
+pub mod node_io;
 pub mod node_task;
+pub mod outside;
 pub mod pointers;
 pub mod program;
 pub mod start;

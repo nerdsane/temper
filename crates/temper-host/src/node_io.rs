@@ -1,0 +1,73 @@
+//! What a node meets of the world it runs on, and nothing else: its two clocks, its waits, its asks of actors, the door
+//! its calls go out by and its vault, and where work that may hold a thread goes on. `temper-serve` gives it a production node's, whose
+//! every call holds its thread until it is done; the simulator gives it a run's, whose every call is a step the seed's
+//! schedule takes. What a node does with these is written once, beside this file ([`crate::outside`]), and both run it:
+//! nothing that decides is on either side of this seam.
+
+use core::future::Future;
+use core::pin::Pin;
+
+use temper_api::shell::AskEnded;
+use temper_egress::door::Outcome;
+use temper_egress::effects::DoorCall;
+use temper_ir::kinds::door::Door;
+use temper_ir::limits::Count;
+use temper_ir::values::Name;
+use temper_kernel::commit::index::StoredAt;
+use temper_kernel::keys::VaultKey;
+use temper_kernel::module_call::{ModuleEnded, RunStopped};
+use temper_kernel::scope::{InputError, RunningScope};
+
+/// Something under way that owns all it reads.
+pub type Going<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// A node's I/O. A call that waits comes back as work under way, which does what it does when it is first polled: a node
+/// whose calls hold their thread does them then, and its [`NodeIo::beside`] gives such work a thread of its own.
+pub trait NodeIo: Clone + Send + Sync + 'static {
+    /// The node's wall clock, in milliseconds, as the transactions it runs read `now`.
+    fn now_ms(&self) -> u64;
+    /// The node's monotonic clock, in milliseconds, which no wall clock's step moves.
+    fn mono_ms(&self) -> u64;
+    /// Ends this many milliseconds from when it is first polled, on the node's clock.
+    fn sleep(&self, ms: u64) -> Going<()>;
+    /// Asks this actor this through the node, past the transaction's recheck, as the node asks for its own work.
+    fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// This work, going on where waiting holds up nothing else of the node's.
+    fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
+    /// Says this, for whoever runs the node.
+    fn say(&self, said: &str);
+}
+
+/// What a node's outside work meets of it beside its asks and clocks: its engine's pin, the egress door its calls go out
+/// by and its vault over the network, its store's listing, and a watcher of its module calls. The door and the vault
+/// are `temper_egress`'s, made by the node over its own network, so this crate reaches neither.
+pub trait OutsideIo: NodeIo {
+    /// The node keeps this actor loaded, or stops doing so, by its engine's own pin.
+    fn keep_loaded(&self, actor: &str, keep: bool);
+    /// The scope the node's runtime holds this actor under, as the door (`mint_running`) reads the runtime's name for it:
+    /// what is minted is the node's to do, where `checks/48-scope` lets it, and nothing here mints.
+    fn running(&self, actor: &str) -> Result<RunningScope, InputError>;
+    /// Runs this call through an egress door over these destinations, refusing these names on every hop (S-DOOR-07),
+    /// made for the call over the node's network: `temper_egress::door::EgressDoor`.
+    fn send(&self, doors: (&[Door], &[&str]), call: DoorCall) -> Going<Outcome>;
+    /// Reads this key's value at this version off the node's vault into the call (`temper_egress::vault::Vault::key`); the
+    /// call as it is if the node keeps no vault.
+    fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>>;
+    /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
+    /// as its own reads list them (`crate::node_task::files_for_the_index`).
+    fn files_for_the_index(&self, prefix: &str) -> Going<Vec<(String, StoredAt)>>;
+    /// A module call of this actor ended so, for whoever watches the node. Nothing decides by it.
+    fn heard_a_run(&self, _actor: &str, _module: &Name, _ended: &Result<(ModuleEnded, Count), RunStopped>) {}
+}
+
+/// What a node's door meets of it as it takes a caller's ask of an actor: the bucket's listing of the actor's files, the
+/// node's board, and the ask handed on to the actor, which is the caller's, not the node's own.
+pub trait DoorIo: NodeIo {
+    /// Whether the bucket holds any file of this actor, read-only, as the node's door lists it: `None` if the listing
+    /// failed.
+    fn has_files(&self, actor: &str) -> Going<Option<bool>>;
+    /// What this life of the node has on its board under this key.
+    fn board_get(&self, key: &[u8]) -> Option<Vec<u8>>;
+    /// The caller's ask, handed on to its actor through the node.
+    fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+}
