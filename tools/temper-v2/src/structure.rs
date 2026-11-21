@@ -771,8 +771,6 @@ fn is_item(path: &str, items: &[&str]) -> bool {
 
 struct Graph {
     names: HashMap<String, String>,
-    /// Each package's directory, as Cargo names it.
-    dirs: HashMap<String, PathBuf>,
     edges: HashMap<String, Vec<String>>,
     workspace: BTreeSet<String>,
     pinned: BTreeSet<String>,
@@ -783,7 +781,6 @@ impl Graph {
     fn new(metadata: &Json, pinned_dir: &Path) -> Graph {
         let mut graph = Graph {
             names: HashMap::new(),
-            dirs: HashMap::new(),
             edges: HashMap::new(),
             workspace: metadata
                 .get("workspace_members")
@@ -797,11 +794,7 @@ impl Graph {
         for package in metadata.get("packages").arr() {
             let id = package.get("id").str().unwrap_or_default().to_string();
             let name = package.get("name").str().unwrap_or_default().to_string();
-            let named = Path::new(package.get("manifest_path").str().unwrap_or_default());
-            graph
-                .dirs
-                .insert(id.clone(), named.parent().unwrap_or(Path::new(".")).to_path_buf());
-            let manifest = real_path(named);
+            let manifest = real_path(Path::new(package.get("manifest_path").str().unwrap_or_default()));
             let dir = manifest.parent().unwrap_or(Path::new(".")).to_path_buf();
             if dir.starts_with(pinned_dir) {
                 graph.pinned.insert(id.clone());
@@ -873,43 +866,12 @@ impl Graph {
         self.reach(name, &|_, _| false)
     }
 
-    /// Every package these crates link, through the pinned runtime's as through any other, by name and directory.
-    fn linked_through_everything(&self, names: &BTreeSet<String>) -> BTreeMap<String, PathBuf> {
-        let mut seen: BTreeSet<&String> = BTreeSet::new();
-        let mut pending: Vec<&String> = self
-            .workspace
-            .iter()
-            .filter(|id| self.names.get(*id).is_some_and(|n| names.contains(n)))
-            .collect();
-        while let Some(id) = pending.pop() {
-            if seen.insert(id) {
-                pending.extend(self.edges.get(id).into_iter().flatten());
-            }
-        }
-        seen.into_iter()
-            .filter_map(|id| Some((self.names.get(id)?.clone(), self.dirs.get(id)?.clone())))
-            .collect()
-    }
-
     fn reaches_pinned(&self, name: &str) -> bool {
         self.walk(name, &|_, _| false)
             .1
             .iter()
             .any(|id| self.pinned.contains(*id))
     }
-}
-
-/// The pinned runtime's own crates, those under its `crates/`, that these crates link, by name and directory as Cargo
-/// names it. The simulator runs them under its one scheduler, so they are held to what holds the crates that link them.
-pub fn pinned_crates_linked(root: &Path, names: &BTreeSet<String>) -> Result<BTreeMap<String, PathBuf>> {
-    let full = cargo_metadata(root, &["--locked"])?;
-    let graph = Graph::new(&full, &root.join(PINNED));
-    let own = real_path(&root.join(PINNED).join("crates"));
-    let linked = graph.linked_through_everything(names);
-    Ok(linked
-        .into_iter()
-        .filter(|(_, dir)| real_path(dir).starts_with(&own))
-        .collect())
 }
 
 pub fn scenarios_miss_the_simulator(root: &Path, binary: &str) -> Result<Option<String>> {
