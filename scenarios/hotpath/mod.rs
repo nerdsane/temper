@@ -36,8 +36,9 @@
 //! in one life, a bulk app's records and its index, each a page of 1,000 of the index's listing or 64 records' rows
 //! left to the next pass five minutes later (Forum a Forum post, 21 November). If no ask of the app's actors is
 //! heard there, no pass was seen, and the run says "nothing tested" and fails. An ask handed on to another node, the
-//! actor's holder, is decided under that node's grants, which the asking node cannot bring up to date: those are said
-//! in the run's note and are DST-FINDINGS 248's.
+//! actor's holder, is decided there under that node's grants, and is held to the same: a holder no door had asked for
+//! longer than the window refused what was handed on to it, though its own program could have asked again first
+//! (DST-FINDINGS 248).
 //!
 //! Why the tails have no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
 //! in time is seen only while the control actor can answer it; with the seed's faults on, a crash, a cut or a paused
@@ -276,10 +277,10 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
 }
 
 /// The second tail: a few counters started through the front, and then no caller at any door for two whole periods of
-/// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app that node holds,
-/// heard in that time, the passes' and their grants' asks among them, must be answered and none told before its key.
-/// An ask handed on to another node, the actor's holder, is decided under that node's grants, which nothing on the
-/// asking node can bring up to date; those are counted and said, and are DST-FINDINGS 248's, not this tail's.
+/// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app, heard in that
+/// time, the passes' and their grants' asks among them, must be answered and none told before its key, whether the
+/// asking node holds the actor or hands the ask on to the node that does (DST-FINDINGS 247, 248). Each refusal says
+/// where the actor was held.
 fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), Failure> {
     for at in 0..PASSED {
         let id = format!("passed-{at}");
@@ -309,7 +310,7 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
     run.judge.listened = Some(Vec::new());
     pass(run, 2 * INDEX_PASS_EVERY.value().0 + A_PASS_MS)?;
     let listened = run.judge.listened.take().unwrap_or_default();
-    let (mut asks, mut refused, mut handed_on) = (0_usize, vec![], vec![]);
+    let (mut asks, mut refused) = (0_usize, vec![]);
     for (transition, _, event) in &listened {
         let (node, actor, why) = match event {
             Event::Started { node, actor, .. } => {
@@ -330,10 +331,10 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
             _ => continue,
         };
         let said = format!("transition {transition}: {actor} asked on node {node}: {why}");
-        match held_on.get(actor) {
-            Some(holder) if holder != node => handed_on.push(format!("{said} (held on node {holder})")),
-            _ => refused.push(said),
-        }
+        refused.push(match held_on.get(actor) {
+            Some(holder) if holder != node => format!("{said} (handed on: held on node {holder})"),
+            _ => format!("{said} (held there)"),
+        });
     }
     if asks == 0 {
         return Err(failed(
@@ -347,22 +348,15 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
             run,
             format!(
                 "with the faults over and no caller at any door, {} of the {asks} asks of the guarded counter's actors \
-                 over two periods of the passes, each of an actor its asker held, were not decided: {}",
+                 over two periods of the passes were not decided: {}",
                 refused.len(),
                 refused.join("; ")
             ),
         ));
     }
     eprintln!(
-        "note: seed {}: {asks} asks of the guarded counter's actors over two periods of the passes, none of those its \
-         asker held refused; {} handed on to another node and refused there (DST-FINDINGS 248){}",
-        run.swarm.seed,
-        handed_on.len(),
-        if handed_on.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", handed_on.join("; "))
-        }
+        "note: seed {}: {asks} asks of the guarded counter's actors over two periods of the passes, all decided",
+        run.swarm.seed
     );
     Ok(())
 }
