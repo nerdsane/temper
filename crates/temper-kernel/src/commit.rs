@@ -4294,9 +4294,11 @@ impl ActorMachine for MoveMachine {
                 Ok(Vec::new())
             }
             Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
-            // Its app's index (S-READ-04): an actor's rows for a feed, a feed, a list and the changes after a position.
+            // Its app's index (S-READ-04): an actor's rows for a feed, a feed or a pass's, which of a pass's actors are
+            // behind, a list and the changes after a position.
             Some(b'I') => self.run_rows_ask(txn),
-            Some(b'F') => self.run_feed(request, txn),
+            Some(b'F' | b'S') => self.run_feed(request, txn),
+            Some(b'B') => self.run_behind(request, txn),
             Some(b'L') => self.run_list(request, txn),
             Some(b'E') => self.run_events(request, txn),
             _ => self.run_asked_write(request, txn),

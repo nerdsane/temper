@@ -20,3 +20,33 @@ scenario's file at green is the one these lines failed on.
 scenario=lists_match_single_reads seed=4 commit=56b6cb4d2aff66b6938ce930224bd5331f34ae8f assertion=transition 48720: in 12 rounds the list never caught up with the single reads: a page of the list was not answered in round 11
 
 scenario=a_wait_answers_the_move_it_waits_for seed=4 commit=56b6cb4d2aff66b6938ce930224bd5331f34ae8f assertion=transition 22431: while nothing moved ww-4, its wait was told 7 times in 20418 ms that position 1 is not reached, more than 3: a wait that polls
+
+## Review rv-3be0f6e3, and a list catching up from the logs (S-READ-04, DST-FINDINGS 238)
+
+Run on v2-index2's build sandbox (Tensorlake, Ubuntu 24.04, 16 CPUs), 21 November 2026, at d82fe836: the lists
+scenarios set up before the faults, judged on what must always hold under them, and asked to catch up only after them
+(Sim::quiet; approved by Sesh and Rita, hub chat, 21 November 2026), on main's index (de2db938), before the index
+code. Seeds 0-7 of each. Not recorded, since each fails at green for a class of its own, not the index's:
+lists_match_single_reads seed 2 (green: DST-FINDINGS 229, the audit's rule B, as seed 7 here) and seed 7;
+a_list_catches_up_with_no_move_left seed 2 (green: door_holds at the run's end, an index log left unread by a disk I/O
+error, the class scenarios/suite/RED.md holds for commits_and_logs_hold_through_a_storm). a_wait_answers_the_move_it_waits_for
+passes seeds 0-7 here: main's code never takes a lapse for a poke, so the tightening has no red of its own; its red
+lines above stand.
+
+scenario=lists_match_single_reads seed=0 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 142296: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-0-4", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=1 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 155147: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-1-11", ""), ("lw-1-38", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=3 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 154387: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-3-0", ""), ("lw-3-1", ""), ("lw-3-7", ""), ("lw-3-11", ""), ("lw-3-12", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=4 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 243220: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-4-3", ""), ("lw-4-11", ""), ("lw-4-12", ""), ("lw-4-38", ""), ("lw-4-39", ""), ("lw-4-40", ""), ("lw-4-41", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=6 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 104992: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-6-7", ""), ("lw-6-13", ""), ("lw-6-14", ""), ("lw-6-15", "")] behind after round 23
+
+scenario=a_list_catches_up_with_no_move_left seed=1 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 62228: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 65: ["cw-1-0: listed at 0, read at 1", "cw-1-3: not listed, read at 1"]
+
+scenario=a_list_catches_up_with_no_move_left seed=3 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 55922: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 56: ["cw-3-3: listed at 0, read at 1", "cw-3-5: listed at 0, read at 1"]
+
+scenario=a_list_catches_up_with_no_move_left seed=4 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 108247: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 97: ["cw-4-1: listed at 0, read at 1", "cw-4-2: not listed, read at 1", "cw-4-3: not listed, read at 1", "cw-4-4: listed at 0, read at 1"]
+
+scenario=a_list_catches_up_with_no_move_left seed=6 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 35173: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 50: ["cw-6-1: not listed, read at 1"]

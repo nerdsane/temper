@@ -52,6 +52,7 @@ use temper_host::node_task;
 use temper_host::pointers::{
     BoardApp, FactsOf, NodeFacts, NodeWork, PointerTurns, barrier_key, unheard_key, waiting_key, waits_for_grants,
 };
+use temper_host::status::served_on_board;
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::from_ir_bytes;
@@ -5132,12 +5133,31 @@ impl<M: MakesMachine> Sim<M> {
     }
     fn outside_turns_of(&mut self, outside: &OutsideWork, scenario: &mut impl Scenario) -> Result<(), Failure> {
         loop {
+            // A node's outside work is its life's: it ends with the node, and a node that came back since its work began,
+            // within one step, starts a fresh one, as a process's work dies with it.
             for node in self.options.nodes.clone() {
-                if !self.cluster.booted(node) {
+                if !self.cluster.booted(node) || self.outside_work.life(node) != Some(self.cluster.boots(node)) {
                     self.outside_work.node_down(node);
                 }
             }
-            for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
+            // A node's outside work begins with its program's running it off its handlers, as serve's begins with every
+            // app it was started with, and not at the first commit it hears: an index's pass is work no commit begins.
+            let mut begins: Vec<(u64, Option<(String, u64)>)> = self
+                .options
+                .nodes
+                .iter()
+                .copied()
+                .filter(|node| {
+                    !self.outside_work.has(*node) && self.cluster.booted(*node) && self.runs_off_handlers(*node)
+                })
+                .map(|node| (node, None))
+                .collect();
+            begins.extend(
+                std::mem::take(&mut self.confirmed_heard)
+                    .into_iter()
+                    .map(|(node, actor, epoch)| (node, Some((actor, epoch)))),
+            );
+            for (node, commit) in begins {
                 // Its work draws its jitter under the life this life's program drew, as serve's under the one it drew
                 // once `Node::start` returned. A life whose program has not begun hears no commit.
                 let life = self
@@ -5173,10 +5193,15 @@ impl<M: MakesMachine> Sim<M> {
                         vault,
                         life: (self.root_key(), life),
                     };
-                    self.outside_work.heard(node, &reach, &actor, epoch);
+                    let boots = self.cluster.boots(node);
+                    match commit {
+                        Some((actor, epoch)) => self.outside_work.heard(node, (&reach, boots), &actor, epoch),
+                        None => self.outside_work.begin(node, (&reach, boots)),
+                    }
                 }
             }
             let mut asked = vec![];
+            let mut listed_any = false;
             for node in self.options.nodes.clone() {
                 // A node's outside work begins once its program runs it off its handlers (`temper_host::program`).
                 if self.cluster.booted(node) && !self.cluster.paused(node) && self.runs_off_handlers(node) {
@@ -5186,6 +5211,9 @@ impl<M: MakesMachine> Sim<M> {
                         continue;
                     };
                     let mono_ms = self.cluster.mono_ms(node);
+                    // Every app this node's board says it serves has its index's passes here, as serve's turns hear.
+                    let served = served_on_board(&self.cluster.board_rows(node));
+                    self.outside_work.serves(node, served.into_iter().map(|app| app.actors));
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
                     let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms, wall_ms)));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
@@ -5198,9 +5226,21 @@ impl<M: MakesMachine> Sim<M> {
                         };
                         self.take_alone(step, scenario)?;
                     }
+                    // A listing of the store it asked for is answered from the bucket as this node reads it, as its
+                    // pointers' facts read it (`temper_host::node_task::files_under`), for its next turn to take.
+                    for (ticket, start) in self.outside_work.listings_asked(node) {
+                        let facts = OnThisNode {
+                            cluster: &self.cluster,
+                            node,
+                            now_ms: wall_ms,
+                        };
+                        let found = node_task::files_under(&facts, &start);
+                        self.outside_work.listed(node, ticket, found);
+                        listed_any = true;
+                    }
                 }
             }
-            if asked.is_empty() {
+            if asked.is_empty() && !listed_any {
                 return Ok(());
             }
             for (node, asking) in asked {

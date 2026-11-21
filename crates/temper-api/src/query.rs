@@ -573,8 +573,9 @@ impl FilterReader {
             return None;
         };
         self.advance();
-        // `contains(field, 'text')`: a text field holds this text, ignoring case.
-        if word == "contains" {
+        // `contains(field, 'text')`: a text field holds this text, and `startswith(field, 'text')` begins with it, each
+        // ignoring case.
+        if word == "contains" || word == "startswith" {
             (self.next_is(&FilterWord::Open)).then_some(())?;
             self.advance();
             let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
@@ -594,7 +595,11 @@ impl FilterReader {
                 literal: Literal::Text,
                 searches: true,
             });
-            return Some(Filter::Contains { field, text });
+            return Some(if word == "contains" {
+                Filter::Contains { field, text }
+            } else {
+                Filter::StartsWith { field, text }
+            });
         }
         let field = word;
         let Some(FilterWord::Plain(operator)) = self.words.get(self.at).cloned() else {

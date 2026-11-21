@@ -1884,7 +1884,7 @@ Each entry's row is in audit G.
   used least recently, so the records a node holds are bounded by its disk. The simulator's node is configured the
   same way under its file table. The listener ending its serve on an EMFILE in `accept` is not changed here.
 
-## 238. A feed lost with its node leaves a record's last move out of its app's index (open)
+## 238. A feed lost with its node leaves a record's last move out of its app's index
 
 - **Scenario:** `lists_match_single_reads` seed 4, on branch `v2-index/dst` merged with the index's commit (the
   scenarios binary lists it once Sesh signs its main.rs line). Red at 85231ff8 before the index existed; still red
@@ -1897,9 +1897,26 @@ Each entry's row is in audit G.
   ends unknown is followed by a fresh one. The feed here is each node's work off its handlers (`IndexFeed` in
   `temper_host::node_task`), which dies with its node.
 - **Where:** `crates/temper-host/src/node_task.rs` (`IndexFeed`, `fed`), `crates/temper-kernel/src/commit/index.rs`.
-- **Fixed:** not yet. The choice of fix is with Sesh and Rita (needs-sesh.md item 3): a feed in the commit, as
-  S-READ-04 says, costs a journal commit per feed; a repair of the batch feed (re-feeding an actor when it loads, or a
-  sweep at a node's start) keeps about one row per move.
+- **Fixed:** this push, by catching the index up from the records' logs, which is also the backfill of records older
+  than the index. Each copy keeps the position it was caught up to, and the index keeps, per actor, the newest file of
+  that actor's log it has caught up from (`StoredAt`, rows of the index actor's own log, `crates/temper-kernel/src/
+  commit/index.rs`). Every node makes a pass over each app its board says it serves (`OutsideWork::serves` in
+  `temper_host::node_task`), 10 s after its work begins and every 5 minutes after (`INDEX_PASS_AFTER_START`,
+  `INDEX_PASS_EVERY`): it lists the app's actors' files in the bucket (`files_under`), asks the index which of them it
+  is behind on (`behind_ask`), a page of 1,000 at a time, asks those actors for their rows, and feeds them (`S` feed),
+  64 asks at once. A lost feed is repaired by the next pass, on any node, and a pass that finds nothing behind asks
+  no record. Live feeds still go one per batch of heard commits, so a move costs about one index row. The work off a
+  node's handlers now begins once at its start (`Node::run_off_handlers`, vendor/temperd), so a node no commit comes
+  to still makes its passes; the simulator begins it the same way.
+  - Red: `a_list_catches_up_with_no_move_left` (scenarios/lists/converges.rs, written for this) and the lists
+    scenarios as review rv-3be0f6e3 tightened them, at the scenario commit before the code (scenarios/lists/RED.md).
+  - Green: at the index's commit, seeds 0-7 on v2-index2's build sandbox, 21 November 2026:
+    `a_list_catches_up_with_no_move_left` passes 0, 1, 3, 4, 5, 6 and 7, caught up 25-41 s after the faults end (red at
+    the scenario commit on 1, 2, 3, 4 and 6, the index holding waits at position 0 or not at all while their reads say
+    1); seed 2 catches up in 25 s and then fails `door_holds` at the run's end on an index log a disk I/O error left
+    unread, the class scenarios/suite/RED.md holds for the storm. `lists_match_single_reads` passes 0, 1, 3, 4, 5, 6
+    and 7 (red at the scenario commit on 0, 1, 2, 3, 4 and 6 for rows behind their reads, and on 7 for finding 229's
+    shape); seed 2 fails the audit's rule B after the quiet, finding 229's shape.
 
 ## 240. The storm of every invariant restarts nodes every few seconds, so nothing waits out a caller's window under it (open)
 

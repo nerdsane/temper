@@ -10,22 +10,28 @@
 //! A slow destination delays only its own: a record's step waits on its own call, while the actor's other records
 //! take theirs, and every actor of this node takes its turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, Milliseconds};
+use temper_ir::limits::{
+    Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, INDEX_PASS_AFTER_START, INDEX_PASS_EVERY,
+    INDEX_PASS_PAGE, Milliseconds,
+};
 use temper_ir::values::{Name, Value};
-use temper_kernel::commit::index::{INDEX_ACTOR, feed_of, rows_ask};
+use temper_kernel::commit::index::{INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, pass_feed_of, rows_ask};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{AppScope, ScopeHandle};
+use temperd_execution::facts::{NodeReads, listed};
+use temperd_ownership::store::{Operation, Response};
+use temperd_ownership::{actor_prefix, is_shortened, named_in};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
 
@@ -47,6 +53,8 @@ pub type RunsDoor = Box<
 
 /// A call still being handed the value of its key from a node's vault: the call keyed, the call as it was, or nothing yet.
 pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>>;
+/// A listing of the store under way, which comes to each actor it names with its newest file's place ([`files_under`]).
+pub type Listing<'a> = Pin<Box<dyn Future<Output = Vec<(String, StoredAt)>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -90,6 +98,45 @@ pub trait NodeSeam: Send + Sync {
     /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
     /// (`crate::modules::FoundBundles`), which nothing else writes.
     fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
+    /// Each actor the node's store holds files of whose name starts with this, with its newest file's place, as one
+    /// listing of the store names them ([`files_under`]).
+    fn files_under<'a>(&'a self, start: &'a str) -> Listing<'a>;
+}
+
+/// Each actor the store holds files of whose name starts with this, with its newest file's place, from one listing: a
+/// file is `actors/<segment>/e<epoch>/<txid>`, or that with `.snapshot`, and the actor's name is its segment, or, for a
+/// shortened one, what its owner record names (`temperd_ownership::named_in`), as `temperd_execution::facts::stored_under`
+/// reads it. A listing that failed names fewer, and says nothing of those it left out.
+pub fn files_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<(String, StoredAt)> {
+    let mut newest: BTreeMap<String, StoredAt> = BTreeMap::new();
+    for key in listed(reads, &actor_prefix(start)) {
+        let Some((segment, file)) = key.strip_prefix("actors/").and_then(|rest| rest.split_once("/e")) else {
+            continue;
+        };
+        let Some((epoch, txid)) = file.split_once('/') else {
+            continue;
+        };
+        let txid = txid.strip_suffix(".snapshot").unwrap_or(txid);
+        let (Ok(epoch), Ok(txid)) = (epoch.parse::<u64>(), txid.parse::<u64>()) else {
+            continue;
+        };
+        let at = StoredAt { epoch, txid };
+        let place = newest.entry(segment.to_owned()).or_insert(at);
+        *place = (*place).max(at);
+    }
+    newest
+        .into_iter()
+        .filter_map(|(segment, at)| {
+            if !is_shortened(&segment) {
+                return Some((segment, at));
+            }
+            let owner = format!("actors/{segment}/owner.json");
+            let Response::Found { bytes, .. } = reads.of_store(Operation::get(owner))? else {
+                return None;
+            };
+            named_in(&segment, &bytes).map(|name| (name, at))
+        })
+        .collect()
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -229,13 +276,15 @@ impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
 
 /// A batch of an index's feed under way: it comes to the actors whose rows did not get to the index, to feed again.
 type Feeding = Pin<Box<dyn Future<Output = Vec<String>> + Send>>;
+/// An index's catch-up passes under way, one after another for as long as the node's life lasts ([`catch_up`]).
+type Passing = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// An app's index, fed from this node (S-READ-04): each actor of the app this node holds whose commit it hears is
 /// asked for its records as they stand, and those go to the index in one feed. Asking an actor after its commit is
 /// confirmed reads what that commit left, and later ones too, so however many commits an actor made while a batch was
 /// under way, the next batch asks it once. One batch is under way at a time, so feeds of one node reach its index in
 /// the order they were asked. What it holds dies with its node: a commit heard here that no feed reached the index
-/// with is fed by that record's next commit, on whichever node holds it then.
+/// with is caught up by its index's next pass ([`catch_up`]), on this node's next life or any other's.
 struct IndexFeed<S> {
     seam: S,
     index: String,
@@ -311,6 +360,54 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<Stri
     again
 }
 
+/// An app's index caught up from its actors' logs (S-READ-04), soon after this node's life begins and every so often
+/// after: what a feed lost with its node never brought, and what was written before the index existed. Each pass lists
+/// the app's actors as the store names their files, each with its newest file; asks the index, a page at a time, which
+/// of them it has not caught up with since their newest file; asks those, a batch at a time and each beside the others,
+/// for their records as they stand; and feeds each batch's answers with where their files stood, so the index asks
+/// again only an actor that has a newer file. What a pass has fed stays fed when its node ends; an ask or a feed that
+/// failed is left for the next pass.
+async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
+    let control = format!("{prefix}{CONTROL_ACTOR}");
+    let page = usize::try_from(INDEX_PASS_PAGE.value().0).unwrap_or(usize::MAX);
+    let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+    seam.after(INDEX_PASS_AFTER_START.value()).await;
+    loop {
+        // The index names an actor as its own machine does, by what follows its app's prefix.
+        let listed: Vec<(String, StoredAt)> = seam
+            .files_under(&prefix)
+            .await
+            .into_iter()
+            .filter(|(actor, _)| *actor != control && *actor != index)
+            .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
+            .collect();
+        for listed in listed.chunks(page.max(1)) {
+            let Ok(body) = behind_ask(listed) else {
+                continue;
+            };
+            let Some(behind) = seam.ask(&index, body).await.ok().and_then(|reply| behind_of(&reply)) else {
+                continue;
+            };
+            let behind: BTreeSet<String> = behind.into_iter().collect();
+            let to_ask: Vec<&(String, StoredAt)> = listed.iter().filter(|(actor, _)| behind.contains(actor)).collect();
+            for asked in to_ask.chunks(batch.max(1)) {
+                let names: Vec<String> = asked.iter().map(|(actor, _)| format!("{prefix}{actor}")).collect();
+                let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
+                let answers: Vec<(String, StoredAt, Vec<u8>)> = asked
+                    .iter()
+                    .zip(all_of(asks).await)
+                    .filter_map(|((actor, at), said)| said.ok().map(|answer| (actor.clone(), *at, answer)))
+                    .collect();
+                if let Some(feed) = pass_feed_of(&answers) {
+                    // A feed that did not get through is the next pass's to make again.
+                    let _fed = seam.ask(&index, feed).await;
+                }
+            }
+        }
+        seam.after(INDEX_PASS_EVERY.value()).await;
+    }
+}
+
 /// Every one of these, each going on beside the others, and what each came to, in their order.
 async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> Vec<T> {
     let mut came: Vec<Option<T>> = going.iter().map(|_| None).collect();
@@ -341,6 +438,10 @@ async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>)
 pub struct OutsideWork<S> {
     apps: Vec<AppsWork<S>>,
     finding: Option<Finding<S>>,
+    /// Each app's index's passes ([`catch_up`]), by the app's key prefix: one for every app this node serves, whether or
+    /// not a commit of it is heard here, over the seam they ask through.
+    passes: BTreeMap<String, Passing>,
+    passing_over: Option<S>,
 }
 
 /// How a node's outside work finds an app it was not started with (DST findings 184): what this life has found in its
@@ -393,7 +494,34 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             .into_iter()
             .map(|(prefix, seam)| AppsWork::of(prefix, seam))
             .collect();
-        Self { apps, finding: None }
+        Self {
+            apps,
+            finding: None,
+            passes: BTreeMap::new(),
+            passing_over: None,
+        }
+    }
+
+    /// From here on each app this node serves has its index caught up from here ([`Self::serves`]), asking through this
+    /// seam, which needs no app's doors or modules.
+    #[must_use]
+    pub fn passing_over(mut self, seam: S) -> Self {
+        self.passing_over = Some(seam);
+        self
+    }
+
+    /// The apps this node serves now, by key prefix, as its board says (`temper_host::status::served_on_board`): each
+    /// has its index's passes here from now on, for as long as this life lasts.
+    pub fn serves(&mut self, prefixes: impl IntoIterator<Item = String>) {
+        let Some(seam) = self.passing_over.as_ref() else {
+            return;
+        };
+        for prefix in prefixes {
+            if let btree_map::Entry::Vacant(new) = self.passes.entry(prefix) {
+                let (prefix, index) = (new.key().clone(), format!("{}{INDEX_ACTOR}", new.key()));
+                new.insert(Box::pin(catch_up(seam.clone(), prefix, index)));
+            }
+        }
     }
 
     /// From here on an app this node was not started with has work here too, once this life has found it in this store
@@ -425,12 +553,14 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         }
     }
 
-    /// Every app's work moves as far as it goes.
+    /// Every app's work moves as far as it goes, and every index's passes.
     pub fn turn(&mut self, cx: &mut Context<'_>) {
         for app in &mut self.apps {
             app.work.turn(cx);
             app.index.turn(cx);
         }
+        // A pass never ends but with its node; one that did is begun again by the next word of what this node serves.
+        self.passes.retain(|_, passing| passing.as_mut().poll(cx).is_pending());
     }
 }
 

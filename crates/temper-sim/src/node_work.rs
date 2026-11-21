@@ -19,13 +19,14 @@ use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_host::Jitter;
 use temper_host::grants::FollowedGrants;
 use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting};
+use temper_host::node_task::{AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, Waiting};
 use temper_host::program::{self, ProgramSeam};
 use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::{Name, Value};
+use temper_kernel::commit::index::StoredAt;
 use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::ModuleEnded;
 use temper_kernel::platform::CLUSTER_LOG;
@@ -73,6 +74,10 @@ struct Desk {
     wall_ms: u64,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
+    /// The listings of the store this node's work has asked for and the run has not answered yet, by ticket.
+    to_list: Vec<(u64, String)>,
+    /// What each listing found, by ticket, until the work reads it.
+    listed: BTreeMap<u64, Vec<(String, StoredAt)>>,
 }
 
 /// An ask waiting to become its step.
@@ -229,6 +234,24 @@ impl NodeSeam for Seam {
         self.found.as_ref()?.bundle_of(app)
     }
 
+    /// As serve's seam lists its node's store: the run answers it from its bucket as that node sees it, after the turn
+    /// that asked ([`NodesWork::listings_asked`]).
+    fn files_under<'a>(&'a self, start: &'a str) -> Listing<'a> {
+        let ticket = {
+            let mut desk = self.desk();
+            let ticket = desk.next_ticket;
+            desk.next_ticket = ticket.saturating_add(1);
+            desk.to_list.push((ticket, start.to_owned()));
+            ticket
+        };
+        Box::pin(std::future::poll_fn(move |_| {
+            self.desk()
+                .listed
+                .remove(&ticket)
+                .map_or(std::task::Poll::Pending, std::task::Poll::Ready)
+        }))
+    }
+
     /// This life of the node's own vault reads the value off the run's store, over the run's outside world, as serve's
     /// does over its sockets, its steps going on as the run moves. A node of a run that keeps no vault, as one started with
     /// no `--vault-store`, holds no value.
@@ -243,10 +266,12 @@ impl NodeSeam for Seam {
     }
 }
 
-/// One node's work, for as long as that node stays up: the desk its apps' seams share, and the work itself.
+/// One node's work, for as long as that node stays up: the desk its apps' seams share, the work itself, and the boot of
+/// its node it began in.
 struct OnNode {
     desk: Arc<Mutex<Desk>>,
     work: OutsideWork<Seam>,
+    boots: u64,
 }
 
 impl OnNode {
@@ -307,12 +332,14 @@ impl NodesWork {
         self.runs.iter().cloned().chain(still_up).collect()
     }
 
-    fn on_node(&mut self, node: u64, reach: &Reach<'_>) -> &mut OnNode {
+    fn on_node(&mut self, node: u64, reach: &Reach<'_>, boots: u64) -> &mut OnNode {
         self.on.entry(node).or_insert_with(|| {
             let desk = Arc::new(Mutex::new(Desk {
                 next_ticket: 0,
                 asked: vec![],
                 kept: vec![],
+                to_list: vec![],
+                listed: BTreeMap::new(),
                 answers: BTreeMap::new(),
                 elapsed_ms: 0,
                 mono_ms: 0,
@@ -361,14 +388,55 @@ impl NodesWork {
                 };
                 work = work.finding_others_by(found_in.clone(), seam);
             }
-            OnNode { work, desk }
+            // Each app's index's passes ask through a seam that reaches no doors and loads no modules, as serve's does.
+            let passing = Seam {
+                node,
+                modules: Arc::new(HeldModules(ScopedMap::new())),
+                desk: Arc::clone(&desk),
+                door: Arc::new(EgressDoor::new(
+                    Client::over(Box::new(reach.world.clone())),
+                    &[],
+                    &refused,
+                )),
+                world: reach.world.clone(),
+                host: None,
+                found: None,
+                api_names: reach.api_names.to_vec(),
+                vault: reach.vault.clone(),
+                jitter: Jitter::from_seed(jitter),
+            };
+            let work = work.passing_over(passing);
+            OnNode { work, desk, boots }
         })
+    }
+
+    /// The apps this node serves now, by key prefix, as its board says: each has its index's passes in this node's work
+    /// from now on, as serve's work hears of them each turn.
+    pub fn serves(&mut self, node: u64, prefixes: impl IntoIterator<Item = String>) {
+        if let Some(on) = self.on.get_mut(&node) {
+            on.work.serves(prefixes);
+        }
+    }
+
+    /// Whether this node's work has begun.
+    pub(crate) fn has(&self, node: u64) -> bool {
+        self.on.contains_key(&node)
+    }
+
+    /// Which boot of its node this node's work began in, if it has begun.
+    pub(crate) fn life(&self, node: u64) -> Option<u64> {
+        self.on.get(&node).map(|on| on.boots)
+    }
+
+    /// This node's work begins in this boot of it, before any commit of it is heard.
+    pub(crate) fn begin(&mut self, node: u64, (reach, boots): (&Reach<'_>, u64)) {
+        self.on_node(node, reach, boots);
     }
 
     /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
     /// confirmed.
-    pub(crate) fn heard(&mut self, node: u64, reach: &Reach<'_>, actor: &str, epoch: u64) {
-        self.on_node(node, reach).work.heard(actor, epoch);
+    pub(crate) fn heard(&mut self, node: u64, (reach, boots): (&Reach<'_>, u64), actor: &str, epoch: u64) {
+        self.on_node(node, reach, boots).work.heard(actor, epoch);
     }
 
     /// This node's turn, at this time and at these readings of its node's monotonic and wall clocks. Comes back with
@@ -382,6 +450,20 @@ impl NodesWork {
         on.desk().wall_ms = wall_ms;
         on.work.turn(&mut Context::from_waker(Waker::noop()));
         std::mem::take(&mut on.desk().asked)
+    }
+
+    /// The listings of the store this node's work has asked for since it was last asked, by ticket.
+    pub(crate) fn listings_asked(&mut self, node: u64) -> Vec<(u64, String)> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().to_list))
+    }
+
+    /// What a listing this node's work asked for found.
+    pub(crate) fn listed(&mut self, node: u64, ticket: u64, found: Vec<(String, StoredAt)>) {
+        if let Some(on) = self.on.get_mut(&node) {
+            on.desk().listed.insert(ticket, found);
+        }
     }
 
     /// What this node's work has said to keep loaded or not since it was last asked, in order.
