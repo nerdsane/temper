@@ -277,6 +277,10 @@ pub enum Step {
     ClockAhead(u64, u64),
     /// The node dies and its disk goes with it. A node booted after this starts with an empty disk.
     LoseNode(u64),
+    /// From now on each node's process holds at most this many files open at once, as a file table of that size does
+    /// (`ulimit -n`), or with `None` any number: its disk refuses an open past it, as an OS does (EMFILE). A disk made
+    /// later, for a node lost with its own, is held to it too. v2's own patch (W-kernel-a, 21 November).
+    HoldOpenFiles(Option<u64>),
     /// From now on this node's disk has this much room left, or with `None` it has room again, whatever
     /// filled it, as `FreeDisk` gives it.
     FillDisk(u64, Option<u64>),
@@ -607,6 +611,10 @@ pub struct Cluster<A: SimActor = TestActor> {
     nodes: BTreeMap<u64, Host<A>>,
     /// Each node's disk and clock outlive its processes.
     disks: BTreeMap<u64, SimDisk>,
+    /// The most files each node's process may hold open, as `Step::HoldOpenFiles` set it.
+    open_files_most: Option<u64>,
+    /// Opens each node's disk refused because its file table was full.
+    refused_opens: BTreeMap<u64, u64>,
     clocks: BTreeMap<u64, Arc<NodeClock>>,
     /// What every life of every node's program starts its actors' code with.
     given: Arc<A::Given>,
@@ -766,6 +774,8 @@ impl<A: SimActor> Cluster<A> {
         Self {
             nodes: BTreeMap::new(),
             disks: BTreeMap::new(),
+            open_files_most: None,
+            refused_opens: BTreeMap::new(),
             clocks: BTreeMap::new(),
             given: Arc::default(),
             given_to: BTreeMap::new(),
@@ -1615,6 +1625,12 @@ impl<A: SimActor> Cluster<A> {
             self.harmed(node, Harm::DiskFull);
             *self.refused.entry(node).or_default() += refused;
         }
+        for (node, disk) in &self.disks {
+            let opens = disk.take_refused_opens();
+            if opens > 0 {
+                *self.refused_opens.entry(*node).or_default() += opens;
+            }
+        }
         self.note_probes();
         ran?;
         self.steps_unvalidated += 1;
@@ -2008,6 +2024,13 @@ impl<A: SimActor> Cluster<A> {
                 self.contending.insert(n, count);
                 Ok(())
             }
+            Step::HoldOpenFiles(most) => {
+                self.open_files_most = most;
+                for disk in self.disks.values() {
+                    disk.hold_open_files(most);
+                }
+                Ok(())
+            }
             Step::FillDisk(n, room) => {
                 self.coverage.insert("a disk filled or got its room back");
                 match room {
@@ -2071,6 +2094,12 @@ impl<A: SimActor> Cluster<A> {
     #[must_use]
     pub fn take_disk_refusals(&mut self, node: u64) -> u64 {
         self.refused.remove(&node).unwrap_or(0)
+    }
+    /// How many opens this node's disk has refused because its process's file table was full, since the last time
+    /// this asked (`Step::HoldOpenFiles`).
+    #[must_use]
+    pub fn take_refused_opens(&mut self, node: u64) -> u64 {
+        self.refused_opens.remove(&node).unwrap_or(0)
     }
     /// How many of those were plain file writes, since the last time this asked.
     #[must_use]
@@ -2242,6 +2271,7 @@ impl<A: SimActor> Cluster<A> {
                 .map_or(node, |seed| stream_seed(seed, &label));
             SimDisk::new(&format!("temperd-dst-node-{node}"), seed, disk_clock)
         });
+        disk.hold_open_files(self.open_files_most);
         let local = local_disk(disk);
         let disk_reads_at_boot = disk.reads();
         let address = format!("node-{node}.test");

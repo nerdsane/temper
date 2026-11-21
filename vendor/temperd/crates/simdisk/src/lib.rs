@@ -112,6 +112,15 @@ struct State {
     /// Changes to the files that reach no write through a handle: a power loss, a corruption, a file written,
     /// replaced or removed whole (v2's own patch, decision 217).
     changed_whole: u64,
+    /// The most handles the node's process may hold open at once, as its file table does (`ulimit -n`), or none for
+    /// no bound. An open past it fails as an OS's does when the table is full (EMFILE), which SQLite hears as
+    /// `SQLITE_CANTOPEN` (v2's own patch, W-kernel-a, 21 November).
+    open_files_most: Option<u64>,
+    /// Handles open now in this generation. A fault that fails every handle ends the process that held them, and its
+    /// handles close with it.
+    open_handles: u64,
+    /// Opens refused because the file table was full, since the last time someone asked.
+    refused_opens: u64,
 }
 
 /// How a read of a file would go wrong now (`SimDisk::reads_go_wrong`), as `x_read` decides it, in its order.
@@ -377,6 +386,15 @@ impl SimDisk {
     pub fn take_refused_files(&self) -> u64 {
         std::mem::take(&mut self.inner.lock().refused_files)
     }
+    /// From now on the node's process holds at most `most` handles open at once, as a file table of that size does, or
+    /// with `None` any number. It stays so through crashes and power losses, as the process's limit does.
+    pub fn hold_open_files(&self, most: Option<u64>) {
+        self.inner.lock().open_files_most = most;
+    }
+    /// How many opens this disk has refused because the file table was full, since the last time someone asked.
+    pub fn take_refused_opens(&self) -> u64 {
+        std::mem::take(&mut self.inner.lock().refused_opens)
+    }
     /// The disk has filled and has not got its room back.
     #[must_use]
     pub fn is_filled(&self) -> bool {
@@ -538,6 +556,7 @@ fn spend_write(state: &mut State) -> bool {
 fn fail_handles(state: &mut State) {
     state.writes_left = None;
     state.generation += 1;
+    state.open_handles = 0;
     state.locks.clear();
     let shm = std::mem::take(&mut state.shm);
     state.retired.extend(shm.into_values());
@@ -691,6 +710,9 @@ unsafe extern "C" fn x_close(f: *mut ffi::sqlite3_file) -> c_int {
     let disk = unsafe { Arc::from_raw(h.disk) };
     {
         let mut state = disk.lock();
+        if h.generation == state.generation {
+            state.open_handles = state.open_handles.saturating_sub(1);
+        }
         if h.generation == state.generation
             && let Some(locks) = state.locks.get_mut(&*path)
         {
@@ -1029,10 +1051,15 @@ unsafe extern "C" fn v_open(
         if !takes_name(&path) {
             return ffi::SQLITE_CANTOPEN;
         }
+        if state.open_files_most.is_some_and(|most| state.open_handles >= most) {
+            state.refused_opens += 1;
+            return ffi::SQLITE_CANTOPEN;
+        }
         if !exists && !spend_write(&mut state) {
             return ffi::SQLITE_CANTOPEN;
         }
         state.files.entry(path.clone()).or_default();
+        state.open_handles += 1;
         state.next_handle += 1;
         (path, state.next_handle, state.generation)
     };

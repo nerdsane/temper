@@ -8,6 +8,8 @@
 use std::process::ExitCode;
 
 mod client;
+#[path = "../../../scenarios/files/mod.rs"]
+mod files;
 #[path = "../../../scenarios/lists/mod.rs"]
 mod lists;
 #[path = "../../../scenarios/suite/mod.rs"]
@@ -37,7 +39,7 @@ pub struct Entry {
 }
 
 fn every_scenario() -> impl Iterator<Item = &'static Entry> {
-    suite::SCENARIOS.iter().chain(lists::SCENARIOS)
+    suite::SCENARIOS.iter().chain(lists::SCENARIOS).chain(files::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

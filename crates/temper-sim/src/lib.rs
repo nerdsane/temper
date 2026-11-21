@@ -2266,6 +2266,27 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
+    /// From now on each node's process may hold at most `files` open at once, as under `ulimit -n`: the simulated disk
+    /// refuses an open past it as an OS does, and each node dies and boots again under it, as a node restarted with a
+    /// smaller file table does. What the I/O seam says of a node's file table, and nothing of what the node decides.
+    pub fn restart_holding_open_files(&mut self, files: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.take(Step::HoldOpenFiles(Some(files)), scenario)?;
+        for node in self.options.nodes.clone() {
+            if self.cluster.booted(node) {
+                self.take(Step::Crash(node), scenario)?;
+            }
+            self.take(Step::Boot(node), scenario)?;
+        }
+        Ok(())
+    }
+
+    /// How many opens the nodes' disks refused for a full file table since the last time this asked
+    /// ([`Self::restart_holding_open_files`]).
+    pub fn take_refused_opens(&mut self) -> u64 {
+        let nodes = self.options.nodes.clone();
+        nodes.into_iter().map(|node| self.cluster.take_refused_opens(node)).sum()
+    }
+
     /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
     /// [`Self::begin_faults`]. What a run may do before its faults begin is read from this, the one place they are held.
     #[must_use]
