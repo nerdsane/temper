@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Write};
 use std::future::Future;
 use std::pin::pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
@@ -2284,15 +2284,19 @@ const DIGEST_EVERY: usize = 1_024;
 
 static KEPT_STEPS: Mutex<KeptSteps> = Mutex::new(KeptSteps::Nothing);
 static STEP_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// How many runs have kept their steps since the lines were last taken: a scenario may run several simulations, as
+/// one under each of two seeds, and each one's lines come under a line that names it, `run <n> seed <seed>`.
+static RUNS_KEPT: AtomicUsize = AtomicUsize::new(0);
 
 /// From now on each run keeps this of its steps, for [`take_step_lines`].
 pub fn keep_steps(kept: KeptSteps) {
     *KEPT_STEPS.lock().unwrap_or_else(PoisonError::into_inner) = kept;
 }
 
-/// The kept lines of the runs that have ended since this was last called, in the order they were kept. The binary says
-/// them; a run reaches nothing outside itself.
+/// The kept lines of the runs that have ended since this was last called, in the order they ended, each run's under a
+/// line `run <n> seed <seed>` (the first run is 1). The binary says them; a run reaches nothing outside itself.
 pub fn take_step_lines() -> Vec<String> {
+    RUNS_KEPT.store(0, Ordering::Relaxed);
     std::mem::take(&mut *STEP_LINES.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
@@ -2319,8 +2323,10 @@ impl<M: MakesMachine> Drop for Sim<M> {
             self.step_lines
                 .push(format!("at {} {}", self.transitions, self.trace_hash()));
         }
-        if !self.step_lines.is_empty() {
+        if self.kept != KeptSteps::Nothing {
+            let run = RUNS_KEPT.fetch_add(1, Ordering::Relaxed).saturating_add(1);
             let mut lines = STEP_LINES.lock().unwrap_or_else(PoisonError::into_inner);
+            lines.push(format!("run {run} seed {}", self.seed));
             lines.append(&mut self.step_lines);
         }
         if KEEP_COVERAGE.load(Ordering::Relaxed) {
