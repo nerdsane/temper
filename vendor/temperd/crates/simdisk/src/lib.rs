@@ -1051,7 +1051,10 @@ unsafe extern "C" fn v_open(
         if !takes_name(&path) {
             return ffi::SQLITE_CANTOPEN;
         }
-        if state.open_files_most.is_some_and(|most| state.open_handles >= most) {
+        if state
+            .open_files_most
+            .is_some_and(|most| state.open_handles >= most)
+        {
             state.refused_opens += 1;
             return ffi::SQLITE_CANTOPEN;
         }

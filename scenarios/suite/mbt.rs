@@ -480,14 +480,20 @@ impl MoveTable for Things {
         }
     }
 }
-type ThingsMachine = MachineFrom<Things>;
+pub(crate) type ThingsMachine = MachineFrom<Things>;
 
 /// A client's keyed move on the one actor, as `request(n, key, move)` asks it.
 fn asked(key: &str, move_name: &str) -> Vec<u8> {
+    a_things_move(ID, key, move_name)
+}
+
+/// A client's keyed move on the `Thing` of this id, and the actor the door names it as: any number of records of the
+/// one machine, for a scenario that needs more than the log model's one (scenarios/files).
+pub(crate) fn a_things_move(id: &str, key: &str, move_name: &str) -> Vec<u8> {
     let request = MoveRequest {
         set: name(RECORD),
         action: name(move_name),
-        record: OpaqueId::new(ID.to_owned()),
+        record: OpaqueId::new(id.to_owned()),
         input: vec![],
         principal: Principal::verified(CallerKind::Person, OpaqueId::new("caller".to_owned()), None),
         key: key.to_owned(),
@@ -495,6 +501,11 @@ fn asked(key: &str, move_name: &str) -> Vec<u8> {
         platform_positions: vec![],
     };
     request.to_bytes().expect("a request of this app has a form")
+}
+
+/// The actor the door names the `Thing` of this id.
+pub(crate) fn a_things_actor(id: &str) -> String {
+    name_at_the_door(&name(RECORD), id)
 }
 
 /// The model's node `n1` is the cluster's node 1.

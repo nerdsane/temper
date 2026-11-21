@@ -2281,11 +2281,33 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
+    /// How many actors each node that is up holds loaded now, loading and closing among them, as its engine counts them.
+    #[must_use]
+    pub fn loaded_on_each_node(&self) -> Vec<(u64, usize)> {
+        let nodes = self.options.nodes.iter().copied();
+        let engines = nodes.filter_map(|node| Some((node, self.cluster.engine(node)?)));
+        engines
+            .map(|(node, engine)| (node, engine.execution().loaded_count()))
+            .collect()
+    }
+
+    /// Whether a node's engine has put an idle actor out to make room for another since the run began (its probe
+    /// `ClosedToMakeRoom`): the most it keeps loaded bounded what it held.
+    #[must_use]
+    pub fn closed_an_idle_actor_to_make_room(&self) -> bool {
+        self.cluster
+            .coverage
+            .contains("execution: idle actor closed to make room")
+    }
+
     /// How many opens the nodes' disks refused for a full file table since the last time this asked
     /// ([`Self::restart_holding_open_files`]).
     pub fn take_refused_opens(&mut self) -> u64 {
         let nodes = self.options.nodes.clone();
-        nodes.into_iter().map(|node| self.cluster.take_refused_opens(node)).sum()
+        nodes
+            .into_iter()
+            .map(|node| self.cluster.take_refused_opens(node))
+            .sum()
     }
 
     /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
