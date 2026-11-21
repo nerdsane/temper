@@ -3,11 +3,12 @@
 //! names and who holds what at each of its positions.
 //!
 //! A proposal is a move of this actor, and is answered as soon as it is journaled. Admission runs as outside
-//! work, and [`ControlRequest::EndAdmission`] is how its answer, the text of the verdict record it wrote, comes
-//! back to be journaled. A deploy is one more move that moves the pointer, committed only from the parent its
-//! bundle was admitted against, and on one node it is answered after a pointer swap and a drain of the moves
-//! already sent, so its commit and its answer are two things: [`ControlReply::Committed`] says the move is in the
-//! log, and [`ControlRequest::AnswerOf`] asks whether the barrier has answered it.
+//! work, and [`ControlRequest::EndAdmission`] is how its answer, the deciding part of the verdict record it wrote
+//! (`VerdictRecord::deciding`), comes back to be journaled. A deploy is one more move that moves the pointer,
+//! committed only from the parent its bundle was admitted against, and on one node it is answered after a pointer
+//! swap and a drain of the moves already sent, so its commit and its answer are two things:
+//! [`ControlReply::Committed`] says the move is in the log, and [`ControlRequest::AnswerOf`] asks whether the
+//! barrier has answered it.
 //!
 //! A caller's own ask files a pending decision here (S-POLICY-06), so that at most one waits per caller, action and
 //! record, by the one actor's log. A refusal files none, and no move answers one yet (`docs/NOT-WIRED.md`).
@@ -124,7 +125,8 @@ pub enum ControlRequest {
         principal: Principal,
         key: String,
     },
-    /// Journal the end of the admission of the proposal at this position, from the verdict record's text.
+    /// Journal the end of the admission of the proposal at this position, from the text of the verdict record's
+    /// deciding part (`VerdictRecord::deciding`): the whole record stays in the admission store.
     EndAdmission {
         proposal: u64,
         verdict: String,

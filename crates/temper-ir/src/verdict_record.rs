@@ -415,6 +415,36 @@ impl VerdictRecord {
         Ok(text)
     }
 
+    /// What an admission's end is decided on, and nothing else: its key, the step that refused it, the first rule it
+    /// rejected, the version it was compared with, what it rests on but its bounds, and its review's refusal. A
+    /// control actor decides the end of an admission on these alone ([`Self::is_admitting`] under its key, C-15), so
+    /// this is what its request carries: the sheet, the bounds, the stored IR and the modules stay in the admission
+    /// store, where every node that serves the bundle reads them, and the request stays small however large the app
+    /// (one Axia port's whole verdict was 37 MB, past the 4 MB a message may hold, so it could never be deployed).
+    #[must_use]
+    pub fn deciding(&self) -> Self {
+        let rejected = self.rules.iter().find(|rule| rule.outcome.is_rejected());
+        Self {
+            key: self.key.clone(),
+            refused_at: self.refused_at.clone(),
+            rules: rejected.into_iter().cloned().collect(),
+            log_positions: Vec::new(),
+            compared_with: self.compared_with.clone(),
+            basis: Basis {
+                bounds: Vec::new(),
+                ..self.basis.clone()
+            },
+            sheet: Vec::new(),
+            published: Vec::new(),
+            stored: None,
+            review: ModuleReviews {
+                answers: Vec::new(),
+                refused: self.review.refused.clone(),
+            },
+            modules: Vec::new(),
+        }
+    }
+
     /// Whether this verdict lets a bundle be served: no step of the install checks refused it, its review refused
     /// nothing and no rule is rejected.
     pub fn is_admitting(&self) -> bool {

@@ -2387,7 +2387,8 @@ impl Api {
             return done(Self::check_answer(&proposing, verdict));
         }
         proposing.refused_at = verdict.and_then(|verdict| verdict.refused_at.clone());
-        let text = verdict.map(VerdictRecord::text);
+        // What the control actor decides the end on, not the whole record, which stays in the admission store.
+        let text = verdict.map(|verdict| verdict.deciding().text());
         let Some(Ok(verdict)) = text else {
             return done(refused(Status::Unavailable, "admission_unknown"));
         };
