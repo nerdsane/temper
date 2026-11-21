@@ -1918,13 +1918,16 @@ Each entry's row is in audit G.
   a node no commit comes to still makes its passes; the simulator begins it the same way.
   - Red: `a_list_catches_up_with_no_move_left` (scenarios/lists/converges.rs, written for this) and the lists
     scenarios as review rv-3be0f6e3 tightened them, at the scenario commit before the code (scenarios/lists/RED.md).
-  - Green: at the index's commit, seeds 0-7 on v2-index2's build sandbox, 21 November 2026:
-    `a_list_catches_up_with_no_move_left` passes 0, 1, 3, 4, 5, 6 and 7, caught up 25-41 s after the faults end (red at
-    the scenario commit on 1, 2, 3, 4 and 6, the index holding waits at position 0 or not at all while their reads say
-    1); seed 2 catches up in 25 s and then fails `door_holds` at the run's end on an index log a disk I/O error left
-    unread, the class scenarios/suite/RED.md holds for the storm. `lists_match_single_reads` passes 0, 1, 3, 4, 5, 6
-    and 7 (red at the scenario commit on 0, 1, 2, 3, 4 and 6 for rows behind their reads, and on 7 for finding 229's
-    shape); seed 2 fails the audit's rule B after the quiet, finding 229's shape.
+  - Green: seeds 0-7 on v2-index2's build sandbox, 21 November 2026. At the commit where every node passed over
+    every app it served: `a_list_catches_up_with_no_move_left` passed 0, 1, 3, 4, 5, 6 and 7, caught up 25-41 s after
+    the faults end (red at the scenario commit on 1, 2, 3, 4 and 6, the index holding waits at position 0 or not at all
+    while their reads say 1), and seed 2 caught up in 25 s and then failed `door_holds` at the run's end on an index
+    log a disk I/O error left unread, the class scenarios/suite/RED.md holds for the storm; `lists_match_single_reads`
+    passed 0, 1, 3, 4, 5, 6 and 7 (red at the scenario commit on 0, 1, 2, 3, 4 and 6 for rows behind their reads, and
+    on 7 for finding 229's shape), and seed 2 failed the audit's rule B after the quiet, finding 229's shape. At the
+    commit where only the node holding the index passes (41cd8150): `a_list_catches_up_with_no_move_left`,
+    `lists_match_single_reads` and `a_wait_answers_the_move_it_waits_for` each pass all of seeds 0-7; seed 2's two
+    failures above, in classes of their own, are not met on this schedule, and are not fixed by it.
 
 ## 240. The storm of every invariant restarts nodes every few seconds, so nothing waits out a caller's window under it (open)
 
