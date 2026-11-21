@@ -492,6 +492,9 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_approvals);
     let (touched_cases, broken_touched) = crate::touched_cases();
     broken.extend(broken_touched);
+    broken.extend(findings_numbered_twice(&tree.read(&root, FINDINGS).unwrap_or_default()));
+    let (number_cases, broken_numbers) = finding_number_cases();
+    broken.extend(broken_numbers);
 
     for line in &broken {
         println!("ledger-check: {line}");
@@ -501,13 +504,60 @@ pub fn check_cmd() -> Result<bool> {
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
              count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
              runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
-             approvals, {touched_cases} of check's touched-by)",
+             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers)",
             ids.len(),
             decls.len(),
             red_cases.ran
         );
     }
     Ok(broken.is_empty())
+}
+
+const FINDINGS: &str = "docs/DST-FINDINGS.md";
+
+/// Two workers who each take the next number at once give two findings one number, and a reference to it then names
+/// either. Every `## <number>` heading of the findings is a number taken; each is taken once.
+fn findings_numbered_twice(text: &str) -> Vec<String> {
+    let mut first: HashMap<&str, usize> = HashMap::new();
+    let mut broken = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let Some(rest) = line.strip_prefix("## ") else { continue };
+        let number = &rest[..rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len()];
+        if number.is_empty() {
+            continue;
+        }
+        let earlier = *first.entry(number).or_insert(at + 1);
+        if earlier != at + 1 {
+            broken.push(format!(
+                "{FINDINGS} has two entries numbered {number} (lines {earlier} and {}): give the later one the next \
+                 free number",
+                at + 1
+            ));
+        }
+    }
+    broken
+}
+
+/// The findings' numbers on texts of their own: a clash is told, and headings with no number or distinct numbers are
+/// not.
+fn finding_number_cases() -> (usize, Vec<String>) {
+    let cases: [(&str, usize); 5] = [
+        ("## 245. One\n\n## 246. Two\n", 0),
+        ("## 246. One\ntext\n## 246. Two\n", 1),
+        ("## 246. One\n## 24. Two\n## 2460. Three\n", 0),
+        ("## Not sure\n## Not sure\n### 246. One\n## 246. Two\n", 0),
+        ("## 246. One\n## 246 Two\n## 246. Three\n", 2),
+    ];
+    let mut broken = vec![];
+    for (text, clashes) in cases {
+        let told = findings_numbered_twice(text).len();
+        if told != clashes {
+            broken.push(format!(
+                "the findings' numbers: {text:?} told {told} clashes, and it has {clashes}"
+            ));
+        }
+    }
+    (cases.len(), broken)
 }
 
 pub fn adds_only_declarations(root: &Path, path: &str, from: &str, to: &str) -> bool {

@@ -2105,6 +2105,12 @@ Each entry's row is in audit G.
   never taking a short listing for the whole; temperd's own `facts::listed`, which `stored_under` and `standing` read,
   still returns what it had when a page fails; under decision 169 that goes to its author as a report, not a patch here. No scenario shows that one red: the simulator's store
   answers every read a node makes of it (`OnThisNode::of_store`), so its listings never fail.
+- **Measured live:** the staging node, 21 November 2026 (v2-hotpath, read only, Forum a Forum post). Before
+  the fix, after 2,000 imports and three kill -9s on 3d43b848, temper-serve sat near 95% CPU with nothing asked and a
+  lone move waited 27 s: that was this walk. In c989007c's first life, whose stored places were still the old ones,
+  the node rebuilt about 2,000 actors' local stores a minute (1,993 of 1,994 in one minute's look were the bench
+  app's records), at 95-105% CPU with 2 requests in 10 s and RSS rising from 3.1 to 5.8 GB. After the next kill -9 on
+  c989007c (20:01:03), none in 3.5 min past the first pass, CPU 0-0.4%, RSS 305 MB.
 
 ## 244. A scenario asked the install path under its faults and ended with a person's vault write applied but not yet carried out
 
@@ -2147,3 +2153,54 @@ Each entry's row is in audit G.
   fault where the run's clock moves between two polls of a computing module (a node too slow for its work). That
   changes production, as serve's runs would yield too. Take it when something shows a heavy module holding a runtime
   worker, not to buy reach.
+
+## 247. A node's own asks found its app's grants past their window when no caller had asked for longer, and were refused
+
+- **Scenario:** `grants_kept_current_while_asked` (`scenarios/hotpath/mod.rs`), seeds 0, 1 and 2 at 95e39a67: with the
+  faults over, three counters of the guarded app started through the front and then no caller at any door for two
+  periods of the index's passes; 2 of the 5 asks heard then of actors their asker held, each pass's ask of the app's
+  index, were "not decided: ... -index asked on node 1: Handler(\"this node last asked for its app's grants more than
+  their window ago\")" (scenarios/hotpath/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-hotpath, Forum a Forum post): 26 such refusals in one life
+  of c989007c, 20 of them a bench app's bulk records a pass asked for their rows and the rest the apps' index actors.
+  Not by a DST run: the grants scenario's tail kept a caller asking once a second, and no scenario watched what a node
+  asks for itself while no door is asked.
+- **Wrong:** S-POLICY-04 says a node "asks that control actor again before deciding one once 10 s have passed since it
+  last asked". A node asked again only before a caller's request at its door (`NodeGrants::before_a_request`,
+  `before_asking`) or once a machine had already found the window over (DST-FINDINGS 241's mark). The outside work's
+  asks (`OnANode::ask`: an index's passes, which ask the index what it is behind on, each record it is behind on for
+  its rows, and the index again with the feed) went straight to the node, so after a quiet longer than the window each
+  300 s pass's first ask found the grants past it. A refused ask of the index left the pass's page of 1,000 actors, and
+  a refused feed 64 records' rows, to the next pass five minutes later, with their take-ups done again.
+- **Where:** `temper_host::outside::OnANode::ask`.
+- **Fixed:** the green commit after this entry's RED.md. The outside work holds the life's `NodeGrants`, the door's
+  own following (`outside::Held::grants`), and each of its asks first waits (`outside::under_current_grants`) while
+  `NodeGrants::waits_before_its_own_ask` says this life has adopted none of the actor's app's grants or sent the ask of
+  what it adopted `GRANTS_ASK_AHEAD` (5 s) or more ago. Each look marks the app wanted, so the node program's next turn
+  at its pointers asks the control actor by the same path as DST-FINDINGS 241's mark, at most one ask out per app; the
+  ask looks again each `POINTER_TURN_EVERY` and waits no longer than the window, after which it goes on and is refused
+  as S-COMMIT-02 has it. It goes by the window alone, not before every ask as a node holding the control actor does
+  before a caller's request (DST findings 179, about what a caller who heard a grant change answered reads next; the
+  node's own work has no such caller). Green on seeds 0-11, with the `grants_reach_in_time` invariant judging every
+  step.
+- **Not changed:** an ask handed on to another node, the actor's holder, is decided under that node's grants: DST-FINDINGS
+  248.
+
+## 248. A holder no door had asked for longer than the window refused what another node handed on to it (open)
+
+- **Scenario:** `grants_kept_current_while_asked`'s second tail says these in its note and does not fail on them: on
+  seeds 0, 2, 3, 8, 9 and 11 of 0-11 at the green commit of DST-FINDINGS 247, 1 to 10 of a pass's asks of counters held
+  on another node were refused there, "this node last asked for its app's grants more than their window ago".
+- **Wrong:** S-POLICY-04 holds of the node that decides: it "asks that control actor again before deciding one once
+  10 s have passed since it last asked". A holder runs what another node hands on to it with no step of its own first:
+  the door's `before_a_request` and `before_asking` run on the node the caller reached, and a holder's machine that
+  finds its grants past the window refuses and only then marks them wanted (DST-FINDINGS 241). So the first ask after
+  a quiet longer than the window that reaches a holder through another node, a caller's through another door or a
+  pass's, is refused before its key though the control actor is up, and the caller is told unknown. On one node (the
+  staging node today) the door and the holder are the same and the door's ask covers it.
+- **Where:** a holder's run of an ask handed on to it (temperd's messaging into `temper_host`'s handler, and
+  `temper_kernel::served::ServedMachine::decide_under_the_grants`).
+- **Open:** the holder needs to ask before it decides, as a start already waits for its first grants
+  (`UntilItHearsItsGrants`): a run that finds its grants past the window waits for its node's ask, woken by the
+  adoption, and is refused only if none comes back within the window. That is a runtime and kernel change, for the
+  kernel's owner to place; W-hotpath posted it to focus-temper-v2 (21 November).

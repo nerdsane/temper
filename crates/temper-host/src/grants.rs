@@ -514,6 +514,37 @@ impl NodeGrants {
         Some(GrantsAsk::of(&app, body, false))
     }
 
+    /// Whether this node's own ask of this actor waits for its app's grants, by this reading of its monotonic clock: it
+    /// does while this life has adopted none of them or sent the ask of what it adopted [`GRANTS_ASK_AHEAD`] or more ago,
+    /// and each look while it does marks the app wanted, so the node program's next turn asks its control actor
+    /// ([`NodeGrants::wanted`]), at most one such ask out at a time. S-POLICY-04: a node "asks that control actor again
+    /// before deciding one once 10 s have passed since it last asked". A request at the door asks first
+    /// ([`NodeGrants::before_a_request`], [`NodeGrants::before_asking`]); the node's own asks, an index's passes and its
+    /// outside work's, come with no caller at any door, so without this a pass's first ask after a quiet longer than
+    /// the window found the grants past it and was refused before its key though the control actor was up
+    /// (DST-FINDINGS 247). It goes by the window alone, never asking before every ask as a node that holds the control
+    /// actor does before a caller's request (DST findings 179, which is about what a caller who heard a grant change
+    /// answered reads next: the node's own work has no such caller). The control actor decides under its own log and
+    /// waits for nothing; an app this life neither started with nor finds has no grants here to wait for.
+    #[must_use]
+    pub fn waits_before_its_own_ask(&self, actor: &RunningScope, mono_ms: u64) -> bool {
+        let Some(app) = app_of(actor).filter(|_| !is_control(actor)) else {
+            return false;
+        };
+        let here = if self.started_with(&app) {
+            self.place(&app)
+        } else if self.finds {
+            self.found_place(&app)
+        } else {
+            return false;
+        };
+        if here.adopted().is_some() && here.fresh(mono_ms) {
+            return false;
+        }
+        here.want();
+        true
+    }
+
     /// What to ask now, by this reading of the node's monotonic clock, because a machine of an app here was asked
     /// something to decide, having adopted none of that app's grants, or none heard within [`GRANTS_ASK_AHEAD`], before
     /// their window ends (DST-FINDINGS 209): a start's ask that was lost, or one never answered, leaves a life so, and so does a cut from

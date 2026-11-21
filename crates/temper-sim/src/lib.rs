@@ -5427,6 +5427,7 @@ impl<M: MakesMachine> Sim<M> {
                         finding,
                         vault,
                         life: (self.root_key(), life),
+                        grants: self.grants.get(&node).cloned().unwrap_or_default(),
                     };
                     self.outside_work.begin((node, self.cluster.boots(node)), &reach);
                 }
