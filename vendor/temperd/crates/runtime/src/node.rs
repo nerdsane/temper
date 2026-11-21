@@ -536,9 +536,9 @@ impl<A: Actor> Node<A> {
         )
     }
 
-    /// Runs `work` off any handler, on a thread of its own, one call at a time: with each commit this node confirms
-    /// from now on, and with none when something it waits on has come. Its context wakes it for that, so nothing looks
-    /// again on a clock.
+    /// Runs `work` off any handler, on a thread of its own, one call at a time: once with none as it begins, so work that
+    /// waits on no commit still starts on a node none come to; with each commit this node confirms from now on; and with
+    /// none when something it waits on has come. Its context wakes it for that, so nothing looks again on a clock.
     pub fn run_off_handlers(
         &self,
         mut work: impl FnMut(Option<Confirmed>, &mut Context<'_>) + Send + 'static,
@@ -546,6 +546,7 @@ impl<A: Actor> Node<A> {
         let (tell, told) = mpsc::channel();
         *held(&self.0.telling) = Some(tell.clone());
         let waker = Waker::from(Arc::new(Turns(tell)));
+        waker.wake_by_ref();
         spawn::thread("node-work".to_owned(), move || {
             let mut turn = Context::from_waker(&waker);
             while let Ok(next) = told.recv() {
