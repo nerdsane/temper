@@ -3,6 +3,11 @@
 //! `temper-scenarios --invariants` lists the suite storm's invariants, each with the IDs its `covers()` names.
 //! `temper-scenarios --coverage <name> --seed <n>` runs as `--run` does, and each run says its fault coverage on
 //! stderr.
+//! For replay, each of these runs as `--run` does, ends the same, and prints after its `trace <hash>` line what the run
+//! kept of its steps (`temper_sim::KeptSteps`): `--digests <name> --seed <n>` its trace hash every 1,024 transitions and
+//! at its end, `at <transition> <hash>`; `--faults <name> --seed <n>` each fault the seed drew, `fault <transition>
+//! <step>`; and `--steps <name> --seed <n> <from> <to>` each step of those transitions, `step <transition> <hash before
+//! it> <step>`.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
@@ -64,6 +69,20 @@ fn run(name: &str, seed: u64) -> ExitCode {
     }
 }
 
+/// As [`run`], and then what each run kept of its steps, one line each, after the trace line.
+fn kept(name: &str, seed: &str, kept: temper_sim::KeptSteps) -> ExitCode {
+    let Ok(seed) = seed.parse() else {
+        eprintln!("a seed is a number: {seed}");
+        return ExitCode::from(2);
+    };
+    temper_sim::keep_steps(kept);
+    let ended = run(name, seed);
+    for line in temper_sim::take_step_lines() {
+        println!("{line}");
+    }
+    ended
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -104,8 +123,20 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        ["--digests", name, "--seed", seed] => kept(name, seed, temper_sim::KeptSteps::Digests),
+        ["--faults", name, "--seed", seed] => kept(name, seed, temper_sim::KeptSteps::Faults),
+        ["--steps", name, "--seed", seed, from, to] => match (from.parse(), to.parse()) {
+            (Ok(from), Ok(to)) => kept(name, seed, temper_sim::KeptSteps::Steps { from, to }),
+            _ => {
+                eprintln!("transitions are numbers: {from} {to}");
+                ExitCode::from(2)
+            }
+        },
         _ => {
-            eprintln!("usage: temper-scenarios --list | --run <name> --seed <n>");
+            eprintln!(
+                "usage: temper-scenarios --list | --run <name> --seed <n> | --digests|--faults <name> --seed <n> | \
+                 --steps <name> --seed <n> <from> <to>"
+            );
             ExitCode::from(2)
         }
     }

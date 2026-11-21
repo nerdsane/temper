@@ -24,6 +24,7 @@ crates/temper-sim/src/lib.rs CALLS_OUT 6 | base
 crates/temper-sim/src/lib.rs CLAIM_STEPS 40 | base
 crates/temper-sim/src/lib.rs CREEPS 4 | base
 crates/temper-sim/src/lib.rs DELAYED_MS 200 | base
+crates/temper-sim/src/lib.rs DIGEST_EVERY 1_024 | new: how many transitions apart a run kept for replay keeps its trace hash (t-v2-dst-replay); it changes no run, only how finely two runs that part are told apart
 crates/temper-sim/src/lib.rs DRIVE_STEPS 20_000 | base
 crates/temper-sim/src/lib.rs FAULT_ODDS 10_000 | base
 crates/temper-sim/src/lib.rs LOST_SYNCS_LEASES 2 | base
