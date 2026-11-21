@@ -1,6 +1,6 @@
 check: a_storm_holds_every_invariant
 why: S-COMMIT-02: the door takes a listing of an actor's files that failed as a listing that found none, so a read of a record that exists answers absent, and absent is built from an error.
-invariant: a_later_answer_sees_a_receipt
+line: where a read is told done
 by: plantwriter
 
 diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
