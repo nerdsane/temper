@@ -90,7 +90,8 @@ impl Network for CountedNetwork {
         let opening = self.os.open(address, within);
         Box::pin(async move {
             let stream = opening.await?;
-            Ok(Box::new(Placed { stream, _place: place }) as Box<dyn Stream>)
+            let placed: Box<dyn Stream> = Box::new(Placed { stream, _place: place });
+            Ok(placed)
         })
     }
 }
