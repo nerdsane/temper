@@ -671,9 +671,10 @@ pub struct Judge {
     /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
     /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
-    /// How many receipts the audit's look after the storm held to the bucket, under the faults (audit.rs
-    /// `after_the_storm`): said beside the look after the quiet phase's at the run's end, one line per seed.
-    pub receipts_under_faults: Option<u64>,
+    /// What the audit's look after the storm saw, under the faults (audit.rs `after_the_storm`): how many answers the
+    /// client had heard, from which on the look after the quiet phase holds its floor, and how many receipts it held,
+    /// said beside the quiet phase's at the run's end, one line per seed.
+    pub under_faults: Option<super::audit::UnderFaults>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -1207,18 +1208,23 @@ impl Judge {
             message,
             trace: seen.trace.clone(),
         };
-        let judged =
-            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes).map_err(fails)?;
-        eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        let heard_under_faults = self.under_faults.map_or(0, |under| under.heard);
+        let [under, after] =
+            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes, heard_under_faults)
+                .map_err(fails)?;
+        eprintln!(
+            "note: seed {} audit judged: of the answers heard under the faults {under:?}, after them {after:?}",
+            seen.seed
+        );
         // Receipts per seed, under the faults (the look after the storm; none for a run with no storm) and after them
-        // (this look, after the quiet phase, which holds the floor of a storm that asks again in it): one line, read
-        // past as a note.
+        // (of the answers heard in the quiet phase, which hold the floor of a storm that asks again in it): one line,
+        // read past as a note.
         eprintln!(
             "note: seed {} receipts: under faults {}, after healing {}",
             seen.seed,
-            self.receipts_under_faults
-                .map_or_else(|| "-".to_owned(), |receipts| receipts.to_string()),
-            judged.receipts
+            self.under_faults
+                .map_or_else(|| "-".to_owned(), |under| under.receipts.to_string()),
+            after.receipts
         );
         Ok(())
     }
@@ -1532,7 +1538,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
-            receipts_under_faults: None,
+            under_faults: None,
             listened: None,
             watch: None,
             moves: vec![],

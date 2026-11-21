@@ -54,12 +54,13 @@
 //! not held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
-//! read, and an ask that ended with nothing heard. The look after the quiet phase must hold a receipt, once the quiet
-//! phase has asked again every storm move whose caller was told nothing (`Storm::asks_again_in_the_quiet`, decision
-//! 208; every storm since task t-v2-dst-liveness), so a storm that committed nothing even once its faults stopped is no
-//! pass, and that failure says the counts. The look after the storm, under the faults, holds no floor: SPEC promises
-//! progress once a cluster heals, not under any mix of faults. Each seed says both looks' receipts, on one line at the
-//! run's end. A pass says nothing more than the storm's trace.
+//! read, and an ask that ended with nothing heard. The look after the quiet phase must hold a receipt among the answers
+//! heard in the quiet phase (not the storm's, held again), once the quiet phase has asked again every storm move whose
+//! caller was told nothing (`Storm::asks_again_in_the_quiet`, decision 208; every storm since task t-v2-dst-liveness),
+//! so a storm that committed nothing even once its faults stopped is no pass, and that failure says the counts. The
+//! look after the storm, under the faults, holds no floor: SPEC promises progress once a cluster heals, not under any
+//! mix of faults. Each seed says both looks' receipts, on one line at the run's end. A pass says nothing more than the
+//! storm's trace.
 //!
 //! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
 //! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
@@ -303,7 +304,18 @@ impl Audit {
     /// `heard` is each ask the client finished, in order; `rebuilt` gives an actor's rows as the bucket's files rebuild
     /// them.
     pub fn look(&mut self, heard: &[Heard], rebuilt: impl Fn(&str) -> Rebuilt) -> Result<AuditCounts, String> {
-        let mut judged = AuditCounts::default();
+        self.look_apart(heard, heard.len(), rebuilt).map(|[before, _]| before)
+    }
+
+    /// One look, as `look`, which holds every answer by the same rules (a refusal's by later asks under its key among
+    /// them), and counts apart what it judged of the answers heard before `from` and of those from `from` on.
+    pub fn look_apart(
+        &mut self,
+        heard: &[Heard],
+        from: usize,
+        rebuilt: impl Fn(&str) -> Rebuilt,
+    ) -> Result<[AuditCounts; 2], String> {
+        let mut counts = [AuditCounts::default(); 2];
         let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
         let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
             if let Some(log) = now.get(actor) {
@@ -321,6 +333,7 @@ impl Audit {
             if self.judged.contains(&at) {
                 continue;
             }
+            let judged = &mut counts[usize::from(at >= from)];
             let (actor, body) = (one.actor.as_str(), one.body.as_slice());
             if one.is == Asks::Nothing
                 && let Some(key) = key_of(body)
@@ -525,7 +538,7 @@ impl Audit {
             }
             self.judged.insert(at);
         }
-        Ok(judged)
+        Ok(counts)
     }
 }
 
@@ -546,18 +559,30 @@ pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let judged = Audit::with_other_writes(run.judge.other_writes.clone())
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
-    run.judge.receipts_under_faults = Some(judged.receipts);
+    run.judge.under_faults = Some(UnderFaults {
+        heard: run.judge.heard.len(),
+        receipts: judged.receipts,
+    });
     Ok(())
 }
 
+/// What the audit's look after the storm saw, under the faults: how many answers the client had heard by then, and how
+/// many receipts it held to the bucket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnderFaults {
+    pub heard: usize,
+    pub receipts: u64,
+}
+
 /// The audit's floor for a storm that asks again in its quiet phase (`Storm::asks_again_in_the_quiet`), at the run's
-/// end: its look after the quiet phase, which has asked again every storm move whose caller was told nothing, holds a
-/// receipt to the bucket, so a run that committed nothing even once its faults stopped is no pass.
-fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
-    if judged.receipts == 0 {
+/// end: of the answers the client heard once the faults stopped (the quiet phase's), its look after the quiet phase,
+/// which has asked again every storm move whose caller was told nothing, holds a receipt to the bucket, so a run that
+/// committed nothing once its faults stopped is no pass, however much it committed under them.
+fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
+    if healed.receipts == 0 {
         return Err(format!(
-            "the audit after the quiet phase ({}; S-LOG-02 in part: a confirmed commit is in storage): its look after \
-             the quiet phase held no receipt to the bucket: {judged:?}",
+            "the audit after the quiet phase ({}; S-LOG-02 in part: a confirmed commit is in storage): of the answers \
+             the client heard in the quiet phase, its look held no receipt to the bucket: {healed:?}",
             COVERS.join(", ")
         ));
     }
@@ -570,18 +595,21 @@ fn the_floor_after_the_quiet_phase(judged: AuditCounts) -> Result<(), String> {
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
 /// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
-/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`); of any other, the look after the storm
-/// holds that. What it gives is how much it judged, by rule.
+/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard after the first
+/// `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written schedule); of any other, the
+/// look after the storm holds that. What it gives is how much it judged, by rule, of the answers heard under the faults
+/// and of those heard after them.
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
     holds_its_floor: bool,
     other_writes: &[Vec<u8>],
-) -> Result<AuditCounts, String> {
-    let judged = Audit::with_other_writes(other_writes.to_vec())
-        .look(Sees::heard(seen), |actor| seen.rebuilt(actor))
+    heard_under_faults: usize,
+) -> Result<[AuditCounts; 2], String> {
+    let [under, after] = Audit::with_other_writes(other_writes.to_vec())
+        .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
     if holds_its_floor {
-        the_floor_after_the_quiet_phase(judged)?;
+        the_floor_after_the_quiet_phase(after)?;
     }
-    Ok(judged)
+    Ok([under, after])
 }
