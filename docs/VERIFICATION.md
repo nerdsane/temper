@@ -25,7 +25,7 @@ What that means, exactly:
 
 The distance to the goal is three numbers:
 
-1. **UniKon must-have promises met**, out of the rows tagged must-have for the switch. No list yet: `promises/must-have.txt` is empty, so `status` prints "(no list yet)".
+1. **UniKon must-have promises met**, out of the rows tagged must-have for the switch: the 147 IDs `promises/must-have.txt` lists, taken from the ledger tags (`build/LEDGER-TAGS.json` on the records branch).
 2. **UniKon apps admitted on v2**, out of the apps in the export, and how many passed parity with v1. No list yet: `promises/apps.txt` is empty. No parity tool exists yet: the ledger would count a `parity-<app>` result, and nothing writes one.
 3. **All promises met**, out of all rows.
 

@@ -2,7 +2,7 @@
 //! quiet phase, inside which the last try's cut ends. Its app is the guarded counter (apps/guarded.qnt), whose stop
 //! takes a role, so its policy reads a grant and a node decides its moves only under what it has heard of the app's
 //! control actor's log. The first tenant the run makes installs it through the front, as the storm's own apps are
-//! installed, under the seed's faults.
+//! installed, with the seed's faults held, and then they begin (decision 207).
 //!
 //! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
 //! the most of them of those that don't. From just before the restart until a drawn time on the run's clock, no life of
@@ -528,7 +528,6 @@ fn hooked_in(looks: &[(usize, Vec<String>)], counter: &str, (from, to): (usize, 
 /// and then the last try, which leaves requests waiting at the restarted node's starts as it hands the run over: what
 /// the suite's entry runs before the quiet phase (mod.rs).
 pub fn tries(run: &mut Run) -> Result<(), Failure> {
-    run.set_up_its_own()?;
     let Some(place) = run.more.first().copied().flatten() else {
         return Err(failed(
             run,
@@ -576,10 +575,12 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
     ))
 }
 
-/// The run, holding the guarded counter too, which its first tenant installs through the front.
+/// The run, holding the guarded counter too, which its first tenant installs through the front with the seed's faults
+/// held, as the storm's apps are installed, and then the faults begin (decision 207): installing is not its subject (the
+/// installs storm's, storm::INSTALLS).
 pub fn run_of(seed: u64) -> Result<Run, Ending> {
     let guarded = apps::guarded().map_err(|why| Ending::failed(String::new(), why))?;
-    Run::start_holding(seed, vec![("guarded", guarded)])
+    Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded)])
 }
 
 /// The last try, under the seed's faults, on fresh counters placed as a try places its own (`placed`): the node holding
