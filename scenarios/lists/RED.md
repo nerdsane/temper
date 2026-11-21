@@ -24,6 +24,7 @@ scenario=a_wait_answers_the_move_it_waits_for seed=4 commit=56b6cb4d2aff66b6938c
 ## A pinned ref names one commit (U-SOURCE-01, decision 190)
 
 21 November 2026, W-source, Tensorlake build sandbox. Before the node read `x-temper-source`, a ref naming a branch
-went on to the door as if it were not there. Seeds 0 to 5 all failed on this assertion at fe979e82.
+went on to the door as if it were not there. Seeds 0 to 5 all failed on this assertion at 79a86f8c, the scenario's
+last form (an earlier line at fe979e82 was taken before it asked the install path for a deploy, and is replaced).
 
-scenario=a_pinned_ref_names_one_commit seed=4 commit=fe979e8201310dfe2d050bcadd4e67dd79f68723 assertion=transition 16683: a pinned ref naming a branch, not a commit's id was answered 401, not refused malformed_source: {"code":"no_credential"}
+scenario=a_pinned_ref_names_one_commit seed=4 commit=79a86f8cd486ec0474c5f8847dd94d238fe9d0ef assertion=transition 16683: a pinned ref naming a branch, not a commit's id was answered 401, not refused malformed_source: {"code":"no_credential"}
