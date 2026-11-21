@@ -26,6 +26,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: build
+          cache-on-failure: true
       - name: fmt
         run: cargo fmt --all --check
       - name: build the workspace
@@ -50,15 +51,49 @@ jobs:
           if-no-files-found: error
 
   dst:
-    name: dst smoke (seed 0 and each RED.md seed, twice)
+    name: dst smoke at ${{ matrix.tree }} (seed 0 and each RED.md seed, twice)
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [commit, base]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the base, the commit this push moved from
+        if: matrix.tree == 'base'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$BEFORE
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
+          git checkout -q "$base" && git log --oneline -1
       - name: toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dst
+          cache-on-failure: true
       - name: dst all --seeds 1 --twice
-        run: cargo run -q --locked -p temper-v2 -- dst all --seeds 1 --twice
+        run: |
+          set +e
+          cargo run -q --locked -p temper-v2 -- dst all --seeds 1 --twice 2>&1 | tee dst-${{ matrix.tree }}.txt
+          echo "exit ${PIPESTATUS[0]}" | tee -a dst-${{ matrix.tree }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dst-${{ matrix.tree }}-${{ github.sha }}
+          path: dst-${{ matrix.tree }}.txt
+
+  dst-compare:
+    name: dst, no new reds against the base
+    needs: dst
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dst-*-${{ github.sha }}
+          merge-multiple: true
+      - run: python3 -I .github/dst-compare.py dst-base.txt dst-commit.txt
