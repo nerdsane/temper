@@ -50,6 +50,10 @@ pub struct NodeSettings {
     pub scan_ms: u64,
     /// How it takes part in Messaging, which carries what an actor's handler sends, to whichever node holds its receiver.
     pub messaging: NodeMessaging,
+    /// The most files its program holds open beside its actors' stores: its connections, its logs, what it keeps for
+    /// its apps. The rest of what the process may open is its actors', and it keeps no more loaded than those hold
+    /// (`temperd_execution::Config::of_a_node_holding`, v2's own patch, W-kernel-a).
+    pub files_beside_actors: u64,
 }
 
 /// How a node reaches the others and they it: over mutual TLS, under its operator's own authority.
@@ -342,19 +346,33 @@ fn bound(listen: &str) -> io::Result<TcpListener> {
     }
 }
 
-/// What this process may hold open, which a node's store runs out of at about 75 actors under a shell's default of
-/// 1,024, so whoever runs it can see that from its first line.
-fn say_open_files() {
-    let limits = std::fs::read_to_string("/proc/self/limits").unwrap_or_default();
-    if let Some(line) = limits
+/// How many files this process may hold open, its soft limit as `/proc/self/limits` says it, said on the node's first
+/// line so whoever runs it can see it. Its actors' stores get what `beside` leaves (v2's own patch, W-kernel-a): a node
+/// keeps no more actors loaded than those files hold, and one that would have none left does not start.
+fn files_for_actors(beside: u64) -> io::Result<u64> {
+    let limits = std::fs::read_to_string("/proc/self/limits")?;
+    let line = limits
         .lines()
         .find(|line| line.starts_with("Max open files"))
-    {
-        eprintln!(
-            "node: {}",
-            line.split_whitespace().collect::<Vec<_>>().join(" ")
-        );
+        .ok_or_else(|| io::Error::other("/proc/self/limits says nothing of open files"))?;
+    let words: Vec<&str> = line.split_whitespace().collect();
+    eprintln!("node: {}", words.join(" "));
+    let soft = match words.get(3) {
+        Some(&"unlimited") => u64::MAX,
+        Some(number) => number
+            .parse()
+            .map_err(|_| io::Error::other(format!("open files: {line}")))?,
+        None => return Err(io::Error::other(format!("open files: {line}"))),
+    };
+    let for_actors = soft.saturating_sub(beside);
+    if for_actors < temperd_storage::FILES_PER_LOADED_ACTOR {
+        return Err(io::Error::other(format!(
+            "this process may open {soft} files, and the node's own work holds up to {beside} of them, which leaves \
+             fewer than one actor's {}",
+            temperd_storage::FILES_PER_LOADED_ACTOR
+        )));
     }
+    Ok(for_actors)
 }
 
 impl<A: Actor> Node<A> {
@@ -372,8 +390,12 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
-        say_open_files();
-        let mut execution = Config::of_a_node();
+        let mut execution =
+            Config::of_a_node_holding(files_for_actors(settings.files_beside_actors)?);
+        eprintln!(
+            "node: keeps at most {} actors loaded",
+            execution.loaded_limit
+        );
         execution.timers.scan_ms = settings.scan_ms;
         let listener = bound(&settings.messaging.listen)?;
         let options = Options {

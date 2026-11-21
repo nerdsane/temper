@@ -2149,6 +2149,9 @@ pub struct Sim<M: MakesMachine> {
     kinds_on: Vec<FaultKind>,
     /// The seed's faults while a run started with them held has not begun them ([`Self::start_with_faults_held`]).
     held_faults: Option<Vec<FaultKind>>,
+    /// What each node's engine was configured with as the run began, which a restart under a file table keeps but for
+    /// the actors loaded at once ([`Self::restart_holding_open_files`]).
+    engine: Option<ExecTuning>,
     /// How many asks under the install path's mark are entering a node now (`with_held_pass`).
     passes_open: usize,
     /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
@@ -2264,6 +2267,56 @@ impl<M: MakesMachine> Sim<M> {
             outside.world.resume_seeded_faults();
         }
         Ok(())
+    }
+
+    /// From now on each node's process may hold at most `files` open at once, as under `ulimit -n`: the simulated disk
+    /// refuses an open past it as an OS does, and each node that is up dies and boots again under it, as a node
+    /// restarted with a smaller file table does; one that is down boots under it when it comes back. What the I/O seam
+    /// says of a node's file table, and nothing of what the node decides.
+    pub fn restart_holding_open_files(&mut self, files: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.take(Step::HoldOpenFiles(Some(files)), scenario)?;
+        // A node's program keeps no more actors loaded than its files hold, as `temperd_runtime::node` configures it: the
+        // simulated process has no connections or logs, so its whole file table is its actors'.
+        if let Some(engine) = self.engine.clone() {
+            let loaded_limit = temperd_execution::Config::of_a_node_holding(files).loaded_limit;
+            self.take(Step::UseEngine(ExecTuning { loaded_limit, ..engine }), scenario)?;
+        }
+        for node in self.options.nodes.clone() {
+            if self.cluster.booted(node) {
+                self.take(Step::Crash(node), scenario)?;
+                self.take(Step::Boot(node), scenario)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How many actors each node that is up holds loaded now, loading and closing among them, as its engine counts them.
+    #[must_use]
+    pub fn loaded_on_each_node(&self) -> Vec<(u64, usize)> {
+        let nodes = self.options.nodes.iter().copied();
+        let engines = nodes.filter_map(|node| Some((node, self.cluster.engine(node)?)));
+        engines
+            .map(|(node, engine)| (node, engine.execution().loaded_count()))
+            .collect()
+    }
+
+    /// Whether a node's engine has put an idle actor out to make room for another since the run began (its probe
+    /// `ClosedToMakeRoom`): the most it keeps loaded bounded what it held.
+    #[must_use]
+    pub fn closed_an_idle_actor_to_make_room(&self) -> bool {
+        self.cluster
+            .coverage
+            .contains("execution: idle actor closed to make room")
+    }
+
+    /// How many opens the nodes' disks refused for a full file table since the last time this asked
+    /// ([`Self::restart_holding_open_files`]).
+    pub fn take_refused_opens(&mut self) -> u64 {
+        let nodes = self.options.nodes.clone();
+        nodes
+            .into_iter()
+            .map(|node| self.cluster.take_refused_opens(node))
+            .sum()
     }
 
     /// Whether this run's faults are held: started by [`Self::start_with_faults_held`] and not yet begun by
@@ -2426,6 +2479,7 @@ impl<M: MakesMachine> Sim<M> {
             modules_store: None,
             kinds_on: vec![],
             held_faults: None,
+            engine: None,
             passes_open: 0,
             held_refused: None,
         };
@@ -2553,6 +2607,7 @@ impl<M: MakesMachine> Sim<M> {
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
+        sim.engine = Some(engine.clone());
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
         let messaging = MessagingTuning {

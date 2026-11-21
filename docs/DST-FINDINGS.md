@@ -1863,6 +1863,27 @@ Each entry's row is in audit G.
 - **Where:** the vendored timers core, `vendor/temperd/crates/timers/src/core.rs` (`Timers::next_wakeup_ms`), which `vendor/temperd/crates/runtime/src/lib.rs` (`core_thread`) reads through `Engine::next_wakeup_ms`.
 - **Fixed:** c7b6549fa, then dropped at 868853bea with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so it is open upstream, and the two tests above went with it. What the fix did: each loaded actor carries `told`, set where a `Due` goes out for it and cleared where its earliest deadline is set, and an overdue actor not told is a wakeup of 0, so the core thread's look and its wait both take it. A told one still asks for nothing, so no timer step ends with a timer due at once.
 
+## 239. A node kept up to 10,000 actors loaded whatever files its process may open
+
+- **Scenario:** `a_node_holds_more_records_than_its_open_files` (`scenarios/files/mod.rs`), seed 0 at b389b0ae: the
+  nodes' disks refused 144 opens for a full file table of 112, 18 actors loaded on one node (scenarios/files/RED.md).
+- **Found at:** the staging node, 21 November 2026, 06:21Z: temper-serve crash-looped "taking a connection (too many
+  open files)" at about 11,000 records during a 10,000-record import. Each loaded actor's database keeps 7 files open
+  (3 SQLite connections, each with the database and its log, and one file of shared memory: /proc/<pid>/fd on the
+  node, and docs/execution.md's 70,024 files for 10,000 actors), and the node may open 65,536. Not by a DST run: the
+  simulator's disk had no file table until this scenario's red commit.
+- **Wrong:** S-CLUSTER-06 says a node's cost follows pending work, not data. A node's engine kept up to its default
+  10,000 actors loaded, a number of its own, so 7 x 10,000 files outgrew the 65,536 its process may hold, and from
+  then on it could open no store, accept no connection, and start no actor.
+- **Where:** `temperd_runtime::node` (`Node::start_hearing`, which took `Config::of_a_node()` as it was), and the
+  engine's `loaded_limit`.
+- **Fixed:** this push. A node reads its file table's soft limit (`/proc/self/limits`), keeps for its actors what is
+  left past its requests' connections (`REQUESTS_AT_ONCE`) and its own files beside them (`FILES_BESIDE_REQUESTS`,
+  1,024), and keeps no more actors loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (7) each
+  (`Config::of_a_node_holding`), never more than the default's 10,000. Past that the engine puts out the idle actor it
+  used least recently, so the records a node holds are bounded by its disk. The simulator's node is configured the
+  same way under its file table. The listener ending its serve on an EMFILE in `accept` is not changed here.
+
 ## 238. A feed lost with its node leaves a record's last move out of its app's index (open)
 
 - **Scenario:** `lists_match_single_reads` seed 4, on branch `v2-index/dst` merged with the index's commit (the

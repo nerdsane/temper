@@ -33,7 +33,7 @@ mod inv_timers_messages;
 mod inv_vault;
 mod inv_who;
 pub mod invariant;
-mod mbt;
+pub(crate) mod mbt;
 mod quiet;
 mod schedules;
 pub mod storm;

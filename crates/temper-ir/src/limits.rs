@@ -387,6 +387,16 @@ pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
     Reason::Resource("a thread each, which a node's memory holds this many of"),
 );
 
+/// How many files a node holds open beside its actors' stores and its listener's requests (one connection each, up to
+/// `REQUESTS_AT_ONCE`): its bucket's and its peers' connections, outside calls, its logs, its admission stores and
+/// modules. What the process may open past these and the requests is its actors', and the node keeps no more actors
+/// loaded than those files hold. The staging node held 19 of these idle (21 November, /proc/<pid>/fd).
+pub const FILES_BESIDE_REQUESTS: Limit<Count> = Limit::new(
+    "files a node holds open beside its actors' stores and its requests",
+    Count(1_024),
+    Reason::Resource("a process's file table, which its actors' stores share with these"),
+);
+
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every
 /// verification looks in the set, and every fold of its log reads it.
 pub const ISSUER_KEYS: Limit<Count> = Limit::new(

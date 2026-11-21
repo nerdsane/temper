@@ -194,6 +194,21 @@ impl Config {
             ..Self::default()
         }
     }
+    /// What a node's program runs on in a process whose actors' stores may hold `files` open at once (v2's own patch,
+    /// W-kernel-a): it keeps no more actors loaded than those files hold, at the storage's
+    /// [`temperd_storage::FILES_PER_LOADED_ACTOR`] each, and past that puts out the idle actor it used least recently
+    /// to make room, so the records a node holds are bounded by its disk and not by its file table. Never more than the
+    /// default's 10,000, which docs/execution.md measured at 2,733 MiB resident, and never fewer than one.
+    #[must_use]
+    pub fn of_a_node_holding(files: u64) -> Self {
+        let node = Self::of_a_node();
+        let held =
+            usize::try_from(files / temperd_storage::FILES_PER_LOADED_ACTOR).unwrap_or(usize::MAX);
+        Self {
+            loaded_limit: held.clamp(1, node.loaded_limit),
+            ..node
+        }
+    }
 }
 
 impl Default for Config {
