@@ -222,9 +222,15 @@ pub enum FaultKind {
     SlowStore,
     /// From now on each frame and answer costs 40 to 240 ms (`Step::SlowNetwork`): a slow network.
     SlowNetwork,
+    /// For a while the bucket fails every listing a door on one node asks of it: each ask of such a listing is dropped
+    /// on its way, the door's asks again too, so the door's listing ends failed once it has asked as often as it asks
+    /// (`temperd_storage::names::Listing`, `LISTING_ASKS`), as a store whose list calls fail for a while makes it. It
+    /// has no step of its own, as a partition has none: the window begins as it is drawn and ends on the run's clock
+    /// (`Sim::door_lists`), and it lands on the run when a door's listing ends failed inside it.
+    ListingsFail,
 }
 impl FaultKind {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::CrashRestart,
         Self::CrashInCommit,
         Self::CrashBetweenWrites,
@@ -252,6 +258,7 @@ impl FaultKind {
         Self::HandlerStalled,
         Self::SlowStore,
         Self::SlowNetwork,
+        Self::ListingsFail,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
     const fn weight(self) -> u32 {
@@ -276,6 +283,8 @@ impl FaultKind {
             Self::HandlerStalled => 60,
             // Each lasts the rest of the run once it begins.
             Self::SlowStore | Self::SlowNetwork => 1,
+            // A window of failed listings, which lands only on the listings a door asks inside it.
+            Self::ListingsFail => 8,
         }
     }
     /// How likely this is to go for a node in its own recovery, on top of its usual chance. A recovery
@@ -296,6 +305,7 @@ impl FaultKind {
             Self::StoreConflict => 30,
             Self::HandlerStalled => 300,
             Self::SlowStore | Self::SlowNetwork => 2,
+            Self::ListingsFail => 8,
         }
     }
     /// The harness keeps no harm for what this kind does, so the run sees it land for itself, from the harness's own
@@ -577,10 +587,13 @@ impl Default for Options {
             // vendored storage now fails an actor whose reads, capturer or scrub meet a changed byte on a node's
             // disk, and its next claim restores it from the bucket (DST-FINDINGS 6); in a storm that leaves this kind
             // out, C-09's simulator, which "injects every fault at that boundary", torn writes and other disk faults
-            // among them, is not met for it.
+            // among them, is not met for it. `ListingsFail` is left out too, and so out of a storm whose focus does not turn
+            // it on (`Focus::fails_listings`): it is new under task t-v2-dst-faults, and each storm that draws it draws all
+            // of its seeds anew, so it goes into one storm at a time, the main storm first, as each one's seeds are run
+            // again with it.
             faults: FaultKind::ALL
                 .into_iter()
-                .filter(|kind| *kind != FaultKind::DiskCorrupted)
+                .filter(|kind| !matches!(kind, FaultKind::DiskCorrupted | FaultKind::ListingsFail))
                 .collect(),
             stay_dead: vec![],
             // What a node's program runs on, as `temperd_runtime::node` starts it.
@@ -628,13 +641,18 @@ impl Default for Options {
 pub struct Focus {
     pub families: [u32; 12],
     pub corrupts_disks: bool,
+    /// The bucket fails a node's door listings for a while among the store's losses (`FaultKind::ListingsFail`).
+    pub fails_listings: bool,
 }
 
 impl Focus {
-    /// No family leaned on, and no disk corrupted: the storm of every invariant's mix.
+    /// No family leaned on, and no disk corrupted: the storm of every invariant's mix. Its door listings fail among the
+    /// store's losses, so a door's failed listing is in its reach (S-COMMIT-02: a failed listing is no listing that
+    /// found none, task t-v2-dst-faults).
     pub const NONE: Self = Self {
         families: [1; 12],
         corrupts_disks: false,
+        fails_listings: true,
     };
 }
 
@@ -672,7 +690,10 @@ impl Options {
                 | FaultKind::MessageDelayed
                 | FaultKind::MessageDuplicated
                 | FaultKind::MessageReordered => 4,
-                FaultKind::StoreReplyLost | FaultKind::StoreRequestTimedOut | FaultKind::AskAnswerLost => 5,
+                FaultKind::StoreReplyLost
+                | FaultKind::StoreRequestTimedOut
+                | FaultKind::AskAnswerLost
+                | FaultKind::ListingsFail => 5,
                 FaultKind::UploadCorrupted => 6,
                 FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
                 FaultKind::ClockSkew => 8,
@@ -697,6 +718,9 @@ impl Options {
         let mut kinds = Self::default().faults;
         if focus.corrupts_disks {
             kinds.push(FaultKind::DiskCorrupted);
+        }
+        if focus.fails_listings {
+            kinds.push(FaultKind::ListingsFail);
         }
         let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
         let rates = kinds
@@ -1999,6 +2023,8 @@ pub struct Sim<M: MakesMachine> {
     pinging_again: BTreeSet<(u64, u64)>,
     /// Full disks, and when each gets its room back.
     full: BTreeMap<u64, u64>,
+    /// The nodes whose doors' listings the bucket fails, and until when on the run's clock (`FaultKind::ListingsFail`).
+    listings_failing: BTreeMap<u64, u64>,
     /// Full disks whose node has booted on them.
     booted_full: BTreeSet<u64>,
     /// Disks that got their room back and have not filled since.
@@ -2423,6 +2449,7 @@ impl<M: MakesMachine> Sim<M> {
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
             full: BTreeMap::new(),
+            listings_failing: BTreeMap::new(),
             booted_full: BTreeSet::new(),
             freed: BTreeSet::new(),
             damaged: BTreeMap::new(),
@@ -3286,8 +3313,12 @@ impl<M: MakesMachine> Sim<M> {
         self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
         let id = IoId::Door(RequestId { process, sequence });
         let mut drop_one = std::mem::take(&mut self.drop_a_doors_next_ask);
+        let mut dropped_by_a_fault = false;
         for _ in 0..DRIVE_STEPS {
             if let Some(has_files) = self.cluster.listing_ended(id) {
+                if has_files.is_none() && dropped_by_a_fault {
+                    self.land_seen(FaultKind::ListingsFail, node);
+                }
                 return Ok(has_files);
             }
             let engine = self.cluster.engine(node);
@@ -3298,14 +3329,17 @@ impl<M: MakesMachine> Sim<M> {
             // the next ask is dropped drops this listing's first. A request behind a cut from the bucket goes nowhere,
             // so it is dropped once the cut lets it go, unless the bucket has answered it by then. A stalled node hears
             // nothing of its requests until it runs again, a drop included, as the harness's own steps hold, so its ask
-            // is dropped once it does, and until then the bucket never gets it (`held_for_its_drop`).
+            // is dropped once it does, and until then the bucket never gets it (`held_for_its_drop`). A seed's window of
+            // failed listings on this node drops each ask the same way, while it lasts.
             let drop = Step::Drop(id);
-            if (self.options.listings_fail || drop_one)
+            let failing = self.listings_failing_on(node);
+            if (self.options.listings_fail || drop_one || failing)
                 && !self.cluster.paused(node)
                 && self.cluster.unanswered(id)
                 && !self.crosses(&drop)
             {
                 drop_one = false;
+                dropped_by_a_fault |= failing && !self.options.listings_fail;
                 self.take(drop, scenario)?;
                 continue;
             }
@@ -4236,7 +4270,10 @@ impl<M: MakesMachine> Sim<M> {
     fn held_for_its_drop(&self, step: &Step) -> bool {
         match step {
             Step::Apply(id @ IoId::Door(_)) => {
-                self.options.listings_fail && self.cluster.paused(id.process().node) && self.cluster.unanswered(*id)
+                let node = id.process().node;
+                (self.options.listings_fail || self.listings_failing_on(node))
+                    && self.cluster.paused(node)
+                    && self.cluster.unanswered(*id)
             }
             _ => false,
         }
@@ -4558,6 +4595,13 @@ impl<M: MakesMachine> Sim<M> {
             FaultKind::Partition => {
                 if !self.sustained_off() {
                     self.begin_partition(&up);
+                }
+                vec![]
+            }
+            // No step of its own: from here on, for a while, a door's listings on one node are dropped (`door_lists`).
+            FaultKind::ListingsFail => {
+                if !self.sustained_off() {
+                    self.begin_failing_listings(&up);
                 }
                 vec![]
             }

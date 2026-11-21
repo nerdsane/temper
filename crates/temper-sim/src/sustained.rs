@@ -7,6 +7,9 @@
 //! ownership give up on a request, Messaging on an open, keepalive on a connection.
 //!
 //! A full disk is the simulated disk's: see `Step::FillDisk`. Here is only when it starts and ends.
+//!
+//! A window of failed listings has no step either: while it lasts, the door's listings on its node are dropped on their
+//! way to the bucket (`Sim::door_lists`), and it ends on the run's clock.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
 
 use temper_kernel::MakesMachine;
@@ -14,6 +17,11 @@ use temperd_dst::messaging::KEEPALIVE_MS;
 
 /// One partition in this many is sure to outlast keepalive, however short the lease.
 const OUTLASTS_KEEPALIVE: usize = 2;
+/// How long the bucket fails a node's door listings: this, and up to this much more, in ms on the run's clock. The
+/// least outlasts a door listing's asks (`temperd_storage::names::Listing`: three, with 100 and 200 ms between them),
+/// so a listing begun inside a window ends failed.
+const LISTINGS_FAIL_LEAST_MS: u64 = 1_000;
+const LISTINGS_FAIL_SPREAD_MS: usize = 9_000;
 
 /// Who is cut off from what, until when.
 #[derive(Debug)]
@@ -115,6 +123,29 @@ impl<M: MakesMachine> Sim<M> {
         self.trace.absorb(&cut);
         self.watch_cut_began(&cut.side, cut.peers, &cut.from_bucket, cut.until_ms);
         self.partition = Some(cut);
+    }
+
+    /// The bucket fails each door listing on one of these nodes from now on, for a while the seed draws, unless that
+    /// node's listings fail already.
+    pub(super) fn begin_failing_listings(&mut self, on: &[u64]) {
+        if on.is_empty() {
+            return;
+        }
+        let node = on[self.fault.choose(on.len())];
+        if self.listings_failing_on(node) {
+            return;
+        }
+        let until_ms =
+            self.cluster.elapsed_ms() + LISTINGS_FAIL_LEAST_MS + self.fault.choose(LISTINGS_FAIL_SPREAD_MS) as u64;
+        self.trace.absorb(&("listings fail", node, until_ms));
+        self.listings_failing.insert(node, until_ms);
+    }
+
+    /// Whether the bucket fails this node's door listings now.
+    pub(super) fn listings_failing_on(&self, node: u64) -> bool {
+        self.listings_failing
+            .get(&node)
+            .is_some_and(|until_ms| self.cluster.elapsed_ms() < *until_ms)
     }
 
     /// The next kind of partition: every kind in turn, in the seed's order, so that a run with few partitions does not
@@ -233,6 +264,7 @@ impl<M: MakesMachine> Sim<M> {
         if self.partition.as_ref().is_some_and(|cut| off || now_ms >= cut.until_ms) {
             self.heal();
         }
+        self.listings_failing.retain(|_, until_ms| !off && now_ms < *until_ms);
         let freed = self.full.iter().find(|(_, until_ms)| off || now_ms >= **until_ms);
         if let Some((node, _)) = freed {
             return Some(Step::FillDisk(*node, None));
@@ -348,6 +380,7 @@ impl<M: MakesMachine> Sim<M> {
         // A written schedule's cut lasts until its time on the run's clock, as a partition does.
         let placed = self.outbound_cut.map(|(_, until_ms)| until_ms);
         cut.chain(self.full.values().copied())
+            .chain(self.listings_failing.values().copied())
             .chain(waits)
             .chain(placed)
             .max()
