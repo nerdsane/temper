@@ -1,0 +1,99 @@
+# Build, format and a DST smoke on every push to main, and the node's Linux binaries as an artifact named by commit.
+# The line deploys that artifact (deploy/deploy.sh). Builds run here, never on the laptop.
+name: ci
+
+on:
+  push:
+    branches: [main, "v2-host/**"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: build, fmt, binaries
+    # Ubuntu 24.04 ships gcc-13 (13.3.0), the C compiler admission's tool lock pins (docs/SETUP.md).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc --version && cargo --version && gcc --version | head -1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build
+          cache-on-failure: true
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: build the workspace
+        run: cargo build --workspace --locked
+      - name: build release binaries
+        run: cargo build --release --locked --bins
+      - name: package
+        run: |
+          mkdir -p dist
+          for bin in temper-serve temper-admission proof-gate temper-seeds temper-v2; do
+            cp "target/release/$bin" dist/
+          done
+          cp -R deploy dist/deploy
+          git rev-parse HEAD > dist/COMMIT
+          (cd dist && sha256sum temper-serve temper-admission proof-gate temper-seeds temper-v2 > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: temper-v2-${{ github.sha }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+  dst:
+    name: dst smoke at ${{ matrix.tree }} (seed 0 and each RED.md seed, twice)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        tree: [commit, base]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the base, the commit this push moved from
+        if: matrix.tree == 'base'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$BEFORE
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
+          git checkout -q "$base" && git log --oneline -1
+      - name: toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dst
+          cache-on-failure: true
+      - name: dst all --seeds 1 --twice
+        run: |
+          set +e
+          cargo run -q --locked -p temper-v2 -- dst all --seeds 1 --twice 2>&1 | tee dst-${{ matrix.tree }}.txt
+          echo "exit ${PIPESTATUS[0]}" | tee -a dst-${{ matrix.tree }}.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dst-${{ matrix.tree }}-${{ github.sha }}
+          path: dst-${{ matrix.tree }}.txt
+
+  dst-compare:
+    name: dst, no new reds against the base
+    needs: dst
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dst-*-${{ github.sha }}
+          merge-multiple: true
+      - run: python3 -I .github/dst-compare.py dst-base.txt dst-commit.txt
