@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{Owner, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_storage::names::{Name, parse_stored};
 
 use crate::MessageId;
 use crate::core::View;
@@ -119,6 +120,45 @@ pub fn stored_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<String
         .collect()
 }
 
+/// Each actor the store holds files of whose name starts with this, with the name of its newest file
+/// (`temperd_storage::names::parse_stored`), from one listing taken whole: `None` if the store did not answer a page of
+/// it, or the owner record of a shortened segment it lists, so no caller takes part of a listing for all of it, as
+/// [`listed`] would give it. An actor is named as [`stored_under`] names it: its segment, or for a shortened one what
+/// its owner record holds, and a shortened segment with no owner record names none. v2's own patch (decision 188), for
+/// the pass of an app's index, which asks the actors whose newest file it has not caught up from.
+#[must_use]
+pub fn newest_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Option<Vec<(String, Name)>> {
+    let keys = listed_whole(reads, &actor_prefix(start))?;
+    let mut newest: BTreeMap<&str, Name> = BTreeMap::new();
+    for (segment, name) in keys.iter().filter_map(|key| parse_stored(key)) {
+        let held = newest.entry(segment).or_insert(name);
+        *held = (*held).max(name);
+    }
+    let mut found = Vec::with_capacity(newest.len());
+    for (segment, name) in newest {
+        if !is_shortened(segment) {
+            found.push((segment.to_owned(), name));
+            continue;
+        }
+        let owner = format!("{}{segment}/owner.json", actor_prefix(""));
+        match reads.of_store(Operation::get(owner))? {
+            Response::Found { bytes, .. } => {
+                found.extend(named_in(segment, &bytes).map(|actor| (actor, name)))
+            }
+            // No owner record: its files are no actor's a name can be read for.
+            Response::Missing => {}
+            // Any other answer is not the record read, so the listing is not whole.
+            Response::Stored { .. }
+            | Response::Conflict
+            | Response::Contended
+            | Response::Listed { .. }
+            | Response::Deleted
+            | Response::Failed(_) => return None,
+        }
+    }
+    Some(found)
+}
+
 /// How this actor stands in the store. A read that said nothing reads as a holder still to be claimed.
 #[must_use]
 pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
@@ -166,6 +206,26 @@ pub fn listed<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Vec<String> {
         match next {
             Some(more) => token = Some(more),
             None => return keys,
+        }
+    }
+}
+
+/// Every key under this, page by page, or `None` if the store did not answer a page.
+fn listed_whole<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut token = None;
+    loop {
+        let asked = Operation::List {
+            prefix: prefix.to_owned(),
+            token: token.take(),
+        };
+        let Response::Listed { keys: page, next } = reads.of_store(asked)? else {
+            return None;
+        };
+        keys.extend(page);
+        match next {
+            Some(more) => token = Some(more),
+            None => return Some(keys),
         }
     }
 }
