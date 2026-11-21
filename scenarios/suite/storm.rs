@@ -1562,7 +1562,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
-            made_by: super::audit::MadeBy::new(),
+            made_by: BTreeMap::new(),
             under_faults: None,
             nothing_asked: None,
             listened: None,
