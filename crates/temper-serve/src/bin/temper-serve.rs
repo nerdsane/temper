@@ -3,7 +3,7 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, any number of `--api-name <host>` and
+//! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, any number of `--api-name <host>` and
 //! any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -29,6 +29,7 @@ use temper_api::{
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
+use temper_egress::sign::StoreKeys;
 use temper_egress::vault::Vault;
 use temper_host::door::{AtTheDoor, at_the_door};
 use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
@@ -160,6 +161,9 @@ struct Settings {
     /// The operator's store that holds the key table and the vault's sealed values. A node told of none keeps neither,
     /// and a write of a vault key reads as no answer.
     vault_store: Option<String>,
+    /// The vault store's keys, the access key on one line and the secret on the next, when it wants each request signed,
+    /// as an S3 store such as R2 does.
+    vault_store_keys: Option<String>,
     /// The one file of authorities, as PEM, whose certificates this node takes from an https address it calls. A node
     /// told of none reaches no https address (decision 143, item 12).
     egress_authorities: Option<String>,
@@ -202,6 +206,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--node-key" => settings.node_key = next("--node-key takes a file")?,
             "--stores" => settings.stores = Some(next("--stores takes a directory")?),
             "--vault-store" => settings.vault_store = Some(next("--vault-store takes a URL")?),
+            "--vault-store-keys" => settings.vault_store_keys = Some(next("--vault-store-keys takes a file")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
             "--kernel-commit" => settings.kernel_commit = Some(next("--kernel-commit takes a commit in hex")?),
             "--api-name" => settings
@@ -238,7 +243,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
@@ -547,8 +552,8 @@ impl Shell {
 
 /// Where a node's vault is, if its operator named a store for one: the store, the bucket and the root key's seed, which
 /// its shell opens its own vault by, and its outside work a vault of its own for each key it reads (S-DOOR-10). A read
-/// draws nothing, so the two share nothing.
-type VaultAt = (String, String, KeyBytes);
+/// draws nothing, so the two share nothing. The store's keys come last, as their file says them, if it wants requests signed.
+type VaultAt = (String, String, KeyBytes, Option<String>);
 
 /// The vault this node keeps on the operator's store, if it was told of one: under the root key, in the bucket's name,
 /// with [`VaultDraws`] for its randomness, of the root key's file, this node and this life of it.
@@ -557,14 +562,20 @@ fn vault_of(
     (node, boot): (u64, u64),
     trusted: &Authorities,
 ) -> Result<Option<Vault<RootKey, VaultDraws>>, WillNotServe> {
-    let Some((store, bucket, seed)) = at else {
+    let Some((store, bucket, seed, keys)) = at else {
         return Ok(None);
     };
     let seed = *seed;
     let table = KeyTable::new(bucket, RootKey::from_configuration(KeyMaterial::from_bytes(seed)))
         .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = VaultDraws::new(seed, node, boot);
-    let client = Client::on_this_host(trusted);
+    let client = match keys {
+        None => Client::on_this_host(trusted),
+        Some(keys) => Client::on_this_host(trusted).signing_with(
+            StoreKeys::of_file(keys, REGION)
+                .ok_or(WillNotServe::Malformed("the vault store's keys are no two lines"))?,
+        ),
+    };
     let vault = Vault::new(client, store, table, draw)
         .map_err(|_| WillNotServe::Malformed("--vault-store is no URL the one parse takes"))?;
     Ok(Some(vault))
@@ -965,7 +976,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         })?,
         None => Authorities::none(),
     };
-    let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed));
+    let vault_keys = match &settings.vault_store_keys {
+        Some(file) => Some(read("the vault store's keys", file)?),
+        None => None,
+    };
+    let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed, vault_keys));
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,

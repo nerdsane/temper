@@ -6,5 +6,6 @@ pub mod cluster_api;
 pub mod door;
 pub mod effects;
 pub mod secret;
+pub mod sign;
 pub mod telemetry;
 pub mod vault;
