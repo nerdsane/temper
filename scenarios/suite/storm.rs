@@ -675,6 +675,9 @@ pub struct Judge {
     /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
     /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
+    /// Which calls' runs committed each row of each actor's log, from each commit its node's report said committed
+    /// (`Event::Committed`), for the audit's rule on a refused or failed write (audit.rs `MadeBy`).
+    pub made_by: super::audit::MadeBy,
     /// What the audit's look after the storm saw, under the faults (audit.rs `after_the_storm`): how many answers the
     /// client had heard, from which on the look after the quiet phase holds its floor, and how many receipts it held,
     /// said beside the quiet phase's at the run's end, one line per seed.
@@ -911,7 +914,19 @@ impl Scenario for Judge {
             _ => {}
         }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
-        if let Event::Committed { node, actor, made } = event {
+        if let Event::Committed {
+            node,
+            actor,
+            made,
+            call,
+        } = event
+        {
+            for (key, row) in made {
+                self.made_by
+                    .entry((actor.clone(), key.clone()))
+                    .or_default()
+                    .push((*call, row.clone()));
+            }
             let nodes = world.nodes();
             let Some(life) = nodes
                 .iter()
@@ -927,7 +942,7 @@ impl Scenario for Judge {
                 node: *node,
                 life,
                 actor: actor.clone(),
-                made: made.clone(),
+                made: made.iter().map(|(key, _)| key.clone()).collect(),
             });
             return Ok(());
         }
@@ -1216,9 +1231,13 @@ impl Judge {
             trace: seen.trace.clone(),
         };
         let heard_under_faults = self.under_faults.map_or(0, |under| under.heard);
-        let [under, after] =
-            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes, heard_under_faults)
-                .map_err(fails)?;
+        let [under, after] = super::audit::after_the_quiet_phase(
+            &seen,
+            self.floor_at_the_end,
+            (&self.other_writes, &self.made_by),
+            heard_under_faults,
+        )
+        .map_err(fails)?;
         eprintln!(
             "note: seed {} audit judged: of the answers heard under the faults {under:?}, after them {after:?}",
             seen.seed
@@ -1536,6 +1555,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
+            made_by: super::audit::MadeBy::new(),
             under_faults: None,
             nothing_asked: None,
             listened: None,

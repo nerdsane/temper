@@ -21,6 +21,8 @@ struct Open {
     actor: String,
     /// A message's body, if a message started it.
     request: Option<Vec<u8>>,
+    /// The client's call that message was sent for, if a client's send made it (`Cluster::call_of_arrival`).
+    call: Option<u64>,
     /// What the database showed then, if it could be read: all a rollback can be held against.
     began: Option<Began>,
     sends: Vec<(String, Vec<u8>)>,
@@ -43,8 +45,9 @@ pub struct Runs {
     on_its_way: BTreeMap<(u64, u64), OnItsWay>,
 }
 
-/// A commit on its way, as its `Committing` read it: its actor, and the keys of the rows it writes.
-type OnItsWay = (String, Vec<Vec<u8>>);
+/// A commit on its way, as its `Committing` read it: its actor, the rows it writes that did not show when its run began,
+/// and the client's call its run served, if one did.
+type OnItsWay = (String, Vec<Row>, Option<u64>);
 
 fn timers_now<A: SimActor>(cluster: &Cluster<A>, node: u64, actor: &str) -> Option<BTreeSet<(String, u64)>> {
     let rows = cluster.timers_now(node, actor)?;
@@ -106,14 +109,19 @@ impl Runs {
             let Output::Engine(EngineOutput::Work(work)) = output else {
                 continue;
             };
-            let (work, activation, request) = match work {
+            let (work, activation, request, call) = match work {
                 Work::Start {
                     work,
                     activation,
                     message,
-                } => (work, activation, Some(message.body.clone())),
+                } => (
+                    work,
+                    activation,
+                    Some(message.body.clone()),
+                    cluster.call_of_arrival(*node, message.id),
+                ),
                 Work::StartTimer { work, activation, .. } | Work::StartLibrary { work, activation, .. } => {
-                    (work, activation, None)
+                    (work, activation, None, None)
                 }
                 _ => continue,
             };
@@ -128,6 +136,7 @@ impl Runs {
                 Open {
                     actor: actor.clone(),
                     request,
+                    call,
                     began,
                     sends: vec![],
                 },
@@ -151,28 +160,34 @@ impl Runs {
         let rows = cluster.rows_of_commit_on_its_way(node, work);
         let open = self.open.get(&(node, work));
         let began = open.and_then(|open| open.began.as_ref());
-        let made: Vec<Vec<u8>> = rows
+        let made: Vec<Row> = rows
             .iter()
             .flatten()
             .filter(|row| began.is_none_or(|began| !began.rows.contains(*row)))
-            .map(|(key, _)| key.clone())
+            .cloned()
             .collect();
         let event = Event::Committing {
             node,
-            made: made.clone(),
+            made: made.iter().map(|(key, _)| key.clone()).collect(),
             rows,
             request: open.and_then(|open| open.request.clone()),
             sends: open.map_or_else(Vec::new, |open| open.sends.clone()),
             actor: actor.clone(),
         };
-        self.on_its_way.insert((node, work), (actor, made));
+        self.on_its_way
+            .insert((node, work), (actor, made, open.and_then(|open| open.call)));
         Some(event)
     }
     /// A commit its report says committed, as its `Committing` read it (decision 208: an observer hears each commit once,
     /// as it commits, as temperd's audit hears each store operation once, as it is applied). It reads nothing more.
     fn committed(&mut self, node: u64, work: u64) -> Option<Event> {
-        let (actor, made) = self.on_its_way.remove(&(node, work))?;
-        Some(Event::Committed { node, actor, made })
+        let (actor, made, call) = self.on_its_way.remove(&(node, work))?;
+        Some(Event::Committed {
+            node,
+            actor,
+            made,
+            call,
+        })
     }
     /// A run's rollback, as its report says: what it left, if its database read at the run's start and reads now.
     fn rolled_back<A: SimActor>(&mut self, node: u64, work: u64, cluster: &Cluster<A>) -> Option<Event> {
