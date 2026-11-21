@@ -1863,6 +1863,23 @@ Each entry's row is in audit G.
 - **Where:** the vendored timers core, `vendor/temperd/crates/timers/src/core.rs` (`Timers::next_wakeup_ms`), which `vendor/temperd/crates/runtime/src/lib.rs` (`core_thread`) reads through `Engine::next_wakeup_ms`.
 - **Fixed:** c7b6549fa, then dropped at 868853bea with upstream's main as it is (decision 169; `vendor/temperd/VENDORED.md`, "Dropped, because they fix temperd"), so it is open upstream, and the two tests above went with it. What the fix did: each loaded actor carries `told`, set where a `Due` goes out for it and cleared where its earliest deadline is set, and an overdue actor not told is a wakeup of 0, so the core thread's look and its wait both take it. A told one still asks for nothing, so no timer step ends with a timer due at once.
 
+## 238. A feed lost with its node leaves a record's last move out of its app's index (open)
+
+- **Scenario:** `lists_match_single_reads` seed 4, on branch `v2-index/dst` merged with the index's commit (the
+  scenarios binary lists it once Sesh signs its main.rs line). Red at 85231ff8 before the index existed; still red
+  after it, on this.
+- **Found at:** Track B's first green run, 21 November 2026, by prints in the feed (never landed): a node heard the
+  lapse of wait `lw-4-0` (a timer's fire, its log's position 1), asked the wait's actor for its rows, and its life
+  ended before the feed reached the index. The index kept the copy at position 0 (`Waiting`) through every later round,
+  while a single read said `Lapsed` at 1. A lapsed wait has no move left, so no later feed repairs it.
+- **Wrong:** S-READ-04 says the index is fed by reliable messages, one per commit that changes a row, and a feed that
+  ends unknown is followed by a fresh one. The feed here is each node's work off its handlers (`IndexFeed` in
+  `temper_host::node_task`), which dies with its node.
+- **Where:** `crates/temper-host/src/node_task.rs` (`IndexFeed`, `fed`), `crates/temper-kernel/src/commit/index.rs`.
+- **Fixed:** not yet. The choice of fix is with Sesh and Rita (needs-sesh.md item 3): a feed in the commit, as
+  S-READ-04 says, costs a journal commit per feed; a repair of the batch feed (re-feeding an actor when it loads, or a
+  sweep at a node's start) keeps about one row per move.
+
 ## Not sure
 
 - **227. `made_keys_in_the_table`**, `a_commit_after_its_new_holders_clock_steps_back` seed 2. First seen at c1d3c8b0c (run as 1fd15f4e6, the same tree), trace 0a9b6fecffc5e362, transition 17314, the clock stepped back at try 0 on node 3 (records: run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log). At the run's end, the app the platform log answered Applied at position 4 of its tenant's log has no data key on the store ("nothing holds /suite-cluster/keys/...-/app").

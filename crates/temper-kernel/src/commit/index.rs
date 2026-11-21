@@ -1,0 +1,1253 @@
+//! The app's index actor (S-READ-04): one kernel-run actor per app, named [`INDEX_ACTOR`], that holds a copy of each
+//! record as its own actor last confirmed it, and answers lists, their totals and the changes since a position from
+//! those copies, through the one read door.
+//!
+//! How it is fed. Each node's task off its handlers hears every commit an actor it holds confirms (section 0) and, a
+//! batch at a time, asks each actor it heard of for its records as they stand ([`ROWS_ASK`]), once however many moves
+//! that actor made since, and hands the answers to the index actor in one feed ([`feed_of`]). The index actor keeps,
+//! for each record, the newest copy by its own actor's position, and writes what is newer as one commit of its own
+//! log: one row for the whole batch, whatever it holds (`KernelCause::Index`). Its log is the index: a copy is a
+//! record of the app's type and id, written by a kernel commit, its source (the actor and position it reflects, and
+//! that actor's chain head there) beside its fields under [`FED_FROM`], a name no app may declare. Folding that log
+//! (the one fold, `LogSoFar`) gives every copy, and the machine keeps that fold between runs, folding each new commit
+//! onto it, and folds the log again whenever what it kept is not the log's end.
+//!
+//! How it answers. A list, a total and a page of changes are decided from the copies at the index's position, each
+//! copy handed to the read door as the fold gives it (`LogSoFar::stored`), for the caller, so a row holds what a
+//! single read of that record at that position would, and a filter is held to what the door let through
+//! (S-READ-01, S-READ-02). Nothing here loads a record's actor.
+//!
+//! What it does not do yet, said in `docs/NOT-WIRED.md`: a feed lost with its node before it reached the index is
+//! repaired only by that record's next commit or its actor's next start (S-READ-04 asks a reliable feed in the commit);
+//! the fold of the index's log at its holder's start reads its whole log, which compaction would bound; and the
+//! index has one part, however many records it holds.
+
+use alloc::boxed::Box;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::{String, ToString};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp::Ordering;
+
+use temper_ir::kinds::principal::{Cause, Principal};
+use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
+use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
+
+use super::{
+    CommitCause, CommitRecord, KernelCause, LogSoFar, MoveMachine, Stored, WrittenRecord, kernel_request, kernel_set,
+};
+use crate::chain::head_at;
+use crate::log::{
+    Reader, commit_row_at, commit_rows_from, put_bytes, put_count, put_text, read_value, write, write_value,
+};
+use crate::read::{AuthorizedRead, Minted, ReadAt};
+use crate::scope::RunningScope;
+use crate::{MachineError, Txn};
+use temper_ir::encoding::write_u64;
+use temper_ir::errors::InputError;
+
+/// The bare name of an app's index actor. No record's actor has it: a record's actor is named for its set and id,
+/// with a dash between (`claims::name_at_the_door`).
+pub const INDEX_ACTOR: &str = "index";
+
+/// The field a copy in the index keeps its source under: the actor, its position and its chain head there. It is the
+/// kernel's commit action's name, which no app may declare.
+const FED_FROM: &str = KERNEL_COMMIT_ACTION;
+
+const ROWS_ASK: u8 = b'I';
+const ROWS: u8 = b'R';
+const FEED: u8 = b'F';
+const LIST: u8 = b'L';
+const EVENTS: u8 = b'E';
+const LISTED: u8 = b'P';
+const REFUSED: u8 = b'X';
+
+/// What a node-local task asks a record's actor for its records as they stand, to feed its app's index.
+#[must_use]
+pub fn rows_ask() -> Vec<u8> {
+    vec![ROWS_ASK]
+}
+
+/// Whether this is a request to an index actor or of an actor's rows for one: each only reads, but a feed.
+#[must_use]
+pub fn only_reads(body: &[u8]) -> Option<bool> {
+    match body.first().copied() {
+        Some(ROWS_ASK | LIST | EVENTS) => Some(true),
+        Some(FEED) => Some(false),
+        Some(_) | None => None,
+    }
+}
+
+/// The feed of a batch: each actor's answer to [`rows_ask`], as it came, in one request of the index actor. An answer
+/// that is no actor's rows is left out, so a failed or refused ask feeds nothing.
+#[must_use]
+pub fn feed_of(answers: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let rows: Vec<&Vec<u8>> = answers.iter().filter(|answer| answer.first() == Some(&ROWS)).collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let mut out = vec![FEED];
+    put_count(rows.len(), &mut out);
+    for answer in rows {
+        put_bytes(answer, &mut out).ok()?;
+    }
+    Some(out)
+}
+
+/// Whether a reply to a feed says it wrote: the index moved on, so what waits on it may look again.
+#[must_use]
+pub fn fed_something(reply: &[u8]) -> bool {
+    reply.first() == Some(&b'w')
+}
+
+/*@ data { @*/
+
+/// One actor's records as it stands at a position, as its answer to [`rows_ask`] holds them.
+struct ActorRows {
+    actor: String,
+    position: u64,
+    head: Vec<u8>,
+    records: Vec<(Name, OpaqueId, BTreeMap<Name, Value>)>,
+}
+
+/// How a list asks to compare a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compared {
+    Eq,
+    Ne,
+    Gt,
+    Ge,
+    Lt,
+    Le,
+}
+
+/// A literal a filter compares with, as the API read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Literal {
+    Text(String),
+    Number(i128),
+    Yes(bool),
+    Null,
+}
+
+/// A list's filter, over declared indexes (S-READ-04's grammar, with membership and a text's part).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Filter {
+    Every(Vec<Filter>),
+    Either(Vec<Filter>),
+    Not(Box<Filter>),
+    Compare {
+        field: String,
+        compared: Compared,
+        literal: Literal,
+    },
+    /// `field in ('a', 'b')`: the field is one of these.
+    Within {
+        field: String,
+        among: Vec<Literal>,
+    },
+    /// `contains(field, 'text')`, ignoring case: a declared text field holds this text.
+    Contains {
+        field: String,
+        text: String,
+    },
+}
+
+/// What a caller asks of an index: one page of one record type's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListAsked {
+    pub principal: Principal,
+    pub record: Name,
+    pub filter: Option<Filter>,
+    /// Each field to order by, and whether downward. The id breaks ties, upward.
+    pub order: Vec<(String, bool)>,
+    pub top: u64,
+    /// Where the page before ended (its `next`), if this is not the first.
+    pub after: Option<Vec<u8>>,
+    pub count: bool,
+}
+
+/// What a caller asks of an index: the changes to records of one type after a position of the index's log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventsAsked {
+    pub principal: Principal,
+    pub record: Name,
+    pub filter: Option<Filter>,
+    /// The index's position its caller last heard, and none for where it stands now.
+    pub after: Option<u64>,
+    pub top: u64,
+}
+
+/// One row of a list or a page of changes: a record as the door let this caller read it, at its actor's position.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedRow {
+    pub actor: String,
+    pub id: String,
+    pub position: u64,
+    pub head: Vec<u8>,
+    pub fields: BTreeMap<Name, Value>,
+}
+
+/// An index's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListReply {
+    Page {
+        rows: Vec<ListedRow>,
+        /// Where the next page starts, if one may follow.
+        next: Option<Vec<u8>>,
+        count: Option<u64>,
+        /// The index's own position this answer reflects, and none for an index that holds nothing yet.
+        index_at: Option<u64>,
+    },
+    /// What the list may not ask, typed, with the name it refused.
+    Refused { code: String, named: String },
+}
+
+/*@ } @*/
+
+impl ListReply {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
+        let mut out = Vec::new();
+        self.put(&mut out)?;
+        Ok(out)
+    }
+
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        match self {
+            Self::Page {
+                rows,
+                next,
+                count,
+                index_at,
+            } => {
+                out.push(LISTED);
+                put_count(rows.len(), out);
+                for row in rows {
+                    put_text(&row.actor, out)?;
+                    put_text(&row.id, out)?;
+                    write_u64(row.position, out);
+                    put_bytes(&row.head, out)?;
+                    write_value(&Value::Record(row.fields.clone().into()), out)?;
+                }
+                put_optional_bytes(next.as_deref(), out)?;
+                put_optional_number(*count, out);
+                put_optional_number(*index_at, out);
+            }
+            Self::Refused { code, named } => {
+                out.push(REFUSED);
+                put_text(code, out)?;
+                put_text(named, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
+        let mut reader = Reader::over(bytes);
+        let reply = match reader.byte()? {
+            LISTED => {
+                let mut rows = Vec::new();
+                for _ in 0..reader.number()? {
+                    let actor = reader.text()?;
+                    let id = reader.text()?;
+                    let position = reader.number()?;
+                    let head = reader.bytes()?;
+                    let Value::Record(fields) = read_value(&mut reader)? else {
+                        return Err(malformed("a listed row's fields"));
+                    };
+                    rows.push(ListedRow {
+                        actor,
+                        id,
+                        position,
+                        head,
+                        fields: fields.into_entries().into_iter().collect(),
+                    });
+                }
+                let next = read_optional_bytes(&mut reader)?;
+                let count = read_optional_number(&mut reader)?;
+                let index_at = read_optional_number(&mut reader)?;
+                Self::Page {
+                    rows,
+                    next,
+                    count,
+                    index_at,
+                }
+            }
+            REFUSED => Self::Refused {
+                code: reader.text()?,
+                named: reader.text()?,
+            },
+            _ => return Err(malformed("an index's answer")),
+        };
+        reader.finished()?;
+        Ok(reply)
+    }
+}
+
+fn malformed(reading: &'static str) -> InputError {
+    InputError::Malformed { reading }
+}
+
+fn put_optional_bytes(bytes: Option<&[u8]>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    match bytes {
+        Some(bytes) => {
+            out.push(1);
+            put_bytes(bytes, out)
+        }
+        None => {
+            out.push(0);
+            Ok(())
+        }
+    }
+}
+
+fn read_optional_bytes(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, InputError> {
+    Ok(if reader.present()? { Some(reader.bytes()?) } else { None })
+}
+
+fn put_optional_number(number: Option<u64>, out: &mut Vec<u8>) {
+    match number {
+        Some(number) => {
+            out.push(1);
+            write_u64(number, out);
+        }
+        None => out.push(0),
+    }
+}
+
+fn read_optional_number(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
+    Ok(if reader.present()? {
+        Some(reader.number()?)
+    } else {
+        None
+    })
+}
+
+impl Literal {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        match self {
+            Self::Text(text) => {
+                out.push(b't');
+                put_text(text, out)
+            }
+            Self::Number(number) => {
+                out.push(b'n');
+                write_value(&Value::Int(Int::from_i128(*number)), out)
+            }
+            Self::Yes(yes) => {
+                out.push(if *yes { b'y' } else { b'f' });
+                Ok(())
+            }
+            Self::Null => {
+                out.push(b'0');
+                Ok(())
+            }
+        }
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Ok(match reader.byte()? {
+            b't' => Self::Text(reader.text()?),
+            b'n' => {
+                let Value::Int(number) = read_value(reader)? else {
+                    return Err(malformed("a filter's number"));
+                };
+                Self::Number(number.small().ok_or_else(|| malformed("a filter's number"))?)
+            }
+            b'y' => Self::Yes(true),
+            b'f' => Self::Yes(false),
+            b'0' => Self::Null,
+            _ => return Err(malformed("a filter's literal")),
+        })
+    }
+}
+
+impl Compared {
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Eq => b'=',
+            Self::Ne => b'!',
+            Self::Gt => b'>',
+            Self::Ge => b'g',
+            Self::Lt => b'<',
+            Self::Le => b'l',
+        }
+    }
+
+    fn of_tag(tag: u8) -> Result<Self, InputError> {
+        Ok(match tag {
+            b'=' => Self::Eq,
+            b'!' => Self::Ne,
+            b'>' => Self::Gt,
+            b'g' => Self::Ge,
+            b'<' => Self::Lt,
+            b'l' => Self::Le,
+            _ => return Err(malformed("a filter's comparison")),
+        })
+    }
+
+    fn holds(self, ordering: Ordering) -> bool {
+        match self {
+            Self::Eq => ordering == Ordering::Equal,
+            Self::Ne => ordering != Ordering::Equal,
+            Self::Gt => ordering == Ordering::Greater,
+            Self::Ge => ordering != Ordering::Less,
+            Self::Lt => ordering == Ordering::Less,
+            Self::Le => ordering != Ordering::Greater,
+        }
+    }
+}
+
+impl Filter {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        match self {
+            Self::Every(all) | Self::Either(all) => {
+                out.push(if matches!(self, Self::Every(_)) { b'&' } else { b'|' });
+                put_count(all.len(), out);
+                for one in all {
+                    one.put(out)?;
+                }
+            }
+            Self::Not(one) => {
+                out.push(b'~');
+                one.put(out)?;
+            }
+            Self::Compare {
+                field,
+                compared,
+                literal,
+            } => {
+                out.push(b'c');
+                put_text(field, out)?;
+                out.push(compared.tag());
+                literal.put(out)?;
+            }
+            Self::Within { field, among } => {
+                out.push(b'i');
+                put_text(field, out)?;
+                put_count(among.len(), out);
+                for one in among {
+                    one.put(out)?;
+                }
+            }
+            Self::Contains { field, text } => {
+                out.push(b's');
+                put_text(field, out)?;
+                put_text(text, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>, depth: DepthLeft) -> Result<Self, InputError> {
+        let below = depth.deeper()?;
+        Ok(match reader.byte()? {
+            tag @ (b'&' | b'|') => {
+                let mut all = Vec::new();
+                for _ in 0..reader.number()? {
+                    all.push(Self::read(reader, below.child())?);
+                }
+                if tag == b'&' {
+                    Self::Every(all)
+                } else {
+                    Self::Either(all)
+                }
+            }
+            b'~' => Self::Not(Box::new(Self::read(reader, below.child())?)),
+            b'c' => Self::Compare {
+                field: reader.text()?,
+                compared: Compared::of_tag(reader.byte()?)?,
+                literal: Literal::read(reader)?,
+            },
+            b'i' => {
+                let field = reader.text()?;
+                let mut among = Vec::new();
+                for _ in 0..reader.number()? {
+                    among.push(Literal::read(reader)?);
+                }
+                Self::Within { field, among }
+            }
+            b's' => Self::Contains {
+                field: reader.text()?,
+                text: reader.text()?,
+            },
+            _ => return Err(malformed("a filter")),
+        })
+    }
+
+    /// Every field this filter reads.
+    fn fields<'a>(&'a self, into: &mut Vec<&'a str>) {
+        match self {
+            Self::Every(all) | Self::Either(all) => all.iter().for_each(|one| one.fields(into)),
+            Self::Not(one) => one.fields(into),
+            Self::Compare { field, .. } | Self::Within { field, .. } | Self::Contains { field, .. } => {
+                into.push(field.as_str());
+            }
+        }
+    }
+
+    /// Whether a row with these fields and this id meets it. A field the row doesn't hold meets no comparison but
+    /// `eq null`, so a field the door withheld never matches as anything.
+    fn holds(&self, id: &str, fields: &BTreeMap<Name, Value>) -> bool {
+        match self {
+            Self::Every(all) => all.iter().all(|one| one.holds(id, fields)),
+            Self::Either(all) => all.iter().any(|one| one.holds(id, fields)),
+            Self::Not(one) => !one.holds(id, fields),
+            Self::Compare {
+                field,
+                compared,
+                literal,
+            } => match (field_value(id, fields, field), literal) {
+                (None, Literal::Null) => *compared == Compared::Eq,
+                (Some(_), Literal::Null) => *compared == Compared::Ne,
+                (None, _) => false,
+                (Some(value), literal) => compare(&value, literal).is_some_and(|ordering| compared.holds(ordering)),
+            },
+            Self::Within { field, among } => field_value(id, fields, field).is_some_and(|value| {
+                among
+                    .iter()
+                    .any(|literal| compare(&value, literal) == Some(Ordering::Equal))
+            }),
+            Self::Contains { field, text } => match field_value(id, fields, field) {
+                Some(Value::Text(held)) => held.as_str().to_lowercase().contains(&text.to_lowercase()),
+                _ => false,
+            },
+        }
+    }
+}
+
+/// The value a row holds under a name a list may say: its id, or one of its fields, its stamps among them.
+fn field_value(id: &str, fields: &BTreeMap<Name, Value>, name: &str) -> Option<Value> {
+    if name == "id" {
+        return Some(Value::Text(Text::new(id)));
+    }
+    fields
+        .iter()
+        .find(|(held, _)| held.as_str() == name)
+        .map(|(_, value)| value.clone())
+}
+
+/// How a value compares with a literal of its own form, or nothing for a literal of another form.
+fn compare(value: &Value, literal: &Literal) -> Option<Ordering> {
+    match (value, literal) {
+        (Value::Text(text), Literal::Text(other)) => Some(text.as_str().cmp(other.as_str())),
+        (Value::Sum { variant, payload: None }, Literal::Text(other)) => Some(variant.as_str().cmp(other.as_str())),
+        (Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id), Literal::Text(other)) => {
+            Some(id.as_str().cmp(other.as_str()))
+        }
+        (Value::Int(number) | Value::Milliseconds(number), Literal::Number(other)) => {
+            number.small().map(|number| number.cmp(other))
+        }
+        (Value::Time(time), Literal::Number(other)) => time.0.small().map(|number| number.cmp(other)),
+        (Value::Bool(yes), Literal::Yes(other)) => Some(yes.cmp(other)),
+        _ => None,
+    }
+}
+
+impl ListAsked {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
+        let mut out = vec![LIST];
+        self.put(&mut out)?;
+        Ok(out)
+    }
+
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        write(&self.principal, out)?;
+        write(&self.record, out)?;
+        put_filter(self.filter.as_ref(), out)?;
+        put_count(self.order.len(), out);
+        for (field, down) in &self.order {
+            put_text(field, out)?;
+            out.push(u8::from(*down));
+        }
+        write_u64(self.top, out);
+        put_optional_bytes(self.after.as_deref(), out)?;
+        out.push(u8::from(self.count));
+        Ok(())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
+        let mut reader = Reader::over(bytes);
+        if reader.byte()? != LIST {
+            return Err(malformed("a list's request"));
+        }
+        let principal = reader.read()?;
+        let record = reader.name()?;
+        let filter = read_filter(&mut reader)?;
+        let mut order = Vec::new();
+        for _ in 0..reader.number()? {
+            let field = reader.text()?;
+            order.push((field, reader.byte()? == 1));
+        }
+        let top = reader.number()?;
+        let after = read_optional_bytes(&mut reader)?;
+        let count = reader.byte()? == 1;
+        reader.finished()?;
+        Ok(Self {
+            principal,
+            record,
+            filter,
+            order,
+            top,
+            after,
+            count,
+        })
+    }
+}
+
+impl EventsAsked {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
+        let mut out = vec![EVENTS];
+        self.put(&mut out)?;
+        Ok(out)
+    }
+
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        write(&self.principal, out)?;
+        write(&self.record, out)?;
+        put_filter(self.filter.as_ref(), out)?;
+        put_optional_number(self.after, out);
+        write_u64(self.top, out);
+        Ok(())
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
+        let mut reader = Reader::over(bytes);
+        if reader.byte()? != EVENTS {
+            return Err(malformed("a request of changes"));
+        }
+        let principal = reader.read()?;
+        let record = reader.name()?;
+        let filter = read_filter(&mut reader)?;
+        let after = read_optional_number(&mut reader)?;
+        let top = reader.number()?;
+        reader.finished()?;
+        Ok(Self {
+            principal,
+            record,
+            filter,
+            after,
+            top,
+        })
+    }
+}
+
+fn put_filter(filter: Option<&Filter>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    match filter {
+        Some(filter) => {
+            out.push(1);
+            filter.put(out)
+        }
+        None => {
+            out.push(0);
+            Ok(())
+        }
+    }
+}
+
+fn read_filter(reader: &mut Reader<'_>) -> Result<Option<Filter>, InputError> {
+    Ok(if reader.present()? {
+        Some(Filter::read(reader, DepthLeft::of(RECURSION))?)
+    } else {
+        None
+    })
+}
+
+impl ActorRows {
+    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        out.push(ROWS);
+        put_text(&self.actor, out)?;
+        write_u64(self.position, out);
+        put_bytes(&self.head, out)?;
+        put_count(self.records.len(), out);
+        for (record, id, fields) in &self.records {
+            write(record, out)?;
+            write(id, out)?;
+            write_value(&Value::Record(fields.clone().into()), out)?;
+        }
+        Ok(())
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self, InputError> {
+        let mut reader = Reader::over(bytes);
+        if reader.byte()? != ROWS {
+            return Err(malformed("an actor's rows"));
+        }
+        let actor = reader.text()?;
+        let position = reader.number()?;
+        let head = reader.bytes()?;
+        let mut records = Vec::new();
+        for _ in 0..reader.number()? {
+            let record = reader.name()?;
+            let id = reader.id()?;
+            let Value::Record(fields) = read_value(&mut reader)? else {
+                return Err(malformed("a row's fields"));
+            };
+            records.push((record, id, fields.into_entries().into_iter().collect()));
+        }
+        reader.finished()?;
+        Ok(Self {
+            actor,
+            position,
+            head,
+            records,
+        })
+    }
+}
+
+/// A copy as an index's commit holds it: a record of the kernel's own, named for the record it copies, holding that
+/// record's type, id and fields, its source among them. So no reader of a commit takes it for a record the index's
+/// actor holds of the app's, and the fold holds it as the record it copies ([`copied`]).
+fn copy_of(record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Result<WrittenRecord, MachineError> {
+    let mut held = BTreeMap::new();
+    held.insert(Name::parse("of")?, Value::Text(Text::new(record.as_str())));
+    held.insert(Name::parse("id")?, Value::Text(Text::new(id.as_str())));
+    held.insert(Name::parse("row")?, Value::Record(fields.into()));
+    Ok(WrittenRecord {
+        record: kernel_set()?,
+        id: OpaqueId::parse(&crate::claims::name_at_the_door(record, id.as_str()))?,
+        fields: held,
+    })
+}
+
+/// The record a copy in an index's commit copies: its type, id and fields, its source among them.
+pub(super) fn copied(written: &WrittenRecord) -> Option<(Name, OpaqueId, BTreeMap<Name, Value>)> {
+    if written.record.as_str() != KERNEL_COMMIT_ACTION {
+        return None;
+    }
+    let part = |name: &str| {
+        written
+            .fields
+            .iter()
+            .find(|(held, _)| held.as_str() == name)
+            .map(|(_, value)| value)
+    };
+    let (Some(Value::Text(record)), Some(Value::Text(id)), Some(Value::Record(row))) =
+        (part("of"), part("id"), part("row"))
+    else {
+        return None;
+    };
+    let fields = row.clone().into_entries().into_iter().collect();
+    Some((
+        Name::parse(record.as_str()).ok()?,
+        OpaqueId::parse(id.as_str()).ok()?,
+        fields,
+    ))
+}
+
+/// Where a copy in the index came from: its actor, the position there, and that actor's chain head at it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Source {
+    actor: String,
+    position: u64,
+    head: Vec<u8>,
+}
+
+impl Source {
+    fn field() -> Result<Name, InputError> {
+        Name::parse(FED_FROM)
+    }
+
+    fn as_value(&self) -> Result<Value, InputError> {
+        let mut fields = BTreeMap::new();
+        fields.insert(Name::parse("actor")?, Value::Text(Text::new(&self.actor)));
+        fields.insert(
+            Name::parse("position")?,
+            Value::Int(Int::from_i128(i128::from(self.position))),
+        );
+        fields.insert(
+            Name::parse("head")?,
+            Value::Text(Text::new(&crate::keys::hex_of(&self.head))),
+        );
+        Ok(Value::Record(fields.into()))
+    }
+
+    /// What a copy's fields say of its source, which comes out of them, so the door and the caller see the record's own.
+    fn taken_from(fields: &mut BTreeMap<Name, Value>) -> Option<Self> {
+        let Value::Record(source) = fields.remove(&Self::field().ok()?)? else {
+            return None;
+        };
+        let part = |name: &str| {
+            source
+                .iter()
+                .find(|(held, _)| held.as_str() == name)
+                .map(|(_, value)| value)
+        };
+        let (Some(Value::Text(actor)), Some(Value::Int(position)), Some(Value::Text(head))) =
+            (part("actor"), part("position"), part("head"))
+        else {
+            return None;
+        };
+        Some(Self {
+            actor: actor.as_str().to_string(),
+            position: u64::try_from(position.small()?).ok()?,
+            head: crate::keys::bytes_of_hex(head.as_str())?,
+        })
+    }
+}
+
+/// What the index actor's machine keeps between runs: the fold of its log, as of the position after its last commit.
+pub(crate) struct IndexView {
+    log: LogSoFar,
+}
+
+impl core::fmt::Debug for IndexView {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "IndexView(next {})", self.log.next_position)
+    }
+}
+
+/// A row of the index as a list sorts it: its order values, its id, and the copy as the fold holds it.
+struct Candidate {
+    key: Vec<Option<Value>>,
+    id: String,
+    source: Source,
+    stored: crate::read::StoredRecord,
+}
+
+/// A row's place in a list: its order values, each compared downward if asked, then its id upward.
+fn ordered(
+    order: &[(String, bool)],
+    (key, id): (&[Option<Value>], &str),
+    (other, other_id): (&[Option<Value>], &str),
+) -> Ordering {
+    for ((_, down), (mine, theirs)) in order.iter().zip(key.iter().zip(other)) {
+        let ordering = mine.cmp(theirs);
+        let ordering = if *down { ordering.reverse() } else { ordering };
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    id.cmp(other_id)
+}
+
+/// A cursor: the order values and the id of the last row a page held.
+fn cursor_of(key: &[Option<Value>], id: &str) -> Result<Vec<u8>, InputError> {
+    let mut out = Vec::new();
+    put_count(key.len(), &mut out);
+    for value in key {
+        match value {
+            Some(value) => {
+                out.push(1);
+                write_value(value, &mut out)?;
+            }
+            None => out.push(0),
+        }
+    }
+    put_text(id, &mut out)?;
+    Ok(out)
+}
+
+fn read_cursor(bytes: &[u8]) -> Result<(Vec<Option<Value>>, String), InputError> {
+    let mut reader = Reader::over(bytes);
+    let mut key = Vec::new();
+    for _ in 0..reader.number()? {
+        key.push(if reader.present()? {
+            Some(read_value(&mut reader)?)
+        } else {
+            None
+        });
+    }
+    let id = reader.text()?;
+    reader.finished()?;
+    Ok((key, id))
+}
+
+/// Whether a list may name this field of this record: its id, its stamps, its status, or a field it marks indexed.
+fn is_indexed(record: &Record, name: &str) -> Result<(), (&'static str, String)> {
+    if name == "id" || STAMP_NAMES.contains(&name) {
+        return Ok(());
+    }
+    let field = Name::parse(name)
+        .ok()
+        .and_then(|parsed| record.field(&parsed).cloned())
+        .ok_or(("unknown_property", name.to_string()))?;
+    if field.index || field.name == record.status {
+        return Ok(());
+    }
+    Err(("undeclared_index", name.to_string()))
+}
+
+/// Whether a text search may read this field: a field the list may name that holds text.
+fn is_text(record: &Record, name: &str) -> bool {
+    Name::parse(name)
+        .ok()
+        .and_then(|parsed| record.field(&parsed).cloned())
+        .is_some_and(|field| matches!(field.ty, Type::Text))
+}
+
+impl MoveMachine {
+    /// Whether this machine runs its app's index actor.
+    fn runs_the_index(&self) -> bool {
+        self.own_name.as_deref() == Some(INDEX_ACTOR)
+    }
+
+    /// An actor's records as they stand, for its app's index: what the end of its log holds of each, at its last
+    /// position, with its chain head there. It writes nothing. An actor whose log holds nothing answers no rows.
+    pub(super) fn run_rows_ask(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let Some(actor) = self.own_name.clone().filter(|_| !self.runs_the_index()) else {
+            return Ok(vec![REFUSED]);
+        };
+        let log = LogSoFar::read(self.table.app(), txn)?;
+        let Some(position) = log.last_position() else {
+            return Ok(vec![REFUSED]);
+        };
+        let kernel = kernel_set()?;
+        let none = OpaqueId::new(String::new());
+        let mut records = Vec::new();
+        for record in &self.table.app().records {
+            for stored in log.others_of_type(&record.name, &kernel, &none) {
+                records.push((stored.record, stored.id, stored.fields));
+            }
+        }
+        let head = head_at(position, txn)?.unwrap_or_default();
+        let rows = ActorRows {
+            actor,
+            position,
+            head,
+            records,
+        };
+        let mut out = Vec::new();
+        rows.put(&mut out)?;
+        Ok(out)
+    }
+
+    /// The fold of the index's log as the transaction sees it: what this machine kept, if that is still the log's end,
+    /// or else the log folded again.
+    fn index_view(&mut self, txn: &mut impl Txn) -> Result<&mut IndexView, MachineError> {
+        let kept_is_the_end = match &self.index_view {
+            Some(view) => {
+                let next = view.log.next_position;
+                let last_there = match next.checked_sub(1) {
+                    Some(last) => commit_row_at(last, txn)?.is_some(),
+                    None => true,
+                };
+                last_there && commit_row_at(next, txn)?.is_none()
+            }
+            None => false,
+        };
+        if !kept_is_the_end {
+            let log = LogSoFar::read(self.table.app(), txn)?;
+            self.index_view = Some(IndexView { log });
+        }
+        self.index_view
+            .as_mut()
+            .ok_or_else(|| MachineError(String::from("the index's fold was not kept")))
+    }
+
+    /// A feed: what each actor's answer holds that is newer than the index's copy, by that actor's position, written as
+    /// one commit, and nothing if none is. It answers whether it wrote.
+    pub(super) fn run_feed(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        // A machine its host has told no name runs no app's actor but on nothing, where what writes goes to the actor.
+        if self.own_name.as_deref().is_some_and(|me| me != INDEX_ACTOR) {
+            return Err(MachineError(String::from(
+                "a feed reached an actor that is not its app's index",
+            )));
+        }
+        let mut reader = Reader::over(request);
+        if reader.byte()? != FEED {
+            return Err(MachineError(String::from("no feed")));
+        }
+        let mut fed = Vec::new();
+        for _ in 0..reader.number()? {
+            fed.push(ActorRows::read(&reader.bytes()?)?);
+        }
+        reader.finished()?;
+        let app = self.table.app().clone();
+        let now = txn.now();
+        let view = self.index_view(txn)?;
+        let mut newest: BTreeMap<(Name, OpaqueId), WrittenRecord> = BTreeMap::new();
+        for rows in fed {
+            let source = Source {
+                actor: rows.actor,
+                position: rows.position,
+                head: rows.head,
+            };
+            for (record, id, mut fields) in rows.records {
+                if app.record(&record).is_none() {
+                    continue;
+                }
+                let held = view
+                    .log
+                    .stored(&record, &id)
+                    .and_then(|mut stored| Source::taken_from(&mut stored.fields));
+                let pending = newest
+                    .get(&(record.clone(), id.clone()))
+                    .and_then(copied)
+                    .and_then(|(_, _, mut fields)| Source::taken_from(&mut fields));
+                let behind = |copy: &Option<Source>| copy.as_ref().is_some_and(|copy| copy.position >= source.position);
+                if behind(&held) || behind(&pending) {
+                    continue;
+                }
+                fields.insert(Source::field()?, source.as_value()?);
+                newest.insert((record.clone(), id.clone()), copy_of(&record, &id, fields)?);
+            }
+        }
+        if newest.is_empty() {
+            return Ok(vec![b'n']);
+        }
+        let position = view.log.next_position;
+        let commit_time = view.log.commit_time(now);
+        let next_due = view.log.next_due();
+        let cause = CommitCause::Kernel(KernelCause::Index { at: position });
+        let request = kernel_request(Vec::new())?;
+        let key = request.commit_key(cause)?;
+        let mut stored = Stored::at(key, commit_time, next_due);
+        stored.written = newest.into_values().collect();
+        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        let row = commit_row_at(position, txn)?
+            .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
+        let commit = CommitRecord::from_row(&row)?;
+        let view = self.index_view(txn)?;
+        view.log.fold_commit(&app, &commit)?;
+        Ok(vec![b'w'])
+    }
+
+    /// One page of a list, decided on the index's copies for this caller.
+    pub(super) fn run_list(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let asked = ListAsked::from_bytes(request)?;
+        let app = self.table.app().clone();
+        let Some(record) = app.record(&asked.record) else {
+            return refused("undeclared_set", asked.record.as_str());
+        };
+        if let Err((code, named)) = held_to(record, asked.filter.as_ref(), &asked.order) {
+            return refused(code, &named);
+        }
+        let after = match asked.after.as_deref().map(read_cursor) {
+            Some(Ok(after)) => Some(after),
+            Some(Err(_)) => return refused("invalid_cursor", "$skiptoken"),
+            None => None,
+        };
+        let now_ms = txn.now();
+        let view = self.index_view(txn)?;
+        let index_at = view.log.last_position();
+        let now = view.log.commit_time(now_ms);
+        let mut candidates = candidates_of(&view.log, record, &asked.order, asked.filter.as_ref())?;
+        candidates.sort_by(|one, other| ordered(&asked.order, (&one.key, &one.id), (&other.key, &other.id)));
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
+        let mut rows = Vec::new();
+        let mut next = None;
+        let mut count = 0_u64;
+        let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
+        for candidate in candidates {
+            let past_cursor = after.as_ref().is_none_or(|(key, id)| {
+                ordered(&asked.order, (&candidate.key, &candidate.id), (key, id)) == Ordering::Greater
+            });
+            if !past_cursor && !asked.count {
+                continue;
+            }
+            let Some(row) = self.read_through_the_door(candidate.stored, &candidate.source, &asked.principal, at)
+            else {
+                continue;
+            };
+            if asked
+                .filter
+                .as_ref()
+                .is_some_and(|filter| !filter.holds(&row.id, &row.fields))
+            {
+                continue;
+            }
+            count = count.saturating_add(1);
+            if !past_cursor {
+                continue;
+            }
+            if rows.len() < top {
+                if rows.len().saturating_add(1) == top {
+                    next = Some(cursor_of(&candidate.key, &candidate.id)?);
+                }
+                rows.push(row);
+            } else if !asked.count {
+                break;
+            }
+        }
+        // A page that came out short has nothing after it.
+        if rows.len() < top {
+            next = None;
+        }
+        Ok(ListReply::Page {
+            rows,
+            next,
+            count: asked.count.then_some(count),
+            index_at,
+        }
+        .to_bytes()?)
+    }
+
+    /// The records of one type that changed after a position of the index's log, each as it stands now, for this
+    /// caller: what a wait or a stream delivers, decided at delivery (S-READ-06).
+    pub(super) fn run_events(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let asked = EventsAsked::from_bytes(request)?;
+        let app = self.table.app().clone();
+        let Some(record) = app.record(&asked.record) else {
+            return refused("undeclared_set", asked.record.as_str());
+        };
+        if let Err((code, named)) = held_to(record, asked.filter.as_ref(), &[]) {
+            return refused(code, &named);
+        }
+        let now_ms = txn.now();
+        let last = self.index_view(txn)?.log.last_position();
+        let Some(after) = asked.after else {
+            return Ok(ListReply::Page {
+                rows: Vec::new(),
+                next: None,
+                count: None,
+                index_at: last,
+            }
+            .to_bytes()?);
+        };
+        let rows_after = commit_rows_from(after.saturating_add(1), txn)?;
+        let mut changed = BTreeSet::new();
+        let mut read_to = after;
+        let most = usize::try_from(PAGE_ROWS.value().0).unwrap_or(usize::MAX);
+        for (_, row) in rows_after {
+            let commit = CommitRecord::from_row(&row)?;
+            read_to = commit.position;
+            for written in commit
+                .written
+                .into_iter()
+                .filter(|written| written.record == asked.record)
+            {
+                changed.insert(written.id);
+            }
+            if changed.len() >= most {
+                break;
+            }
+        }
+        let view = self.index_view(txn)?;
+        let now = view.log.commit_time(now_ms);
+        let at = ReadAt {
+            cause: Cause::Request,
+            now: &now,
+        };
+        let mut found = Vec::new();
+        for id in changed {
+            let Some(mut stored) = view.log.stored(&asked.record, &id) else {
+                continue;
+            };
+            let Some(source) = Source::taken_from(&mut stored.fields) else {
+                continue;
+            };
+            found.push((stored, source));
+        }
+        let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
+        let mut rows = Vec::new();
+        for (stored, source) in found {
+            let Some(row) = self.read_through_the_door(stored, &source, &asked.principal, at) else {
+                continue;
+            };
+            if asked
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.holds(&row.id, &row.fields))
+                && rows.len() < top
+            {
+                rows.push(row);
+            }
+        }
+        Ok(ListReply::Page {
+            rows,
+            next: None,
+            count: None,
+            index_at: Some(read_to),
+        }
+        .to_bytes()?)
+    }
+
+    /// A copy handed to the door for this caller: the row it reads, or none if it may read nothing of it.
+    fn read_through_the_door(
+        &self,
+        stored: crate::read::StoredRecord,
+        source: &Source,
+        caller: &Principal,
+        at: ReadAt<'_>,
+    ) -> Option<ListedRow> {
+        let id = stored.id.as_str().to_string();
+        match AuthorizedRead::mint(stored, caller, at, self.door.as_ref()) {
+            Minted::Read(read) => Some(ListedRow {
+                actor: source.actor.clone(),
+                id,
+                position: source.position,
+                head: source.head.clone(),
+                fields: read.fields().clone(),
+            }),
+            Minted::Refused | Minted::Undecided { .. } => None,
+        }
+    }
+}
+
+fn refused(code: &str, named: &str) -> Result<Vec<u8>, MachineError> {
+    Ok(ListReply::Refused {
+        code: code.to_string(),
+        named: named.to_string(),
+    }
+    .to_bytes()?)
+}
+
+/// What a list may ask of this record: each field it filters or orders on is one it may name, and a text search is of a
+/// text field.
+fn held_to(record: &Record, filter: Option<&Filter>, order: &[(String, bool)]) -> Result<(), (&'static str, String)> {
+    let mut fields = Vec::new();
+    if let Some(filter) = filter {
+        filter.fields(&mut fields);
+        let mut searched = Vec::new();
+        searches(filter, &mut searched);
+        if let Some(field) = searched.into_iter().find(|field| !is_text(record, field)) {
+            return Err(("not_a_text_field", field.to_string()));
+        }
+    }
+    fields.extend(order.iter().map(|(field, _)| field.as_str()));
+    fields.into_iter().try_for_each(|field| is_indexed(record, field))
+}
+
+fn searches<'a>(filter: &'a Filter, into: &mut Vec<&'a str>) {
+    match filter {
+        Filter::Every(all) | Filter::Either(all) => all.iter().for_each(|one| searches(one, into)),
+        Filter::Not(one) => searches(one, into),
+        Filter::Contains { field, .. } => into.push(field.as_str()),
+        Filter::Compare { .. } | Filter::Within { .. } => {}
+    }
+}
+
+/// Every copy of this record type the index holds that its filter may match, as the fold holds it, with the values a
+/// list orders it by. The filter is tried on the copy's own fields first, which hold all the door could let through, so
+/// what the door lets through can only match less.
+fn candidates_of(
+    log: &LogSoFar,
+    record: &Record,
+    order: &[(String, bool)],
+    filter: Option<&Filter>,
+) -> Result<Vec<Candidate>, MachineError> {
+    let kernel = kernel_set()?;
+    let none = OpaqueId::new(String::new());
+    let mut found = Vec::new();
+    for mut stored in log.others_of_type(&record.name, &kernel, &none) {
+        let Some(source) = Source::taken_from(&mut stored.fields) else {
+            continue;
+        };
+        let id = stored.id.as_str().to_string();
+        if filter.is_some_and(|filter| !filter.holds(&id, &stored.fields)) {
+            continue;
+        }
+        let key = order
+            .iter()
+            .map(|(field, _)| field_value(&id, &stored.fields, field))
+            .collect();
+        found.push(Candidate {
+            key,
+            id,
+            source,
+            stored,
+        });
+    }
+    Ok(found)
+}
+
+/// Whether this run is its app's index actor's, by the name the runtime holds it under.
+#[must_use]
+pub fn is_index_actor(running: Option<&RunningScope>) -> bool {
+    matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == INDEX_ACTOR)
+}

@@ -48,6 +48,7 @@
 //! keeps no count (S-WORK-09).
 
 mod delivery;
+pub mod index;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -364,6 +365,9 @@ pub enum KernelCause {
     /// A commit of what a converter makes of this actor's records, under the deploy at this position of the
     /// control actor's log (S-EVOLVE-03).
     Conversion { deploy: u64 },
+    /// A commit of an app's index actor, at this position of its log, of the copies a feed brought that are newer than
+    /// the ones it held (S-READ-04).
+    Index { at: u64 },
 }
 
 /*@ } @*/
@@ -388,6 +392,10 @@ impl KernelCause {
                 out.push(b'v');
                 write_u64(deploy, out);
             }
+            Self::Index { at } => {
+                out.push(b'x');
+                write_u64(at, out);
+            }
         }
     }
 
@@ -406,6 +414,7 @@ impl KernelCause {
             b'v' => Ok(Self::Conversion {
                 deploy: reader.number()?,
             }),
+            b'x' => Ok(Self::Index { at: reader.number()? }),
             _ => Err(InputError::Malformed {
                 reading: "why the kernel made a commit",
             }),
@@ -1564,18 +1573,27 @@ impl LogSoFar {
             .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
         self.spend_arming(commit.fired.as_ref());
         self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+        let copies = matches!(commit.cause, CommitCause::Kernel(KernelCause::Index { .. }));
         for written in &commit.written {
-            let fields = under_this_bundle(app, written);
+            // An index's commit holds copies of other actors' records, each a record of the kernel's own, which the
+            // fold holds as the record it copies (S-READ-04).
+            let (record, id, fields) = match copies.then(|| index::copied(written)).flatten() {
+                Some(copied) => copied,
+                None => (
+                    written.record.clone(),
+                    written.id.clone(),
+                    under_this_bundle(app, written),
+                ),
+            };
             let records = core::mem::take(&mut self.records);
-            self.records = records.with_stored(&written.record, &written.id, fields);
-            self.converts.remove(&(written.record.clone(), written.id.clone()));
+            self.records = records.with_stored(&record, &id, fields);
+            self.converts.remove(&(record.clone(), id.clone()));
             for (at, converter) in app.converters.iter().enumerate() {
-                if converter.record == written.record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
-                    self.converts.insert((written.record.clone(), written.id.clone()), at);
+                if converter.record == record && converter.from_version.as_slice() == commit.bundle.as_bytes() {
+                    self.converts.insert((record.clone(), id.clone()), at);
                 }
             }
-            self.wrote
-                .insert((written.record.clone(), written.id.clone()), commit.position);
+            self.wrote.insert((record, id), commit.position);
         }
         self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
         let time = seam_ms(&commit.commit_time).unwrap_or(0);
@@ -1970,6 +1988,8 @@ pub struct MoveMachine {
     /// This actor's bare name, from the scope its start was told, which a claim or a grant has to name. An actor in no
     /// app's scope has none, and neither has a machine with no host behind it.
     own_name: Option<String>,
+    /// For its app's index actor, the fold of its log it keeps between runs (`index`).
+    index_view: Option<index::IndexView>,
 }
 
 impl PolicySide for UnderPolicy {
@@ -1989,6 +2009,7 @@ impl MoveMachine {
             bundle_of: None,
             read_at_start: Ok(ReadAnswer::Absent),
             own_name: None,
+            index_view: None,
         }
     }
 
@@ -4137,6 +4158,19 @@ impl ActorMachine for MoveMachine {
             Some(RunningScope::PlatformLog(_)) | None => None,
         };
         self.own_name = actor.map(|actor| String::from(actor.actor().as_str()));
+        // Its app's index holds copies, which its first read would ask the door of as the kernel's own records: its start
+        // reads the end of its log, as a control actor's does (S-CLUSTER-06), and its first list folds the rest.
+        if self.own_name.as_deref() == Some(index::INDEX_ACTOR) {
+            self.read_at_start = match commits_of_the_tail(txn) {
+                Ok(commits) if commits.is_empty() => Ok(ReadAnswer::Absent),
+                Ok(_) => Ok(ReadAnswer::Found),
+                Err(why) => {
+                    blamed_on_a_row(why, txn)?;
+                    Err(StartFailure::CorruptRecord)
+                }
+            };
+            return Ok(());
+        }
         let Some(first_record) = self.table.app().records.first() else {
             return Ok(());
         };
@@ -4260,6 +4294,11 @@ impl ActorMachine for MoveMachine {
                 Ok(Vec::new())
             }
             Some(b'e') => self.run_effect_ask(EffectAsk::from_bytes(request)?, txn),
+            // Its app's index (S-READ-04): an actor's rows for a feed, a feed, a list and the changes after a position.
+            Some(b'I') => self.run_rows_ask(txn),
+            Some(b'F') => self.run_feed(request, txn),
+            Some(b'L') => self.run_list(request, txn),
+            Some(b'E') => self.run_events(request, txn),
             _ => self.run_asked_write(request, txn),
         }
     }

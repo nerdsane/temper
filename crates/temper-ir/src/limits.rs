@@ -1067,6 +1067,20 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
 );
 
+/// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
+pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
+    "actors one feed of an index asks and hands at once",
+    Count(64),
+    Reason::Resource("each actor asked is one transaction in flight on its holder, and the feed is one request"),
+);
+
+/// How long a node waits before it feeds again what a feed of an app's index could not hand over (S-READ-04).
+pub const INDEX_FEED_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
+    "the wait before a node feeds its app's index again what did not get through",
+    Milliseconds(500),
+    Reason::Resource("an index actor's holder that does not answer is asked again no faster than this"),
+);
+
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
 /// holder's unknown.
 pub const EFFECT_JOURNAL_ASKS: Limit<Count> = Limit::new(

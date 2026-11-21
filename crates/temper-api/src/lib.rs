@@ -23,7 +23,7 @@ use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef}
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
-    REQUEST_BODY,
+    REQUEST_BODY, STATUS_WAIT_HELD,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -36,6 +36,7 @@ use temper_kernel::caller::{
 };
 use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
+use temper_kernel::commit::index::{EventsAsked, INDEX_ACTOR, ListAsked, ListReply, ListedRow};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
 use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
 use temper_kernel::grants::AdoptedGrants;
@@ -62,7 +63,7 @@ use crate::described::{
 };
 use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
-use crate::query::{CHECK_ONLY, EXPAND, ListAsk, Options, PageAsked, SELECT};
+use crate::query::{CHECK_ONLY, EXPAND, IndexAsk, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
     refused_naming, refused_past, telling, unavailable,
@@ -82,7 +83,6 @@ const XML_TYPE: &str = "application/xml";
 const PYTHON_TYPE: &str = "text/x-python";
 const JSON_TYPE: &str = "application/json";
 const LOCATION: &str = "location";
-const LIST_NOT_SERVED: &str = "list_not_served";
 const CONFIRMED: &str = "true";
 const NOT_YET_CONFIRMED: &str = "false";
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,10 +165,9 @@ pub struct Admitting {
 impl Asking {
     pub fn of_the_node(&self) -> Option<NodeAsk> {
         if let At::Status(at) = self.at.as_ref() {
-            at.of_the_node()
-        } else {
-            None
+            return at.of_the_node();
         }
+        matches!(self.at.as_ref(), At::Held { .. }).then_some(NodeAsk::Change)
     }
 
     /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
@@ -185,6 +184,13 @@ impl Asking {
     }
 
     pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
+        if let At::Held { wakes, .. } = self.at.as_ref() {
+            return match heard {
+                NodeHeard::Start(actor) | NodeHeard::Commit(actor) => *actor == wakes.as_str(),
+                NodeHeard::Adopted(_) => false,
+                NodeHeard::NodeWent => true,
+            };
+        }
         if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
             match heard {
                 NodeHeard::Start(actor) => waiting.moved_by_start_of(actor),
@@ -312,6 +318,11 @@ enum OfApp {
         set: Name,
         ask: ListAsk,
         pinned: Option<String>,
+    },
+    Events {
+        set: Name,
+        ask: ListAsk,
+        after: Option<u64>,
     },
     Commits {
         actor: ActorId,
@@ -468,6 +479,14 @@ enum At {
         bundle: String,
         ask: ReadAsked,
     },
+    Listing(Box<Listing>),
+    Changes(Box<Changes>),
+    /// A wait held on the node until this actor commits, or for as long as a wait is held, and then this ask again.
+    Held {
+        wakes: String,
+        body: Vec<u8>,
+        then: Box<At>,
+    },
     ReadingCommits {
         bundle: String,
     },
@@ -583,6 +602,31 @@ struct ReadAsked {
     set: Name,
     select: Vec<String>,
     least: Option<u64>,
+    /// The read's request, which a read held past its least position asks again once its actor moves (S-WORK-04).
+    body: Vec<u8>,
+    /// When a held read stops waiting, on the node's clock, once it has been held.
+    until_ms: Option<u64>,
+}
+
+/// A list asked of its app's index, and what its answer is shown with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Listing {
+    bundle: String,
+    actors: String,
+    set: Name,
+    select: Vec<String>,
+    next_before: String,
+}
+
+/// A page of changes asked of its app's index, and what a held one asks again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Changes {
+    bundle: String,
+    actors: String,
+    set: Name,
+    after: Option<u64>,
+    body: Vec<u8>,
+    until_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -606,6 +650,19 @@ fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
         wait_ms: 0,
         at: Box::new(at),
     })
+}
+
+/// A wait the node holds until this actor commits, or for as long as a wait is held, and then this ask of it again.
+fn held(actor: &str, body: Vec<u8>, then: At) -> Turn {
+    asking(
+        String::from(actor),
+        Vec::new(),
+        At::Held {
+            wakes: String::from(actor),
+            body,
+            then: Box::new(then),
+        },
+    )
 }
 
 fn done(answer: ApiAnswer) -> Turn {
@@ -1229,6 +1286,12 @@ impl Api {
                 let asked = OfApp::List { set, ask, pinned };
                 Ok(Read::Job(Job::OfApp { app, asked }))
             }
+            Route::Events { app } => {
+                body_empty()?;
+                let (set, ask, after) = ListAsk::of_changes(options)?;
+                let asked = OfApp::Events { set, ask, after };
+                Ok(Read::Job(Job::OfApp { app, asked }))
+            }
             Route::Described { app, what } => {
                 options.none()?;
                 body_empty()?;
@@ -1426,6 +1489,7 @@ impl Api {
             Route::ProposalOf { .. }
             | Route::Described { .. }
             | Route::List { .. }
+            | Route::Events { .. }
             | Route::Read { .. }
             | Route::History { .. }
             | Route::Commits { .. }
@@ -1938,7 +2002,10 @@ impl Api {
             At::PointerOfRead { reading, actors } => {
                 self.heard_pointer_of_read(control_reply(reply), *reading, &actors)
             }
-            At::Reading { actor, bundle, ask } => self.heard_read(ended, &actor, &bundle, &ask),
+            At::Reading { actor, bundle, ask } => self.heard_read(ended, (&actor, &bundle), ask, now_ms),
+            At::Listing(listing) => self.heard_listing(reply, &listing),
+            At::Changes(changes) => self.heard_changes(reply, *changes, now_ms),
+            At::Held { .. } => done(unavailable()),
             At::ReadingHistory {
                 actor,
                 bundle,
@@ -1999,10 +2066,12 @@ impl Api {
 
     pub fn changed_under(&self, asked: Asking, now_ms: u64, nonce: &Nonce) -> Turn {
         if let At::Status(StatusAt::Change(waiting)) = asked.at.as_ref() {
-            self.begin(&waiting.request, now_ms, nonce)
-        } else {
-            done(unavailable())
+            return self.begin(&waiting.request, now_ms, nonce);
         }
+        if let At::Held { wakes, body, then } = *asked.at {
+            return asking(wakes, body, *then);
+        }
+        done(unavailable())
     }
 
     fn heard_tenant(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
@@ -2744,16 +2813,18 @@ impl Api {
             id: OpaqueId::new(record),
             principal,
         };
+        let Ok(body) = asked.to_bytes() else {
+            return done(unavailable());
+        };
         let ask = ReadAsked {
             actors: actors.to_owned(),
             set,
             select: ask.select().to_vec(),
             least,
+            body: body.clone(),
+            until_ms: None,
         };
-        match asked.to_bytes() {
-            Ok(body) => asking(actor.clone(), body, At::Reading { actor, bundle, ask }),
-            Err(_) => done(unavailable()),
-        }
+        asking(actor.clone(), body, At::Reading { actor, bundle, ask })
     }
 
     fn read_refused_by_version(&self, actors: &str, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
@@ -2796,8 +2867,27 @@ impl Api {
         done(under_bundle(answered, bundle))
     }
 
-    fn heard_read(&self, ended: CallEnded<'_>, actor: &str, bundle: &str, ask: &ReadAsked) -> Turn {
+    fn heard_read(&self, ended: CallEnded<'_>, (actor, bundle): (&str, &str), mut ask: ReadAsked, now_ms: u64) -> Turn {
         let not_there_yet = |position: Option<u64>| ask.least.is_some_and(|least| position.is_none_or(|at| at < least));
+        // A read past where its record's log stands is held on the node until that actor commits, and then asked
+        // again, for as long as a wait is held (S-WORK-04): nothing asks in between.
+        let reflects = match read_outcome(actor, ended) {
+            ReadOutcome::Found { reflects, .. } | ReadOutcome::Absent { reflects } => Some(reflects.position),
+            ReadOutcome::Failed { .. } => None,
+        };
+        let until_ms = *ask
+            .until_ms
+            .get_or_insert(now_ms.saturating_add(STATUS_WAIT_HELD.value().0));
+        if reflects.is_some_and(not_there_yet) && now_ms < until_ms {
+            let body = ask.body.clone();
+            let then = At::Reading {
+                actor: actor.to_owned(),
+                bundle: bundle.to_owned(),
+                ask,
+            };
+            return held(actor, body, then);
+        }
+        let ask = &ask;
         let answered = match read_outcome(actor, ended) {
             ReadOutcome::Found { reflects, .. } if not_there_yet(reflects.position) => {
                 refused_naming(Status::Unavailable, "position_not_reached", &reflects.actor)
@@ -2925,6 +3015,12 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        if let OfApp::List { set, ask, pinned } = &serving.asked {
+            return self.ask_the_index_for_a_list(serving, (actors, &bundle), (set, ask, pinned.as_deref()));
+        }
+        if let OfApp::Events { set, ask, after } = &serving.asked {
+            return self.ask_the_index_for_changes(serving, (actors, &bundle), (set, ask, *after));
+        }
         if let OfApp::Commits { actor, from } = &serving.asked {
             let actor = format!("{actors}{}", actor.as_str());
             let asked = CommitRange {
@@ -2959,8 +3055,9 @@ impl Api {
                 document_or_unavailable(PYTHON_TYPE, document.as_ref().and_then(client_from))
             }
             OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
-            OfApp::List { set, ask, pinned } => Self::list_answer(&held.app, set, ask, pinned.as_deref(), bundle),
-            OfApp::Commits { .. } | OfApp::NotServedYet { .. } => unavailable(),
+            OfApp::List { .. } | OfApp::Events { .. } | OfApp::Commits { .. } | OfApp::NotServedYet { .. } => {
+                unavailable()
+            }
         }
     }
 
@@ -2975,18 +3072,201 @@ impl Api {
         )
     }
 
-    fn list_answer(app: &App, set: &Name, ask: &ListAsk, pinned: Option<&str>, bundle: &str) -> ApiAnswer {
-        let Some(record) = app.record(set) else {
-            return Self::of_a_read(
-                refused_naming(Status::NotFound, "undeclared_set", set.as_str()),
-                pinned,
+    /// What a list asks of its app's index (S-READ-04), once what this node holds of the bundle has held it to the IR,
+    /// if it holds that bundle's IR; the index holds it to its own as well.
+    fn ask_the_index_for_a_list(
+        &self,
+        serving: &Serving,
+        (actors, bundle): (&str, &str),
+        (set, ask, pinned): (&Name, &ListAsk, Option<&str>),
+    ) -> Turn {
+        if let Some(held) = self.held_of(actors, bundle) {
+            let refused = match held.app.record(set) {
+                None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
+                Some(record) => match ask.held_to(&held.app, record) {
+                    Err(refusal) => Some(refusal),
+                    Ok(()) if ask.expands() => Some(refused_naming(Status::Unavailable, "not_served_yet", EXPAND)),
+                    Ok(()) => None,
+                },
+            };
+            if let Some(refusal) = refused {
+                return done(under_bundle(Self::of_a_read(refusal, pinned, bundle), bundle));
+            }
+        } else if ask.expands() {
+            return done(under_bundle(
+                refused_naming(Status::Unavailable, "not_served_yet", EXPAND),
                 bundle,
-            );
-        };
-        match ask.held_to(app, record) {
-            Ok(()) => refused_naming(Status::Unavailable, LIST_NOT_SERVED, set.as_str()),
-            Err(refusal) => Self::of_a_read(refusal, pinned, bundle),
+            ));
         }
+        let IndexAsk {
+            filter,
+            order,
+            top,
+            count,
+            after,
+            next_before,
+        } = ask.of_the_index();
+        let asked = ListAsked {
+            principal: serving.principal.clone(),
+            record: set.clone(),
+            filter,
+            order,
+            top,
+            after,
+            count,
+        };
+        let Ok(body) = asked.to_bytes() else {
+            return done(unavailable());
+        };
+        let listing = Listing {
+            bundle: bundle.to_owned(),
+            actors: actors.to_owned(),
+            set: set.clone(),
+            select: ask.select().to_vec(),
+            next_before,
+        };
+        asking(format!("{actors}{INDEX_ACTOR}"), body, At::Listing(Box::new(listing)))
+    }
+
+    /// What a page of changes asks of its app's index (S-READ-06): the rows of records of its type that changed after
+    /// the position it names, each as it stands, for its caller.
+    fn ask_the_index_for_changes(
+        &self,
+        serving: &Serving,
+        (actors, bundle): (&str, &str),
+        (set, ask, after): (&Name, &ListAsk, Option<u64>),
+    ) -> Turn {
+        if let Some(held) = self.held_of(actors, bundle) {
+            let refused = match held.app.record(set) {
+                None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
+                Some(record) => ask.held_to(&held.app, record).err(),
+            };
+            if let Some(refusal) = refused {
+                return done(under_bundle(refusal, bundle));
+            }
+        }
+        let IndexAsk { filter, top, .. } = ask.of_the_index();
+        let asked = EventsAsked {
+            principal: serving.principal.clone(),
+            record: set.clone(),
+            filter,
+            after,
+            top,
+        };
+        let Ok(body) = asked.to_bytes() else {
+            return done(unavailable());
+        };
+        let changes = Changes {
+            bundle: bundle.to_owned(),
+            actors: actors.to_owned(),
+            set: set.clone(),
+            after,
+            body: body.clone(),
+            until_ms: None,
+        };
+        asking(format!("{actors}{INDEX_ACTOR}"), body, At::Changes(Box::new(changes)))
+    }
+
+    /// One listed row as an answer shows it: its actor, id, the position it reflects there, that actor's chain head at
+    /// it and the fields the door let through, in the form a single read shows them.
+    fn row_form(
+        &self,
+        (actors, bundle): (&str, &str),
+        set: &Name,
+        select: &[String],
+        row: &ListedRow,
+    ) -> Option<String> {
+        let mut fields = row.fields.clone();
+        if !select.is_empty() {
+            fields.retain(|name, _| select.iter().any(|one| one == name.as_str()));
+        }
+        let held = self.held_of(actors, bundle);
+        let form = fields_form(held.as_ref().map(|held| &held.app), set, &fields)?;
+        let head: String = row.head.iter().map(|byte| format!("{byte:02x}")).collect();
+        Some(written_object(&[
+            ("actor", quoted(&row.actor)),
+            ("id", quoted(&row.id)),
+            ("position", row.position.to_string()),
+            ("chain_head", quoted(&head)),
+            ("fields", form),
+        ]))
+    }
+
+    fn heard_listing(&self, reply: Option<&[u8]>, listing: &Listing) -> Turn {
+        let place = (listing.actors.as_str(), listing.bundle.as_str());
+        let answered = match reply.map(ListReply::from_bytes) {
+            Some(Ok(ListReply::Page {
+                rows,
+                next,
+                count,
+                index_at,
+            })) => {
+                let forms: Option<Vec<String>> = rows
+                    .iter()
+                    .map(|row| self.row_form(place, &listing.set, &listing.select, row))
+                    .collect();
+                match forms {
+                    Some(forms) => {
+                        let mut fields = vec![("rows", json_array(forms.into_iter()))];
+                        if let Some(count) = count {
+                            fields.push(("count", count.to_string()));
+                        }
+                        if let Some(next) = next {
+                            let token: String = next.iter().map(|byte| format!("{byte:02x}")).collect();
+                            fields.push(("next", quoted(&format!("{}{token}", listing.next_before))));
+                        }
+                        if let Some(index_at) = index_at {
+                            fields.push(("index_position", index_at.to_string()));
+                        }
+                        fields.push(("several_actors", String::from("true")));
+                        answer(Status::Done, &fields)
+                    }
+                    None => unavailable(),
+                }
+            }
+            Some(Ok(ListReply::Refused { code, named })) => refused_naming(Status::Malformed, &code, &named),
+            Some(Err(_)) | None => unavailable(),
+        };
+        done(under_bundle(answered, &listing.bundle))
+    }
+
+    fn heard_changes(&self, reply: Option<&[u8]>, mut changes: Changes, now_ms: u64) -> Turn {
+        let place = (changes.actors.as_str(), changes.bundle.as_str());
+        let answered = match reply.map(ListReply::from_bytes) {
+            Some(Ok(ListReply::Page { rows, index_at, .. })) => {
+                // Nothing after the position it names: held until the index commits, for as long as a wait is held.
+                let until_ms = *changes
+                    .until_ms
+                    .get_or_insert(now_ms.saturating_add(STATUS_WAIT_HELD.value().0));
+                let nothing_new = changes.after.is_some() && index_at.is_none_or(|at| Some(at) <= changes.after);
+                if nothing_new && now_ms < until_ms {
+                    let index = format!("{}{INDEX_ACTOR}", changes.actors);
+                    let body = changes.body.clone();
+                    return held(&index, body, At::Changes(Box::new(changes)));
+                }
+                let forms: Option<Vec<String>> = rows
+                    .iter()
+                    .map(|row| self.row_form(place, &changes.set, &[], row))
+                    .collect();
+                match forms {
+                    Some(forms) => {
+                        let after = index_at.or(changes.after).unwrap_or_default();
+                        answer(
+                            Status::Done,
+                            &[
+                                ("rows", json_array(forms.into_iter())),
+                                ("after", after.to_string()),
+                                ("several_actors", String::from("true")),
+                            ],
+                        )
+                    }
+                    None => unavailable(),
+                }
+            }
+            Some(Ok(ListReply::Refused { code, named })) => refused_naming(Status::Malformed, &code, &named),
+            Some(Err(_)) | None => unavailable(),
+        };
+        done(under_bundle(answered, &changes.bundle))
     }
 
     fn of_a_read(refusal: ApiAnswer, pinned: Option<&str>, bundle: &str) -> ApiAnswer {
