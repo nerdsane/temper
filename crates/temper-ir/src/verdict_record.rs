@@ -415,17 +415,30 @@ impl VerdictRecord {
         Ok(text)
     }
 
-    /// What an admission's end is decided on, and nothing else, in a text whose size its making bounds: its key, the
-    /// step that refused it, the first rule it rejected, the version it was compared with, the pinned tools, what it
-    /// rests on, and its review's refusal, each text past [`DECIDING_TEXT`] cut to its start with the sha256 and
-    /// length of the whole. A control actor decides the end of an admission on these alone ([`Self::is_admitting`]
-    /// under its key, C-15), so this is what its request carries, and the request stays within a few kilobytes however
-    /// large the app or its refusal (one Axia port's whole verdict was 37 MB, past the 4 MB a message may hold, and an
-    /// evolution step's refusal of many field changes can be as long). The whole record stays in the admission store,
-    /// where every node that serves the bundle reads it, and the caller of the admission is told its whole refusal.
+    /// Why the bundle is refused, if it is, by the first thing that refused it: the step of the install checks that
+    /// refused it, or else the first rule it rejected, by its name and its outcome. A review's refusal is its own
+    /// (`review`), and a verdict that admits says none.
+    #[must_use]
+    pub fn refusal(&self) -> Option<String> {
+        self.refused_at.clone().or_else(|| {
+            let rejected = self.rules.iter().find(|rule| rule.outcome.is_rejected())?;
+            Some(format!("rule {} {}", rejected.rule, rejected.outcome.word()))
+        })
+    }
+
+    /// What an admission's end is decided on, and nothing else, in a text whose size its making bounds: its key, why
+    /// it was refused ([`Self::refusal`], a rejected rule by its name there), the version it was compared with, what
+    /// it rests on, and its review's refusal, each text past [`DECIDING_TEXT`] cut to its start with the sha256 and
+    /// length of the whole. It holds no rule lines, so it names no tools (`read` takes a record with no rules and no
+    /// tools, as a verdict on no rule asked no solver), and none of the seed program's lines, which no production
+    /// crate reads by name (checks/85-suite-verdicts-are-admissions). A control actor decides the end of an admission
+    /// on these alone ([`Self::is_admitting`] under its key, C-15), so this is what its request carries, and the
+    /// request stays within a few kilobytes however large the app or its refusal (one Axia port's whole verdict was 37
+    /// MB, past the 4 MB a message may hold, and an evolution step's refusal of many field changes can be as long).
+    /// The whole record stays in the admission store, where every node that serves the bundle reads it, and the
+    /// caller of the admission is told its whole refusal.
     #[must_use]
     pub fn deciding(&self) -> Self {
-        let rejected = self.rules.iter().find(|rule| rule.outcome.is_rejected());
         let module = |module: &String| cut_word(module);
         let review = self.review.refused.as_ref().map(|refused| match refused {
             ReviewRefusal::Rejected { module: name } => ReviewRefusal::Rejected { module: module(name) },
@@ -443,23 +456,14 @@ impl VerdictRecord {
         };
         Self {
             key: self.key.clone(),
-            refused_at: self.refused_at.as_deref().map(cut),
-            rules: rejected
-                .map(|rule| RuleVerdict {
-                    rule: cut_word(&rule.rule),
-                    outcome: rule.outcome,
-                })
-                .into_iter()
-                .collect(),
+            refused_at: self.refusal().as_deref().map(cut),
+            rules: Vec::new(),
             log_positions: Vec::new(),
             compared_with: self.compared_with.clone(),
             basis: Basis {
-                pinned_tools: self.basis.pinned_tools.clone(),
                 trusted_base: all(&self.basis.trusted_base),
                 not_yet_proven: all(&self.basis.not_yet_proven),
-                kernel_facts: Vec::new(),
-                bounds: Vec::new(),
-                steps_not_run: Vec::new(),
+                ..Basis::default()
             },
             sheet: Vec::new(),
             published: Vec::new(),
