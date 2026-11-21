@@ -3608,6 +3608,12 @@ impl Run {
             503 => true,
             _ => false,
         };
+        // A read told anything else claims more than the kernel knows (S-COMMIT-02), as an issuer's actor whose listing
+        // failed, read as holding no files, tells a sign-in 401 unknown_issuer. Its plant is the plant writer's
+        // (plants/S-COMMIT-02/a-failed-listing-reads-as-no-files, v2-dst-claims), caught by this line.
+        // check = "a_storm_holds_every_invariant"
+        // covers = ["S-COMMIT-02"] owner = "v2-dst-suite"
+        // route = "dst"
         if !as_a_read {
             return Err(self.failed(format!(
                 "GET {path} as {} was told {} {}, where a read is told done (a record's or its history's naming the \
