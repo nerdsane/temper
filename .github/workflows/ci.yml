@@ -7,10 +7,6 @@ on:
     branches: [main, "v2-host/**"]
   workflow_dispatch:
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
   CARGO_TERM_COLOR: never
   CARGO_INCREMENTAL: "0"
@@ -42,6 +38,7 @@ jobs:
           for bin in temper-serve temper-admission proof-gate temper-v2; do
             cp "target/release/$bin" dist/
           done
+          cp -R deploy dist/deploy
           git rev-parse HEAD > dist/COMMIT
           (cd dist && sha256sum temper-serve temper-admission proof-gate temper-v2 > SHA256SUMS)
           cat dist/SHA256SUMS
