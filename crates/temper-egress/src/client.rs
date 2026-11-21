@@ -22,6 +22,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::mem;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use rustls::client::{ClientConnectionData, Resumption, UnbufferedClientConnection};
 use rustls::crypto::CryptoProvider;
@@ -33,7 +34,7 @@ use rustls::unbuffered::{
     ConnectionState, EncodeError, EncodeTlsData, EncryptError, InsufficientSizeError, WriteTraffic,
 };
 use rustls::{CertificateError, ClientConfig, RootCertStore};
-use temper_io::net::{CertificateRefused, NetError, Network, OsNetwork, Pending, Stream};
+use temper_io::net::{CertificateRefused, CountedNetwork, NetError, Network, Pending, Stream};
 
 use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
@@ -332,17 +333,23 @@ pub struct Client {
     signs: Option<StoreKeys>,
 }
 
+/// One node's count of the connections to outside destinations it holds open, under `OUTSIDE_CONNECTIONS_AT_ONCE`
+/// (`temper_ir::limits`): a node makes one and hands it to each client it makes on this host, so every client's
+/// connections count against the one file table of the node's process. A clone counts in the same count.
+#[derive(Clone, Debug, Default)]
+pub struct OutsideConnections(Arc<AtomicU64>);
+
 impl Client {
-    /// The client a node uses: this host's OS network as the node reaches it, its connections counted with the node's
-    /// others, and rustls's standard provider, trusting exactly these authorities, which its operator names in one file.
-    /// With none, no `https` target is reached.
-    pub fn on_this_host(trusted: &Authorities, network: OsNetwork) -> Self {
+    /// The client a node uses: this host's OS network, each connection counted in the node's one count of them, and
+    /// rustls's standard provider, trusting exactly these authorities, which its operator names in one file. With none,
+    /// no `https` target is reached.
+    pub fn on_this_host(trusted: &Authorities, open: &OutsideConnections) -> Self {
         let (crypto, calendar) = (
             Arc::new(rustls::crypto::ring::default_provider()),
             Arc::new(DefaultTimeProvider),
         );
         Self {
-            network: Box::new(network),
+            network: Box::new(CountedNetwork::counted_in(open.0.clone())),
             guard: guard_of(crypto, calendar.clone(), trusted.0.clone()),
             calendar,
             signs: None,
