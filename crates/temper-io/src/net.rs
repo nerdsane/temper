@@ -43,13 +43,8 @@ pub enum CertificateRefused {
     OtherName,
 }
 
-/// This host's OS network, as one node reaches it: a clone shares the node's count of the connections to outside
-/// destinations it holds open, under `OUTSIDE_CONNECTIONS_AT_ONCE`. One count for the node, as the file table they
-/// come from is its process's one, so a node makes one and gives a clone to each client it makes.
-#[derive(Clone, Debug, Default)]
-pub struct OsNetwork {
-    open: Arc<AtomicU64>,
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OsNetwork;
 
 impl Network for OsNetwork {
     fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>> {
@@ -61,7 +56,43 @@ impl Network for OsNetwork {
     }
 
     fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
-        Box::pin(ready(open_socket(&self.open, address, within)))
+        Box::pin(ready(open_socket(address, within)))
+    }
+}
+
+/// This host's OS network as one node reaches it: each connection to an outside destination takes a place in the
+/// node's one count, under `OUTSIDE_CONNECTIONS_AT_ONCE`, and gives it back when it closes. One count for the node, as
+/// the file table its connections come from is its process's one, so every client the node makes counts against it.
+#[derive(Clone, Debug)]
+pub struct CountedNetwork {
+    os: OsNetwork,
+    open: Arc<AtomicU64>,
+}
+
+impl CountedNetwork {
+    /// The OS network, counted in this node's count.
+    #[must_use]
+    pub const fn counted_in(open: Arc<AtomicU64>) -> Self {
+        Self { os: OsNetwork, open }
+    }
+}
+
+impl Network for CountedNetwork {
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>> {
+        self.os.resolve(host, port)
+    }
+
+    fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        // Past the limit the attempt fails before it opens a file, as one the OS could not open does.
+        let Some(place) = Place::take(&self.open) else {
+            return Box::pin(ready(Err(NetError::Failed(ErrorKind::ResourceBusy))));
+        };
+        let opening = self.os.open(address, within);
+        Box::pin(async move {
+            let stream = opening.await?;
+            let placed: Box<dyn Stream> = Box::new(Placed { stream, _place: place });
+            Ok(placed)
+        })
     }
 }
 
@@ -88,20 +119,36 @@ impl Drop for Place {
     }
 }
 
-fn open_socket(open: &Arc<AtomicU64>, address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stream>, NetError> {
-    // Past the limit the attempt fails before it opens a file, as one the OS could not open does.
-    let place = Place::take(open).ok_or(NetError::Failed(ErrorKind::ResourceBusy))?;
+/// A connection with its place in its node's count, which it gives back once the connection is dropped.
+struct Placed {
+    stream: Box<dyn Stream>,
+    /// Dropped after the stream is.
+    _place: Place,
+}
+
+impl Stream for Placed {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        self.stream.peer()
+    }
+
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()> {
+        self.stream.send(bytes, within)
+    }
+
+    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
+        self.stream.receive(within)
+    }
+}
+
+fn open_socket(address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stream>, NetError> {
     let socket = TcpStream::connect_timeout(&address, clock(within)).map_err(classify)?;
     Ok(Box::new(OsStream {
         reader: BufReader::new(socket),
-        _place: place,
     }))
 }
 
 struct OsStream {
     reader: BufReader<TcpStream>,
-    /// Dropped after the socket is, with the stream.
-    _place: Place,
 }
 
 impl OsStream {
