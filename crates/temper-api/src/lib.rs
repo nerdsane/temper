@@ -70,7 +70,7 @@ use crate::refusal::{
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
-use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS};
+use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURCE, SOURCE_HEADER, names_a_pin};
 pub use crate::status::{NodeAsk, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use crate::status::{StatusAsked, StatusAt};
 
@@ -240,6 +240,7 @@ enum Job {
         bundle: Vec<u8>,
         check_only: bool,
         wait_ms: Option<u64>,
+        source: Option<String>,
     },
     AskDecision {
         app: AppId,
@@ -363,6 +364,8 @@ struct Proposing {
     check_only: bool,
     wait_ms: Option<u64>,
     refused_at: Option<String>,
+    /// The ref an app source pinned the bundle from, journaled beside the proposal (decision 190).
+    source: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -415,6 +418,7 @@ enum At {
         bundle: Vec<u8>,
         check_only: bool,
         wait_ms: Option<u64>,
+        source: Option<String>,
     },
     MayPropose {
         proposing: Box<Proposing>,
@@ -788,6 +792,18 @@ fn claim_holds(request: &ApiRequest) -> Result<(), ApiAnswer> {
             ("claimed", quoted(claimed)),
         ],
     ))
+}
+
+/// The pinned ref a proposal names, if it names one: only beside a claim of its bytes' hash, which is what binds the ref
+/// to these bytes, and only a ref to an immutable id (decision 190).
+fn source_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
+    let Some(source) = one_header(request, SOURCE_HEADER)? else {
+        return Ok(None);
+    };
+    if !names_a_pin(source) || one_header(request, CLAIMED_BUNDLE_HEADER)?.is_none() {
+        return Err(refused_naming(Status::Malformed, MALFORMED_SOURCE, SOURCE_HEADER));
+    }
+    Ok(Some(source.to_owned()))
 }
 
 fn under_bundle(mut served: ApiAnswer, bundle: &str) -> ApiAnswer {
@@ -1210,6 +1226,7 @@ impl Api {
             Route::ProposeBundle { app } => {
                 let wait_ms = budget_of(request)?;
                 claim_holds(request)?;
+                let source = source_of(request)?;
                 if !options.yes_or_no_alone(CHECK_ONLY)? {
                     return Ok(Read::Write(Route::ProposeBundle { app }));
                 }
@@ -1222,6 +1239,7 @@ impl Api {
                     bundle: request.body.clone(),
                     check_only: true,
                     wait_ms,
+                    source,
                 }))
             }
             Route::Read {
@@ -1438,6 +1456,7 @@ impl Api {
                     bundle: body.to_vec(),
                     check_only: false,
                     wait_ms,
+                    source: one_header(request, SOURCE_HEADER).ok()?.map(str::to_owned),
                 }
             }
             Route::AskDecision { app } => {
@@ -1730,6 +1749,7 @@ impl Api {
                 bundle,
                 check_only,
                 wait_ms,
+                source,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1747,6 +1767,7 @@ impl Api {
                     bundle,
                     check_only,
                     wait_ms,
+                    source,
                 };
                 Self::ask_log(&log, &asked, at)
             }
@@ -1955,7 +1976,15 @@ impl Api {
                 bundle,
                 check_only,
                 wait_ms,
-            } => Self::heard_app_to_change(platform_reply(reply), principal, key, bundle, check_only, wait_ms),
+                source,
+            } => Self::heard_app_to_change(
+                platform_reply(reply),
+                (principal, key),
+                bundle,
+                check_only,
+                wait_ms,
+                source,
+            ),
             At::MayPropose { proposing } => Self::heard_may_propose(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
@@ -2241,11 +2270,11 @@ impl Api {
 
     fn heard_app_to_change(
         reply: Option<PlatformReply>,
-        principal: Principal,
-        key: String,
+        (principal, key): (Principal, String),
         bundle: Vec<u8>,
         check_only: bool,
         wait_ms: Option<u64>,
+        source: Option<String>,
     ) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
@@ -2264,6 +2293,7 @@ impl Api {
             check_only,
             wait_ms,
             refused_at: None,
+            source,
         };
         let control = proposing.control.clone();
         let asked = ControlRequest::MayPropose {
@@ -2310,6 +2340,7 @@ impl Api {
             parent: proposing.parent.clone(),
             principal: proposing.principal.clone(),
             key: control_key(&proposing.key, "propose", proposing.ended_unknown),
+            source: proposing.source.clone(),
         };
         let control = proposing.control.clone();
         Self::ask_control(&control, &asked, At::Proposed { proposing })
@@ -2406,7 +2437,7 @@ impl Api {
 
     fn heard_admission(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         let outcome = match reply {
-            Some(ControlReply::Admission { outcome }) => outcome,
+            Some(ControlReply::Admission { outcome, .. }) => outcome,
             Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
             Some(_) | None => return done(unavailable()),
         };
@@ -2459,22 +2490,36 @@ impl Api {
     fn heard_deploy_answer(reply: Option<ControlReply>, head: Option<&HeadNamed>, proposing: Box<Proposing>) -> Turn {
         match reply {
             Some(ControlReply::Answered { position, bundle }) => {
-                done(Self::bundle_answer(&bundle, position, CONFIRMED, head))
+                done(Self::bundle_answer(&bundle, (position, &proposing), CONFIRMED, head))
             }
-            Some(ControlReply::Waiting { position }) => {
-                done(Self::bundle_answer(&proposing.hash, position, NOT_YET_CONFIRMED, head))
-            }
+            Some(ControlReply::Waiting { position }) => done(Self::bundle_answer(
+                &proposing.hash,
+                (position, &proposing),
+                NOT_YET_CONFIRMED,
+                head,
+            )),
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
         }
     }
 
-    fn bundle_answer(bundle: &str, position: u64, nodes_confirmed: &str, head: Option<&HeadNamed>) -> ApiAnswer {
+    /// A deploy's answer. It names the proposal this request journaled, and the ref its source pinned, when it journaled
+    /// one: a request that found its bundle already deployed journaled nothing of its own (decision 190).
+    fn bundle_answer(
+        bundle: &str,
+        (position, proposing): (u64, &Proposing),
+        nodes_confirmed: &str,
+        head: Option<&HeadNamed>,
+    ) -> ApiAnswer {
         let mut fields = vec![
             ("bundle", quoted(bundle)),
             ("position", position.to_string()),
             ("nodes_confirmed", nodes_confirmed.to_owned()),
         ];
+        if proposing.position > 0 {
+            fields.push(("proposal", proposing.position.to_string()));
+            fields.extend(proposing.source.as_deref().map(|source| ("source", quoted(source))));
+        }
         fields.extend(head.map(chain_head_field));
         under_bundle(answer(Status::Done, &fields), bundle)
     }
@@ -3384,7 +3429,7 @@ impl Api {
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
         done(match reply {
-            Some(ControlReply::Admission { outcome }) => {
+            Some(ControlReply::Admission { outcome, source }) => {
                 let (word, why) = match &outcome {
                     AdmissionOutcome::Running => ("running", None),
                     AdmissionOutcome::Admitted => ("admitted", None),
@@ -3395,6 +3440,7 @@ impl Api {
                 if let Some(why) = why {
                     fields.push(("why", quoted(why)));
                 }
+                fields.extend(source.map(|source| ("source", quoted(&source))));
                 fields.extend(head_fields(head));
                 answer(Status::Done, &fields)
             }

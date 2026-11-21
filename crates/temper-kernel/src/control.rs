@@ -124,6 +124,8 @@ pub enum ControlRequest {
         parent: String,
         principal: Principal,
         key: String,
+        /// The ref an app source pinned the bundle from, as `kind locator path id` (decision 190).
+        source: Option<String>,
     },
     /// Journal the end of the admission of the proposal at this position, from the text of the verdict record's
     /// deciding part (`VerdictRecord::deciding`): the whole record stays in the admission store.
@@ -302,12 +304,14 @@ impl ControlRequest {
                 parent,
                 principal,
                 key,
+                source,
             } => {
                 out.push(b'p');
                 put_text(bundle, &mut out)?;
                 put_text(parent, &mut out)?;
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
                 put_text(key, &mut out)?;
+                put_source(source.as_deref(), &mut out)?;
             }
             Self::EndAdmission { proposal, verdict } => {
                 out.push(b'e');
@@ -416,6 +420,7 @@ impl ControlRequest {
                 parent: reader.text()?,
                 principal: principal(&mut reader)?,
                 key: reader.text()?,
+                source: read_source(&mut reader)?,
             },
             b'e' => Self::EndAdmission {
                 proposal: reader.number()?,
@@ -545,8 +550,11 @@ pub enum ControlRefusal {
 pub enum ControlReply {
     /// The proposal is journaled at this position, and its admission has begun.
     Proposed { position: u64 },
-    /// Where that proposal's admission stands.
-    Admission { outcome: AdmissionOutcome },
+    /// Where that proposal's admission stands, and the ref its app source pinned it from, if one did.
+    Admission {
+        outcome: AdmissionOutcome,
+        source: Option<String>,
+    },
     /// The move is in the log at this position. A deploy is not answered yet.
     Committed { position: u64 },
     /// The pointer does not name the parent this bundle was admitted against, so it needs admission against the
@@ -662,9 +670,10 @@ impl ControlReply {
                 out.push(b'p');
                 write_u64(*position, &mut out);
             }
-            Self::Admission { outcome } => {
+            Self::Admission { outcome, source } => {
                 out.push(b'a');
                 outcome.write(&mut out)?;
+                put_source(source.as_deref(), &mut out)?;
             }
             Self::Committed { position } => {
                 out.push(b'c');
@@ -727,6 +736,7 @@ impl ControlReply {
             },
             b'a' => Self::Admission {
                 outcome: AdmissionOutcome::read(&mut reader)?,
+                source: read_source(&mut reader)?,
             },
             b'c' => Self::Committed {
                 position: reader.number()?,
@@ -793,6 +803,8 @@ const END_ADMISSION: &str = "EndAdmission";
 const DEPLOY: &str = "Deploy";
 pub(crate) const BUNDLE: &str = "bundle";
 pub(crate) const PARENT: &str = "parent";
+/// The ref a proposal's app source pinned its bundle from (decision 190).
+pub(crate) const SOURCE: &str = "source";
 pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
 pub(crate) const REFUSED_WHY: &str = "refused_why";
 pub(crate) const ADMITTED: &str = "admitted";
@@ -828,6 +840,20 @@ const ASK_DECISION: &str = "AskDecision";
 pub(crate) const ASKED_MOVE: &str = "asked_move";
 pub(crate) const ASKED_READ: &str = "asked_read";
 pub(crate) const ASKED_OF: &str = "asked_of";
+
+fn put_source(source: Option<&str>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    write_optional(source.map(|source| Value::Text(source.into())).as_ref(), out)
+}
+
+fn read_source(reader: &mut Reader<'_>) -> Result<Option<String>, InputError> {
+    match read_optional(reader)? {
+        None => Ok(None),
+        Some(Value::Text(source)) => Ok(Some(source.to_string())),
+        Some(_) => Err(InputError::Malformed {
+            reading: "a proposal's source",
+        }),
+    }
+}
 
 fn name(text: &str) -> Result<Name, MachineError> {
     Ok(Name::parse(text)?)
@@ -1103,6 +1129,7 @@ struct Proposal {
     bundle: BundleHash,
     parent: Parent,
     outcome: AdmissionOutcome,
+    source: Option<String>,
 }
 
 /// A control actor's log as the transaction sees it.
@@ -1149,6 +1176,7 @@ impl ControlLog {
             bundle: BundleHash::parse(&text_of(fields, BUNDLE)?)?,
             parent: Parent::parse(&text_of(fields, PARENT)?)?,
             outcome,
+            source: text_of(fields, SOURCE),
         })
     }
 
@@ -1318,11 +1346,11 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         })
     }
 
+    /// A proposal of this bundle over this parent, pinned from this source if an app source pinned it (decision 190).
     fn propose(
         &self,
         position: u64,
-        bundle: &str,
-        parent: &str,
+        (bundle, parent, source): (&str, &str, Option<&str>),
         principal: &Principal,
         key: &str,
         txn: &mut impl Txn,
@@ -1342,10 +1370,11 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 reason: ControlRefusal::NoKey,
             });
         };
-        let this_move = (PROPOSAL, [(BUNDLE, bundle), (PARENT, parent)]);
+        let mut this_move = Vec::from([(BUNDLE, bundle), (PARENT, parent)]);
+        this_move.extend(source.map(|source| (SOURCE, source)));
         let repeat = self
             .log
-            .repeat_of(&typed_key, (PROPOSE, principal), (this_move.0, &this_move.1));
+            .repeat_of(&typed_key, (PROPOSE, principal), (PROPOSAL, &this_move));
         if let Ok(Some(position)) = repeat {
             return Ok(ControlReply::Proposed { position });
         }
@@ -1360,6 +1389,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             bundle: hash,
             parent: built_on,
             holder_epoch: txn.epoch(),
+            source: source.map(String::from),
         };
         let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
         self.append(position, &request, Cause::Request, fact, txn)?;
@@ -1380,7 +1410,10 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             });
         };
         if asked.outcome != AdmissionOutcome::Running {
-            return Ok(ControlReply::Admission { outcome: asked.outcome });
+            return Ok(ControlReply::Admission {
+                outcome: asked.outcome,
+                source: asked.source,
+            });
         }
         let refused = refusal_of_verdict(asked.bundle, verdict);
         let outcome = refused.map_or(AdmissionOutcome::Admitted, |why| AdmissionOutcome::Refused {
@@ -1393,7 +1426,10 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             ..kernel_request(Vec::new())?
         };
         self.append(position, &request, Cause::EffectAnswer, fact, txn)?;
-        Ok(ControlReply::Admission { outcome })
+        Ok(ControlReply::Admission {
+            outcome,
+            source: asked.source,
+        })
     }
 
     /// One move of the pointer: the bundle of this proposal, if it was admitted, its modules are compiled here and
@@ -1826,7 +1862,10 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// Where the admission of the proposal at this position stands.
     fn admission_of(&self, proposal: u64, txn: &impl Txn) -> ControlReply {
         match self.log.proposal(proposal, txn.epoch()) {
-            Some(asked) => ControlReply::Admission { outcome: asked.outcome },
+            Some(asked) => ControlReply::Admission {
+                outcome: asked.outcome,
+                source: asked.source,
+            },
             None => ControlReply::Refused {
                 reason: ControlRefusal::NoSuchProposal,
             },
@@ -1911,8 +1950,9 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 bundle,
                 parent,
                 principal,
+                source,
                 ..
-            } => self.propose(position, bundle, parent, principal, key, txn),
+            } => self.propose(position, (bundle, parent, source.as_deref()), principal, key, txn),
             ControlRequest::EndAdmission { proposal, verdict } => self.end_admission(position, *proposal, verdict, txn),
             ControlRequest::Deploy {
                 proposal, principal, ..

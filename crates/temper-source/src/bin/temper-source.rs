@@ -1,4 +1,4 @@
-use temper_api::source::{AppSource, NotResolved, PinnedRef, Resolved, SourceRef};
+use temper_api::source::{AppSource, NotResolved, PinnedRef, Resolved, SourceRef, names_a_pin};
 use temper_io::{ExitCode, FinishedBytes, arguments, find_on_path, run_for_bytes, say};
 use temper_ir::bundle::{BundleFile, bundle_of_files};
 use temper_ir::hash::hex_of;
@@ -6,11 +6,19 @@ use temper_ir::hash::hex_of;
 const KIND: &str = "git";
 const PROGRAM: &str = "git";
 const PROMISOR: &str = "^(extensions\\.partialclone|remote\\..*\\.promisor)$";
-const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it>: it \
-                     says what it pinned, the hash it claims, and the bundle's bytes in hex";
+const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit> <the bundle's directory in it>, or \
+                     temper-source <https URL of a git repository> <commit id> <the bundle's directory in it> <git \
+                     credentials file> <a directory that is not there yet>: it says what it pinned, the hash it claims, \
+                     and the bundle's bytes in hex";
+/// A remote repository is read over HTTPS alone (Tensorlake Git, decision 190).
+const REMOTE: &str = "https://";
 
+/// A git repository: a directory on this machine, or one reached over HTTPS and copied whole into a new directory first.
 struct GitDirectory {
     git: String,
+    /// For a remote repository: the git credentials file (`git credential-store`'s form) that holds a read-only token
+    /// for it, which only git reads, and the new directory its copy goes in.
+    remote: Option<(String, String)>,
 }
 
 fn not_resolved(why: String) -> NotResolved {
@@ -48,10 +56,54 @@ impl GitDirectory {
     }
 }
 
+impl GitDirectory {
+    /// The whole remote repository, copied into a new directory: every branch, at no depth. A fetch at depth 1 leaves
+    /// out trees a commit shares with its parent on Tensorlake Git, and it refuses a want by object id, so a commit is
+    /// had only through a branch that holds it. Git checks each object against its id as it comes. Its credentials come
+    /// from the operator's file, never an argument or the environment; it follows no redirect and speaks only HTTPS.
+    fn copied(&self, url: &str, version: &str) -> Result<String, NotResolved> {
+        let Some((credentials, into)) = &self.remote else {
+            return Err(not_resolved(format!(
+                "{url} is remote, and no credentials file and new directory were given"
+            )));
+        };
+        if !names_a_pin(&format!("git {url} . {version}")) {
+            return Err(not_resolved(format!(
+                "{version} is not a whole commit id, and a remote's branch or tag can move: only an id is pinned"
+            )));
+        }
+        let helper = format!("credential.helper=store --file={credentials}");
+        let settings = [
+            "credential.helper=",
+            helper.as_str(),
+            "http.followRedirects=false",
+            "protocol.allow=never",
+            "protocol.https.allow=always",
+            "transfer.fsckObjects=true",
+        ];
+        let mut args = Vec::new();
+        for setting in settings {
+            args.extend(["-c", setting]);
+        }
+        args.extend(["clone", "--bare", "--no-tags", "--quiet", "--", url, into]);
+        self.output(&args)?;
+        Ok(into.clone())
+    }
+}
+
 impl AppSource for GitDirectory {
     fn resolve(&self, asked: &SourceRef) -> Result<Resolved, NotResolved> {
-        let at = asked.locator.as_str();
-        let locator = self.line(&["-C", at, "rev-parse", "--absolute-git-dir"])?;
+        let remote = asked.locator.starts_with(REMOTE);
+        let copy = if remote {
+            Some(self.copied(&asked.locator, &asked.version)?)
+        } else {
+            None
+        };
+        let at = copy.as_deref().unwrap_or(&asked.locator);
+        let mut locator = self.line(&["-C", at, "rev-parse", "--absolute-git-dir"])?;
+        if remote {
+            locator.clone_from(&asked.locator);
+        }
         let promised = self.ran(&["-C", at, "config", "--get-regexp", PROMISOR])?;
         if !promised.output.is_empty() || !matches!(promised.code, Some(0 | 1)) {
             return Err(not_resolved(format!(
@@ -113,9 +165,15 @@ impl AppSource for GitDirectory {
 
 fn main() -> ExitCode {
     let args = arguments();
-    let [locator, version, path] = args.as_slice() else {
-        say(&format!("source: will not run: {USAGE}"));
-        return ExitCode::FAILURE;
+    let (locator, version, path, remote) = match args.as_slice() {
+        [locator, version, path] => (locator, version, path, None),
+        [locator, version, path, credentials, into] => {
+            (locator, version, path, Some((credentials.clone(), into.clone())))
+        }
+        _ => {
+            say(&format!("source: will not run: {USAGE}"));
+            return ExitCode::FAILURE;
+        }
     };
     let Some((_, git)) = find_on_path(PROGRAM) else {
         say("source: will not run: there is no git on the search path");
@@ -126,7 +184,7 @@ fn main() -> ExitCode {
         path: path.clone(),
         version: version.clone(),
     };
-    let resolved = match (GitDirectory { git }).resolve(&asked) {
+    let resolved = match (GitDirectory { git, remote }).resolve(&asked) {
         Ok(resolved) => resolved,
         Err(not) => {
             say(&format!("source: not resolved: {}", not.why));

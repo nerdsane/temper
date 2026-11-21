@@ -1176,13 +1176,18 @@ impl<'p, 'a> Checker<'p, 'a> {
             checker.unify(module, span, ty, right, below)
         };
         match operator {
-            BinaryOperator::Power
-            | BinaryOperator::Multiply
-            | BinaryOperator::Divide
-            | BinaryOperator::Remainder
-            | BinaryOperator::Add
-            | BinaryOperator::Subtract => {
+            BinaryOperator::Power | BinaryOperator::Multiply | BinaryOperator::Divide | BinaryOperator::Remainder => {
                 both(self, &Ty::Int)?;
+                Ok(Ty::Int)
+            }
+            // Two durations add or subtract to a duration, as the step reckons them (a sum or difference keeps its
+            // kind), so a wait can be counted from others; anything else is two integers.
+            BinaryOperator::Add | BinaryOperator::Subtract => {
+                self.unify(module, span, left, right, below)?;
+                if matches!(self.unifier.shallow(left), Ty::Nominal(Nominal::Millis, _)) {
+                    return Ok(left.clone());
+                }
+                self.unify(module, span, &Ty::Int, left, below)?;
                 Ok(Ty::Int)
             }
             BinaryOperator::Greater
