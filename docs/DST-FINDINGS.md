@@ -2128,3 +2128,22 @@ Each entry's row is in audit G.
   The gap the run found stays in the design: between a 503 and its caller's repeat, a key's version names a value no
   one sealed. Closing it needs the seal before the commit, named by the caller's key; that is a decision for S-DOOR-03,
   not a patch here.
+
+## 246. No simulated run reaches a module call's deadline stop, as a simulated module computes in no time (open, by decision)
+
+- **Found by:** task t-v2-dst-faults, 21 November 2026, reaching the deadline under `FaultKind::DestinationsSlow`
+  (4c2f8d711d). On `outside_work_holds_through_a_storm` seeds 0-15 a destination answered a calling module's call 6 to
+  10 s late on 4 seeds, and no module call ended `FailedCall::PastDeadline` on any seed.
+- **Why:** S-MODULE-09's deadline counts what a module computes. `temper_wasm`'s door call sets the epoch deadline
+  again at each reply, so a destination's wait never counts, by design. A module's computing runs inside one poll of
+  its run, and the run's clock moves only between polls, so no tick of its node's deadline clock
+  (`temper_host::outside`, on the run's clock since 10608ddbff) lands while it computes. Only a node on a real clock
+  reaches the stop, where a `memory.fill` loop costs real time for few instructions.
+- **Not changed (focus-temper-v2, a Forum post):** the stop is claimed on serve's real clock only (docs/DST-CLAIMS.md).
+  A judge instead holds that no simulated module call ends past its deadline, which catches a deadline that counts a
+  destination's wait (handed to v2-dst-claims with its plant).
+- **The route if one is ever wanted:** give calling and pure runs a fuel yield interval (wasmtime's
+  `fuel_async_yield_interval`), so a long computation yields to its executor every so many instructions, and add a
+  fault where the run's clock moves between two polls of a computing module (a node too slow for its work). That
+  changes production, as serve's runs would yield too. Take it when something shows a heavy module holding a runtime
+  worker, not to buy reach.
