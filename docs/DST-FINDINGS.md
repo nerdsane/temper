@@ -1290,7 +1290,7 @@ Each entry's row is in audit G.
 
 # Part 2: bugs in the DST harness itself
 
-## 242. Every node, life and seed drew the same randomness, seed 0's first value, afresh at every poll
+## 243. Every node, life and seed drew the same randomness, seed 0's first value, afresh at every poll
 
 - **Scenario:** `what_a_node_draws_is_its_own` (`scenarios/draws/mod.rs`), seed 0 at 23ced4fb: node 1's second draw of its first life was its first (scenarios/draws/RED.md). Seeds 1 and 2 failed the same way, on the same value, 0x99ec5f36cb75f2b4.
 - **Found at:** the DST audit of 21 November 2026 (§2.4 of the audit plan in the build records), reading the harness's three scopes, then this scenario's red commit.
