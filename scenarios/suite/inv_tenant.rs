@@ -8,10 +8,16 @@
 //! An observer sees three things here, and judges each by the tenant of the actor it belongs to, which is the tenant
 //! the runtime holds that actor under (S-TENANT-01's one door, `mint_running`, read as the runtime's name says):
 //!
-//! - an answer the one client heard from an actor of tenant T names no other tenant that its own request did not;
+//! - an answer the one client heard from an actor of tenant T names no other tenant that neither its own request nor
+//!   one the client sent that actor before it named: a request's text the actor holds may come back in a later
+//!   answer, a read's or a move's (tenants storm seed 100: a runner's desk, named by an earlier move, in its answer);
 //! - a commit in a log of tenant T, as any node serves it, read no platform log but T's own and the cluster's; and
 //!   one no message caused names no other tenant that neither a request sent to that actor, nor the actor's own name,
-//!   nor a message its log took named, read in the rows as the node serves them;
+//!   nor a message its log took named, nor, for an app's index actor, a row kept of another actor of its app, read in
+//!   the rows as the node serves them. An index takes its rows by its node's feed from its own app's records (S-READ-04,
+//!   `IndexFeed` and the catch-up pass in temper-host's node_task): asks that are not the one client's and commits no
+//!   message caused, whose body is a record's own row, so a tenant's id a request gave a record comes into its index
+//!   with that row, and that record's own commit is judged by the request that sent it;
 //! - a commit a message caused in an actor of tenant T has a key that a served sender's commit holds among its
 //!   follow-on keys, and some such sender is in T.
 //!
@@ -21,7 +27,9 @@
 //!
 //! What it passes, as an observer of text and keys can't see it: a crossing that carries no tenant's id (a shared map
 //! or cache keyed by less than the scope), telemetry, two apps of one tenant, a move by one tenant's caller in
-//! another's actor, a message whose sender's log no node serves at that step, and a tenant id with more leading zero
+//! another's actor, a message whose sender's log no node serves at that step, an index row that names a tenant some
+//! other record of its app's kept rows names (an index is held to its app's records together, not row by row), and a
+//! tenant id with more leading zero
 //! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads
 //! nowhere (S-TENANT-09, S-LOG-08), which waits until the simulated node runs serve's Vault and its key table (the
 //! lead's row for A2).
@@ -57,6 +65,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
 use temper_kernel::claims::{ClaimFact, give_ups_in};
+use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::commit::{CommitKey, CommitRecord};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
@@ -135,6 +144,15 @@ fn handle_of(actor: &str) -> Option<ScopeHandle<TenantScope>> {
 }
 fn tenant_of(actor: &str) -> Option<Tenant> {
     handle_of(actor).map(|handle| handle.scope().tenant().bits())
+}
+
+/// The prefix the runtime holds this index actor's app's actors under, if the runtime holds it as an app's index.
+fn index_of(actor: &str) -> Option<String> {
+    let running = mint_running(actor).ok()?;
+    match &running {
+        RunningScope::Actor(handle) if is_index_actor(Some(&running)) => Some(handle.app().app_key_prefix()),
+        _ => None,
+    }
 }
 
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
@@ -216,14 +234,23 @@ impl Carried {
         now
     }
 
-    /// A tenant told for the first time, so written: looked for in each finished ask read so far, and in each row kept.
+    /// A tenant told for the first time, so written: looked for in each finished ask read so far, in the order heard,
+    /// and in each row kept. An answer that names it counts only if no request to its actor up to it did.
     fn told(&mut self, tenant: Tenant, written: Written) -> usize {
         let place = self.told.len();
         let read = self.heard.asks();
-        let first_answer = read.iter().position(|heard| answer_names(heard, (tenant, &written)));
-        for heard in read {
+        let mut given: BTreeSet<&str> = BTreeSet::new();
+        let mut first_answer = None;
+        for (at, heard) in read.iter().enumerate() {
             if written.in_bytes(&heard.body) {
                 self.asked.entry(heard.actor.clone()).or_default().insert(place);
+                given.insert(&heard.actor);
+            }
+            if first_answer.is_none()
+                && !given.contains(heard.actor.as_str())
+                && answer_names(heard, (tenant, &written))
+            {
+                first_answer = Some(at);
             }
         }
         for rows in self.logs.values_mut().flat_map(BTreeMap::values_mut) {
@@ -242,17 +269,19 @@ impl Carried {
         place
     }
 
-    /// Each finished ask no look has read yet, read for each tenant told so far.
+    /// Each finished ask no look has read yet, in the order heard, read for each tenant told so far: an answer that names
+    /// one counts only if no request to its actor up to it did.
     fn hear(&mut self, seen: &dyn Sees) {
         let heard = seen.heard();
         let from = self.heard.read(heard);
         for (at, one) in heard.iter().enumerate().skip(from) {
             for (place, told) in self.told.iter_mut().enumerate() {
-                if told.first_answer.is_none() && answer_names(one, (told.tenant, &told.written)) {
-                    told.first_answer = Some(at);
-                }
                 if told.written.in_bytes(&one.body) {
                     self.asked.entry(one.actor.clone()).or_default().insert(place);
+                }
+                let given = self.asked.get(&one.actor).is_some_and(|asked| asked.contains(&place));
+                if told.first_answer.is_none() && !given && answer_names(one, (told.tenant, &told.written)) {
+                    told.first_answer = Some(at);
                 }
             }
         }
@@ -296,6 +325,17 @@ impl Carried {
         Ok(())
     }
 
+    /// Each tenant told (by its place) that a row kept of an actor of this app names, on any node, this index aside: what
+    /// the app's index may name, as it folds those rows.
+    fn folded_into(&self, index: &str, app: &str) -> BTreeSet<usize> {
+        self.logs
+            .values()
+            .flat_map(BTreeMap::iter)
+            .filter(|(actor, _)| actor.as_str() != index && actor.starts_with(app))
+            .flat_map(|(_, rows)| rows.iter().flat_map(|row| row.names.iter().copied()))
+            .collect()
+    }
+
     /// This node's log of this actor as last read.
     fn log(&self, (node, actor): (u64, &str)) -> &[RowRead] {
         self.logs
@@ -331,8 +371,9 @@ impl NoTenantCrossed {
         Ok(logs)
     }
 
-    /// No answer of an actor of one tenant names another, unless its request did: the first answer heard that names a
-    /// tenant told now, as it is written now, and the first such tenant it names.
+    /// No answer of an actor of one tenant names another, unless its request or an earlier one to that actor did: the
+    /// first answer heard that names a tenant told now so (`TenantSeen::first_answer`), as it is written now, and the
+    /// first such tenant it names.
     fn answers(&self, seen: &dyn Sees, kept: &Carried, tenants: &BTreeMap<Tenant, usize>) -> Result<(), Broken> {
         let first = tenants
             .values()
@@ -341,14 +382,13 @@ impl NoTenantCrossed {
         let Some(heard) = first.and_then(|at| seen.heard().get(at)) else {
             return Ok(());
         };
-        let other = tenants.iter().find(|(_, place)| {
-            kept.told
-                .get(**place)
-                .is_some_and(|told| answer_names(heard, (told.tenant, &told.written)))
-        });
+        let other = tenants
+            .iter()
+            .find(|(_, place)| kept.told.get(**place).is_some_and(|told| told.first_answer == first));
         match (other, tenant_of(&heard.actor)) {
             (Some((other, _)), Some(own)) => Err(self.broken(format!(
-                "{}'s answer names tenant {other:x}, which its request did not, and it is tenant {own:x}'s",
+                "{}'s answer names tenant {other:x}, which neither its request nor an earlier one to it did, and it is \
+                 tenant {own:x}'s",
                 heard.actor
             ))),
             _ => Ok(()),
@@ -356,7 +396,8 @@ impl NoTenantCrossed {
     }
 
     /// No commit of one tenant read another's platform log; and none that no message caused names another tenant that
-    /// neither a request sent to its actor, nor its actor's own name, nor a message its log took named. A caller may
+    /// neither a request sent to its actor, nor its actor's own name, nor a message its log took named, nor, of an app's
+    /// index, a row kept of another actor of its app (`Carried::folded_into`). A caller may
     /// give an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that
     /// text comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from
     /// its actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
@@ -371,6 +412,9 @@ impl NoTenantCrossed {
         let mut judged = vec![];
         for (node, actor) in logs {
             let Some(own) = kept.tenant_of(actor) else { continue };
+            let folded = index_of(actor)
+                .map(|app| kept.folded_into(actor, &app))
+                .unwrap_or_default();
             let log = kept.log((*node, actor));
             let asked = kept.asked.get(actor);
             let going: Vec<&Heard> = going.iter().filter(|heard| heard.actor == *actor).collect();
@@ -399,6 +443,7 @@ impl NoTenantCrossed {
                         && !asked.is_some_and(|asked| asked.contains(&place))
                         && !going.iter().any(|heard| told.written.in_bytes(&heard.body))
                         && !by_message().any(|taken| taken.names.contains(&place))
+                        && !folded.contains(&place)
                 });
                 if let Some((other, _)) = other {
                     return Err(self.broken(format!(

@@ -440,6 +440,16 @@ dst a_storm_holds_every_invariant --seed 19 --seeds 1` on a 16-CPU Tensorlake sa
 
 scenario=a_storm_holds_every_invariant seed=19 commit=3d43b848332027b317d90b693db7c85ed26bf6f0 assertion=transition 56091: no_tenant_crossed () broke: td48f3ce7a954f0458dbd04ed6106a417-a9cc59f2d4527bf5fc9a37d2ddbcaf51a-index on node 3: its commit at 2 names tenant eaca29d548843eae4646f3be4859ff31, which no request sent to it, its name or a message it took named, and it is tenant d48f3ce7a954f0458dbd04ed6106a417's
 
+Green: `commits` holds an app's index to its app's records together (`Carried::folded_into`): a tenant an index row
+names is one some row kept of another actor of its app names, on any node, and nothing else, so a row folded from
+another app's records, or one no record's kept rows name, still breaks it. The same push gives `answers` the path
+`commits` had: an answer may name a tenant a request the client sent that actor up to it named, a request's text the
+actor holds coming back in a later answer; tenants storm seed 100, unmasked by the first fix, broke there on a
+runner's answer naming the desk an earlier move gave it. With both, seed 19 above passes, and over seeds 0-199 on one
+16-CPU Tensorlake sandbox at main 3d43b8483 with the fix, the tenants storm passed 200, where 190 did at main
+94703e95d (9 broke on an index's commit, 1 on policy_holds), and the storm of every invariant 199: its seed 198 fails
+on a module call with no journaled outcome after healing, which no run before main's tip held.
+
 ## The node keeps no vault (sim-vault, S-DOOR-03)
 
 At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
