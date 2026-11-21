@@ -27,7 +27,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use crate::control::{
     ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
     HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
-    PROPOSAL, REFUSED_WHY, ROLE, SCOPE, TAKEN, USES, WHAT,
+    PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -477,11 +477,14 @@ pub(crate) enum Fact {
     App(Registered),
     /// A change to a store outside every actor (S-LOG-04), a closed list that names and carries nothing.
     Change(OutsideChange),
+    /// A proposal of a bundle, with the ref its app source pinned it from if one did (decision 190): the proposer's
+    /// word, which gives nothing.
     Proposal {
         at: u64,
         bundle: BundleHash,
         parent: Parent,
         holder_epoch: u64,
+        source: Option<String>,
     },
     /// The end of the admission of the proposal at this position, which admitted its bundle unless it says why not.
     AdmissionEnded {
@@ -604,15 +607,18 @@ impl Fact {
                 bundle,
                 parent,
                 holder_epoch,
-            } => (
-                PROPOSAL,
-                id_of_position(*at)?,
-                fields_of([
+                source,
+            } => {
+                let mut fields = fields_of([
                     (BUNDLE, Value::Text(bundle.hex().into())),
                     (PARENT, Value::Text(parent.text().into())),
                     (HOLDER_EPOCH, number(*holder_epoch)),
-                ])?,
-            ),
+                ])?;
+                if let Some(source) = source {
+                    fields.insert(Name::parse(SOURCE)?, Value::Text(source.as_str().into()));
+                }
+                (PROPOSAL, id_of_position(*at)?, fields)
+            }
             Self::AdmissionEnded { proposal, refused } => (
                 PROPOSAL,
                 id_of_position(*proposal)?,
