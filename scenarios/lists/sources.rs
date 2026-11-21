@@ -43,6 +43,9 @@ const COMMIT: &str = "5e1f0c9a3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f";
 const APP: &str = "5e1f0c9a3b7d2e4f6a8c0b1d3e5f7a9c";
 /// How many steps of the run go by before each proposal, faults on, so nodes crash, restart and lose messages between.
 const BETWEEN: usize = 40;
+/// How many times a proposal is asked before the run is held not live: each ask is a whole caller's tries, a stretch of
+/// the run apart.
+const ASKS: usize = 20;
 
 pub fn a_pinned_ref_names_one_commit(seed: u64) -> Ending {
     let mut run = match Run::start(seed) {
@@ -58,19 +61,27 @@ fn text_of(answer: &ApiAnswer) -> String {
 }
 
 /// A proposal of these bytes under this key, with these headers, asked at the fronts until a node answers: its answer.
-fn proposed(run: &mut Run, key: String, bytes: &str, headers: &[(&str, &str)]) -> Result<Option<ApiAnswer>, Failure> {
-    run.steps(BETWEEN)?;
-    let (path, bytes) = (format!("/apps/{APP}/bundles"), bytes.to_owned());
+/// A caller's tries can all land while the nodes are down, so it asks again after another stretch of the run, under the
+/// same key, up to `ASKS` times; a run whose fronts answer none of them is not live, and that is a failure of its own.
+fn proposed(run: &mut Run, key: &str, bytes: &str, headers: &[(&str, &str)]) -> Result<Option<ApiAnswer>, Failure> {
+    let path = format!("/apps/{APP}/bundles");
     let headers: Vec<(String, String)> = headers
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    let request = Box::new(move |_: u64| {
-        let mut request = front::post(&path, &key, None, &bytes);
-        request.headers.extend(headers.iter().cloned());
-        request
-    });
-    run.at_a_front(To::Any, None, request)
+    for _ in 0..ASKS {
+        run.steps(BETWEEN)?;
+        let (path, key, bytes, headers) = (path.clone(), key.to_owned(), bytes.to_owned(), headers.clone());
+        let request = Box::new(move |_: u64| {
+            let mut request = front::post(&path, &key, None, &bytes);
+            request.headers.extend(headers.iter().cloned());
+            request
+        });
+        if let Some(answer) = run.at_a_front(To::Any, None, request)? {
+            return Ok(Some(answer));
+        }
+    }
+    Ok(None)
 }
 
 fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
@@ -104,25 +115,40 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ),
     ];
     for (at, (what, headers, code)) in refused.iter().enumerate() {
-        match proposed(run, key(&at.to_string()), bytes, headers)? {
+        match proposed(run, &key(&at.to_string()), bytes, headers)? {
             Some(answer) if !front::done(&answer) && front::said(&answer, "code").as_deref() == Some(*code) => {}
             Some(answer) => {
-                let said = format!("{what} was answered {}, not refused {code}: {}", answer.status, text_of(&answer));
+                let said = format!(
+                    "{what} was answered {}, not refused {code}: {}",
+                    answer.status,
+                    text_of(&answer)
+                );
                 return Err(failure_of(run, said));
             }
-            None => return Err(failure_of(run, format!("{what} was not answered at any front"))),
+            None => {
+                return Err(failure_of(
+                    run,
+                    format!("{what} was not answered at any front, asked {ASKS} times"),
+                ));
+            }
         }
     }
-    let whole = [(SOURCE_HEADER, pinned.as_str()), (CLAIMED_HEADER, fixture.hash.as_str())];
-    match proposed(run, key("whole"), bytes, &whole)? {
+    let whole = [
+        (SOURCE_HEADER, pinned.as_str()),
+        (CLAIMED_HEADER, fixture.hash.as_str()),
+    ];
+    match proposed(run, &key("whole"), bytes, &whole)? {
         Some(answer) if front::said(&answer, "code").is_some_and(|code| code.ends_with("_source")) => {
-            let said = format!("a whole pinned ref beside its own claim was refused for its ref: {}", text_of(&answer));
+            let said = format!(
+                "a whole pinned ref beside its own claim was refused for its ref: {}",
+                text_of(&answer)
+            );
             Err(failure_of(run, said))
         }
         Some(_) => Ok(()),
         None => Err(failure_of(
             run,
-            "a whole pinned ref beside its own claim was not answered at any front".to_owned(),
+            format!("a whole pinned ref beside its own claim was not answered at any front, asked {ASKS} times"),
         )),
     }
 }
