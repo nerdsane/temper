@@ -23,9 +23,10 @@
 //!   a count of milliseconds, a cron's, has no such bound, and fails here. An arming in a log no node holds is not
 //!   seen, nor one compaction took.
 //!
-//! The installs storm (storm.rs `INSTALLS`), whose install path was under its faults, then asks each counter that path
-//! installed a make of a record of its own (`Run::ask_what_its_install_path_made`), so the app it installed is held to
-//! deciding a write as every actor the storm asked is. A storm that asked nothing has nothing to hold here, and fails.
+//! A storm then asks each tenant's counter a make of a record of its own (`Run::ask_each_counter_a_write`), so every
+//! counter installed, by the install path under the installs storm's faults (storm.rs `INSTALLS`) or before any other
+//! storm's, is held to deciding a write after healing as every actor the storm asked is. A run that asked nothing has
+//! nothing to hold here, and fails.
 //! A node that is up and wedged fails here, by what it did not do.
 //!
 //! Why a phase may have no faults (its rows in checks/dst-guards/fault-free.txt name S-COMMIT-03 and S-CLUSTER-03):
@@ -34,6 +35,13 @@
 //! call's outcome, or a calling module's run's (S-MODULE-11), comes to a commit of its log in the end. That these come is
 //! seen only once the faults stop, within the bound this phase takes from temperd's DST, as temperd's DST heals its cluster
 //! first; and this runs only after a storm whose invariants ran, after every step, under its faults.
+//!
+//! An actor that is up and wedged, its start never ending or no write of its ever decided, fails here by name once the
+//! faults stop (S-CLUSTER-03: a held actor's start ends, ready or failed for a reason it states). Its plant is the plant
+//! writer's (v2-dst-claims, task t-v2-dst-liveness), on the storm of every invariant's first clean seeds.
+//! check = "a_storm_holds_every_invariant"
+//! covers = ["S-CLUSTER-03"] owner = "v2-dst-suite"
+//! route = "dst"
 use std::collections::BTreeMap;
 
 use temper_ir::values::{Name, Time, Value};
@@ -109,9 +117,9 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    // The installs storm's apps, installed now, each asked a write of its own (`Run::ask_what_its_install_path_made`);
-    // of any other storm, nothing.
-    run.ask_what_its_install_path_made()?;
+    // A storm's counters, each asked a write of its own (`Run::ask_each_counter_a_write`); of a written schedule,
+    // nothing.
+    run.ask_each_counter_a_write()?;
     if run.actors().is_empty() {
         return Err(broke(
             run,

@@ -117,9 +117,9 @@ pub const SCENARIOS: &[Entry] = &[
 
 /// One seed of a storm (decision 208: each storm is data, `storm::Storm`, run the same way): judged after every step,
 /// then its audit (audit.rs), and then its quiet phase (quiet.rs). The suite's phases after the storm come here, in
-/// their order, so that storm.rs never names one, and every storm takes the same ones. The storm of every invariant
-/// holds the audit's floor after the storm; a focused storm, whose quiet phase asks again every storm move whose caller
-/// was told nothing (`Storm::asks_again_in_the_quiet`), holds it after the quiet phase.
+/// their order, so that storm.rs never names one, and every storm takes the same ones. Every storm's quiet phase asks
+/// again every storm move whose caller was told nothing (`Storm::asks_again_in_the_quiet`), and the audit's floor is
+/// held after it.
 fn a_storm(seed: u64, shape: &'static storm::Storm) -> Ending {
     match storm::Run::start_for_the_storm(seed, shape) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.

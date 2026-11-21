@@ -54,11 +54,12 @@
 //! not held here. Whether a confirmed commit stays as it was over later faults is not held here either: that needs a
 //! second look over a stretch of faults, and a plant it catches. What it can't judge it counts as unjudged: a write
 //! whose request names no key the kernel's forms read, a write whose end is unknown, an answer the read rule can't
-//! read, and an ask that ended with nothing heard. The look after the storm must hold a receipt, so a storm that heard
-//! nothing is no pass, and that failure says the counts; of a storm that asks again in its quiet phase
-//! (`Storm::asks_again_in_the_quiet`, decision 208), it is the look after the quiet phase that must, once the quiet
-//! phase has asked again every storm move whose caller was told nothing. A pass says nothing more than the storm's
-//! trace.
+//! read, and an ask that ended with nothing heard. The look after the quiet phase must hold a receipt, once the quiet
+//! phase has asked again every storm move whose caller was told nothing (`Storm::asks_again_in_the_quiet`, decision
+//! 208; every storm since task t-v2-dst-liveness), so a storm that committed nothing even once its faults stopped is no
+//! pass, and that failure says the counts. The look after the storm, under the faults, holds no floor: SPEC promises
+//! progress once a cluster heals, not under any mix of faults. Each seed says both looks' receipts, on one line at the
+//! run's end. A pass says nothing more than the storm's trace.
 //!
 //! The read rule's plant, an independent hand's (plants/S-LOG-02/a-platform-read-names-the-next-position.patch, the
 //! plant writer's): a platform decision names the position after its log's last commit as what it read. At storm seed
@@ -528,8 +529,10 @@ impl Audit {
     }
 }
 
-/// The audit after the storm: one look, which must hold a receipt to the bucket.
-pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
+/// The audit after the storm: one look, under the faults, which holds every answer the client heard to the bucket and
+/// counts the receipts it held. It holds no floor: the floor is held after the quiet phase (`after_the_quiet_phase`),
+/// once the faults have stopped, as SPEC promises progress once a cluster heals.
+pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
     let fails = |message: String| Failure {
         seed: run.sim.seed(),
         transition: run.sim.world().transition(),
@@ -543,13 +546,7 @@ pub fn after_the_storm(run: &Run) -> Result<(), Failure> {
     let judged = Audit::with_other_writes(run.judge.other_writes.clone())
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
-    // A storm that asks again in its quiet phase holds the floor after its quiet phase
-    // (`the_floor_after_the_quiet_phase`).
-    if judged.receipts == 0 && !run.floor_after_the_quiet() {
-        return Err(fails(format!(
-            "its look after the storm held no receipt to the bucket: {judged:?}"
-        )));
-    }
+    run.judge.receipts_under_faults = Some(judged.receipts);
     Ok(())
 }
 

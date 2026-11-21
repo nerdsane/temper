@@ -263,8 +263,11 @@ pub struct Storm {
     /// Whether its quiet phase asks again, as temperd's storms' quiet phase has each actor take a write (decision 208), by
     /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
     /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
-    /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
-    /// the floor after the storm, until that storm goes (the design's landing 9).
+    /// after the quiet phase. Every storm does (task t-v2-dst-liveness, Sesh and Rita, hub chat, 21 November 2026:
+    /// safety is judged under the faults, liveness after them, within the quiet phase's bound). No storm holds the floor
+    /// under its faults: SPEC promises progress once a cluster heals, not under any mix of faults, and a floor held there
+    /// failed seeds before their quiet phase could say whether the cluster recovered. A written schedule's run
+    /// (`A_WRITTEN_SCHEDULE`) asks nothing again and holds no floor: it judges its race.
     asks_again_in_the_quiet: bool,
     /// Whether a takeover of one of its counter's records is now and then followed by S-COMMIT-01's race at the new
     /// holder, in the written schedule's order (schedules.rs `taken_over_then_stepped_back`): a commit there, its wall
@@ -288,7 +291,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     focus: Focus::NONE,
     judges: invariant::every,
     steps: &STEPS,
-    asks_again_in_the_quiet: false,
+    asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
 };
@@ -438,9 +441,9 @@ pub const INSTALLS: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: true,
 };
-/// The record of each installed counter the installs storm's quiet phase makes (`Run::ask_what_its_install_path_made`):
-/// a name no caller of the storm names (theirs are `r<n>`), not a bound.
-const INSTALLED_RECORD: &str = "installed";
+/// The record of each tenant's counter a storm's quiet phase makes (`Run::ask_each_counter_a_write`): a name no caller
+/// of the storm names (theirs are `r<n>`), not a bound.
+const QUIET_RECORD: &str = "quiet";
 /// How many steps the installs storm draws: the focused storms' 160.
 const INSTALLS_STEPS: [usize; 1] = [160];
 /// How often the installs storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the
@@ -664,6 +667,9 @@ pub struct Judge {
     /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
     /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
+    /// How many receipts the audit's look after the storm held to the bucket, under the faults (audit.rs
+    /// `after_the_storm`): said beside the look after the quiet phase's at the run's end, one line per seed.
+    pub receipts_under_faults: Option<u64>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -1200,6 +1206,16 @@ impl Judge {
         let judged =
             super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes).map_err(fails)?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        // Receipts per seed, under the faults (the look after the storm; none for a run with no storm) and after them
+        // (this look, after the quiet phase, which holds the floor of a storm that asks again in it): one line, read
+        // past as a note.
+        eprintln!(
+            "note: seed {} receipts: under faults {}, after healing {}",
+            seen.seed,
+            self.receipts_under_faults
+                .map_or_else(|| "-".to_owned(), |receipts| receipts.to_string()),
+            judged.receipts
+        );
         Ok(())
     }
 
@@ -1512,6 +1528,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
+            receipts_under_faults: None,
             listened: None,
             watch: None,
             moves: vec![],
@@ -2548,13 +2565,6 @@ impl Run {
             }
         }
         open
-    }
-
-    /// Whether this run's storm asks again in its quiet phase (`Storm::asks_again_in_the_quiet`): the audit's floor is
-    /// held after its quiet phase.
-    #[must_use]
-    pub const fn floor_after_the_quiet(&self) -> bool {
-        self.shape.asks_again_in_the_quiet
     }
 
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
@@ -3600,14 +3610,16 @@ impl Run {
         Ok(())
     }
 
-    /// Of the installs storm (`Storm::sets_up_under_its_faults`), once the quiet phase has seen its install path go
-    /// through with the faults stopped: one of each tenant's people asks a make of a counter record no caller of the
-    /// storm names, in each tenant whose counter the path installed, and the record is kept among those written to
-    /// (`wrote`), so the quiet phase holds the app the path installed to deciding a write of its own, as it holds every
-    /// actor the storm asked. Under its faults the path may have installed nothing its callers could ask of, and an app
-    /// installed is one that takes a write. Of any other storm, nothing: its apps were installed before its faults.
-    pub fn ask_what_its_install_path_made(&mut self) -> Result<(), Failure> {
-        if !self.shape.sets_up_under_its_faults {
+    /// Of a storm (`Storm::asks_again_in_the_quiet`), once the quiet phase has seen its install path go through with the
+    /// faults stopped: one of each tenant's people asks a make of a counter record no caller of the storm names, in each
+    /// tenant whose counter is installed, and the record is kept among those written to (`wrote`), so the quiet phase
+    /// holds each counter to deciding a write of its own after healing, as it holds every actor the storm asked. The
+    /// storm's own writes may all end with no receipt (storm seed 68: two, neither reached its record), or
+    /// none (a 40-step storm may draw no request: seeds 61, 84 and 154 at task t-v2-dst-liveness), and the installs
+    /// storm's path may have installed nothing its callers could ask of under its faults; a counter installed is one that
+    /// takes a write. Of a written schedule, nothing: it holds its own race.
+    pub fn ask_each_counter_a_write(&mut self) -> Result<(), Failure> {
+        if !self.shape.asks_again_in_the_quiet {
             return Ok(());
         }
         let counters: Vec<Place> = self.places.iter().filter_map(|tenant| tenant.counter).collect();
@@ -3615,15 +3627,9 @@ impl Run {
             let key = self.a_key();
             let input = vec![("from_count".to_owned(), apps::int(0))];
             let principal = apps::caller(place.tenant, CallerKind::Person);
-            let request = apps::a_move(
-                place,
-                (COUNTER_SET, INSTALLED_RECORD),
-                ("start", input),
-                principal,
-                &key,
-            )
-            .map_err(|why| self.failed(why))?;
-            self.wrote(&request.actor, (place, COUNTER_SET, INSTALLED_RECORD));
+            let request = apps::a_move(place, (COUNTER_SET, QUIET_RECORD), ("start", input), principal, &key)
+                .map_err(|why| self.failed(why))?;
+            self.wrote(&request.actor, (place, COUNTER_SET, QUIET_RECORD));
             drop(self.ask(To::Any, &request)?);
         }
         Ok(())
