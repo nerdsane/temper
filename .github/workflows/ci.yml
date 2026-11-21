@@ -36,12 +36,12 @@ jobs:
       - name: package
         run: |
           mkdir -p dist
-          for bin in temper-serve temper-admission proof-gate temper-v2; do
+          for bin in temper-serve temper-admission proof-gate temper-seeds temper-v2; do
             cp "target/release/$bin" dist/
           done
           cp -R deploy dist/deploy
           git rev-parse HEAD > dist/COMMIT
-          (cd dist && sha256sum temper-serve temper-admission proof-gate temper-v2 > SHA256SUMS)
+          (cd dist && sha256sum temper-serve temper-admission proof-gate temper-seeds temper-v2 > SHA256SUMS)
           cat dist/SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
