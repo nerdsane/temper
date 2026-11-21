@@ -516,6 +516,7 @@ fn storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<TimerKind>
     c.step(Step::Configure(Tuning {
         timing: swarm.timing,
         disk_seed: Some(stream_seed(seed, "disk")),
+        draw_seed: Some(stream_seed(seed, "draws")),
         peers_look_dead: seed % 4 == 1,
         ..tuning_for(seed)
     }))?;
@@ -597,6 +598,7 @@ fn routed_storm_part(c: &mut Cluster, seed: u64, steps: usize, swarm: &Swarm<Wak
     c.step(Step::Configure(Tuning {
         timing: swarm.timing,
         disk_seed: Some(stream_seed(seed, "disk")),
+        draw_seed: Some(stream_seed(seed, "draws")),
         peers_look_dead: seed.is_multiple_of(3),
         ..tuning_for(seed)
     }))?;

@@ -2411,8 +2411,9 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
-        // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
-        temperd_dst::forbid_clocks_outside_a_node();
+        // Nothing the simulator runs may read the machine's clock or draw from it: what reads time or draws does it on a
+        // node, under its clock and its life's seed.
+        temperd_dst::forbid_clocks_and_entropy_outside_a_node();
         let mut sim = Self {
             cluster: Peeked::new(Cluster::of_actor()),
             seed,
@@ -2649,6 +2650,7 @@ impl<M: MakesMachine> Sim<M> {
             peers_look_dead: false,
             timing,
             disk_seed: Some(stream_seed(seed, "disk")),
+            draw_seed: Some(stream_seed(seed, "draws")),
         };
         let engine = ExecTuning {
             scanner: true,

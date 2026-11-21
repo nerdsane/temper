@@ -819,6 +819,7 @@ fn builder(seed: u64, observed: Arc<Observed>) -> crate::TestClusterBuilder {
         .storage(Tuning {
             timing: swarm.timing,
             disk_seed: Some(stream_seed(seed, "disk")),
+            draw_seed: Some(stream_seed(seed, "draws")),
             peers_look_dead: seed.is_multiple_of(3),
             ..tuning_for(seed)
         })

@@ -222,6 +222,13 @@ impl Config {
         self.entropy = entropy;
         self
     }
+
+    /// Replace the source of seeded collections' hash keys, keeping the rest of the configuration.
+    #[inline]
+    pub fn with_hash_entropy(mut self, entropy: Arc<dyn Entropy>) -> Self {
+        self.hash_entropy = Some(entropy);
+        self
+    }
 }
 
 /// Returned by [`install`] when a process-wide configuration already exists.

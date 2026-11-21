@@ -1290,6 +1290,15 @@ Each entry's row is in audit G.
 
 # Part 2: bugs in the DST harness itself
 
+## 242. Every node, life and seed drew the same randomness, seed 0's first value, afresh at every poll
+
+- **Scenario:** `what_a_node_draws_is_its_own` (`scenarios/draws/mod.rs`), seed 0 at 23ced4fb: node 1's second draw of its first life was its first (scenarios/draws/RED.md). Seeds 1 and 2 failed the same way, on the same value, 0x99ec5f36cb75f2b4.
+- **Found at:** the DST audit of 21 November 2026 (§2.4 of the audit plan in the build records), reading the harness's three scopes, then this scenario's red commit.
+- **Found by:** (b) DST, with no fault needed.
+- **Wrong:** the harness scoped a fresh `Config::seeded(0)` around every handler poll (`exec.rs`), every clock sample (`Host::now`) and every turn on a node's clock (`Cluster::on_its_clock`). So whatever a node's code drew through the SDK, a random value or a seeded collection's hash keys, was the same first value on every node, in every life, under every seed, and the same again on the next poll. Nothing in production draws through the SDK yet, so no run went wrong by it; code that did (a nonce, a jitter, a seeded map's order) would have agreed across nodes and lives where no machine does. And outside a node the SDK drew from the machine (`SystemEntropy`), where a clock read there already panicked.
+- **Where:** the simulator's harness, `vendor/temperd/crates/dst`.
+- **Fixed:** this push. Each boot keeps one `Config::seeded(stream_seed(draw_seed, "node {n} life {boots}"))` with the node's clock in its `Host` (`Host::sources`), and all three scopes use it, so draws go on from poll to poll. The run's `Tuning::draw_seed` is a stream of its seed. Outside a node, a draw or a seeded collection's hash keys panic (`NoEntropyHere`, `forbid_clocks_and_entropy_outside_a_node`), as a clock read does.
+
 ## 237. The plant tool read a storm plant whose own judge broke at the run's end as missed
 
 - **Scenario:** `a_storm_holds_every_invariant`, its clean seeds 0, 1, 3 and 4, with S-DOOR-03's plants `a-value-is-put-at-a-version-no-commit-sealed` or `a-value-is-sealed-with-no-associated-data` in, and seeds 1, 3 and 4 with `a-value-is-sealed-under-a-key-only-its-node-holds` (seed 0 there cut short by the audit): `values_sealed_at_their_version` broke first, at the run's end, and the plant tool recorded each plant missed, "cut short by" the whole failed line.
