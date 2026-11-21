@@ -1868,27 +1868,36 @@ fn path_climbs(tokens: &[String]) -> bool {
     attributes(tokens).iter().any(|attr| attr.windows(3).any(climbing))
 }
 
+/// Each commit's lines of one kind of answer, by commit. A state directory keeps them as `<kind>/<commit>`; the line's
+/// per-run result files, as R2 keeps them under `line/dst/`, as `<commit>/<kind>`. The lines are the same either way:
+/// what `dst` and `plant` write.
+fn by_commit<T>(
+    state: &Path,
+    results: Option<&Path>,
+    kind: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> HashMap<String, Vec<T>> {
+    let dir = results.map_or_else(|| state.join(kind), Path::to_path_buf);
+    let mut found = HashMap::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().filter_map(|e| e.ok()) {
+        let commit = entry.file_name().to_string_lossy().to_string();
+        let file = if results.is_some() {
+            entry.path().join(kind)
+        } else {
+            entry.path()
+        };
+        if file.is_file() {
+            found.insert(commit, read_lines(&file, &parse));
+        }
+    }
+    found
+}
+
 impl History {
-    fn at(root: &Path, state: &Path, main: &str) -> Result<History> {
+    fn at(root: &Path, state: &Path, results: Option<&Path>, main: &str) -> Result<History> {
         let at_main = Tree::At(main.to_string());
-        let mut dst = HashMap::new();
-        for entry in fs::read_dir(state.join("dst"))
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok())
-        {
-            let commit = entry.file_name().to_string_lossy().to_string();
-            dst.insert(commit, read_lines(&entry.path(), DstLine::parse));
-        }
-        let mut plants = HashMap::new();
-        for entry in fs::read_dir(state.join("plants"))
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok())
-        {
-            let commit = entry.file_name().to_string_lossy().to_string();
-            plants.insert(commit, read_lines(&entry.path(), PlantLine::parse));
-        }
+        let dst = by_commit(state, results, "dst", DstLine::parse);
+        let plants = by_commit(state, results, "plants", PlantLine::parse);
         let behind = |args: &[&str]| -> Result<Vec<String>> {
             if main.is_empty() {
                 return Ok(Vec::new());
@@ -2328,11 +2337,13 @@ fn counts_for(check: &Covering, plants: &[PlantState]) -> bool {
     check.counts && (check.invariant.is_none() || plants.iter().filter(against).any(PlantState::caught))
 }
 
-pub fn compute(root: &Path, state: &Path, main: &str) -> Result<Ledger> {
+/// The ledger at `main`. Its dst and plant answers come from `results`, a copy of the line's per-run result files, when
+/// given, and else from the state directory.
+pub fn compute(root: &Path, state: &Path, results: Option<&Path>, main: &str) -> Result<Ledger> {
     if main.is_empty() {
         return Ok(Ledger::no_rows(false));
     }
-    let on_main = History::at(root, state, main)?;
+    let on_main = History::at(root, state, results, main)?;
     let tree = Tree::At(main.to_string());
     let Some(ids) = tree.read(root, "promises/ids.txt") else {
         return Ok(Ledger::no_rows(true));

@@ -10,10 +10,11 @@
 //! taken, a read, or a step of the seed's own schedule, which draws the faults of the simulator's fault model by its
 //! weights. The setup has installed everything by then, so the storm's install and deploy kinds find nothing of the
 //! path left to send, and each takes a step of the seed's schedule instead. The install path asked under the seed's
-//! faults is the written schedules' setups' (`Run::start`, `Run::start_holding`): each draws the storm's mix of steps
-//! under those faults for as many requests of the install path as the seed draws (`Swarm::setup`), and fails "nothing
-//! installed" when that many install nothing it waits for. A seed also draws how many of its callers' requests are in
-//! flight at once at most (`FLYING`): with one, a request step's request is answered before the next step, as a caller
+//! faults is the installs storm's (`INSTALLS`), which has no setup before them: its start's own pass at the path and
+//! its install and deploy steps are under the faults from the run's first step, and its quiet phase holds that what
+//! they left goes through once they stop. Every written schedule sets up before its faults
+//! (`Run::start_set_up_before_the_faults`), as the lists unit's scenarios do. A seed also draws how many of its
+//! callers' requests are in flight at once at most (`FLYING`): with one, a request step's request is answered before the next step, as a caller
 //! who waits for each answer asks; with more, a request step begins its request and the storm goes on, every request in
 //! flight at the nodes' fronts going on with each transition the run takes (front.rs), until as many are in flight as
 //! the seed drew, and what is still in flight at the storm's end goes on to its end before anything looks at what the
@@ -49,15 +50,9 @@ use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
 const NODES: [u64; 3] = [3, 4, 5];
-/// How many steps a storm draws, each as likely, and how many requests of the install path a written schedule's setup
-/// may make, under the seed's faults, before its own steps: a storm draw. The storm's own setup, before its faults, asks
-/// the whole install path instead (`SETUP_ASKS_EACH`).
+/// How many steps a storm draws, each as likely: a storm draw. A storm's setup, before its faults, asks the whole
+/// install path (`SETUP_ASKS_EACH`).
 const STEPS: [usize; 3] = [40, 80, 160];
-/// How many tries a written schedule's setup, under the seed's faults, makes at the install path before it says nothing
-/// was installed, the first counting the start's own pass (`found`) and each of up to its drawn number of requests
-/// (STEPS). One, as the setup has always had: more tries raise this bound, which is held for Sesh (run/held-for-sesh.md
-/// in the records, with the measure that would set it). The storm's own setup is before its faults (decision 207).
-const SETUP_TRIES: usize = 1;
 /// How many times, at most, the storm's setup before its faults (decision 207) lets any one request of the install path
 /// be asked in all, counted on the request (`Pending::asks`): once, the start's own pass (`found`) or the setup's for one
 /// queued after that pass. With the simulator's faults held, the outside world's seeded failures among them, a request
@@ -268,13 +263,21 @@ pub struct Storm {
     /// Whether its quiet phase asks again, as temperd's storms' quiet phase has each actor take a write (decision 208), by
     /// its request and under its key, every storm move whose caller the front told nothing (a 503, or no answer), its
     /// shell's asks of its record or not (`Run::open`), and the audit's floor, that its look holds a receipt, is held
-    /// after the quiet phase rather than after the storm. The storm of every invariant and the written schedules keep
-    /// the floor after the storm, until that storm goes (the design's landing 9).
+    /// after the quiet phase. Every storm does (task t-v2-dst-liveness, Sesh and Rita, hub chat, 21 November 2026:
+    /// safety is judged under the faults, liveness after them, within the quiet phase's bound). No storm holds the floor
+    /// under its faults: SPEC promises progress once a cluster heals, not under any mix of faults, and a floor held there
+    /// failed seeds before their quiet phase could say whether the cluster recovered. A written schedule's run
+    /// (`A_WRITTEN_SCHEDULE`) asks nothing again and holds no floor: it judges its race.
     asks_again_in_the_quiet: bool,
     /// Whether a takeover of one of its counter's records is now and then followed by S-COMMIT-01's race at the new
     /// holder, in the written schedule's order (schedules.rs `taken_over_then_stepped_back`): a commit there, its wall
     /// clock stepped back, and another commit there (`STEPPED_BACK_ONE_IN`, `Run::a_new_holders_clock_steps_back`).
     steps_a_new_holder_back: bool,
+    /// Whether its install path is its subject, asked under the seed's faults from the run's first step (`INSTALLS`):
+    /// it has no setup before its faults, its start's own pass at the install path (`found`) and its install and deploy
+    /// steps are under them, and the quiet phase holds what of the path the faults left to go through once they stop.
+    /// Every other storm, and every written schedule, sets up before its faults (decision 207).
+    sets_up_under_its_faults: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -288,8 +291,17 @@ pub const EVERY_INVARIANT: Storm = Storm {
     focus: Focus::NONE,
     judges: invariant::every,
     steps: &STEPS,
-    asks_again_in_the_quiet: false,
+    asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
+    sets_up_under_its_faults: false,
+};
+
+/// The storm a written schedule's run is shaped by: the storm of every invariant's apps, tenants, records, step mix and
+/// faults, its judges every invariant, and no ask again in its quiet phase, so the audit holds no floor of a schedule's
+/// run: a schedule judges its race, and its run's end holds what its own steps heard.
+pub const A_WRITTEN_SCHEDULE: Storm = Storm {
+    asks_again_in_the_quiet: false,
+    ..EVERY_INVARIANT
 };
 
 /// The commits and logs storm (decision 208, the design's storm 1: run/audit-13-nov/H-temperd-way-design.md in the
@@ -314,6 +326,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     steps: &COMMITS_STEPS,
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: true,
+    sets_up_under_its_faults: false,
 };
 /// The follow-ons storm (decision 208, the design's storm 2: run/audit-13-nov/H-temperd-way-design.md in the records):
 /// one tenant's relay and waits, a few records of each, its callers' moves at the nodes' fronts, time passing so the
@@ -334,6 +347,7 @@ pub const FOLLOW_ONS: Storm = Storm {
     steps: &FOLLOW_ONS_STEPS,
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
+    sets_up_under_its_faults: false,
 };
 /// The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md in the
 /// records): in each of two or three tenants, with two or three people each, the relay, whose runners now and then
@@ -359,6 +373,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
     steps: &TENANTS_STEPS,
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
+    sets_up_under_its_faults: false,
 };
 /// How many steps the tenants storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
@@ -402,7 +417,44 @@ pub const OUTSIDE_WORK: Storm = Storm {
     steps: &OUTSIDE_STEPS,
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
+    sets_up_under_its_faults: false,
 };
+/// The installs storm (the design's landing 7e; decision 207 put the install path asked under faults here, once every
+/// written schedule sets up before its faults): its subject is the install path itself, the platform making each
+/// tenant and binding its issuer, a person making the counter and the waits and proposing their bundles, and the
+/// platform's read of each deployed app's status until a node adopts it, each request through a node's front under
+/// its key, asked under the seed's faults from the run's first step, the start's own pass among them
+/// (`sets_up_under_its_faults`). Its install and deploy steps draw what of the path a fault kept back again, as often
+/// as its callers' moves and the seed's schedule together, and its callers ask moves of what went through. Every
+/// invariant judges every step; its quiet phase holds that each request of the path the faults left goes through once
+/// they stop, each within the quiet bound, and the audit's floor after it.
+pub const INSTALLS: Storm = Storm {
+    apps: &["counter", "waits"],
+    tenants: &TENANTS,
+    records: &COMMITS_RECORDS,
+    kinds: &INSTALLS_KINDS,
+    reads: READS,
+    focus: Focus::NONE,
+    judges: invariant::every,
+    steps: &INSTALLS_STEPS,
+    asks_again_in_the_quiet: true,
+    steps_a_new_holder_back: false,
+    sets_up_under_its_faults: true,
+};
+/// The record of each tenant's counter a storm's quiet phase makes (`Run::ask_each_counter_a_write`): a name no caller
+/// of the storm names (theirs are `r<n>`), not a bound.
+const QUIET_RECORD: &str = "quiet";
+/// How many steps the installs storm draws: the focused storms' 160.
+const INSTALLS_STEPS: [usize; 1] = [160];
+/// How often the installs storm draws each kind of step but a read, on `KINDS`' scale: its callers' moves and the
+/// seed's own schedule as the storm of every invariant draws them, and the install path's two kinds, its subject, at
+/// 5,000 each, so that together they are drawn as often as the rest.
+const INSTALLS_KINDS: [(Kind, u32); 4] = [
+    (Kind::Request, 2_000),
+    (Kind::Schedule, 8_000),
+    (Kind::Install, 5_000),
+    (Kind::Deploy, 5_000),
+];
 /// How many steps the outside-work storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
 const OUTSIDE_STEPS: [usize; 1] = [160];
@@ -496,10 +548,6 @@ pub struct Swarm {
     pub seed: u64,
     pub nodes: Vec<u64>,
     pub steps: usize,
-    /// How many requests of the install path a written schedule's setup may make under the seed's faults, drawn as the
-    /// storm's length is, until what it waits for is installed through the front; the storm's own setup, before its
-    /// faults, asks the whole path (decision 207).
-    pub setup: usize,
     pub records: usize,
     /// How many tenants the platform makes, each with a counter and a relay.
     pub tenants: usize,
@@ -537,7 +585,10 @@ impl Swarm {
             .iter()
             .map(|(kind, weight)| (*kind, weight.saturating_mul(SCALES[draw.choose(SCALES.len())])))
             .collect();
-        let setup = STEPS[draw.choose(STEPS.len())];
+        // Drawn still, though nothing reads it since every run sets up before its faults (task t-v2-dst-setup-first: it
+        // was a written schedule's budget of install requests under them), so every draw after it, and each seed's trace,
+        // stays as it was.
+        let _setup = draw.choose(STEPS.len());
         // Drawn last, so no draw before it moves.
         let people = PEOPLE[draw.choose(PEOPLE.len())];
         // A stream of its own, so every draw before it is as it was.
@@ -549,7 +600,6 @@ impl Swarm {
             seed,
             nodes: (1..=count).collect(),
             steps,
-            setup,
             records,
             tenants,
             flying,
@@ -617,6 +667,9 @@ pub struct Judge {
     /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
     /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
+    /// How many receipts the audit's look after the storm held to the bucket, under the faults (audit.rs
+    /// `after_the_storm`): said beside the look after the quiet phase's at the run's end, one line per seed.
+    pub receipts_under_faults: Option<u64>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -1153,6 +1206,16 @@ impl Judge {
         let judged =
             super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes).map_err(fails)?;
         eprintln!("note: seed {} audit judged: {judged:?}", seen.seed);
+        // Receipts per seed, under the faults (the look after the storm; none for a run with no storm) and after them
+        // (this look, after the quiet phase, which holds the floor of a storm that asks again in it): one line, read
+        // past as a note.
+        eprintln!(
+            "note: seed {} receipts: under faults {}, after healing {}",
+            seen.seed,
+            self.receipts_under_faults
+                .map_or_else(|| "-".to_owned(), |receipts| receipts.to_string()),
+            judged.receipts
+        );
         Ok(())
     }
 
@@ -1268,7 +1331,7 @@ pub struct Run {
     /// Each tenant's installed apps, which the storm's callers ask of.
     pub places: Vec<Tenant>,
     /// Where each app a written schedule installs beyond the storm's own was installed, in the first tenant made, by
-    /// its place among them (`start_holding`): none until its deploy goes through.
+    /// its place among them (`start_set_up_before_the_faults`): none until its deploy goes through.
     pub more: Vec<Option<Place>>,
     /// Their readable names, by the same places.
     more_names: Vec<&'static str>,
@@ -1323,25 +1386,23 @@ impl Run {
     /// The seed's cluster up for a storm (`EVERY_INVARIANT`, or a focused storm of decision 208), holding its apps,
     /// with the seed's faults held until its setup has installed them (`Run::storm`, decision 207), as temperd's own
     /// storm starts from ready actors.
+    /// The installs storm's (`Storm::sets_up_under_its_faults`) is under the seed's faults from its first step instead.
     pub fn start_for_the_storm(seed: u64, shape: &'static Storm) -> Result<Self, Ending> {
+        if shape.sets_up_under_its_faults {
+            return Self::starting(seed, shape, vec![], |seed, options, judge| {
+                Sim::<PlatformMachine>::start(seed, options, judge)
+            });
+        }
         Self::starting(seed, shape, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })
     }
 
-    /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: a written
-    /// schedule's, whose setup asks the install path under them.
+    /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: the lists unit's
+    /// scenarios' start until they set up before their faults (scenarios/lists), whose setup asks the install path under
+    /// them.
     pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, &EVERY_INVARIANT, vec![], |seed, options, judge| {
-            Sim::<PlatformMachine>::start(seed, options, judge)
-        })
-    }
-
-    /// The same, and its first tenant made installs these apps too, each under its readable name, through the same
-    /// install path as the storm's own, under the seed's faults: a written schedule's own apps, which the storm's mix
-    /// never asks of.
-    pub fn start_holding(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
+        Self::starting(seed, &A_WRITTEN_SCHEDULE, vec![], |seed, options, judge| {
             Sim::<PlatformMachine>::start(seed, options, judge)
         })
     }
@@ -1351,7 +1412,7 @@ impl Run {
     /// installing, as temperd's scripted scenarios set up their actors first (decision 207). It hands back a run only
     /// once its faults are on, so no step of the schedule's own comes before them; a setup that fails ends the run.
     pub fn start_set_up_before_the_faults(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        let mut run = Self::starting(seed, &EVERY_INVARIANT, more, |seed, options, judge| {
+        let mut run = Self::starting(seed, &A_WRITTEN_SCHEDULE, more, |seed, options, judge| {
             Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
         })?;
         let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
@@ -1467,6 +1528,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
+            receipts_under_faults: None,
             listened: None,
             watch: None,
             moves: vec![],
@@ -2505,13 +2567,6 @@ impl Run {
         open
     }
 
-    /// Whether this run's storm asks again in its quiet phase (`Storm::asks_again_in_the_quiet`): the audit's floor is
-    /// held after its quiet phase.
-    #[must_use]
-    pub const fn floor_after_the_quiet(&self) -> bool {
-        self.shape.asks_again_in_the_quiet
-    }
-
     /// The first request of the install path not yet gone through, sent again under its key, once: whether it went
     /// through, or none is left. Its caller asks again by its request, as an operator does.
     pub fn install_the_first(&mut self) -> Result<bool, Failure> {
@@ -2606,11 +2661,14 @@ impl Run {
     /// The storm itself (decision 207, as temperd's own storm): its setup, the install path alone with the seed's faults
     /// held, the outside world's among them, until it has all gone through, and then, the faults begun, each of the
     /// seed's steps, one draw at a time, under them. The storm's workload draws come only after the faults begin. The
-    /// install path asked under faults is the written schedules' setups', which start under the seed's faults
-    /// (`Run::start`, `Run::start_holding`).
+    /// install path asked under faults is the installs storm's (`INSTALLS`), which has no setup before its faults: its
+    /// start's own pass at the path and its install and deploy steps are under them from the run's first step.
     pub fn storm(&mut self) -> Result<(), Failure> {
-        self.set_up_before_the_faults()?;
-        self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        // The installs storm's install path is its subject, under its faults since the run's first step.
+        if !self.shape.sets_up_under_its_faults {
+            self.set_up_before_the_faults()?;
+            self.sim.begin_faults().map_err(|why| self.failed(why))?;
+        }
         self.across.begin();
         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
         let as_the_faults_began = self.judge.judged_now();
@@ -2685,83 +2743,6 @@ impl Run {
             self.swarm.seed, self.install_requests, self.installs_through, most
         );
         self.drain()
-    }
-
-    /// The setup a written schedule takes, which places its race on a counter: the same, until a counter is installed
-    /// through the front.
-    pub fn set_up_a_counter(&mut self) -> Result<(), Failure> {
-        self.set_up_until(Self::counter_installed, "counter")
-    }
-
-    /// The setup a written schedule on the waits takes: the same, until a waits app is installed through the front.
-    pub fn set_up_the_waits(&mut self) -> Result<(), Failure> {
-        self.set_up_until(Self::waits_installed, "waits")
-    }
-
-    /// The setup a written schedule takes whose race is on its own apps (`start_holding`): the same, until each is
-    /// installed through the front.
-    pub fn set_up_its_own(&mut self) -> Result<(), Failure> {
-        self.set_up_until(Self::more_installed, "app of the schedule's own")
-    }
-
-    /// The setup's steps until `done`. Each try makes up to the seed's drawn number of requests of the install path, the
-    /// first counting the start's own pass, and the next goes on from where it left off, the faults still on. When
-    /// `SETUP_TRIES` of them have not installed the `what` it waits for, it fails, naming each: nothing was installed, so
-    /// nothing could be tested.
-    fn set_up_until(&mut self, done: fn(&Self) -> bool, what: &str) -> Result<(), Failure> {
-        let mut tries = Vec::new();
-        let (mut made, mut through) = (0, 0);
-        while !done(self) {
-            while !done(self)
-                && !self.pending.is_empty()
-                && self.install_requests.saturating_sub(made) < self.swarm.setup
-            {
-                self.a_step()?;
-            }
-            if done(self) {
-                break;
-            }
-            let next = self.pending.first().map(|pending| pending.is);
-            tries.push(format!(
-                "try {}: {} requests, {} through, {} still to go (next {next:?}), the last answered {}",
-                tries.len().saturating_add(1),
-                self.install_requests.saturating_sub(made),
-                self.installs_through.saturating_sub(through),
-                self.pending.len(),
-                self.last_install_heard
-                    .map_or_else(|| "nothing".to_owned(), |status| status.to_string()),
-            ));
-            if tries.len() >= SETUP_TRIES || self.pending.is_empty() {
-                return Err(self.failed(format!(
-                    "nothing tested: nothing installed under its faults: seed {}'s setup made {} tries at the install \
-                     path, each of up to {} requests, and installed no {what} through the front, so no caller asked \
-                     anything of one: {}",
-                    self.swarm.seed,
-                    tries.len(),
-                    self.swarm.setup,
-                    tries.join("; ")
-                )));
-            }
-            (made, through) = (self.install_requests, self.installs_through);
-        }
-        // A written schedule goes on from its setup with nothing of the setup's in flight, so each of its steps is its
-        // own.
-        self.drain()
-    }
-
-    /// Whether a counter is installed through the front.
-    fn counter_installed(&self) -> bool {
-        self.places.iter().any(|tenant| tenant.counter.is_some())
-    }
-
-    /// Whether a waits app is installed through the front.
-    fn waits_installed(&self) -> bool {
-        self.places.iter().any(|tenant| tenant.waits.is_some())
-    }
-
-    /// Whether every app a written schedule installs beyond the storm's own is installed through the front.
-    fn more_installed(&self) -> bool {
-        self.more.iter().all(Option::is_some)
     }
 
     /// One step of the storm, of the kind its mix draws.
@@ -3625,6 +3606,31 @@ impl Run {
                 answer.status,
                 String::from_utf8_lossy(&answer.body)
             )));
+        }
+        Ok(())
+    }
+
+    /// Of a storm (`Storm::asks_again_in_the_quiet`), once the quiet phase has seen its install path go through with the
+    /// faults stopped: one of each tenant's people asks a make of a counter record no caller of the storm names, in each
+    /// tenant whose counter is installed, and the record is kept among those written to (`wrote`), so the quiet phase
+    /// holds each counter to deciding a write of its own after healing, as it holds every actor the storm asked. The
+    /// storm's own writes may all end with no receipt (storm seed 68: two, neither reached its record), or
+    /// none (a 40-step storm may draw no request: seeds 61, 84 and 154 at task t-v2-dst-liveness), and the installs
+    /// storm's path may have installed nothing its callers could ask of under its faults; a counter installed is one that
+    /// takes a write. Of a written schedule, nothing: it holds its own race.
+    pub fn ask_each_counter_a_write(&mut self) -> Result<(), Failure> {
+        if !self.shape.asks_again_in_the_quiet {
+            return Ok(());
+        }
+        let counters: Vec<Place> = self.places.iter().filter_map(|tenant| tenant.counter).collect();
+        for place in counters {
+            let key = self.a_key();
+            let input = vec![("from_count".to_owned(), apps::int(0))];
+            let principal = apps::caller(place.tenant, CallerKind::Person);
+            let request = apps::a_move(place, (COUNTER_SET, QUIET_RECORD), ("start", input), principal, &key)
+                .map_err(|why| self.failed(why))?;
+            self.wrote(&request.actor, (place, COUNTER_SET, QUIET_RECORD));
+            drop(self.ask(To::Any, &request)?);
         }
         Ok(())
     }

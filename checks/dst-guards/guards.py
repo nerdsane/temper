@@ -134,7 +134,15 @@ HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "
 # that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
              "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
+             # Every written schedule's, task t-v2-dst-setup-first (Sesh and Rita, hub chat, 21 November: every
+             # schedule sets up before its faults; the install path under faults is the installs storm's).
              "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled"),
+                                                (f"{SUITE}/grants_wait.rs", "run_of"),
+                                                (f"{SUITE}/schedules.rs", "a_commit_after_its_new_holders_clock_steps_back"),
+                                                (f"{SUITE}/schedules.rs", "a_fire_on_the_rows_a_new_holder_inherited"),
+                                                (f"{SUITE}/schedules.rs", "a_wait_settled_before_its_timer"),
+                                                (f"{SUITE}/schedules.rs", "scheduled_on_lives"),
+                                                (f"{SUITE}/schedules.rs", "scheduled"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),

@@ -49,7 +49,7 @@ use crate::commit::{
     every_commit, kernel_request, kernel_set, platform_principal,
 };
 use crate::dedup::{fingerprint, move_digest};
-use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, RefusedWhy};
+use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
 use crate::log::{
     Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
     write_value,
@@ -541,6 +541,9 @@ pub enum ControlRefusal {
     NotABundle,
     /// Its holder holds this grant already, as given, so giving it changes nothing (S-POLICY-03, decision 157).
     NoChange,
+    /// What it names as the ref its app source pinned it from names no whole commit id, or is not `kind locator path id`
+    /// (decision 190).
+    NotASource,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -596,6 +599,7 @@ impl ControlRefusal {
             Self::KeyConflict => out.push(b'k'),
             Self::NotABundle => out.push(b'h'),
             Self::NoChange => out.push(b'd'),
+            Self::NotASource => out.push(b's'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out)?;
@@ -623,6 +627,7 @@ impl ControlRefusal {
             b'k' => Self::KeyConflict,
             b'h' => Self::NotABundle,
             b'd' => Self::NoChange,
+            b's' => Self::NotASource,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(InputError::Malformed {
@@ -1365,6 +1370,15 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 reason: ControlRefusal::NotABundle,
             });
         };
+        let pinned = match source.map(PinnedSource::parse) {
+            None => None,
+            Some(Some(pinned)) => Some(pinned),
+            Some(None) => {
+                return Ok(ControlReply::Refused {
+                    reason: ControlRefusal::NotASource,
+                });
+            }
+        };
         let Some(typed_key) = CallerKey::parse(key) else {
             return Ok(ControlReply::Refused {
                 reason: ControlRefusal::NoKey,
@@ -1389,7 +1403,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             bundle: hash,
             parent: built_on,
             holder_epoch: txn.epoch(),
-            source: source.map(String::from),
+            source: pinned,
         };
         let request = Self::caller_request(name(PROPOSE)?, principal, key)?;
         self.append(position, &request, Cause::Request, fact, txn)?;

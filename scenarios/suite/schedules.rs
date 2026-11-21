@@ -1086,14 +1086,12 @@ fn taken_over_then_stepped_back(
 }
 
 pub fn a_commit_after_its_new_holders_clock_steps_back(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    // Its apps come in through the front with the seed's faults held, as the storm's do, and then the faults begin
+    // (decision 207): installing is not its subject (the installs storm's, storm::INSTALLS).
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter to race on.
-    if let Err(failure) = run.set_up_a_counter() {
-        return run.ended(Some(failure));
-    }
     tried_up_to(run, MOVED_TRIES, |run, at| {
         let tried = a_commit_after_its_holders_clock_steps_back(run, seed, &format!("c-clock-{at}"));
         if let Err(Missed::Placing(failure)) = &tried {
@@ -1104,28 +1102,24 @@ pub fn a_commit_after_its_new_holders_clock_steps_back(seed: u64) -> Ending {
 }
 
 pub fn a_fire_on_the_rows_a_new_holder_inherited(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    // Its apps come in through the front with the seed's faults held, as the storm's do, and then the faults begin
+    // (decision 207): installing is not its subject (the installs storm's, storm::INSTALLS).
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has waits to race on.
-    if let Err(failure) = run.set_up_the_waits() {
-        return run.ended(Some(failure));
-    }
     tried_up_to(run, MOVED_TRIES, |run, at| {
         fire_on_the_rows_a_new_holder_inherited(run, seed, at)
     })
 }
 
 pub fn a_wait_settled_before_its_timer(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    // Its apps come in through the front with the seed's faults held, as the storm's do, and then the faults begin
+    // (decision 207): installing is not its subject (the installs storm's, storm::INSTALLS).
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has waits to race on.
-    if let Err(failure) = run.set_up_the_waits() {
-        return run.ended(Some(failure));
-    }
     tried(run, |run, at| settled_before_its_timer(run, seed, at))
 }
 
@@ -1337,14 +1331,12 @@ pub fn a_life_begun_where_its_last_life_began(seed: u64) -> Ending {
 /// The life schedule's run: started as the storm starts one, its setup until a counter is installed, under the seed's
 /// faults, and its race tried until it is placed or `MOVED_TRIES` have missed.
 fn scheduled_on_lives(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    // Its apps come in through the front with the seed's faults held, as the storm's do, and then the faults begin
+    // (decision 207): installing is not its subject (the installs storm's, storm::INSTALLS).
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter app.
-    if let Err(failure) = run.set_up_a_counter() {
-        return run.ended(Some(failure));
-    }
     tried_up_to(run, MOVED_TRIES, |run, at| {
         let tried = a_life_begun_where_the_last_began(run, seed, at);
         if let Err(Missed::Placing(failure)) = &tried {
@@ -1357,14 +1349,12 @@ fn scheduled_on_lives(seed: u64) -> Ending {
 /// A run started as the storm starts one, and this schedule in place of its step mix, placed on a fresh counter until
 /// it is reached or `TRIES` have missed; and its ending.
 fn scheduled(seed: u64, name: &str, schedule: fn(&mut Run, u64, &str) -> Tried) -> Ending {
-    let mut run = match Run::start(seed) {
+    // Its apps come in through the front with the seed's faults held, as the storm's do, and then the faults begin
+    // (decision 207): installing is not its subject (the installs storm's, storm::INSTALLS).
+    let run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has a counter to race on.
-    if let Err(failure) = run.set_up_a_counter() {
-        return run.ended(Some(failure));
-    }
     tried(run, |run, at| schedule(run, seed, &format!("c-{name}-{at}")))
 }
 
