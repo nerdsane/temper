@@ -802,26 +802,15 @@ scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54
 scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 
-## A due timer of an actor no ask loads is not delivered with nothing asking (S-WORK-03, due_armings_end_with_nothing_asking)
+## The nothing-asking pass held armings no confirmed commit made (the judge's, DST-FINDINGS 251)
 
-SPEC's host facts: a timer is delivered at least once while set, even on an unloaded actor, with nothing else
-happening. The quiet phase's pass with nothing asking (quiet.rs `nothing_asking`) runs, after the faults stop, as long as
-the longest timer and the time an unasked fire takes (two scanner wakes, its expiry and renew, a lease, the widest
-clock skew and an ask's bounds), and asks nothing. On these seeds a `Wait` record's `lapsing` timer, armed by its first
-commit, was due during the storm, long before the pass (117 s on the commits storm's seed 1, unfired at 4618 s), and no
-fire or give-up naming it came while nothing asked; it fired only once the quiet phase's later asks loaded its actor,
-40-45 s after the pass. Not a bound: the first is 75 minutes overdue, against temperd's wake backoff of at most 120 s.
-With the same change on 7e9a17432, before its rebase, 26 seeds of the six storms' 0-15 held a due arming to the pass,
-and 23 ended each one in it. From `temper-scenarios --run` at that commit as `temper-v2 dst` runs it (`env -i`, an empty directory), seeds 0-15 of the
-every-invariant, commits and follow-ons storms on box 3n9me1g87a69k7lq7ap00 (opt-level 0):
+The S-WORK-03 judge's reds this section held (commits storm seeds 1 and 50, follow-ons seeds 1 and 2, at e37dcf96d and
+1373ff934) were the judge's. Each arming it held to the quiet phase's pass with nothing asking came from a commit its
+node made and never confirmed, its caller told it may have run; the node then restored the actor without it, so it left
+every log, and nothing had to end it (v2-kernel's trace, a Forum post). The judge now holds an arming only if the
+bucket holds the commit that made it at the run's end (inv_due_armings.rs `armed_in_the_bucket`). There, follow-ons
+seeds 1 and 2 and commits seed 50 pass, and v2-dst-claims' plant a-wake-of-an-unloaded-actor-is-dropped still breaks the
+judge on follow-ons seeds 4 and 5. Commits seed 1 then fails first on finding 6's class (`a_log_has_no_gap`, held for
+Sesh), as it does on main d030e1037 (box mnazut0vepsd14x8xxb0f, the same transition on both):
 
-scenario=commits_and_logs_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 58735: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0's arming of lapsing at position 0, due at 117669, had not ended by 4618601, the end of the quiet phase's pass with nothing asking, which held each arming due by 4339601: it ended first at 4663230; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0
-scenario=follow_ons_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 38181: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2's arming of lapsing at position 0, due at 168227, had not ended by 3283995, the end of the quiet phase's pass with nothing asking, which held each arming due by 3004995: it ended first at 3321453; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2
-scenario=follow_ons_hold_through_a_storm seed=2 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 18902: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 1037375, had not ended by 2595292, the end of the quiet phase's pass with nothing asking, which held each arming due by 2306292: it ended first at 2633264; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
-
-At 1373ff934, e37dcf96d merged with main, CI's commits storm seed 50 is the same class (green at 4c2f8d711, which
-had no such pass): Wait-r1's lapsing, due at 2665 s, unfired at 3589 s, fired 40 s after the pass (v2-dst-seams found
-it; reproduced on box mnazut0vepsd14x8xxb0f by a build of 1373ff934 with only the receipts line added on stderr,
-trace 9bfd517fc6094ee9):
-
-scenario=commits_and_logs_hold_through_a_storm seed=50 commit=1373ff93462cc70adc19e840337cda55e8f1d98e assertion=transition 48402: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 2665027, had not ended by 3589164, the end of the quiet phase's pass with nothing asking, which held each arming due by 3310164: it ended first at 3629957; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=d030e10378862a4373ce77057a7bee167a201f1f assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48
