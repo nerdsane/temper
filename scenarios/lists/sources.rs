@@ -67,10 +67,11 @@ fn answered(
     for _ in 0..ROUNDS {
         let (issuer, subject, request) = (made.issuer.clone(), person_of(0, &made.tenant), request.clone());
         let signed = Box::new(move |now_ms: u64| request(&issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms))));
-        if let Some(answer) = run.at_a_front(To::Any, None, signed)? {
-            if answer.status != 503 && answer.status != 202 {
-                return Ok(Some(answer));
-            }
+        if let Some(answer) = run.at_a_front(To::Any, None, signed)?
+            && answer.status != 503
+            && answer.status != 202
+        {
+            return Ok(Some(answer));
         }
         run.steps(BETWEEN_ROUNDS)?;
     }
