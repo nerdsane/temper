@@ -13,7 +13,7 @@ use core::task::{Context, Poll, Waker};
 
 use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
-use temper_ir::limits::{OVERDUE_FROM, OVERDUE_RATE_SPAN};
+use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN};
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
@@ -367,14 +367,43 @@ impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
 /// actor is fenced or let go, so no row outlives its start; and a start dropped takes itself, and only itself, out of
 /// its app's place. Its waker is kept here, in the host, where its node keeps the app's grants, by the runtime's name for
 /// its actor: the machine only says, by what `given` holds at each look, whether it waits.
+///
+/// A caller's request waits the same way when its run would find the grants its node holds asked for more than their
+/// window ago (DST-FINDINGS 248): a holder no door had asked for that long refused what another node handed on to it,
+/// though its node's program could have asked again first. It waits one window at most, each look at its node's clock
+/// then, and is decided after as it would have been: refused before its key if they were not heard again in time. An
+/// ask's end wakes it whatever it came to, so the window is looked at again without a timer of its own.
 struct UntilItHearsItsGrants<'w, 'c, M: ActorMachine> {
     machine: &'w mut M,
     given: &'w AtItsTime<'w>,
     txn: &'w mut HandlerTxn<'c>,
     waited: bool,
+    look: Look<'w>,
+}
+
+/// What an [`UntilItHearsItsGrants`] waits for: a start, for any grants at all; a caller's request, for grants asked
+/// within their window, until its node's monotonic clock reads `until_ms`.
+#[derive(Clone, Copy)]
+enum Look<'w> {
+    Start,
+    Request { request: &'w [u8], until_ms: u64 },
 }
 
 impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
+    /// Whether it goes on now.
+    fn goes_on(&mut self) -> bool {
+        match self.look {
+            Look::Start => self.machine.hears_its_grants(self.given, self.txn),
+            Look::Request { request, until_ms } => {
+                let now = mono_ms();
+                now >= until_ms
+                    || !self
+                        .machine
+                        .waits_for_its_grants(request, &AtItsTime(self.given.0, now), self.txn)
+            }
+        }
+    }
+
     fn takes_its_row_off(&self) {
         let Some(key) = self
             .txn
@@ -400,22 +429,23 @@ impl<M: ActorMachine> UntilItHearsItsGrants<'_, '_, M> {
 }
 
 impl<M: ActorMachine> Future for UntilItHearsItsGrants<'_, '_, M> {
-    type Output = ();
+    /// Whether it waited.
+    type Output = bool;
 
-    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
+    fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<bool> {
         let this = self.get_mut();
-        if !this.machine.hears_its_grants(this.given, this.txn) {
+        if !this.goes_on() {
             // It asks to be woken before it looks again, so an answer adopted in between still wakes it.
             if let Some((grants, app, start)) = this.place() {
                 grants.wake_when_adopted(&app, &start, waiting.waker());
             }
             this.waited = true;
-            if !this.machine.hears_its_grants(this.given, this.txn) {
+            if !this.goes_on() {
                 return Poll::Pending;
             }
         }
         this.takes_its_row_off();
-        Poll::Ready(())
+        Poll::Ready(this.waited)
     }
 }
 
@@ -549,6 +579,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             given,
             txn: &mut txn,
             waited: false,
+            look: Look::Start,
         }
         .await;
         if let Ok(running) = &txn.scope {
@@ -589,8 +620,26 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
+        let at_first = &AtItsTime(given, txn.now.mono_ms);
+        following_the_pointer(&mut self.0, at_first, &txn).map_err(|e| e.0)?;
+        let until_ms = txn.now.mono_ms.saturating_add(GRANTS_ASK_AGAIN.value().0);
+        let waited = UntilItHearsItsGrants {
+            machine: &mut self.0,
+            given: at_first,
+            txn: &mut txn,
+            waited: false,
+            look: Look::Request {
+                request: &message,
+                until_ms,
+            },
+        }
+        .await;
+        // What it decides counts from when it went on, not from when it came in.
+        if waited {
+            txn.now = Now::sample();
+            following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
+        }
         let given = &AtItsTime(given, txn.now.mono_ms);
-        following_the_pointer(&mut self.0, given, &txn).map_err(|e| e.0)?;
         let on_node = self
             .0
             .handle_on_node(&message, given, &temper_policy::CedarDoors, &mut txn);

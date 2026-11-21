@@ -637,23 +637,26 @@ fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
 /// end. By the same rules, every answer the client heard, the quiet phase's among them (each open ask's settling
 /// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
-/// the look after the storm, only a commit whose row in the bucket only runs serving later asks under a refused or failed
-/// write's key wrote is not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
-/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard after the first
-/// `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written schedule); of any other, the
-/// look after the storm holds that. What it gives is how much it judged, by rule, of the answers heard under the faults
-/// and of those heard after them.
+/// the look after the storm, a commit is not held against a refused or failed write when only runs serving later asks
+/// under its key wrote the row the bucket holds (the module's doc says why). It asks a floor of its own only of a storm
+/// that asks again in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard
+/// after the first `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written
+/// schedule); of any other, the look after the storm holds that. What it gives is how much it judged, by rule, of the
+/// answers heard under the faults and of those heard after them, and apart from them what the floor found, so its
+/// caller says the seed's receipts whether the floor held or not.
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
     holds_its_floor: bool,
     (other_writes, made_by): (&[Vec<u8>], &MadeBy),
     heard_under_faults: usize,
-) -> Result<[AuditCounts; 2], String> {
+) -> Result<([AuditCounts; 2], Result<(), String>), String> {
     let [under, after] = Audit::of_the_storm(other_writes.to_vec(), made_by.clone())
         .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
-    if holds_its_floor {
-        the_floor_after_the_quiet_phase(after)?;
-    }
-    Ok([under, after])
+    let floor = if holds_its_floor {
+        the_floor_after_the_quiet_phase(after)
+    } else {
+        Ok(())
+    };
+    Ok(([under, after], floor))
 }

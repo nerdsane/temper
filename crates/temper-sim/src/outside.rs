@@ -198,8 +198,8 @@ struct State {
     handshakes_cut: u64,
     /// How late the next answer any destination gives comes, while one is to (`FaultKind::DestinationsSlow`).
     late: Option<u64>,
-    /// How many answers came late so.
-    late_answers: u64,
+    /// The answers that came late so, each by the node it went to, when known.
+    late_answers: Vec<Option<u64>>,
 }
 
 /// The outside world of one run. A clone is the same world.
@@ -207,6 +207,8 @@ struct State {
 pub struct Outside {
     world: Arc<Mutex<State>>,
     tls: Arc<Tls>,
+    /// The node whose calls go through this clone, when it is one node's (`Outside::of_a_node`).
+    node: Option<u64>,
 }
 
 impl Outside {
@@ -233,11 +235,21 @@ impl Outside {
             cuts: BTreeMap::new(),
             handshakes_cut: 0,
             late: None,
-            late_answers: 0,
+            late_answers: vec![],
         }));
         Self {
             world,
             tls: Arc::new(Tls::new(seed)),
+            node: None,
+        }
+    }
+
+    /// The same world, as one node's calls reach it, so what it does to them is known to be that node's.
+    #[must_use]
+    pub fn of_a_node(&self, node: u64) -> Self {
+        Self {
+            node: Some(node),
+            ..self.clone()
         }
     }
 
@@ -290,10 +302,10 @@ impl Outside {
         self.state().late.is_some()
     }
 
-    /// How many answers a destination gave late.
+    /// The answers a destination gave late, in order, each by the node it went to, when known.
     #[must_use]
-    pub fn late_answers(&self) -> u64 {
-        self.state().late_answers
+    pub fn late_answers(&self) -> Vec<Option<u64>> {
+        self.state().late_answers.clone()
     }
 
     pub fn end_seeded_faults(&self) {
@@ -673,7 +685,7 @@ impl Connection {
             let turn = match (state.turn_of(self.reached, &request.target), state.late) {
                 (Turn::Answer(answer), Some(late_ms)) => {
                     state.late = None;
-                    state.late_answers = state.late_answers.saturating_add(1);
+                    state.late_answers.push(self.outside.node);
                     Turn::AnswerAfter(late_ms, answer)
                 }
                 (turn, _) => turn,

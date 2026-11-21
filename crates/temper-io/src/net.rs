@@ -3,6 +3,7 @@ use std::future::{Future, ready};
 use std::io::{BufRead, BufReader, Error, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -59,22 +60,54 @@ impl Network for OsNetwork {
     }
 }
 
-/// The connections to outside destinations this process holds open, under `OUTSIDE_CONNECTIONS_AT_ONCE`: one count
-/// for the process, as the file table they come from is one.
-static OUTSIDE_OPEN: AtomicU64 = AtomicU64::new(0);
+/// This host's OS network as one node reaches it: each connection to an outside destination takes a place in the
+/// node's one count, under `OUTSIDE_CONNECTIONS_AT_ONCE`, and gives it back when it closes. One count for the node, as
+/// the file table its connections come from is its process's one, so every client the node makes counts against it.
+#[derive(Clone, Debug)]
+pub struct CountedNetwork {
+    os: OsNetwork,
+    open: Arc<AtomicU64>,
+}
 
-/// One connection's place in `OUTSIDE_OPEN`, given back when the connection closes.
-struct Place;
+impl CountedNetwork {
+    /// The OS network, counted in this node's count.
+    #[must_use]
+    pub const fn counted_in(open: Arc<AtomicU64>) -> Self {
+        Self { os: OsNetwork, open }
+    }
+}
+
+impl Network for CountedNetwork {
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>> {
+        self.os.resolve(host, port)
+    }
+
+    fn open<'a>(&'a self, address: SocketAddr, within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        // Past the limit the attempt fails before it opens a file, as one the OS could not open does.
+        let Some(place) = Place::take(&self.open) else {
+            return Box::pin(ready(Err(NetError::Failed(ErrorKind::ResourceBusy))));
+        };
+        let opening = self.os.open(address, within);
+        Box::pin(async move {
+            let stream = opening.await?;
+            let placed: Box<dyn Stream> = Box::new(Placed { stream, _place: place });
+            Ok(placed)
+        })
+    }
+}
+
+/// One connection's place in its node's count, given back when the connection closes.
+struct Place(Arc<AtomicU64>);
 
 impl Place {
-    /// A place, or none while the process holds as many connections as the limit allows.
-    fn take() -> Option<Self> {
+    /// A place, or none while the node holds as many connections as the limit allows.
+    fn take(open: &Arc<AtomicU64>) -> Option<Self> {
         let most = OUTSIDE_CONNECTIONS_AT_ONCE.value().get();
         // A take past the limit gives its count back at once: no socket is opened under it.
-        if OUTSIDE_OPEN.fetch_add(1, Ordering::SeqCst) < most {
-            Some(Self)
+        if open.fetch_add(1, Ordering::SeqCst) < most {
+            Some(Self(open.clone()))
         } else {
-            OUTSIDE_OPEN.fetch_sub(1, Ordering::SeqCst);
+            open.fetch_sub(1, Ordering::SeqCst);
             None
         }
     }
@@ -82,24 +115,40 @@ impl Place {
 
 impl Drop for Place {
     fn drop(&mut self) {
-        OUTSIDE_OPEN.fetch_sub(1, Ordering::SeqCst);
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A connection with its place in its node's count, which it gives back once the connection is dropped.
+struct Placed {
+    stream: Box<dyn Stream>,
+    /// Dropped after the stream is.
+    _place: Place,
+}
+
+impl Stream for Placed {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        self.stream.peer()
+    }
+
+    fn send<'a>(&'a mut self, bytes: &'a [u8], within: Milliseconds) -> Pending<'a, ()> {
+        self.stream.send(bytes, within)
+    }
+
+    fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
+        self.stream.receive(within)
     }
 }
 
 fn open_socket(address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stream>, NetError> {
-    // Past the limit the attempt fails before it opens a file, as one the OS could not open does.
-    let place = Place::take().ok_or(NetError::Failed(ErrorKind::ResourceBusy))?;
     let socket = TcpStream::connect_timeout(&address, clock(within)).map_err(classify)?;
     Ok(Box::new(OsStream {
         reader: BufReader::new(socket),
-        _place: place,
     }))
 }
 
 struct OsStream {
     reader: BufReader<TcpStream>,
-    /// Dropped after the socket is, with the stream.
-    _place: Place,
 }
 
 impl OsStream {

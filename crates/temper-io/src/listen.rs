@@ -68,7 +68,9 @@ pub enum Reading<R> {
     Answer(Vec<u8>),
 }
 
-pub type Reads<R> = fn(&[u8]) -> Reading<R>;
+/// What a listener makes of the bytes a connection has given so far, told whether its node is ready, so a probe of that
+/// can be answered at once.
+pub type Reads<R> = fn(&[u8], bool) -> Reading<R>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Ready(Arc<(Mutex<bool>, Condvar)>);
@@ -134,7 +136,7 @@ async fn one_request<R>(
     let read_until = deadline_from(turns.now_ms());
     let mut held = Vec::new();
     let answer = loop {
-        match reading(&held) {
+        match reading(&held, ready.is_open()) {
             Reading::More => {}
             Reading::Whole(request) => {
                 if held_for_its_node(turns, ready, read_until).await == Held::NeverRuns {

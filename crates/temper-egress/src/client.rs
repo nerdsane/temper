@@ -22,6 +22,7 @@
 use core::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::mem;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use rustls::client::{ClientConnectionData, Resumption, UnbufferedClientConnection};
 use rustls::crypto::CryptoProvider;
@@ -33,7 +34,7 @@ use rustls::unbuffered::{
     ConnectionState, EncodeError, EncodeTlsData, EncryptError, InsufficientSizeError, WriteTraffic,
 };
 use rustls::{CertificateError, ClientConfig, RootCertStore};
-use temper_io::net::{CertificateRefused, NetError, Network, OsNetwork, Pending, Stream};
+use temper_io::net::{CertificateRefused, CountedNetwork, NetError, Network, Pending, Stream};
 
 use crate::authorities::Authorities;
 use temper_ir::errors::{InputError, LimitReached};
@@ -324,38 +325,38 @@ pub trait World: Network {
 /// The kernel's one HTTP client.
 pub struct Client {
     network: Box<dyn Network>,
-    /// What every `https` connection is guarded by, a copy of it for each, or why none can be.
+    /// What every `https` connection is guarded by, a copy of it for each, or why none can be. Its clock, which it
+    /// reads a certificate's dates by, is the one a signed request's time is read from too.
     guard: Result<ClientConfig, NetError>,
-    /// The clock its TLS reads, which a signed request's time is read from too.
-    calendar: Arc<dyn TimeProvider>,
     /// The keys it signs each request with, when it calls an S3 store that wants them (the vault's, S-DOOR-03).
     signs: Option<StoreKeys>,
 }
 
+/// One node's count of the connections to outside destinations it holds open, under `OUTSIDE_CONNECTIONS_AT_ONCE`
+/// (`temper_ir::limits`): a node makes one and hands it to each client it makes on this host, so every client's
+/// connections count against the one file table of the node's process. A clone counts in the same count.
+#[derive(Clone, Debug, Default)]
+pub struct OutsideConnections(Arc<AtomicU64>);
+
 impl Client {
-    /// The client a node uses: this host's OS network, and rustls's standard provider, trusting exactly these
-    /// authorities, which its operator names in one file. With none, no `https` target is reached.
-    pub fn on_this_host(trusted: &Authorities) -> Self {
-        let (crypto, calendar) = (
-            Arc::new(rustls::crypto::ring::default_provider()),
-            Arc::new(DefaultTimeProvider),
-        );
+    /// The client a node uses: this host's OS network, each connection counted in the node's one count of them, and
+    /// rustls's standard provider, trusting exactly these authorities, which its operator names in one file. With none,
+    /// no `https` target is reached.
+    pub fn on_this_host(trusted: &Authorities, open: &OutsideConnections) -> Self {
+        let crypto = Arc::new(rustls::crypto::ring::default_provider());
         Self {
-            network: Box::new(OsNetwork),
-            guard: guard_of(crypto, calendar.clone(), trusted.0.clone()),
-            calendar,
+            network: Box::new(CountedNetwork::counted_in(open.0.clone())),
+            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
             signs: None,
         }
     }
 
     /// The client over another world's network, such as the simulator's, with the TLS that world gives.
     pub fn over(network: Box<impl World + 'static>) -> Self {
-        let calendar = network.calendar();
-        let guard = guard_of(network.crypto(), calendar.clone(), network.authorities());
+        let guard = guard_of(network.crypto(), network.calendar(), network.authorities());
         Self {
             network,
             guard,
-            calendar,
             signs: None,
         }
     }
@@ -374,7 +375,9 @@ impl Client {
         let head = match &self.signs {
             None => head_of(request)?,
             Some(keys) => {
-                let now = (self.calendar.current_time()).ok_or(malformed("the clock a signed request is made at"))?;
+                let now = (self.guard.as_ref().ok())
+                    .and_then(|guard| guard.time_provider.current_time())
+                    .ok_or(malformed("the clock a signed request is made at"))?;
                 let signed = keys.headers(request.method, request.target, request.body, now.as_secs());
                 let mut headers = request.headers.to_vec();
                 headers.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));

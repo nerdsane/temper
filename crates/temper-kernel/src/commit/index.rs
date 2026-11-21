@@ -21,9 +21,9 @@
 //! with its node and a record older than the index are the same thing to it: an actor behind, which the next pass
 //! catches up.
 //!
-//! How it starts. Every commit of the index names its latest checkpoint, a commit that holds every copy, written once
-//! the copies written since the last one are as many as it would hold, so a checkpoint costs its size once for each as
-//! many changes. Its holder folds its log from the checkpoint the last commit names, and never its whole history (the
+//! How it starts. Every commit of the index names its latest checkpoint, a commit that holds every copy and every actor's
+//! place, written once the entries written since the last one, copies and places, are as many as it would hold, so a
+//! checkpoint costs its size once for each as many changes. Its holder folds its log from the checkpoint the last commit names, and never its whole history (the
 //! one fold, `LogSoFar`, over that commit and those after it, which give every copy as the whole log would); the machine
 //! keeps that fold between runs, folding each new commit onto it.
 //!
@@ -154,6 +154,27 @@ pub fn behind_of(reply: &[u8]) -> Option<Vec<String>> {
     }
     reader.finished().ok()?;
     Some(actors)
+}
+
+/// What one commit of an index's log holds, as the index's own fold reads it: the key of each entry it writes, a copy's
+/// type and id or an actor's place, and the position of the checkpoint it names, if it names one. For whoever reads the
+/// log from outside the index, as a scenario does.
+#[must_use]
+pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>) {
+    let mut entries = Vec::new();
+    let mut named = None;
+    for written in &commit.written {
+        match own_entry(written) {
+            Some(OwnEntry::Checkpoint(at)) => named = Some(at),
+            Some(OwnEntry::StoredAt(actor, _)) => entries.push((String::from(STORED_AT_ID), actor)),
+            None => {
+                if let Some((record, id, _)) = copied(written) {
+                    entries.push((record.as_str().to_string(), id.as_str().to_string()));
+                }
+            }
+        }
+    }
+    (entries, named)
 }
 
 /// A pass's feed: each actor it asked, where its files stood when it was listed, and its answer to [`rows_ask`] as it
@@ -974,7 +995,7 @@ pub(crate) struct IndexView {
     stored_at: BTreeMap<String, StoredAt>,
     /// The position of the latest checkpoint, if the log holds one.
     checkpoint: Option<u64>,
-    /// How many copies the commits after that checkpoint wrote.
+    /// How many entries, copies and actors' places, the commits after that checkpoint wrote.
     since_checkpoint: u64,
 }
 
@@ -1011,7 +1032,7 @@ impl IndexView {
             .written
             .iter()
             .any(|written| matches!(own_entry(written), Some(OwnEntry::Checkpoint(at)) if at == commit.position));
-        let mut copies_written = 0_u64;
+        let mut entries_written = 0_u64;
         for written in &commit.written {
             if let Some((record, id, mut fields)) = copied(written) {
                 if let Some(source) = Source::taken_from(&mut fields) {
@@ -1021,13 +1042,14 @@ impl IndexView {
                     }
                     self.moved.insert((source.moved_at, key.0.clone(), key.1.clone()));
                     self.copies.insert(key, (fields, source));
-                    copies_written = copies_written.saturating_add(1);
+                    entries_written = entries_written.saturating_add(1);
                 }
                 continue;
             }
             match own_entry(written) {
                 Some(OwnEntry::StoredAt(actor, at)) => {
                     self.stored_at.insert(actor, at);
+                    entries_written = entries_written.saturating_add(1);
                 }
                 Some(OwnEntry::Checkpoint(_)) | None => {}
             }
@@ -1036,15 +1058,18 @@ impl IndexView {
             self.checkpoint = Some(commit.position);
             self.since_checkpoint = 0;
         } else {
-            self.since_checkpoint = self.since_checkpoint.saturating_add(copies_written);
+            self.since_checkpoint = self.since_checkpoint.saturating_add(entries_written);
         }
         Ok(())
     }
 
-    /// Whether the next commit is to be a checkpoint: none has been written, or the copies written since the last are as
-    /// many as it would hold, so a start folds at most about twice what the index holds.
+    /// Whether the next commit is to be a checkpoint: none has been written, or the entries written since the last, copies
+    /// and places alike, are as many as it would hold, a copy for each record and a place for each actor, so a start
+    /// folds at most about twice what the index holds. A place costs a fold as a copy does, so a rule that counted copies
+    /// alone would let places that no move came with pile up past every checkpoint (DST-FINDINGS 249).
     fn checkpoint_due(&self) -> bool {
-        self.checkpoint.is_none() || self.since_checkpoint >= u64::try_from(self.copies.len()).unwrap_or(u64::MAX)
+        let holds = self.copies.len().saturating_add(self.stored_at.len());
+        self.checkpoint.is_none() || self.since_checkpoint >= u64::try_from(holds).unwrap_or(u64::MAX)
     }
 
     /// One copy as the fold holds it, its source taken out of its fields, for the door.

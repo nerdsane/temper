@@ -27,7 +27,20 @@
 //! was being asked. A bump told nothing is the break too. If no counter is placed so within `PLACING` tries, the run
 //! says "nothing tested" and fails.
 //!
-//! Why the tail has no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
+//! Then, still with no faults, a node's own work: a few counters are started through the front, and no caller asks
+//! anything for two whole periods of the index's passes (S-READ-04), which ask the index what it is behind on and each
+//! record it is behind on for its rows, as any caller asks. Each ask a node made of an actor of the app that node holds,
+//! heard in that time, must be answered, and none told before its key: SPEC's "asks that control actor again before deciding one" holds of what a
+//! node asks for itself as of a request at its door. A node that asked again only before a door's request let each
+//! pass's first asks, with no door asked for longer than the window, find the grants past it: on the staging node 26
+//! in one life, a bulk app's records and its index, each a page of 1,000 of the index's listing or 64 records' rows
+//! left to the next pass five minutes later (Forum a Forum post, 21 November). If no ask of the app's actors is
+//! heard there, no pass was seen, and the run says "nothing tested" and fails. An ask handed on to another node, the
+//! actor's holder, is decided there under that node's grants, and is held to the same: a holder no door had asked for
+//! longer than the window refused what was handed on to it, though its own program could have asked again first
+//! (DST-FINDINGS 248).
+//!
+//! Why the tails have no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
 //! in time is seen only while the control actor can answer it; with the seed's faults on, a crash, a cut or a paused
 //! node legitimately leaves a request to be refused, and the window's safety under them is the storm's and
 //! grants_cut_off.rs's.
@@ -36,13 +49,16 @@
 //! covers = ["S-POLICY-04"]
 //! route = "dst"
 
+use std::collections::BTreeMap;
+
 use crate::client::To;
 use crate::suite::apps::{self, Place};
 use crate::suite::storm::Run;
 use crate::{Ending, Entry};
 use temper_ir::kinds::principal::CallerKind;
-use temper_ir::limits::GRANTS_ASK_AGAIN;
+use temper_ir::limits::{GRANTS_ASK_AGAIN, INDEX_PASS_EVERY};
 use temper_kernel::commit::MoveReply;
+use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_sim::{Event, Failure, NodeView, Request};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
@@ -61,6 +77,10 @@ const STREAM_MS: u64 = 4 * GRANTS_ASK_AGAIN.value().0;
 const EVERY_MS: u64 = 1_000;
 /// How many fresh counters the tail starts, at most, to find one placed as it needs.
 const PLACING: usize = 12;
+/// How many counters the pass scenario starts, so the app's index has records its passes ask after.
+const PASSED: usize = 3;
+/// How long on the run's clock past two whole periods of the passes a pass may take to list the store and ask.
+const A_PASS_MS: u64 = 60_000;
 
 pub fn grants_kept_current_while_asked(seed: u64) -> Ending {
     let started = apps::guarded()
@@ -106,7 +126,10 @@ fn kept_current(run: &mut Run) -> Result<(), Failure> {
         let id = format!("kept-{at}");
         let through = nodes(run).get(at % nodes(run).len().max(1)).copied();
         match placed(run, place, &id, through)? {
-            Ok((door, node)) => return streamed(run, place, &id, (door, node)),
+            Ok((door, node)) => {
+                streamed(run, place, &id, (door, node))?;
+                return passes_asked_under_current_grants(run, place);
+            }
             Err(why) => why_not.push(format!("{id}: {why}")),
         }
         // A lease passes before the next, so the nodes' leases, which say how much each holds and so where a fresh
@@ -248,6 +271,91 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
         .count();
     eprintln!(
         "note: seed {}: {asks} asks of {id} on node {node}, over {at} bumps through node {door}'s front, all decided",
+        run.swarm.seed
+    );
+    Ok(())
+}
+
+/// The second tail: a few counters started through the front, and then no caller at any door for two whole periods of
+/// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app, heard in that
+/// time, the passes' and their grants' asks among them, must be answered and none told before its key, whether the
+/// asking node holds the actor or hands the ask on to the node that does (DST-FINDINGS 247, 248). Each refusal says
+/// where the actor was held.
+fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), Failure> {
+    for at in 0..PASSED {
+        let id = format!("passed-{at}");
+        if !started(run, place, &id, To::Any)? {
+            return Err(failed(
+                run,
+                format!("nothing tested: {id}'s start, with the faults over, was not told 200"),
+            ));
+        }
+    }
+    run.drain()?;
+    let prefix = place.actor("");
+    // Where each of the app's actors is held as the quiet begins, by the node seen to serve it; each handler started in
+    // the quiet says where from then on.
+    let mut held_on: BTreeMap<String, u64> = BTreeMap::new();
+    for id in (0..PASSED).map(|at| format!("passed-{at}")) {
+        let actor = place.record(COUNTER, &id);
+        if let Some(node) = holder(run, &actor) {
+            held_on.insert(actor, node);
+        }
+    }
+    for actor in [place.actor(INDEX_ACTOR), place.control()] {
+        if let Some(node) = holder(run, &actor) {
+            held_on.insert(actor, node);
+        }
+    }
+    run.judge.listened = Some(Vec::new());
+    pass(run, 2 * INDEX_PASS_EVERY.value().0 + A_PASS_MS)?;
+    let listened = run.judge.listened.take().unwrap_or_default();
+    let (mut asks, mut refused) = (0_usize, vec![]);
+    for (transition, _, event) in &listened {
+        let (node, actor, why) = match event {
+            Event::Started { node, actor, .. } => {
+                held_on.insert(actor.clone(), *node);
+                continue;
+            }
+            Event::Called { actor, .. } if actor.starts_with(&prefix) => {
+                asks += 1;
+                continue;
+            }
+            Event::NotAnswered { node, actor, error, .. } if actor.starts_with(&prefix) => (node, actor, error.clone()),
+            Event::Answered { node, actor, reply, .. } if actor.starts_with(&prefix) => {
+                match MoveReply::from_bytes(reply) {
+                    Ok(MoveReply::BeforeItsKey { why }) => (node, actor, format!("before its key: {why}")),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let said = format!("transition {transition}: {actor} asked on node {node}: {why}");
+        refused.push(match held_on.get(actor) {
+            Some(holder) if holder != node => format!("{said} (handed on: held on node {holder})"),
+            _ => format!("{said} (held there)"),
+        });
+    }
+    if asks == 0 {
+        return Err(failed(
+            run,
+            "nothing tested: no ask of the guarded counter's actors was heard over two periods of the passes"
+                .to_owned(),
+        ));
+    }
+    if !refused.is_empty() {
+        return Err(failed(
+            run,
+            format!(
+                "with the faults over and no caller at any door, {} of the {asks} asks of the guarded counter's actors \
+                 over two periods of the passes were not decided: {}",
+                refused.len(),
+                refused.join("; ")
+            ),
+        ));
+    }
+    eprintln!(
+        "note: seed {}: {asks} asks of the guarded counter's actors over two periods of the passes, all decided",
         run.swarm.seed
     );
     Ok(())

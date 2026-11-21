@@ -2078,7 +2078,7 @@ pub struct Sim<M: MakesMachine> {
     /// The nodes whose doors' listings the bucket fails, and until when on the run's clock (`FaultKind::ListingsFail`).
     listings_failing: BTreeMap<u64, u64>,
     /// How many answers the run has seen a destination give late (`FaultKind::DestinationsSlow`).
-    late_answers_seen: u64,
+    late_answers_seen: usize,
     /// Full disks whose node has booted on them.
     booted_full: BTreeSet<u64>,
     /// Disks that got their room back and have not filled since.
@@ -3831,16 +3831,17 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
-    /// Each answer a destination gave late since the run last looked lands as a slow destination's work.
+    /// Each answer a destination gave a node's call late since the run last looked lands on that node as a slow
+    /// destination's work.
     fn note_late_answers(&mut self) {
         let Some(outside) = &self.options.outside else {
             return;
         };
         let late = outside.world.late_answers();
-        for _ in self.late_answers_seen..late {
-            self.fire(FaultKind::DestinationsSlow);
+        for node in late.iter().skip(self.late_answers_seen).flatten() {
+            self.land_seen(FaultKind::DestinationsSlow, *node);
         }
-        self.late_answers_seen = self.late_answers_seen.max(late);
+        self.late_answers_seen = late.len();
     }
 
     /// Which module calls have run on any node, in order.
@@ -4410,8 +4411,9 @@ impl<M: MakesMachine> Sim<M> {
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
     /// production waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not
     /// woken while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its
-    /// start's actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own
-    /// end, which takes out its own alone: so a start here goes on just when serve's would be woken.
+    /// start's actor, so only an ask's end takes it out, all of them as it wakes them in serve, but for a start's own
+    /// end, which takes out its own alone: so a start here goes on just when serve's would be woken. A caller's request
+    /// that waits for grants heard within their window waits so too (DST-FINDINGS 248).
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();
@@ -5430,6 +5432,7 @@ impl<M: MakesMachine> Sim<M> {
                         finding,
                         vault,
                         life: (self.root_key(), life),
+                        grants: self.grants.get(&node).cloned().unwrap_or_default(),
                     };
                     self.outside_work.begin((node, self.cluster.boots(node)), &reach);
                 }

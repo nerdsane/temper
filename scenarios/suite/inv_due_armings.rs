@@ -22,8 +22,20 @@
 //! (scenarios/suite/unread.rs), and one still unread at the run's end breaks this. Known gap: an arming that compaction
 //! takes from a log before any look reads it is never seen, nor its end.
 //!
-//! It names no SPEC promise in `covers` until a plant shows it failing (v2-dst-claims writes them: SPEC's own, a node
-//! whose scanner's due wakes are dropped so that only loaded actors fire, and a give-up row dropped).
+//! What it covers, on another hand's plant it catches: S-WORK-03, a due timer is delivered even on an actor no node has
+//! loaded, with nothing else happening. Its plant, v2-dst-claims' plants/S-WORK-03/a-wake-of-an-unloaded-actor-is-dropped
+//! (the timer scanner's wake of an unloaded actor is dropped, with no load and no waiting entry), broke this on clean
+//! seeds 4 and 5 of 0, 3, 4 and 5 of the follow-ons storm (v2-dst-claims' box run batch18, 21 November): "...-Wait-r0's
+//! arming of lapsing at position 0, due at 832506, had not ended by 4346077".
+//! check = "follow_ons_hold_through_a_storm"
+//! invariant = "due_armings_end_with_nothing_asking"
+//! covers = ["S-WORK-03"] owner = "v2-dst-suite"
+//! route = "dst"
+//!
+//! Not yet covered: S-WORK-03's give-up, "recorded where the machine can read it and commit its outcome". Its plant,
+//! a-spent-timer-records-no-give-up (the gave-up row is not written), passed those four seeds: a spent timer whose
+//! give-up is lost would never end, and this would break on it if it were due by the pass, so it seems those seeds
+//! reach no timer that runs out of its tries (read from this judge, not yet shown by a run).
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -58,7 +70,7 @@ impl Invariant for DueArmingsEndWithNothingAsking {
         "due_armings_end_with_nothing_asking"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-WORK-03"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)

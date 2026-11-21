@@ -18,6 +18,7 @@ use temper_egress::client::Client;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
 use temper_host::grants::FollowedGrants;
+use temper_host::grants::NodeGrants;
 use temper_host::modules::{FoundBundles, FoundIn};
 use temper_host::node_io::{Going, NodeIo, OutsideIo};
 use temper_host::node_task::OutsideWork;
@@ -152,7 +153,7 @@ impl OutsideIo for DeskIo {
 
     /// Over the run's outside world, as serve's goes over its sockets: its steps go on as the run moves.
     fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::over(Box::new(self.world.clone())), doors, refused);
+        let door = EgressDoor::new(Client::over(Box::new(self.world.of_a_node(self.node))), doors, refused);
         Box::pin(async move { call.through(&door).await })
     }
 
@@ -228,6 +229,9 @@ pub(crate) struct Reach<'a> {
     /// The root key its node is configured with, and the number this life's program drew as it began, which serve's
     /// outside work draws its jitter under, with its node (`Jitter::of_a_life`).
     pub(crate) life: (KeyBytes, u64),
+    /// What this life of the node follows of its apps' grants, the one its door asks under, which its own asks are
+    /// decided under too (`temper_host::door::before_its_own_ask`).
+    pub(crate) grants: NodeGrants,
 }
 
 /// Every node's outside work in a run.
@@ -332,6 +336,7 @@ impl NodesWork {
             jitter: temper_host::Jitter::of_a_life(&root, node, life),
             held: outside::Held {
                 api_names: reach.api_names.to_vec(),
+                grants: reach.grants.clone(),
             },
         };
         let (work, ticking) = outside_work(&io, begins);

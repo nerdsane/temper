@@ -15,19 +15,19 @@
 //! and `temper-serve --built-from` says only that.
 
 use core::future::Future;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use temper_api::http::{Framing, frame, framed};
+use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard, StatusHeard, StatusMoved, newly_served,
 };
 use temper_egress::authorities::Authorities;
-use temper_egress::client::Client;
+use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
@@ -83,8 +83,6 @@ use temperd_s3::PlainSettings;
 
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
-/// Whether this node's start has ended: until it has, the listener answers a probe of `/readyz` with 503 at once.
-static STARTED: AtomicBool = AtomicBool::new(false);
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
 /// The curve an issuer's key is on.
@@ -529,7 +527,7 @@ type VaultAt = (String, String, KeyBytes, Option<String>);
 fn vault_of(
     at: Option<&VaultAt>,
     (node, boot): (u64, u64),
-    trusted: &Authorities,
+    (trusted, open): (&Authorities, &OutsideConnections),
 ) -> Result<Option<Vault<RootKey, VaultDraws>>, WillNotServe> {
     let Some((store, bucket, seed, keys)) = at else {
         return Ok(None);
@@ -539,8 +537,8 @@ fn vault_of(
         .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = VaultDraws::new(seed, node, boot);
     let client = match keys {
-        None => Client::on_this_host(trusted),
-        Some(keys) => Client::on_this_host(trusted).signing_with(
+        None => Client::on_this_host(trusted, open),
+        Some(keys) => Client::on_this_host(trusted, open).signing_with(
             StoreKeys::of_file(keys, REGION)
                 .ok_or(WillNotServe::Malformed("the vault store's keys are no two lines"))?,
         ),
@@ -939,12 +937,15 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         None => None,
     };
     let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed, vault_keys));
-    let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
+    // The one count of this node's outside connections, which each client it makes counts in.
+    let open = OutsideConnections::default();
+    let vault = vault_of(vault_at.as_ref(), (node_number, boot), (&trusted, &open))?;
     let shell = Shell {
         api,
         io: ServeIo {
             node,
             trusted,
+            open,
             vault_at,
         },
         kernel_commit,
@@ -967,19 +968,20 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // The node takes connections from now, and answers each request once its program below has ended its start
     // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
     // never ran if that start has not ended by the time a whole request is given (DST-FINDINGS 169).
-    // A probe is answered here and reaches no actor: `/healthz` while this process is up, `/readyz` as 503 until the
-    // node's start has ended and, after it, by whether the bucket answers a listing.
-    let reading = |held: &[u8]| match frame(held) {
+    // A probe is answered here and reaches no actor (`temper_api::http::Probe`): alive while this process is up, ready
+    // as 503 until the node's start has ended, as the listener tells it by its `Ready`, and after it by whether the bucket
+    // answers a listing.
+    let reading = |held: &[u8], started: bool| match frame(held) {
         Framing::More => Reading::More,
-        Framing::Whole(request) if request.path == "/healthz" => Reading::Answer(framed(&answer(Status::Done, &[]))),
-        Framing::Whole(request) if request.path == "/readyz" && !STARTED.load(Ordering::Acquire) => {
-            Reading::Answer(framed(&unavailable()))
-        }
-        Framing::Whole(request) => Reading::Whole(request),
+        Framing::Whole(request) => match probe_of(&request.path) {
+            Some(Probe::Alive) => Reading::Answer(framed(&answer(Status::Done, &[]))),
+            Some(Probe::Ready) if !started => Reading::Answer(framed(&unavailable())),
+            _ => Reading::Whole(request),
+        },
         Framing::Refused(answer) => Reading::Answer(framed(&answer)),
     };
     let answering = move |request: ApiRequest| {
-        if request.path == "/readyz" {
+        if probe_of(&request.path) == Some(Probe::Ready) {
             // A name no actor has, so the node keeps no answer of it and each probe asks the bucket.
             let listed = shell.io.node.has_files("readyz-probe");
             return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
@@ -1005,6 +1007,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             jitter,
             held: outside::Held {
                 api_names: settings.api_names,
+                grants: grants.clone(),
             },
         },
         grants,
@@ -1026,7 +1029,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     }
     began?;
     ready.open();
-    STARTED.store(true, Ordering::Release);
     listening.until_it_stops().map_err(WillNotServe::Listener)
 }
 
@@ -1053,6 +1055,8 @@ struct ServeIo {
     node: Node<Hosted<PlatformMachine>>,
     /// The authorities every https call of this node trusts, as its operator named them (decision 143, item 12).
     trusted: Authorities,
+    /// The node's one count of its outside connections, which every client it makes counts in.
+    open: OutsideConnections,
     /// Where its vault is, if its operator named a store for one.
     vault_at: Option<VaultAt>,
 }
@@ -1088,13 +1092,15 @@ impl OutsideIo for ServeIo {
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
     fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted), doors, refused);
+        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), doors, refused);
         Box::pin(async move { call.through(&door).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node
     /// started with no `--vault-store` keeps no vault, and holds no value.
     fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>> {
-        let vault = vault_of(self.vault_at.as_ref(), (0, 0), &self.trusted).ok().flatten();
+        let vault = vault_of(self.vault_at.as_ref(), (0, 0), (&self.trusted, &self.open))
+            .ok()
+            .flatten();
         let key = key.clone();
         Box::pin(async move {
             match vault {

@@ -1862,6 +1862,11 @@ impl ActorMachine for PlatformMachine {
         self.of_an_app().is_none_or(|app| app.hears_its_grants(given, txn))
     }
 
+    fn waits_for_its_grants(&mut self, request: &[u8], given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
+        self.of_an_app()
+            .is_some_and(|app| app.waits_for_its_grants(request, given, txn))
+    }
+
     fn follow_the_pointer(
         &mut self,
         row: Option<&[u8]>,
