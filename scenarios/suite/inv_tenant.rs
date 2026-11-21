@@ -159,21 +159,43 @@ fn index_of(actor: &str) -> Option<String> {
 }
 
 /// The source an index's copy names beside its fields, under the name no app may declare (temper-kernel commit/index.rs
-/// `FED_FROM`, `KERNEL_COMMIT_ACTION`): its actor and the position there it reflects.
+/// `copy_of`, `FED_FROM`, `KERNEL_COMMIT_ACTION`): a copy is a kernel record holding the copied record's fields as its
+/// `row`, and the source, its actor and the position there it reflects, is among those fields.
 fn source_of(copy: &WrittenRecord) -> Option<(String, u64)> {
-    let Value::Record(source) = copy.fields.get(&Name::parse(KERNEL_COMMIT_ACTION).ok()?)? else {
+    if copy.record.as_str() != KERNEL_COMMIT_ACTION {
         return None;
-    };
-    let part = |name: &str| {
-        source
+    }
+    let part = |fields: &[(Name, Value)], name: &str| {
+        fields
             .iter()
             .find(|(held, _)| held.as_str() == name)
-            .map(|(_, value)| value)
+            .map(|(_, value)| value.clone())
     };
-    let (Some(Value::Text(actor)), Some(Value::Int(position))) = (part("actor"), part("position")) else {
+    let Value::Record(row) = copy.fields.get(&Name::parse("row").ok()?)? else {
+        return None;
+    };
+    let row = row.clone().into_entries();
+    let Some(Value::Record(source)) = part(&row, KERNEL_COMMIT_ACTION) else {
+        return None;
+    };
+    let source = source.into_entries();
+    let (Some(Value::Text(actor)), Some(Value::Int(position))) = (part(&source, "actor"), part(&source, "position"))
+    else {
         return None;
     };
     Some((actor.as_str().to_owned(), u64::try_from(position.small()?).ok()?))
+}
+
+/// The actor an index's own entry says where its files stood (temper-kernel commit/index.rs `stored_at_entry`): a
+/// kernel record whose id is `stored-` and the actor's name, which its `actor` field holds.
+fn stored_at_of(entry: &WrittenRecord) -> Option<String> {
+    if entry.record.as_str() != KERNEL_COMMIT_ACTION || !entry.id.as_str().starts_with("stored-") {
+        return None;
+    }
+    let Value::Text(actor) = entry.fields.get(&Name::parse("actor").ok()?)? else {
+        return None;
+    };
+    Some(actor.as_str().to_owned())
 }
 
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
@@ -365,18 +387,33 @@ impl Carried {
         Ok(())
     }
 
-    /// Each tenant told (by its place) that this commit of an app's index may name, as it copies records: of each copy
-    /// it writes, what the rows kept of its source name, on any node, up to the source's position (`source_of`), its
-    /// source being an actor of this app. A copy holds its record as its source's commits to that position left it.
+    /// Each tenant told (by its place) that this commit of an app's index may name: of each copy it writes, what the
+    /// rows kept of its source name, on any node, up to the source's position (`source_of`), a copy holding its record
+    /// as its source's commits to that position left it; and of each of its own entries saying where an actor's files
+    /// stood (`stored_at_of`), what that actor's name names, a name the runtime gave it under this app's scope, as a
+    /// request may have named it (a desk named by another tenant's whole runtime name, at the S-TENANT-07 reach).
     fn copied_into(&self, app: &str, commit: &CommitRecord) -> BTreeSet<usize> {
+        // An index names an actor as the actor named itself in the rows it answered, within its app (`Runner-r0`, seen
+        // at the S-TENANT-07 reach): the actor of this app by that name. A whole runtime name is taken as it is, and
+        // counts only if it is of this app: one of another scope is no source of this index's.
+        let of_this_app = |actor: String| match tenant_of(&actor) {
+            None => Some(format!("{app}{actor}")),
+            Some(_) => actor.starts_with(app).then_some(actor),
+        };
         let mut names = BTreeSet::new();
         for (source, position) in commit.written.iter().filter_map(source_of) {
-            if !source.starts_with(app) {
-                continue;
-            }
+            let Some(source) = of_this_app(source) else { continue };
             let rows = self.logs.values().filter_map(|of_node| of_node.get(&source));
             let to_position = rows.flat_map(|rows| rows.iter().filter(|row| row.commit.position <= position));
             names.extend(to_position.flat_map(|row| row.names.iter().copied()));
+        }
+        for actor in commit.written.iter().filter_map(stored_at_of).filter_map(of_this_app) {
+            let named = self
+                .told
+                .iter()
+                .enumerate()
+                .filter(|(_, told)| told.written.in_bytes(actor.as_bytes()));
+            names.extend(named.map(|(place, _)| place));
         }
         names
     }
