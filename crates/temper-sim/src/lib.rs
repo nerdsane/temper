@@ -3477,6 +3477,17 @@ impl<M: MakesMachine> Sim<M> {
         Err(self.failure(format!("a listing was still out after {DRIVE_STEPS} steps")))
     }
 
+    /// What this life of a node's program puts on its own board outside any handler, as serve's shell puts a status
+    /// wait's mark (`temper_host::pointers::wanted_by_a_wait`), for the node's next turn at its pointers to read as it
+    /// reads a handler's rows. A life that has ended has no board to put it on.
+    pub fn put_on_the_board(&mut self, (node, life): (u64, u64), (key, value): (&[u8], &[u8])) {
+        if !self.cluster.booted(node) || self.cluster.boots(node) != life {
+            return;
+        }
+        self.trace.absorb(&("put on the board", node, key, value));
+        self.cluster.board_put(node, key, value);
+    }
+
     /// The bucket's copy of this actor's files rots where it sits, so no restore of it can read them, and its owner
     /// record stays. Says how many files did.
     /// This request reaches this node when a turn of it has decided to move a row and has not, as a production node's can.

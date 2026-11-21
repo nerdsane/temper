@@ -39,7 +39,7 @@ use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesSt
 use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
 use temper_host::node_task::files_for_the_index;
 use temper_host::outside::{self, OutsideBegins, outside_work};
-use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
+use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
@@ -432,15 +432,16 @@ impl StatusHearing {
         woken.open();
     }
 
-    /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held.
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) {
+    /// Holds until something heard from now on may have moved this wait, or until the longest a wait is held. What
+    /// `begun` does comes once the wait has counted what was heard before it, so whatever it moves is heard after.
+    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool, begun: impl FnOnce()) {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
         let now_ms = Node::<Hosted<PlatformMachine>>::now_ms;
         let until = now_ms().saturating_add(longest);
-        let mut looked = None;
+        let mut looked = self.heard.with(|(heard, _)| heard.count());
+        begun();
         while let Some(waiting) = self.heard.with(|(heard, waiting)| {
-            let since = *looked.get_or_insert_with(|| heard.count());
-            looked = Some(heard.still_holds(since, moved)?);
+            looked = heard.still_holds(looked, moved)?;
             Some(waiting.clone())
         }) {
             let left = until.saturating_sub(now_ms());
@@ -623,8 +624,14 @@ impl ShellsNode for Shell {
         let board = self.io.node.board_rows();
         Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
-        self.status.hold_until(moved);
+    /// Each app the wait reads is marked on this node's board for its pointer turn, once the wait has counted what it
+    /// heard before (decision 221).
+    fn hold_until(&self, apps: &[String], moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
+        self.status.hold_until(moved, || {
+            for (key, value) in apps.iter().map(|app| wanted_by_a_wait(app)) {
+                self.io.node.board_put(&key, &value);
+            }
+        });
         core::future::ready(())
     }
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>) {

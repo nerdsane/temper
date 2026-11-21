@@ -48,7 +48,11 @@ pub trait ShellsNode {
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
+    /// Holds until something the node hears may have moved what this wait reads, or until the longest a wait is held.
+    /// For each app a status wait reads (`Asking::status_waits_on`), by the prefix of its actors' names, the node asks
+    /// its control actor once for what to adopt, as its own pointer turn asks (`temper_host::pointers::wanted_by_a_wait`),
+    /// so a deploy adopted only where that actor runs moves what the wait reads here too (decision 221).
+    fn hold_until(&self, apps: &[String], moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()>;
     /// The reply this life of the node kept to this ask of this actor, from its `NodeClaims` (`temper_kernel::caller`),
     /// which says what may be answered so, under the node's own window: `claim` if it is the door's first ask
     /// (`Asking::asks_whose_issuer`). A new life keeps nothing.
@@ -74,7 +78,8 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                 };
             }
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
-                node.hold_until(&|heard| asking.moved_by(heard)).await;
+                node.hold_until(&asking.status_waits_on(), &|heard| asking.moved_by(heard))
+                    .await;
                 turn = api.changed_under(asking, node.now_ms(), &node.nonce());
             }
             Turn::Ask(asking) => {

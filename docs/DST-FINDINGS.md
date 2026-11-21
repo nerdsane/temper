@@ -2346,3 +2346,44 @@ Each entry's row is in audit G.
   others as a `Limit` with `Reason::Resource` naming it, and the snapshot bytes are a cost of their own: Axia's index
   kept 688 files, 4.9 GB, for 199 records, about 18 times its database (255).
 - **Not fixed:** a change to the cap or its reason is in `vendor/temperd` and Sesh's (W-db-cap, with 255's trim).
+## 252. A status wait on a node that held nothing of its app heard only that node's adoptions, so it ran to its hold's end
+
+- **Scenario:** `a_status_wait_hears_its_apps_adoption` (`scenarios/status/mod.rs`, decision 221, task
+  t-v2-dst-liveness): a tenant's person makes an app and deploys its first bundle, and the platform reads its status at
+  a node that holds none of its actors and, while that read says it is not adopted through the deploy, waits there on
+  its change (`?after=`), as the install path's caller does. Three tries under the seed's faults, each status read held
+  to S-CLUSTER-07's ceiling; then, with the faults stopped, tries until one's first read finds the app unadopted, whose
+  wait must be answered adopted through the deploy within half of `STATUS_WAIT_HELD`. With no fault the control actor's
+  node adopts within one pointer turn, before any read elsewhere can see it unadopted, so each tail try holds that
+  node's pointer turns for one ask's wait (`Sim::hold_pointer_turns`), as serve's one pointer thread is held behind
+  another app's unanswered ask; the waited marks reach the board through `Sim::put_on_the_board`.
+- **Found at:** `a_storm_holds_every_invariant` seed 117 at 0bdfe60c, the quiet phase's 109 s bound: a status wait
+  answered only once its 60 s hold ran out, though the status it read had moved within the second.
+- **Wrong:** S-WORK-04 holds a status read `?after=` its version until the status changes. A held wait is woken by a
+  start or commit on its own node, or by an adoption its own node's pointers make. Only the control actor's node has the
+  app on its board as wanted (`run_control`), so only it adopts a deploy at once; a node that holds nothing of the app
+  never turns toward its pointer, and a wait held there heard nothing until its hold ended. With the fix built but its
+  waited mark not taken by the turn (a scratch edit, never pushed), seeds 0-7 of the scenario fail, each wait answered
+  after 63-126 s on the run's clock.
+- **Where:** `crates/temper-host/src/pointers.rs` (what turns a node toward an app's pointer),
+  `crates/temper-serve/src/bin/temper-serve.rs` and `crates/temper-api/src/shell.rs` (`hold_until`),
+  `crates/temper-kernel/src/status.rs` (`reading_of`).
+- **Fixed:** this push. A held status wait puts a `waited:<app>` row on its node's board as its hold begins, only once
+  the route has checked that its caller may read that app's status (the platform acting in the tenant, or the tenant's
+  `MayRead`), so no other caller can cause one (decision 221's (b)). The node's next pointer turn takes the row like
+  every other signal row, and asks the app's control actor for its pointer once, as a node that is behind does; nothing
+  of the mark outlives that one ask, so the app is served there only as long as an adopted app idles (decision 221's
+  (a)). The adoption wakes the wait, as the node's own adoptions did: no poll and no new message kind. A status read
+  names, for an app no node in its report holds, the later of the control's pointer (what the control actor's node
+  adopted) and this node's own served position, and that is never past what the control actor recorded, since a node
+  adopts only a pointer the control actor gave it (decision 221's (c), held by the scenario's ceiling). With the fix,
+  seeds 0-15 pass, each wait answered after 2.1-8.5 s; the storm's seed 117 passes.
+- **Not changed:** a wait begun before its deploy commits is still woken only by its own node's moves: its mark asked
+  once, before the deploy, and the node asks again only when behind. The client's flow is covered: deploy answered,
+  then read, then wait. `STATUS_WAIT_HELD` and the quiet phase's 109 s bound are unchanged. A node's timers can be taken
+  late by the run's schedule even with no fault on, so its lease can lapse under a tail try (seed 4); a try whose wait
+  was asked at another node too, or whose node's life ended under it, is counted as not reached. A first build of the
+  scenario failed seed 9's `made_keys_in_the_table` at the run's end, an app made under the faults with no data key
+  on the store, while a make told no end was not asked again; the scenario now asks each such make again under its key
+  once the faults stop (S-DOOR-03, as in 244), and seed 9 passes. Whether that make was applied and told 503 was not
+  traced.

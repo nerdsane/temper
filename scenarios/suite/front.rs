@@ -31,6 +31,7 @@ use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
 };
 use temper_host::grants::heard_within_the_window;
+use temper_host::pointers::wanted_by_a_wait;
 use temper_host::request_nonce;
 use temper_host::status::{node_report, served_on_board};
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
@@ -241,7 +242,7 @@ impl Front {
             }
             let idle = {
                 let book = self.book.borrow();
-                book.queued.is_empty() && book.beginning.is_empty()
+                book.queued.is_empty() && book.beginning.is_empty() && book.marks.is_empty()
             };
             if !went_on && idle {
                 return Ok(over);
@@ -285,6 +286,10 @@ impl Front {
                 None => sim.before_a_request(node, life, judge)?,
             };
             self.book.borrow_mut().begun.insert(try_of, begun);
+        }
+        let marks = std::mem::take(&mut self.book.borrow_mut().marks);
+        for (on, (key, value)) in marks {
+            sim.put_on_the_board(on, (&key, &value));
         }
         loop {
             let Some(ask) = ({
@@ -561,6 +566,9 @@ struct Calling {
 pub struct Book {
     /// Each ask a shell made and the front has not sent yet, in the order the shells made them.
     queued: Vec<Queued>,
+    /// Each row a held status wait put on its node's board and the front has not put there yet, with the node and the
+    /// life of it the wait began in (`OnNode::hold_until`).
+    marks: Vec<((u64, u64), Row)>,
     /// What each ask sent came to, by its id, until its shell takes it.
     ended: BTreeMap<u64, AskEnded>,
     /// When each ask sent stops being awaited, by its id: the time a node promises an ask, and its end's, from when the
@@ -1007,10 +1015,16 @@ impl ShellsNode for OnNode {
         let report = node_report(self.node, commit, said.actors.clone(), (apps, &said.board));
         Some(vec![report])
     }
-    /// A status wait, held while the run goes on under the seed's schedule, faults and all (`HeldWait`).
-    fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
+    /// A status wait, held while the run goes on under the seed's schedule, faults and all (`HeldWait`), with each app it
+    /// reads marked on its node's board once it has counted what its node heard before, as serve's is: the front puts
+    /// each mark there before it sends the next ask (`Front::send`).
+    fn hold_until(&self, apps: &[String], moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
         let Milliseconds(longest) = STATUS_WAIT_HELD.value();
-        let book = self.book.borrow();
+        let mut book = self.book.borrow_mut();
+        if let Some(life) = self.life {
+            let marks = apps.iter().map(|app| ((self.node, life), wanted_by_a_wait(app)));
+            book.marks.extend(marks);
+        }
         HeldWait {
             book: Rc::clone(&self.book),
             node: self.node,
