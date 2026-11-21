@@ -598,18 +598,21 @@ fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
 /// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard after the first
 /// `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written schedule); of any other, the
 /// look after the storm holds that. What it gives is how much it judged, by rule, of the answers heard under the faults
-/// and of those heard after them.
+/// and of those heard after them, and apart from them what the floor found, so its caller says the seed's receipts
+/// whether the floor held or not.
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
     holds_its_floor: bool,
     other_writes: &[Vec<u8>],
     heard_under_faults: usize,
-) -> Result<[AuditCounts; 2], String> {
+) -> Result<([AuditCounts; 2], Result<(), String>), String> {
     let [under, after] = Audit::with_other_writes(other_writes.to_vec())
         .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
-    if holds_its_floor {
-        the_floor_after_the_quiet_phase(after)?;
-    }
-    Ok([under, after])
+    let floor = if holds_its_floor {
+        the_floor_after_the_quiet_phase(after)
+    } else {
+        Ok(())
+    };
+    Ok(([under, after], floor))
 }
