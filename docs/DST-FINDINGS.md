@@ -2216,3 +2216,30 @@ Each entry's row is in audit G.
 - **Not changed:** DST-FINDINGS 247's own asks still wait by looking every pointer turn (`outside::under_current_grants`)
   rather than on this wake: the outside work runs on the node program's tasks, not as a handler, and an ask's end comes
   within a turn or two of the mark, so the wake would save at most that.
+
+## 249. An index counted only its copies toward its next checkpoint, so places piled up past it, and every take-up of the index folded them all
+
+- **Scenario:** `an_index_checkpoints_its_places_too` (`scenarios/lists/checkpoints.rs`): eight settled waits, every
+  node restarted five times, after each start one list, so a node takes the index up and its passes run, and every
+  wait read once (a read takes it up under a new epoch, so the next pass writes its place with no copy); the commits
+  after the latest checkpoint of the index's log as the bucket holds it, all but the last, must write fewer entries
+  than a checkpoint would hold now (scenarios/lists/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-index2, tracing the first list after a restart and the node's
+  memory, at ab4b06c4): within 10 s of the pass first taking the index up after a start, temper-serve's RSS went from
+  25 MB to 1.54 GB, with no request asked of it, and the first list took 19-47 s. The index's database, copied off the
+  node and read: 3,518 commits; the last checkpoint, commit 1939, 9.3 MB, held the 12k copies; after it, 1,579 commits of
+  about 60 KB, about 600 places each and no copy, the passes' places from before DST-FINDINGS 242's fix. Not by a DST run:
+  no scenario fed an index more places than it holds entries with no move between.
+- **Wrong:** the index's own design (its module's "How it starts") is that a checkpoint is written once what was written
+  since the last is as much as it would hold, so a start folds at most about twice the index. `IndexView::fold_on`
+  counted copies alone toward the next checkpoint, and `checkpoint_due` compared that with the copies alone, so a commit
+  of places never brought a checkpoint nearer, and a quiet app's index never wrote another: each take-up of the index
+  folded every place since, here about 950,000.
+- **Where:** `crates/temper-kernel/src/commit/index.rs`, `IndexView::fold_on` and `IndexView::checkpoint_due`.
+- **Fixed:** this push. Places count as copies do, and a checkpoint is due once the entries written since the last,
+  copies and places, are as many as it holds, a copy for each record and a place for each actor. An index whose log
+  already holds more than that writes a checkpoint with its next commit. `entries_of` reads a commit of the index's log
+  as its fold does, for the scenario.
+- **Not changed:** a loaded record actor still holds three SQLite connections of 256 KiB page cache each
+  (`vendor/temperd/crates/storage/src/db.rs`), about 0.75 MB, until it idles out after 300 s; a first pass over an index
+  with no places, a backfill, takes up to the node's cap of actors (7,936 here) at once.
