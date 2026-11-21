@@ -764,3 +764,15 @@ the failed-listing fault merged (d398be555) the follow-ons storm reaches it on 1
 lands only with Sesh's answer to the 7:18 PM row. Its last measures: the commits storm 6 of 64 at 91537d884 and 3 of 64
 at 540811a39 (0 of 0-31 there); the follow-ons storm 6 of 64 at 9cb089004 and at 540811a39; the installs storm 13 of 32
 at 3f7f94753.
+
+## A refused admission's end carries its rule lines and its caller is not told the rule (verdict_end.rs, S-VERIFY-02)
+
+At c78a6a7c1 a person's first bundle whose verdict rejects the counter's rule `count_stays_positive` is refused, but its
+caller is told only the control actor's "its verdict does not admit it": the whole verdict's `refused_at` is empty when
+a rule refused it, and the API passed that on. The end of its admission carried the rejected rule's line and the pinned
+tools, which checks/85 holds no production crate to name (Forum a Forum post). From `temper-scenarios --run` at
+that commit, on W-kernel-a's build box (opt-level 0):
+
+scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 26389: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
+scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
+scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
