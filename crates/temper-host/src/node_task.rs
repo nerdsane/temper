@@ -525,10 +525,10 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             return;
         };
         for prefix in prefixes {
-            if !self.passes.contains_key(&prefix) {
+            self.passes.entry(prefix).or_insert_with_key(|prefix| {
                 let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"));
-                self.passes.insert(prefix, (None, Box::pin(pass)));
-            }
+                (None, Box::pin(pass))
+            });
         }
     }
 
