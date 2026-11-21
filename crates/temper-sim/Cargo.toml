@@ -25,6 +25,8 @@ temper-policy = { path = "../temper-policy" }
 temper-host = { path = "../temper-host" }
 temper-step = { path = "../temper-step" }
 temper-wasm = { path = "../temper-wasm" }
+# What a node's code draws, read as it draws it, for C-17's check (`Sim::drawn_on`).
+temper-sdk = { path = "../../vendor/temperd/sdk" }
 temperd-dst = { path = "../../vendor/temperd/crates/dst" }
 temperd-execution = { path = "../../vendor/temperd/crates/execution" }
 temperd-messaging = { path = "../../vendor/temperd/crates/messaging" }

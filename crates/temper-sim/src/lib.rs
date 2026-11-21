@@ -2888,6 +2888,18 @@ impl<M: MakesMachine> Sim<M> {
         self.a_fault_between(scenario)
     }
 
+    /// What this node's code draws now through the determinism SDK, as anything the node runs draws it: the next value of
+    /// its life's own stream. None while the node is down, since nothing runs there. For C-17's check that what a node
+    /// draws follows the run's seed, the node and its life, and that each draw goes on from the one before.
+    #[must_use]
+    pub fn drawn_on(&self, node: u64) -> Option<u64> {
+        let drawn = || {
+            self.cluster
+                .on_its_clock(node, temper_sdk::determinism::rand::random::<u64>)
+        };
+        self.cluster.booted(node).then(drawn)
+    }
+
     /// Runs what a node does outside any handler, such as a call through the door, on a node the seed
     /// picks. The task takes turns with the seed's schedule: each time it waits, one transition runs,
     /// faults included. It does not move while its node is stalled, and its node's death takes it, which

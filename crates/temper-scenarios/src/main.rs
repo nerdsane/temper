@@ -13,6 +13,8 @@
 use std::process::ExitCode;
 
 mod client;
+#[path = "../../../scenarios/draws/mod.rs"]
+mod draws;
 #[path = "../../../scenarios/files/mod.rs"]
 mod files;
 #[path = "../../../scenarios/hotpath/mod.rs"]
@@ -51,6 +53,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(lists::SCENARIOS)
         .chain(files::SCENARIOS)
         .chain(hotpath::SCENARIOS)
+        .chain(draws::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
