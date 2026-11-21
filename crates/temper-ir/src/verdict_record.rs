@@ -594,10 +594,7 @@ fn cut(text: &str) -> String {
     if text.len() <= most {
         return text.to_string();
     }
-    let mut end = most / 2;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = text.floor_char_boundary(most / 2);
     let whole = crate::hash::sha256(text.as_bytes()).hex();
     format!("{}... (sha256 {whole} of {} bytes)", &text[..end], text.len())
 }

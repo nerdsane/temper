@@ -1883,7 +1883,7 @@ Each entry's row is in audit G.
   (`OUTSIDE_CONNECTIONS_AT_ONCE`, held by `OsNetwork`), its own files (`NODE_OWN_FILES`), and the rest to its actors,
   keeping no more loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (8, with the rollback
   journal a new database holds while it is made a log-keeping one) each (`Config::of_a_node_holding`), never more
-  than the default's 10,000: under 65,536, (65,536 - 2,048 - 256) / 8 = 7,904. Past that the engine puts out the idle
+  than the default's 10,000: under 65,536, (65,536 - 2,048) / 8 = 7,936. Past that the engine puts out the idle
   actor it used least recently, so the records a node holds are bounded by its disk. The simulator's node is
   configured the same way under its file table, which now counts the file of shared memory from an actor's first map
   of it to its last unmap. The listener backs off and takes connections again after a full file table in `accept`,
