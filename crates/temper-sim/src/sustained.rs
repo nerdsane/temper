@@ -12,6 +12,7 @@
 //! way to the bucket (`Sim::door_lists`), and it ends on the run's clock.
 use super::{BTreeSet, CutShape, Plant, Process, Sim, Step, Window};
 
+use temper_ir::limits::MODULE_CALL_DEADLINE;
 use temper_kernel::MakesMachine;
 use temperd_dst::messaging::KEEPALIVE_MS;
 
@@ -22,6 +23,9 @@ const OUTLASTS_KEEPALIVE: usize = 2;
 /// so a listing begun inside a window ends failed.
 const LISTINGS_FAIL_LEAST_MS: u64 = 1_000;
 const LISTINGS_FAIL_SPREAD_MS: usize = 9_000;
+/// How late a slow destination's answer comes past a module call's deadline: this past it, and up to this much more.
+const LATE_PAST_A_MODULE_LEAST_MS: u64 = 1_000;
+const LATE_PAST_A_MODULE_SPREAD_MS: usize = 4_000;
 
 /// Who is cut off from what, until when.
 #[derive(Debug)]
@@ -139,6 +143,22 @@ impl<M: MakesMachine> Sim<M> {
             self.cluster.elapsed_ms() + LISTINGS_FAIL_LEAST_MS + self.fault.choose(LISTINGS_FAIL_SPREAD_MS) as u64;
         self.trace.absorb(&("listings fail", node, until_ms));
         self.listings_failing.insert(node, until_ms);
+    }
+
+    /// The next answer a destination of the outside world gives comes later than a module call's deadline, by as much
+    /// as the seed draws, unless one is to already or the run has no outside world.
+    pub(super) fn slow_a_destination(&mut self) {
+        let Some(outside) = &self.options.outside else {
+            return;
+        };
+        if outside.world.answers_late() {
+            return;
+        }
+        let late_ms = MODULE_CALL_DEADLINE.value().0
+            + LATE_PAST_A_MODULE_LEAST_MS
+            + self.fault.choose(LATE_PAST_A_MODULE_SPREAD_MS) as u64;
+        outside.world.answer_late(Some(late_ms));
+        self.trace.absorb(&("a destination slow", late_ms));
     }
 
     /// Whether the bucket fails this node's door listings now.
@@ -265,6 +285,12 @@ impl<M: MakesMachine> Sim<M> {
             self.heal();
         }
         self.listings_failing.retain(|_, until_ms| !off && now_ms < *until_ms);
+        if let Some(outside) = &self.options.outside
+            && off
+            && outside.world.answers_late()
+        {
+            outside.world.answer_late(None);
+        }
         let freed = self.full.iter().find(|(_, until_ms)| off || now_ms >= **until_ms);
         if let Some((node, _)) = freed {
             return Some(Step::FillDisk(*node, None));

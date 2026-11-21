@@ -251,9 +251,16 @@ pub enum FaultKind {
     /// has no step of its own, as a partition has none: the window begins as it is drawn and ends on the run's clock
     /// (`Sim::door_lists`), and it lands on the run when a door's listing ends failed inside it.
     ListingsFail,
+    /// The next call a destination of the run's outside world answers, it answers late, by more than a module call's
+    /// deadline (`MODULE_CALL_DEADLINE`), as a slow service does: a call whose destination's own deadline is shorter ends
+    /// at that, and a calling module that waits it out goes on, as its deadline counts what it computes and not what a
+    /// destination takes (S-MODULE-09, `temper_wasm`'s door call), while its node's deadline clock ticks on the run's
+    /// clock (`temper_host::outside`). It has no step of its own (`Sim::slow_a_destination`), and it lands on the run
+    /// when a destination answers late.
+    DestinationsSlow,
 }
 impl FaultKind {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::CrashRestart,
         Self::CrashInCommit,
         Self::CrashBetweenWrites,
@@ -282,6 +289,7 @@ impl FaultKind {
         Self::SlowStore,
         Self::SlowNetwork,
         Self::ListingsFail,
+        Self::DestinationsSlow,
     ];
     /// How likely this is against the scheduler's ordinary moves, which weigh 10,000.
     const fn weight(self) -> u32 {
@@ -308,6 +316,8 @@ impl FaultKind {
             Self::SlowStore | Self::SlowNetwork => 1,
             // A window of failed listings, which lands only on the listings a door asks inside it.
             Self::ListingsFail => 8,
+            // It waits for the next call any destination answers, which a storm's calling modules make only a few of.
+            Self::DestinationsSlow => 2,
         }
     }
     /// How likely this is to go for a node in its own recovery, on top of its usual chance. A recovery
@@ -329,6 +339,8 @@ impl FaultKind {
             Self::HandlerStalled => 300,
             Self::SlowStore | Self::SlowNetwork => 2,
             Self::ListingsFail => 8,
+            // It slows the outside world, not a node, so it has no business going for a recovering one.
+            Self::DestinationsSlow => 0,
         }
     }
     /// The harness keeps no harm for what this kind does, so the run sees it land for itself, from the harness's own
@@ -613,10 +625,16 @@ impl Default for Options {
             // among them, is not met for it. `ListingsFail` is left out too, and so out of a storm whose focus does not turn
             // it on (`Focus::fails_listings`): it is new under task t-v2-dst-faults, and each storm that draws it draws all
             // of its seeds anew, so it goes into one storm at a time, the main storm first, as each one's seeds are run
-            // again with it.
+            // again with it. `DestinationsSlow` is left out the same way (`Focus::slows_destinations`), first in the
+            // outside work's storm, whose calling modules wait on destinations.
             faults: FaultKind::ALL
                 .into_iter()
-                .filter(|kind| !matches!(kind, FaultKind::DiskCorrupted | FaultKind::ListingsFail))
+                .filter(|kind| {
+                    !matches!(
+                        kind,
+                        FaultKind::DiskCorrupted | FaultKind::ListingsFail | FaultKind::DestinationsSlow
+                    )
+                })
                 .collect(),
             stay_dead: vec![],
             // What a node's program runs on, as `temperd_runtime::node` starts it.
@@ -666,6 +684,9 @@ pub struct Focus {
     pub corrupts_disks: bool,
     /// The bucket fails a node's door listings for a while among the store's losses (`FaultKind::ListingsFail`).
     pub fails_listings: bool,
+    /// The outside world's destinations answer late for a while, past a module call's deadline, among slowness
+    /// (`FaultKind::DestinationsSlow`).
+    pub slows_destinations: bool,
 }
 
 impl Focus {
@@ -676,6 +697,7 @@ impl Focus {
         families: [1; 12],
         corrupts_disks: false,
         fails_listings: true,
+        slows_destinations: false,
     };
 }
 
@@ -721,7 +743,7 @@ impl Options {
                 FaultKind::DiskError | FaultKind::DiskFull | FaultKind::DiskReadsFail | FaultKind::DiskCorrupted => 7,
                 FaultKind::ClockSkew => 8,
                 FaultKind::StoreConflict => 9,
-                FaultKind::SlowStore | FaultKind::SlowNetwork => 10,
+                FaultKind::SlowStore | FaultKind::SlowNetwork | FaultKind::DestinationsSlow => 10,
                 FaultKind::RollingUpgrade => 11,
             }
         };
@@ -744,6 +766,9 @@ impl Options {
         }
         if focus.fails_listings {
             kinds.push(FaultKind::ListingsFail);
+        }
+        if focus.slows_destinations {
+            kinds.push(FaultKind::DestinationsSlow);
         }
         let faults: Vec<FaultKind> = kinds.iter().copied().filter(|kind| on[family(*kind)]).collect();
         let rates = kinds
@@ -2048,6 +2073,8 @@ pub struct Sim<M: MakesMachine> {
     full: BTreeMap<u64, u64>,
     /// The nodes whose doors' listings the bucket fails, and until when on the run's clock (`FaultKind::ListingsFail`).
     listings_failing: BTreeMap<u64, u64>,
+    /// How many answers the run has seen a destination give late (`FaultKind::DestinationsSlow`).
+    late_answers_seen: u64,
     /// Full disks whose node has booted on them.
     booted_full: BTreeSet<u64>,
     /// Disks that got their room back and have not filled since.
@@ -2521,6 +2548,7 @@ impl<M: MakesMachine> Sim<M> {
             pinging_again: BTreeSet::new(),
             full: BTreeMap::new(),
             listings_failing: BTreeMap::new(),
+            late_answers_seen: 0,
             booted_full: BTreeSet::new(),
             freed: BTreeSet::new(),
             damaged: BTreeMap::new(),
@@ -3799,6 +3827,18 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
+    /// Each answer a destination gave late since the run last looked lands as a slow destination's work.
+    fn note_late_answers(&mut self) {
+        let Some(outside) = &self.options.outside else {
+            return;
+        };
+        let late = outside.world.late_answers();
+        for _ in self.late_answers_seen..late {
+            self.fire(FaultKind::DestinationsSlow);
+        }
+        self.late_answers_seen = self.late_answers_seen.max(late);
+    }
+
     /// Which module calls have run on any node, in order.
     #[must_use]
     pub fn module_runs(&self) -> Vec<ModuleRun> {
@@ -4683,6 +4723,13 @@ impl<M: MakesMachine> Sim<M> {
                 }
                 vec![]
             }
+            // No step of its own: the next answer a destination gives comes late.
+            FaultKind::DestinationsSlow => {
+                if !self.sustained_off() {
+                    self.slow_a_destination();
+                }
+                vec![]
+            }
             // No step of its own: from here on, for a while, a door's listings on one node are dropped (`door_lists`).
             FaultKind::ListingsFail => {
                 if !self.sustained_off() {
@@ -5429,6 +5476,7 @@ impl<M: MakesMachine> Sim<M> {
                     }
                 }
             }
+            self.note_late_answers();
             if asked.is_empty() && !listed_any {
                 return Ok(());
             }

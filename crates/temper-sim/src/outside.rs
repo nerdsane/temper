@@ -196,6 +196,10 @@ struct State {
     cuts: BTreeMap<IpAddr, Cut>,
     /// Handshakes that ended before they finished, by the seed or a script.
     handshakes_cut: u64,
+    /// How late the next answer any destination gives comes, while one is to (`FaultKind::DestinationsSlow`).
+    late: Option<u64>,
+    /// How many answers came late so.
+    late_answers: u64,
 }
 
 /// The outside world of one run. A clone is the same world.
@@ -228,6 +232,8 @@ impl Outside {
             shown: BTreeMap::new(),
             cuts: BTreeMap::new(),
             handshakes_cut: 0,
+            late: None,
+            late_answers: 0,
         }));
         Self {
             world,
@@ -271,6 +277,25 @@ impl Outside {
     }
 
     /// Steps stop failing by the seed, so what a far side does is only what a scenario scripted.
+    /// The next answer any destination gives comes this many ms late, or none does from now on.
+    pub fn answer_late(&self, late: Option<u64>) {
+        let mut state = self.state();
+        state.trace.absorb(&("late", late));
+        state.late = late;
+    }
+
+    /// Whether the next answer a destination gives is still to come late.
+    #[must_use]
+    pub fn answers_late(&self) -> bool {
+        self.state().late.is_some()
+    }
+
+    /// How many answers a destination gave late.
+    #[must_use]
+    pub fn late_answers(&self) -> u64 {
+        self.state().late_answers
+    }
+
     pub fn end_seeded_faults(&self) {
         self.state().seeded_faults = false;
     }
@@ -645,7 +670,15 @@ impl Connection {
             let reply = state.store_takes(&request);
             self.answer_with(reply);
         } else {
-            match state.turn_of(self.reached, &request.target) {
+            let turn = match (state.turn_of(self.reached, &request.target), state.late) {
+                (Turn::Answer(answer), Some(late_ms)) => {
+                    state.late = None;
+                    state.late_answers = state.late_answers.saturating_add(1);
+                    Turn::AnswerAfter(late_ms, answer)
+                }
+                (turn, _) => turn,
+            };
+            match turn {
                 Turn::Answer(answer) => self.answer_with(reply_bytes(&answer)),
                 Turn::AnswerAfter(after_ms, answer) => {
                     self.answer_with(reply_bytes(&answer));
