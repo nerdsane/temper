@@ -1005,6 +1005,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             jitter,
             held: outside::Held {
                 api_names: settings.api_names,
+                grants: grants.clone(),
             },
         },
         grants,

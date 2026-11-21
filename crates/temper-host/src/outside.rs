@@ -10,7 +10,7 @@ use std::sync::Arc;
 use temper_api::shell::AskEnded;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{MODULE_DEADLINE_TICK, Milliseconds};
+use temper_ir::limits::{GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_kernel::keys::VaultKey;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap};
@@ -18,17 +18,22 @@ use temper_kernel::seal::KeyBytes;
 use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact, run_in_its_app};
 
 use crate::Jitter;
+use crate::grants::NodeGrants;
 use crate::modules::{FoundApp, FoundBundles, FoundIn};
 use crate::node_io::{Going, OutsideIo};
 use crate::node_task::{
     AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting, asks_outside,
 };
 
-/// What a node holds that its outside work reads, as its operator configured it.
+/// What a node holds that its outside work reads: what its operator configured of it, and what this life follows of its
+/// apps' grants.
 #[derive(Clone, Default)]
 pub struct Held {
     /// The names this cluster's own API answers under, which the door refuses on every hop (S-DOOR-07).
     pub api_names: Vec<String>,
+    /// What this life of the node follows of its apps' grants, the one following its door asks under, so each ask of its
+    /// own is decided under grants heard within their window (S-POLICY-04, [`under_current_grants`]).
+    pub grants: NodeGrants,
 }
 
 /// What a node's outside work holds of one app: its key prefix and handle, its doors and its modules.
@@ -92,8 +97,14 @@ impl<N: OutsideIo> Clone for OnANode<N> {
 }
 
 impl<N: OutsideIo> NodeSeam for OnANode<N> {
+    /// Asked through the node as any caller's ask is, once the grants it is decided under were heard within their
+    /// window: an index's pass asks with no caller at any door, often long after the last (DST-FINDINGS 247).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
-        let asked = self.io.beside(self.io.ask(actor, body));
+        let (io, grants, actor) = (self.io.clone(), self.held.grants.clone(), actor.to_owned());
+        let asked = self.io.beside(Box::pin(async move {
+            under_current_grants(&io, &grants, &actor).await;
+            io.ask(&actor, body).await
+        }));
         Box::pin(async move {
             match asked.await {
                 AskEnded::Replied(reply) => Ok(reply),
@@ -270,6 +281,21 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
     }
     let ticking = io.beside(Box::pin(tick_deadlines(io.clone(), clock)));
     (works, ticking)
+}
+
+/// Waits, before the node's own ask of this actor, until this life has heard the actor's app's grants within their window
+/// (S-POLICY-04, `NodeGrants::waits_before_its_own_ask`): each look marks the app wanted, and the node program's next
+/// turn at its pointers asks its control actor, so it looks again a turn later. It waits no longer than the window
+/// itself: by then an ask that did not come back is one the control actor could not answer in time, and the ask goes
+/// on to be refused before its key, as S-COMMIT-02 has a request refused so (DST-FINDINGS 247).
+async fn under_current_grants<N: OutsideIo>(io: &N, grants: &NodeGrants, actor: &str) {
+    let Ok(running) = io.running(actor) else {
+        return;
+    };
+    let until = io.mono_ms().saturating_add(GRANTS_ASK_AGAIN.value().0);
+    while grants.waits_before_its_own_ask(&running, io.mono_ms()) && io.mono_ms() < until {
+        io.sleep(POINTER_TURN_EVERY.value().0).await;
+    }
 }
 
 /// Tells the node's module calls that time has passed, every `MODULE_DEADLINE_TICK` on its clock, for as long as the

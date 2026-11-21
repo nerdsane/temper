@@ -37,7 +37,7 @@
 //! left to the next pass five minutes later (Forum a Forum post, 21 November). If no ask of the app's actors is
 //! heard there, no pass was seen, and the run says "nothing tested" and fails. An ask handed on to another node, the
 //! actor's holder, is decided under that node's grants, which the asking node cannot bring up to date: those are said
-//! in the run's note and are DST-FINDINGS 246's.
+//! in the run's note and are DST-FINDINGS 248's.
 //!
 //! Why the tails have no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
 //! in time is seen only while the control actor can answer it; with the seed's faults on, a crash, a cut or a paused
@@ -279,7 +279,7 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
 /// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app that node holds,
 /// heard in that time, the passes' and their grants' asks among them, must be answered and none told before its key.
 /// An ask handed on to another node, the actor's holder, is decided under that node's grants, which nothing on the
-/// asking node can bring up to date; those are counted and said, and are DST-FINDINGS 246's, not this tail's.
+/// asking node can bring up to date; those are counted and said, and are DST-FINDINGS 248's, not this tail's.
 fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), Failure> {
     for at in 0..PASSED {
         let id = format!("passed-{at}");
@@ -355,10 +355,14 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
     }
     eprintln!(
         "note: seed {}: {asks} asks of the guarded counter's actors over two periods of the passes, none of those its \
-         asker held refused; {} handed on to another node and refused there (DST-FINDINGS 246){}",
+         asker held refused; {} handed on to another node and refused there (DST-FINDINGS 248){}",
         run.swarm.seed,
         handed_on.len(),
-        if handed_on.is_empty() { String::new() } else { format!(": {}", handed_on.join("; ")) }
+        if handed_on.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", handed_on.join("; "))
+        }
     );
     Ok(())
 }
