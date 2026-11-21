@@ -2063,6 +2063,9 @@ pub struct Sim<M: MakesMachine> {
     /// The nodes a written schedule has cut one from opening a connection to the other, if it has, and when on the run's
     /// clock that cut ends (`Sim::cut_connections`).
     outbound_cut: Option<((u64, u64), u64)>,
+    /// The node whose turns at its apps' pointers a written schedule holds, if it does, and when on the run's clock that
+    /// hold ends (`Sim::hold_pointer_turns`).
+    turns_held: Option<(u64, u64)>,
     /// How many more ordinary moves come before the next draw for a fault.
     moves_before_a_draw: usize,
     /// The kinds of partition this run has not had since it last had them all.
@@ -2552,6 +2555,7 @@ impl<M: MakesMachine> Sim<M> {
             kit: conformance::Kit::new(seed),
             partition: None,
             outbound_cut: None,
+            turns_held: None,
             moves_before_a_draw: 0,
             cut_shapes_left: vec![],
             pinging_again: BTreeSet::new(),
@@ -5363,7 +5367,8 @@ impl<M: MakesMachine> Sim<M> {
                 life.next_turn_ms = self.cluster.mono_ms(node).saturating_add(PointerTurns::every_ms());
                 return Ok(false);
             }
-            if self.cluster.mono_ms(node) < life.next_turn_ms {
+            // A turn under way goes on and hears its asks' replies; a held node begins no next one (`hold_pointer_turns`).
+            if self.cluster.mono_ms(node) < life.next_turn_ms || self.turns_held_on(node) {
                 return Ok(false);
             }
             // A node with no process takes no turn.

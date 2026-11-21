@@ -163,6 +163,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                  "an_index_keeps_no_log_before_its_checkpoint"),
                                                 # The grants' window kept by a node that is asked (W-hotpath, 21 November).
                                                 ("scenarios/hotpath/mod.rs", "grants_kept_current_while_asked"),
+                                                # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,
+                                                # Forum a Forum post, 21 November).
+                                                ("scenarios/status/mod.rs", "a_status_wait_hears_its_apps_adoption"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit")},
