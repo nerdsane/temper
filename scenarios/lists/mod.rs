@@ -231,7 +231,9 @@ fn the_list(run: &mut Run, waits: &Waits) -> Result<Result<Option<Listed>, Strin
                 value_after(&row, "position").and_then(|at| at.parse().ok()),
                 value_after(&row, "fields"),
             ) else {
-                return Ok(Err(format!("a row of the list page {path} names no id, position or fields: {row}")));
+                return Ok(Err(format!(
+                    "a row of the list page {path} names no id, position or fields: {row}"
+                )));
             };
             rows.push(Seen {
                 id: id.trim_matches('"').to_owned(),
@@ -304,7 +306,10 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
         }
         for row in &listed.rows {
             if !row.fields.contains("\"status\":\"Waiting\"") {
-                let said = format!("the list filtered on Waiting holds {} at {}: {}", row.id, row.position, row.fields);
+                let said = format!(
+                    "the list filtered on Waiting holds {} at {}: {}",
+                    row.id, row.position, row.fields
+                );
                 return Err(failure_of(run, said));
             }
         }
@@ -354,7 +359,10 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
         if behind.is_empty() {
             let count = listed.count.unwrap_or(u64::MAX);
             if count != u64::try_from(listed.rows.len()).unwrap_or(u64::MAX) {
-                let said = format!("the list's total says {count} and its pages held {} rows", listed.rows.len());
+                let said = format!(
+                    "the list's total says {count} and its pages held {} rows",
+                    listed.rows.len()
+                );
                 return Err(failure_of(run, said));
             }
             eprintln!("note: seed {seed}: the list caught up in round {round}, {ours} of its rows ours");
