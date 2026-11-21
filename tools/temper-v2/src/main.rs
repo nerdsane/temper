@@ -32,7 +32,11 @@ usage: temper-v2 <command>
                              in * is every check it starts; on main's line a part's answers count as a whole run's
   push [--approved <text>]   check what the commits touch, merge main in, and move main; main's own
                              landings go through run/pushf.sh, which is in the records, not this repo
-  status [--json]            the promise ledger at main's tip, each check by its newest answer on main's line
+  status [--json] [--results <dir>]
+                             the promise ledger at main's tip, each check by its newest answer on main's line;
+                             --results reads the dst and plant answers from the line's per-run result files,
+                             <dir>/<commit>/dst and <dir>/<commit>/plants (a copy of R2's line/dst/), and
+                             not from this checkout's state directory, so any machine can compute it
   dst <scenario|a,b|all> [--seeds N] [--seed S] [--twice | --twice-first N] [--shard i/n]
                              run DST and print each trace hash; --twice checks each seed repeats;
                              --twice-first N runs each seed once and repeats only the first N and
@@ -1083,7 +1087,19 @@ fn main_tip(root: &Path) -> Option<String> {
 }
 
 fn status_cmd(args: &[String]) -> Result<bool> {
-    let json = args.iter().any(|a| a == "--json");
+    let mut json = false;
+    let mut results = None;
+    let mut flags = args.iter();
+    while let Some(arg) = flags.next() {
+        match arg.as_str() {
+            "--json" => json = true,
+            "--results" => results = Some(PathBuf::from(flags.next().ok_or("--results needs a directory")?)),
+            other => return Err(format!("status takes --json and --results <dir>, not {other}")),
+        }
+    }
+    if let Some(dir) = results.as_ref().filter(|dir| !dir.is_dir()) {
+        return Err(format!("--results {}: no such directory", dir.display()));
+    }
     let root = repo_root()?;
     let state = state_dir(&root)?;
     let main = main_tip(&root).unwrap_or_default();
@@ -1097,7 +1113,7 @@ fn status_cmd(args: &[String]) -> Result<bool> {
     } else {
         "origin/main moved past this checkout"
     };
-    let promises = ledger::compute(&root, &state, &main)?;
+    let promises = ledger::compute(&root, &state, results.as_deref(), &main)?;
     if json {
         println!(
             "{{\"main\":{},\"sync\":{},{}}}",
