@@ -4407,8 +4407,9 @@ impl<M: MakesMachine> Sim<M> {
     /// A node's executor steps. A start hook that waits for its app's pointer is not woken until its node has it, as a
     /// production waker does not fire, so a wait does not read as work to do. One that waits for its app's grants is not
     /// woken while its own entry stands in its app's place (`NodeGrants::holds_a_start_of`). Each entry is kept by its
-    /// start's actor, so only an adoption takes it out, all of them as it wakes them in serve, but for a start's own
-    /// end, which takes out its own alone: so a start here goes on just when serve's would be woken.
+    /// start's actor, so only an ask's end takes it out, all of them as it wakes them in serve, but for a start's own
+    /// end, which takes out its own alone: so a start here goes on just when serve's would be woken. A caller's request
+    /// that waits for grants heard within their window waits so too (DST-FINDINGS 248).
     fn executor_steps(&self, node: u64) -> Vec<Step> {
         let mut steps = self.cluster.executor_steps(node);
         let now_ms = self.cluster.elapsed_ms();

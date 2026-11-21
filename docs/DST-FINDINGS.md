@@ -2186,11 +2186,14 @@ Each entry's row is in audit G.
 - **Not changed:** an ask handed on to another node, the actor's holder, is decided under that node's grants: DST-FINDINGS
   248.
 
-## 248. A holder no door had asked for longer than the window refused what another node handed on to it (open)
+## 248. A holder no door had asked for longer than the window refused what another node handed on to it
 
-- **Scenario:** `grants_kept_current_while_asked`'s second tail says these in its note and does not fail on them: on
-  seeds 0, 2, 3, 8, 9 and 11 of 0-11 at the green commit of DST-FINDINGS 247, 1 to 10 of a pass's asks of counters held
-  on another node were refused there, "this node last asked for its app's grants more than their window ago".
+- **Scenario:** `grants_kept_current_while_asked` (`scenarios/hotpath/mod.rs`), seeds 0, 2, 3, 8, 9 and 11 at
+  335bf8ff, the commit where its second tail fails on an ask refused on the holder it was handed on to as on one
+  refused where it was asked: 1 to 10 of a pass's asks of counters held on another node were "not decided: ...
+  Handler(\"this node last asked for its app's grants more than their window ago\") (handed on: held on node N)"
+  (scenarios/hotpath/RED.md). Seeds 1, 4, 5, 6, 7 and 10 handed nothing on in the quiet.
+- **Found at:** DST-FINDINGS 247's green, by its note: the second tail counted these and did not fail on them.
 - **Wrong:** S-POLICY-04 holds of the node that decides: it "asks that control actor again before deciding one once
   10 s have passed since it last asked". A holder runs what another node hands on to it with no step of its own first:
   the door's `before_a_request` and `before_asking` run on the node the caller reached, and a holder's machine that
@@ -2198,9 +2201,45 @@ Each entry's row is in audit G.
   a quiet longer than the window that reaches a holder through another node, a caller's through another door or a
   pass's, is refused before its key though the control actor is up, and the caller is told unknown. On one node (the
   staging node today) the door and the holder are the same and the door's ask covers it.
-- **Where:** a holder's run of an ask handed on to it (temperd's messaging into `temper_host`'s handler, and
-  `temper_kernel::served::ServedMachine::decide_under_the_grants`).
-- **Open:** the holder needs to ask before it decides, as a start already waits for its first grants
-  (`UntilItHearsItsGrants`): a run that finds its grants past the window waits for its node's ask, woken by the
-  adoption, and is refused only if none comes back within the window. That is a runtime and kernel change, for the
-  kernel's owner to place; W-hotpath posted it to focus-temper-v2 (21 November).
+- **Where:** `temper_host::Hosted::handle`, which ran a caller's request at once under what its node held, and
+  `temper_kernel::served::ServedMachine::past_its_window`, which refuses it.
+- **Fixed:** a caller's request waits as a start does (`UntilItHearsItsGrants`, now with `Look::Request`). The kernel says
+  whether it would be refused so (`ActorMachine::waits_for_its_grants`: it writes the actor's `WaitsForGrants` row and
+  marks the app wanted, so the node program's next pointer turn asks); the host waits until its node hears them within
+  the window, for one window (`GRANTS_ASK_AGAIN`) at most, then reads its clock again and runs the request, which is
+  refused before its key as before if none came. `GrantsHere::heard` wakes every wait at an ask's end whatever it came
+  to, so the window is looked at again with no timer of its own, and the simulator holds a wait's wakes as it holds a
+  start's. Green on seeds 0-11.
+- **Measured:** with a print at the wait's end (not committed), over seeds 0-11, 24 requests waited and none ran to
+  the window: 22 went on at the same millisecond of the simulator's clock they came in at (read as the program's ask
+  and its answer taking steps but no time there; not traced further), one after 327 ms and one after 1,996 ms.
+- **Not changed:** DST-FINDINGS 247's own asks still wait by looking every pointer turn (`outside::under_current_grants`)
+  rather than on this wake: the outside work runs on the node program's tasks, not as a handler, and an ask's end comes
+  within a turn or two of the mark, so the wake would save at most that.
+
+## 249. An index counted only its copies toward its next checkpoint, so places piled up past it, and every take-up of the index folded them all
+
+- **Scenario:** `an_index_checkpoints_its_places_too` (`scenarios/lists/checkpoints.rs`): eight settled waits, every
+  node restarted five times, after each start one list, so a node takes the index up and its passes run, and every
+  wait read once (a read takes it up under a new epoch, so the next pass writes its place with no copy); the commits
+  after the latest checkpoint of the index's log as the bucket holds it, all but the last, must write fewer entries
+  than a checkpoint would hold now (scenarios/lists/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-index2, tracing the first list after a restart and the node's
+  memory, at ab4b06c4): within 10 s of the pass first taking the index up after a start, temper-serve's RSS went from
+  25 MB to 1.54 GB, with no request asked of it, and the first list took 19-47 s. The index's database, copied off the
+  node and read: 3,518 commits; the last checkpoint, commit 1939, 9.3 MB, held the 12k copies; after it, 1,579 commits of
+  about 60 KB, about 600 places each and no copy, the passes' places from before DST-FINDINGS 242's fix. Not by a DST run:
+  no scenario fed an index more places than it holds entries with no move between.
+- **Wrong:** the index's own design (its module's "How it starts") is that a checkpoint is written once what was written
+  since the last is as much as it would hold, so a start folds at most about twice the index. `IndexView::fold_on`
+  counted copies alone toward the next checkpoint, and `checkpoint_due` compared that with the copies alone, so a commit
+  of places never brought a checkpoint nearer, and a quiet app's index never wrote another: each take-up of the index
+  folded every place since, here about 950,000.
+- **Where:** `crates/temper-kernel/src/commit/index.rs`, `IndexView::fold_on` and `IndexView::checkpoint_due`.
+- **Fixed:** this push. Places count as copies do, and a checkpoint is due once the entries written since the last,
+  copies and places, are as many as it holds, a copy for each record and a place for each actor. An index whose log
+  already holds more than that writes a checkpoint with its next commit. `entries_of` reads a commit of the index's log
+  as its fold does, for the scenario.
+- **Not changed:** a loaded record actor still holds three SQLite connections of 256 KiB page cache each
+  (`vendor/temperd/crates/storage/src/db.rs`), about 0.75 MB, until it idles out after 300 s; a first pass over an index
+  with no places, a backfill, takes up to the node's cap of actors (7,936 here) at once.

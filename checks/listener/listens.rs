@@ -18,7 +18,7 @@ fn says(request: &ApiRequest) -> ApiAnswer {
     }
 }
 
-fn reading(held: &[u8]) -> Reading<ApiRequest> {
+fn reading(held: &[u8], _ready: bool) -> Reading<ApiRequest> {
     match frame(held) {
         Framing::Whole(request) => Reading::Whole(request),
         Framing::Refused(answer) => Reading::Answer(framed(&answer)),
