@@ -39,6 +39,7 @@ mod quiet;
 mod schedules;
 pub mod storm;
 mod unread;
+mod verdict_end;
 
 /// The storm's invariants, as `temper-scenarios --invariants` lists them: a registry, as `SCENARIOS` is, so naming it
 /// shares no folder's code with every scenario (the ledger's `main_shares`).
@@ -68,6 +69,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "installs_hold_through_a_storm",
         run: |seed| a_storm(seed, &storm::INSTALLS),
+    },
+    Entry {
+        name: "a_refused_admission_names_its_refusal",
+        run: a_refused_admission_names_its_refusal,
     },
     Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
@@ -133,6 +138,14 @@ fn a_storm(seed: u64, shape: &'static storm::Storm) -> Ending {
 fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
     match grants_wait::run_of(seed) {
         Ok(run) => then_quiet(run, grants_wait::tries),
+        Err(ending) => ending,
+    }
+}
+
+/// The refused admission's proposal under the seed's faults (verdict_end.rs), and then its quiet phase.
+fn a_refused_admission_names_its_refusal(seed: u64) -> Ending {
+    match verdict_end::run_of(seed) {
+        Ok(run) => then_quiet(run, verdict_end::refused),
         Err(ending) => ending,
     }
 }
