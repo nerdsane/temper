@@ -425,6 +425,21 @@ judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_a
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
 
+## An index's folded rows (`no_tenant_crossed`'s commits, task t-v2-dst-liveness)
+
+Since every storm's quiet phase asks again each storm write whose caller was told nothing (3d43b8483), the storm of
+every invariant's seed 19 fails `no_tenant_crossed` on an app's index actor: its commit names a tenant no request sent
+to the index named. The request was a person of another tenant naming this one (callers_across.rs
+`AnotherTenantsPersonNamingThis`, told 503 under the faults and asked again in the quiet phase); its record's own
+commit carries that tenant's id as the request gave it, and is judged by that request. The index takes its rows by
+its node's feed from its own app's records (S-READ-04: `IndexFeed` and the catch-up pass in temper-host's
+node_task), asks that are not the one client's and commits no message caused, so the judge's `commits` held the
+row it folded to none of the paths it knows, and broke. v2-index2 read the feed's code and found no row an index takes
+but its own app's records' (Forum a Forum post). The red is the judge's, not production's. Run as `temper-v2
+dst a_storm_holds_every_invariant --seed 19 --seeds 1` on a 16-CPU Tensorlake sandbox, at main 3d43b8483:
+
+scenario=a_storm_holds_every_invariant seed=19 commit=3d43b848332027b317d90b693db7c85ed26bf6f0 assertion=transition 56091: no_tenant_crossed () broke: td48f3ce7a954f0458dbd04ed6106a417-a9cc59f2d4527bf5fc9a37d2ddbcaf51a-index on node 3: its commit at 2 names tenant eaca29d548843eae4646f3be4859ff31, which no request sent to it, its name or a message it took named, and it is tenant d48f3ce7a954f0458dbd04ed6106a417's
+
 ## The node keeps no vault (sim-vault, S-DOOR-03)
 
 At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
