@@ -295,6 +295,62 @@ impl BundleHash {
     }
 }
 
+/// The ref an app source pinned a proposal's bundle from (decision 190): the source's kind, the repository it read, the
+/// bundle's directory there, and the commit's whole id, each parsed as the proposal comes in. It is the proposer's word,
+/// which gives no identity or power.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PinnedSource {
+    kind: OpaqueId,
+    locator: OpaqueId,
+    path: OpaqueId,
+    commit: CommitId,
+}
+
+/// A commit's whole id as git names it, 40 or 64 lower-case hex digits: never a branch, a tag or a short id, which can
+/// move or name more than one commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommitId(OpaqueId);
+
+impl CommitId {
+    fn parse(text: &str) -> Option<Self> {
+        let hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+        if !matches!(text.len(), 40 | 64) || !text.bytes().all(hex) {
+            return None;
+        }
+        OpaqueId::parse(text).ok().map(Self)
+    }
+}
+
+impl PinnedSource {
+    /// The ref this text names, `kind locator path id` with one space between each, as the bundle route takes it
+    /// (`x-temper-source`), and nothing for any other text.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split(' ');
+        let (Some(kind), Some(locator), Some(path), Some(commit), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let a_kind = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+        let part = |text: &str, allowed: &dyn Fn(u8) -> bool| {
+            if text.is_empty() || !text.bytes().all(allowed) {
+                return None;
+            }
+            OpaqueId::parse(text).ok()
+        };
+        Some(Self {
+            kind: part(kind, &a_kind)?,
+            locator: part(locator, &|byte: u8| byte.is_ascii_graphic())?,
+            path: part(path, &|byte: u8| byte.is_ascii_graphic())?,
+            commit: CommitId::parse(commit)?,
+        })
+    }
+
+    pub(crate) fn text(&self) -> String {
+        alloc::format!("{} {} {} {}", self.kind, self.locator, self.path, self.commit.0)
+    }
+}
+
 /// What a proposal was built on: what the pointer named, which is nothing before an app's first bundle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Parent {
@@ -484,7 +540,7 @@ pub(crate) enum Fact {
         bundle: BundleHash,
         parent: Parent,
         holder_epoch: u64,
-        source: Option<String>,
+        source: Option<PinnedSource>,
     },
     /// The end of the admission of the proposal at this position, which admitted its bundle unless it says why not.
     AdmissionEnded {
@@ -615,7 +671,7 @@ impl Fact {
                     (HOLDER_EPOCH, number(*holder_epoch)),
                 ])?;
                 if let Some(source) = source {
-                    fields.insert(Name::parse(SOURCE)?, Value::Text(source.as_str().into()));
+                    fields.insert(Name::parse(SOURCE)?, Value::Text(source.text().into()));
                 }
                 (PROPOSAL, id_of_position(*at)?, fields)
             }
