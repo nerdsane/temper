@@ -46,8 +46,8 @@ use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{
-    Count, DepthLeft, FILES_BESIDE_REQUESTS, Milliseconds, RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD,
-    WAKE_SCAN_EVERY,
+    BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, RECURSION,
+    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -942,11 +942,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
             messaging,
-            // A connection for each request the listener takes at once, and what else the node holds beside its actors.
-            files_beside_actors: REQUESTS_AT_ONCE
-                .value()
-                .0
-                .saturating_add(FILES_BESIDE_REQUESTS.value().0),
+            // The node's file table, shared out (`temper_ir::limits`, by `NODE_OWN_FILES`): a connection for each request
+            // its listener and its bucket client have out at once and each outside call it holds open, its own files, and
+            // what is left for its actors' stores.
+            files_beside_actors: [REQUESTS_AT_ONCE, OUTSIDE_CONNECTIONS_AT_ONCE, NODE_OWN_FILES]
+                .iter()
+                .fold(0, |files, part| files.saturating_add(part.value().0)),
+            bucket_requests_at_once: BUCKET_CONNECTIONS.value().0,
         },
         given,
         Some(Box::new(hear)),

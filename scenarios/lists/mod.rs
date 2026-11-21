@@ -45,6 +45,7 @@ use crate::{Ending, Entry};
 use temper_sim::Failure;
 
 mod converges;
+mod sources;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -59,6 +60,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_list_catches_up_with_no_move_left",
         run: converges::a_list_catches_up_with_no_move_left,
+    },
+    Entry {
+        name: "a_pinned_ref_names_one_commit",
+        run: sources::a_pinned_ref_names_one_commit,
     },
 ];
 

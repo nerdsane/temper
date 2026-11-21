@@ -63,6 +63,9 @@ struct Shm {
     /// The handles that have mapped this. Once none has, the next to map it starts afresh, as a real
     /// VFS's dead man's switch makes it, and SQLite recovers from the log.
     mappers: BTreeSet<u64>,
+    /// Whether this holds a file of the process's table, as a real VFS's shared memory holds its `-shm` file from
+    /// the first map to the last unmap (v2's own patch, W-kernel-a).
+    charged: bool,
 }
 
 #[derive(Debug, Default)]
@@ -922,7 +925,21 @@ unsafe extern "C" fn x_shm_map(
 ) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, id| {
+            let charged = state.shm.get(path).is_some_and(|shm| shm.charged);
+            if !charged {
+                // The first map opens the file of shared memory, and an open past a full table fails as any
+                // other does.
+                if state
+                    .open_files_most
+                    .is_some_and(|most| state.open_handles >= most)
+                {
+                    state.refused_opens += 1;
+                    return ffi::SQLITE_CANTOPEN;
+                }
+                state.open_handles += 1;
+            }
             let shm = state.shm.entry(path.to_owned()).or_default();
+            shm.charged = true;
             shm.mappers.insert(id);
             while extend != 0 && shm.regions.len() <= page as usize {
                 shm.regions
@@ -994,6 +1011,9 @@ unsafe extern "C" fn x_shm_unmap(f: *mut ffi::sqlite3_file, delete: c_int) -> c_
             if (delete != 0 || last)
                 && let Some(shm) = state.shm.remove(path)
             {
+                if shm.charged {
+                    state.open_handles = state.open_handles.saturating_sub(1);
+                }
                 // Another handle on this file may still hold pointers into it.
                 state.retired.push(shm);
             }

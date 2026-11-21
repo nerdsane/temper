@@ -387,14 +387,54 @@ pub const REQUESTS_AT_ONCE: Limit<Count> = Limit::new(
     Reason::Resource("a thread each, which a node's memory holds this many of"),
 );
 
-/// How many files a node holds open beside its actors' stores and its listener's requests (one connection each, up to
-/// `REQUESTS_AT_ONCE`): its bucket's and its peers' connections, outside calls, its logs, its admission stores and
-/// modules. What the process may open past these and the requests is its actors', and the node keeps no more actors
-/// loaded than those files hold. The staging node held 19 of these idle (21 November, /proc/<pid>/fd).
-pub const FILES_BESIDE_REQUESTS: Limit<Count> = Limit::new(
-    "files a node holds open beside its actors' stores and its requests",
-    Count(1_024),
-    Reason::Resource("a process's file table, which its actors' stores share with these"),
+/// A node's file table is one budget, shared out in parts that each have a bound the code holds, so their sum fits
+/// the process's soft limit of open files: a connection for each request its listener takes (`REQUESTS_AT_ONCE`), a
+/// connection for each request its bucket client has out (`BUCKET_CONNECTIONS`), a connection for each outside
+/// call it has open (`OUTSIDE_CONNECTIONS_AT_ONCE`), the node's own files (`NODE_OWN_FILES`), and what is left for its
+/// actors' stores, at most as many actors loaded as those files hold (`temperd_execution::Config::of_a_node_holding`).
+///
+/// How many requests the node's bucket client has out at once: past it a request waits for one to end. Each holds a
+/// connection, and the client keeps no more connections than it ever had requests out.
+pub const BUCKET_CONNECTIONS: Limit<Count> = Limit::new(
+    "connections a node's bucket client holds, one for each request it has out",
+    Count(256),
+    Reason::Resource("the bucket's connections come from the process's file table, which its actors' stores share"),
+);
+
+/// How many connections to outside destinations a node holds open at once (S-WORK-07): past it a call's attempt fails
+/// before it opens a file, as one whose connection the OS could not open does, and is tried again as any failed
+/// attempt is.
+pub const OUTSIDE_CONNECTIONS_AT_ONCE: Limit<Count> = Limit::new(
+    "connections to outside destinations a node holds open at once",
+    Count(256),
+    Reason::Resource("handlers' outside calls take their connections from the file table the actors' stores share"),
+);
+
+/// A listener's wait before it takes connections again, after the OS could not give it one for want of a file, memory
+/// or a connection that went away before it was taken. A full file table clears as connections end and idle actors are
+/// put out; the listener never ends its serve for it.
+pub const ACCEPT_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
+    "a listener's wait to take connections again after the OS could not give it one",
+    Milliseconds(100),
+    Reason::Resource("a full file table or memory clears only as connections end, so taking again at once spins"),
+);
+
+/// The most bytes of one text the end of an admission carries whole to its app's control actor
+/// (`VerdictRecord::deciding`): a longer one goes as its start and the sha256 and length of the whole, so the message is
+/// bounded by how it is made, whatever the verdict holds. The caller hears the whole refusal in its answer.
+pub const DECIDING_TEXT: Limit<Bytes> = Limit::new(
+    "bytes of one text the end of an admission carries whole to its control actor",
+    Bytes(256),
+    Reason::Resource("a control actor's message is bounded, and an end carries a text for each rejected rule"),
+);
+
+/// How many files a node holds open of its own, beside its actors' stores and its connections: its logs, its peers'
+/// connections, its admission stores and modules, and what its libraries open. The staging node held 19 idle (21
+/// November, /proc/<pid>/fd, the listener and the bucket's connections among them).
+pub const NODE_OWN_FILES: Limit<Count> = Limit::new(
+    "files a node holds open of its own, beside its actors' stores and its connections",
+    Count(512),
+    Reason::Resource("the process's file table, which its actors' stores share with these"),
 );
 
 /// How many keys one issuer's set may hold: its current key and those on their way in or out (S-AUTH-02). Every

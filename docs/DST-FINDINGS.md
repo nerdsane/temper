@@ -1877,12 +1877,17 @@ Each entry's row is in audit G.
   then on it could open no store, accept no connection, and start no actor.
 - **Where:** `temperd_runtime::node` (`Node::start_hearing`, which took `Config::of_a_node()` as it was), and the
   engine's `loaded_limit`.
-- **Fixed:** this push. A node reads its file table's soft limit (`/proc/self/limits`), keeps for its actors what is
-  left past its requests' connections (`REQUESTS_AT_ONCE`) and its own files beside them (`FILES_BESIDE_REQUESTS`,
-  1,024), and keeps no more actors loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (7) each
-  (`Config::of_a_node_holding`), never more than the default's 10,000. Past that the engine puts out the idle actor it
-  used least recently, so the records a node holds are bounded by its disk. The simulator's node is configured the
-  same way under its file table. The listener ending its serve on an EMFILE in `accept` is not changed here.
+- **Fixed:** 51d5c258, and the push answering review rv-de2db938. A node reads its file table's soft limit
+  (`/proc/self/limits`) and shares it out: its requests' connections (`REQUESTS_AT_ONCE`, held by the listener), its
+  bucket's (`BUCKET_CONNECTIONS`, held by the node's store), its handlers' outside calls'
+  (`OUTSIDE_CONNECTIONS_AT_ONCE`, held by `OsNetwork`), its own files (`NODE_OWN_FILES`), and the rest to its actors,
+  keeping no more loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (8, with the rollback
+  journal a new database holds while it is made a log-keeping one) each (`Config::of_a_node_holding`), never more
+  than the default's 10,000: under 65,536, (65,536 - 2,048 - 256) / 8 = 7,904. Past that the engine puts out the idle
+  actor it used least recently, so the records a node holds are bounded by its disk. The simulator's node is
+  configured the same way under its file table, which now counts the file of shared memory from an actor's first map
+  of it to its last unmap. The listener backs off and takes connections again after a full file table in `accept`,
+  where it had ended its serve.
 
 ## 238. A feed lost with its node leaves a record's last move out of its app's index
 

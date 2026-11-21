@@ -50,3 +50,11 @@ scenario=a_list_catches_up_with_no_move_left seed=3 commit=d82fe8362993da422253c
 scenario=a_list_catches_up_with_no_move_left seed=4 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 108247: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 97: ["cw-4-1: listed at 0, read at 1", "cw-4-2: not listed, read at 1", "cw-4-3: not listed, read at 1", "cw-4-4: listed at 0, read at 1"]
 
 scenario=a_list_catches_up_with_no_move_left seed=6 commit=d82fe8362993da422253c7239eec20a046cdb7ce assertion=transition 35173: in 900000 ms after the faults ended, with no move left, the list never caught up with the single reads: round 50: ["cw-6-1: not listed, read at 1"]
+
+## A pinned ref names one commit (U-SOURCE-01, decision 190)
+
+21 November 2026, W-source, Tensorlake build sandbox. Before the node read `x-temper-source`, a ref naming a branch
+went on to the door as if it were not there. Seeds 0 to 5 all failed on this assertion at 79a86f8c, the scenario's
+last form (an earlier line at fe979e82 was taken before it asked the install path for a deploy, and is replaced).
+
+scenario=a_pinned_ref_names_one_commit seed=4 commit=79a86f8cd486ec0474c5f8847dd94d238fe9d0ef assertion=transition 16683: a pinned ref naming a branch, not a commit's id was answered 401, not refused malformed_source: {"code":"no_credential"}
