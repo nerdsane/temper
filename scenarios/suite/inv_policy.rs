@@ -60,8 +60,11 @@
 //! follow-on acts with the principal its cause's commit stored, never as the platform. Its plant, the plant writer's
 //! plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch, asks the door of a message's move as the
 //! platform, so a take or an outcome's move the relay permits its sender's person is refused; caught at 50 of seeds
-//! 0-63 (run/logs/dstp-policy-inv/).
-//! check = "a_storm_holds_every_invariant"
+//! 0-63 (run/logs/dstp-policy-inv/). The storm of every invariant's clean seeds 0 to 3 reach few follow-ons, so its
+//! plants, and plants/S-AUTH-07/a-delivered-move-is-journaled-as-the-platform.patch, were missed or cut short there in
+//! the 70-plants run at d07334995; both are filed against the follow-ons storm, whose follow-ons are its workload, and
+//! were caught there by this invariant at f53e94bf, the message plant on seeds 2 and 3, the journaled one on seed 2 (re-filed by v2-dst-claims, 21 November).
+//! check = "follow_ons_hold_through_a_storm"
 //! invariant = "policy_holds"
 //! covers = ["S-AUTH-07"] owner = "dstp-policy"
 //! route = "dst"
