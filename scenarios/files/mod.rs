@@ -4,10 +4,10 @@
 //! touched, and from then on can start no actor (on the staging node, 21 November: "too many open files" at about
 //! 11,000 records, under a file table of 65,536).
 //!
-//! A run started as the storm starts one, faults on from its first step, installs the waits through the front, and then
-//! every node restarts under a file table of `OPEN_FILES`, as a node under `ulimit -n` does, too small to hold every
-//! record it opens next loaded at once. It opens `WAITS` waits of its own and reads each back, asking again in rounds,
-//! faults on, what it has not read yet. It holds the run to:
+//! A run whose storm's setup installs its apps, the waits among them, with the seed's faults held, and then begins them
+//! (decision 207), restarts every node that is up under a file table of `OPEN_FILES`, as a node under `ulimit -n` is,
+//! too small to hold every record it opens next loaded at once. It opens `WAITS` waits of its own and reads each back,
+//! asking again in rounds, faults on, what it has not read yet. It holds the run to:
 //! - no node's disk refuses an open for a full file table, from the restart on;
 //! - every wait it opened is read back.
 //!
@@ -36,13 +36,10 @@ const ROUNDS: usize = 8;
 const BETWEEN_ROUNDS: usize = 40;
 
 pub fn a_node_holds_more_records_than_its_open_files(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    if let Err(failure) = run.set_up_the_waits() {
-        return run.ended(Some(failure));
-    }
     let judged = held_within_its_files(&mut run, seed);
     run.ended(judged.err())
 }
