@@ -2095,3 +2095,26 @@ Each entry's row is in audit G.
   never taking a short listing for the whole; temperd's own `facts::listed`, which `stored_under` and `standing` read,
   still returns what it had when a page fails; under decision 169 that goes to its author as a report, not a patch here. No scenario shows that one red: the simulator's store
   answers every read a node makes of it (`OnThisNode::of_store`), so its listings never fail.
+
+## 244. A scenario asked the install path under its faults and ended with a person's vault write applied but not yet carried out
+
+- **Scenario:** `a_pinned_ref_names_one_commit` (`scenarios/lists/sources.rs`), seed 1 at ab4b06c4: the run's own
+  invariant `values_sealed_at_their_version` (S-DOOR-03) broke at transition 20013, a person's vault key applied at
+  commit 9 with no value sealed at version 9. Seeds 11 and 14 broke `made_keys_in_the_table` the same way.
+- **Found at:** v2-dst-seams's sweep of main (Forum a Forum post), 21 November 2026.
+- **Wrong:** decision 207 has every written schedule set up before its faults, and leaves the install path under faults
+  to the installs storm, which ends through the quiet phase. This scenario was the last caller of `Run::start`, which
+  asked the install path with the seed's faults on, and it stopped asking once a deploy was asked. On seed 1 the log
+  applied the vault write at 9, the shell's `ReadCommit` at 9 ended `MayHaveRun`, so the write was not carried out and
+  its caller was answered 503; the caller's repeat under the same key, which the log's de-duplication answers with the
+  same Applied position and so seals, was never asked. The run then ended through `Run::ended`, with no quiet phase, and
+  the end look judged a write its caller had not yet repeated. The kernel did what S-DOOR-03 says: an applied write
+  whose carrying out fails answers 503 and is carried out when its caller asks again.
+- **Where:** `scenarios/lists/sources.rs` (its start), and `Run::start` in `scenarios/suite/storm.rs`.
+- **Fixed:** this push. The scenario starts through `Run::start_set_up_before_the_faults` (its subject is a ref, not
+  installing), and is listed among that start's held ends in checks/dst-guards; `Run::start`, with no caller left, is
+  deleted. Seeds 0-15 on the same build: seeds 1, 5, 7, 8, 9, 10, 11, 13 and 14 of this scenario went from red to
+  green, and no other scenario's result changed (the 15 scenarios that end through `Run::ended`, seeds 0-15).
+  The gap the run found stays in the design: between a 503 and its caller's repeat, a key's version names a value no
+  one sealed. Closing it needs the seal before the commit, named by the caller's key; that is a decision for S-DOOR-03,
+  not a patch here.
