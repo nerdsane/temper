@@ -23,7 +23,14 @@ const DECLARING: [&str; 9] = [
 ];
 const TOOLCHAIN_CRATES: [&str; 5] = ["std", "core", "alloc", "proc_macro", "test"];
 const LINE_BUDGETS: [(&str, u64); 0] = [];
-const IMPLEMENTATION_LINES_BELOW: u64 = 88_469;
+// Raised on 21 November 2026 (Approved: Sesh, Rita, hub chat) from 88,469 to fit main as it stands plus wave 2's
+// planned node and admission code, and nothing more. Main at 9572908c counts 90,236: the 88,455 of 9fd95fbc, Track A's
+// health and deploy routes and Track B's index actor, lists, search and held reads (about 1,780 lines). Wave 2 plans
+// 1,300 more: W-kernel-a 300 (a node's loaded actors sized to its open files, about 50; the verdict stored by its
+// hash, about 250), W-index 900 (backfill of records older than the index, the repair of DST-FINDINGS 238, the
+// index's start without folding its whole log, an SSE stream), W-axia 100 (admission's stand-ins that do not
+// compile), W-ops none (R2 is settings). 90,236 + 1,300 = 91,536, so below 91,537. Work past that asks again.
+const IMPLEMENTATION_LINES_BELOW: u64 = 91_537;
 const NODE_CRATES: [&str; 12] = [
     "temper-serve",
     "temper-api",
