@@ -46,6 +46,7 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
+use temper_io::net::OsNetwork;
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -529,7 +530,7 @@ type VaultAt = (String, String, KeyBytes, Option<String>);
 fn vault_of(
     at: Option<&VaultAt>,
     (node, boot): (u64, u64),
-    trusted: &Authorities,
+    (trusted, network): (&Authorities, &OsNetwork),
 ) -> Result<Option<Vault<RootKey, VaultDraws>>, WillNotServe> {
     let Some((store, bucket, seed, keys)) = at else {
         return Ok(None);
@@ -539,8 +540,8 @@ fn vault_of(
         .map_err(|_| WillNotServe::Malformed("--bucket is no one segment"))?;
     let draw = VaultDraws::new(seed, node, boot);
     let client = match keys {
-        None => Client::on_this_host(trusted),
-        Some(keys) => Client::on_this_host(trusted).signing_with(
+        None => Client::on_this_host(trusted, network.clone()),
+        Some(keys) => Client::on_this_host(trusted, network.clone()).signing_with(
             StoreKeys::of_file(keys, REGION)
                 .ok_or(WillNotServe::Malformed("the vault store's keys are no two lines"))?,
         ),
@@ -939,12 +940,15 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         None => None,
     };
     let vault_at = (settings.vault_store.clone()).map(|store| (store, settings.bucket.clone(), seed, vault_keys));
-    let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
+    // The one count of this node's outside connections, which each client it makes shares (`OsNetwork`).
+    let network = OsNetwork::default();
+    let vault = vault_of(vault_at.as_ref(), (node_number, boot), (&trusted, &network))?;
     let shell = Shell {
         api,
         io: ServeIo {
             node,
             trusted,
+            network,
             vault_at,
         },
         kernel_commit,
@@ -1053,6 +1057,8 @@ struct ServeIo {
     node: Node<Hosted<PlatformMachine>>,
     /// The authorities every https call of this node trusts, as its operator named them (decision 143, item 12).
     trusted: Authorities,
+    /// This host's network as the node reaches it, one count of its outside connections for every client it makes.
+    network: OsNetwork,
     /// Where its vault is, if its operator named a store for one.
     vault_at: Option<VaultAt>,
 }
@@ -1088,13 +1094,19 @@ impl OutsideIo for ServeIo {
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
     fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted), doors, refused);
+        let door = EgressDoor::new(
+            Client::on_this_host(&self.trusted, self.network.clone()),
+            doors,
+            refused,
+        );
         Box::pin(async move { call.through(&door).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node
     /// started with no `--vault-store` keeps no vault, and holds no value.
     fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>> {
-        let vault = vault_of(self.vault_at.as_ref(), (0, 0), &self.trusted).ok().flatten();
+        let vault = vault_of(self.vault_at.as_ref(), (0, 0), (&self.trusted, &self.network))
+            .ok()
+            .flatten();
         let key = key.clone();
         Box::pin(async move {
             match vault {
