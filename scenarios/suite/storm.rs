@@ -1211,7 +1211,11 @@ impl Judge {
         // when the run ended before that look gave its counts).
         let say_receipts = |after_healing: Option<u64>| {
             let said = |count: Option<u64>| count.map_or_else(|| "-".to_owned(), |count| count.to_string());
-            eprintln!("receipts: {} {}", said(self.under_faults.map(|under| under.receipts)), said(after_healing));
+            eprintln!(
+                "receipts: {} {}",
+                said(self.under_faults.map(|under| under.receipts)),
+                said(after_healing)
+            );
         };
         if let Err(failure) = last_looks {
             say_receipts(None);

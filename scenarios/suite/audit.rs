@@ -609,6 +609,10 @@ pub fn after_the_quiet_phase(
     let [under, after] = Audit::with_other_writes(other_writes.to_vec())
         .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
-    let floor = if holds_its_floor { the_floor_after_the_quiet_phase(after) } else { Ok(()) };
+    let floor = if holds_its_floor {
+        the_floor_after_the_quiet_phase(after)
+    } else {
+        Ok(())
+    };
     Ok(([under, after], floor))
 }
