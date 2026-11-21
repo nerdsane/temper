@@ -348,7 +348,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 for branch in branches.iter().rev() {
                     let condition = self.lower_value(module, &branch.condition, env, below.child())?;
                     let then = self.lower_value(module, &branch.then, env, below.child())?;
-                    let shape = then.shape.clone();
+                    let shape = joined(&then.shape, &result.shape);
                     let made = Ir::If {
                         condition: Box::new(condition.expr.clone()),
                         then: Box::new(then.expr.clone()),
@@ -680,7 +680,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         for item in items {
             lowered.push(self.lower_value(module, item, env, below.child())?);
         }
-        let shape = lowered.first().map_or(Shape::Plain, |first| first.shape.clone());
+        let shape = shared(lowered.iter());
         let parts: Vec<&Lowered> = lowered.iter().collect();
         self.many_node(module, span, ManyOp::MakeList, &parts, Shape::Items(Box::new(shape)))
     }
@@ -801,7 +801,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 lowered_arms.push(body.clone());
             }
         }
-        let shape = lowered_arms.first().map_or(Shape::Plain, |first| first.shape.clone());
+        let shape = shared(lowered_arms.iter());
         let mut parts: Vec<&Lowered> = lowered_arms.iter().collect();
         parts.push(&on);
         let expr = Ir::Match {
@@ -1000,12 +1000,13 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 let over = self.lower_value(module, over, env, below.child())?;
                 let start = self.lower_value(module, start, env, below.child())?;
                 let function = self.function_of(module, function, env, below.child())?;
-                let shapes = [start.shape.clone(), item_of(&over.shape)];
+                // The total is the start only before the first item, so it is no literal.
+                let shapes = [unliteral(&start.shape), item_of(&over.shape)];
                 let (binders, body) = self.bind_function(module, &function, &shapes, span, below.child())?;
                 let [total, bound] = binders.as_slice() else {
                     return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
                 };
-                let shape = start.shape.clone();
+                let shape = unliteral(&start.shape);
                 let made = Ir::Fold {
                     over: Box::new(over.expr.clone()),
                     start: Box::new(start.expr.clone()),
@@ -1144,11 +1145,11 @@ impl<'p, 'a> Lowering<'p, 'a> {
     ) -> Result<Lowered, Refusal> {
         match (named, given) {
             ("Set", _) => {
-                let shape = given.first().map_or(Shape::Plain, |first| first.shape.clone());
+                let shape = shared(given.iter().copied());
                 self.many_node(module, span, ManyOp::MakeSet, given, Shape::Items(Box::new(shape)))
             }
             ("List", _) => {
-                let shape = given.first().map_or(Shape::Plain, |first| first.shape.clone());
+                let shape = shared(given.iter().copied());
                 self.many_node(module, span, ManyOp::MakeList, given, Shape::Items(Box::new(shape)))
             }
             ("and", _) => self.many_node(module, span, ManyOp::And, given, Shape::Plain),
@@ -1198,8 +1199,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
                     "concat" => BinaryOp::Concat,
                     _ => return self.refuse_named(module, span, Reason::OperatorNotClosed, named),
                 };
-                let shape = if matches!(named, "append" | "concat" | "union") {
-                    one.shape.clone()
+                let shape = if named == "append" {
+                    joined(&one.shape, &Shape::Items(Box::new(two.shape.clone())))
+                } else if matches!(named, "concat" | "union") {
+                    joined(&one.shape, &two.shape)
                 } else {
                     Shape::Plain
                 };
@@ -1584,6 +1587,29 @@ fn as_text_of<'a>(value: &'a Expr<'a>) -> &'a Expr<'a> {
         return receiver;
     }
     value
+}
+
+/// What a value that is either of two values is known to be: a literal only when both are that literal, so a value
+/// chosen at run time is never read as the literal one of its choices holds.
+fn joined(one: &Shape, two: &Shape) -> Shape {
+    if one == two { one.clone() } else { unliteral(one) }
+}
+
+/// What the items of a list or set, or the arms of a match, are all known to be.
+fn shared<'l>(mut values: impl Iterator<Item = &'l Lowered>) -> Shape {
+    let Some(first) = values.next() else {
+        return Shape::Plain;
+    };
+    values.fold(first.shape.clone(), |known, value| joined(&known, &value.shape))
+}
+
+/// A shape with its literals forgotten: what is known of a value whose literal is not.
+fn unliteral(shape: &Shape) -> Shape {
+    match shape {
+        Shape::Integer(_) | Shape::Text(_) => Shape::Plain,
+        Shape::Items(item) => Shape::Items(Box::new(unliteral(item))),
+        Shape::Plain | Shape::Record(_) | Shape::Table(_) => shape.clone(),
+    }
 }
 
 fn item_of(shape: &Shape) -> Shape {
