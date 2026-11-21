@@ -39,7 +39,7 @@ use super::apps::{self, Loaded, Place};
 use super::caller::{Claims, Issuer};
 use super::front::{self, Book, Front};
 use super::grants_wait::Watch;
-use super::invariant::{self, Heard, HeardLog, Invariant, Observed, RunStarted, Snapshot};
+use super::invariant::{self, Heard, HeardLog, Invariant, NothingAsked, Observed, RunStarted, Snapshot};
 use crate::Ending;
 use crate::client::{Asked, Asks, To};
 use temper_ir::kinds::principal::CallerKind;
@@ -675,6 +675,9 @@ pub struct Judge {
     /// client had heard, from which on the look after the quiet phase holds its floor, and how many receipts it held,
     /// said beside the quiet phase's at the run's end, one line per seed.
     pub under_faults: Option<super::audit::UnderFaults>,
+    /// How the quiet phase's pass with nothing asking went, once it has run (quiet.rs `nothing_asking`), for
+    /// `due_armings_end_with_nothing_asking`'s look at the run's end.
+    pub nothing_asked: Option<NothingAsked>,
     /// Every event since a written schedule began to listen, in order, each with the transition it came at and the
     /// run's clock then: what an observer of the nodes' network and reports heard, for that schedule's own judging.
     /// `None` while none listens.
@@ -1539,6 +1542,7 @@ impl Run {
             told_nothing: vec![],
             other_writes: vec![],
             under_faults: None,
+            nothing_asked: None,
             listened: None,
             watch: None,
             moves: vec![],
@@ -3781,7 +3785,9 @@ impl Run {
             .chain(judge.served.iter().map(|(control, _)| control))
             .map(|actor| (actor.clone(), self.sim.rebuilt_rows(actor)))
             .collect();
-        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash())).holding_the_bucket(rebuilt)
+        Snapshot::of(&seen, (self.sim.seed(), world.transition(), self.sim.trace_hash()))
+            .holding_the_bucket(rebuilt)
+            .after_nothing_asked(judge.nothing_asked)
     }
 
     /// How the run ended: what broke, if anything did, its invariants' look at its end among it. A run that ends with

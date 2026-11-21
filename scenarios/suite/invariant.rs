@@ -53,6 +53,15 @@ pub struct Broken {
     pub what: String,
 }
 
+/// The quiet phase's pass with nothing asking (quiet.rs `nothing_asking`), on the run's wall clock, which no skew sets
+/// off: when it ended, and the latest due time an arming may have and still be held to having ended by then, a fire or a
+/// give-up naming it, or a cancel or a new arming of its timer (S-WORK-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NothingAsked {
+    pub ended_ms: u64,
+    pub due_by_ms: u64,
+}
+
 /// One promise the suite holds a run to.
 pub trait Invariant {
     /// How a failure names it.
@@ -280,6 +289,7 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
         Box::new(super::inv_reads::AReadHoldsItsLogAtItsPosition::default()),
         Box::new(super::inv_holder::OneHolderAtAPosition::default()),
         Box::new(super::inv_timers_messages::EachArmingEndsOnce::default()),
+        Box::new(super::inv_due_armings::DueArmingsEndWithNothingAsking::default()),
         Box::new(super::inv_timers_messages::MessagesInTheirSendersOrder::default()),
         Box::new(super::inv_door::DoorHolds::default()),
         Box::new(super::inv_grants::GrantsReachInTime::default()),
@@ -1047,6 +1057,8 @@ pub struct Snapshot {
     objects: BTreeMap<String, Vec<u8>>,
     vault: Option<(String, temper_kernel::seal::KeyBytes)>,
     wall_ms: u64,
+    /// The quiet phase's pass with nothing asking, once it has run (quiet.rs `nothing_asking`).
+    nothing_asked: Option<NothingAsked>,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
     pub transition: usize,
@@ -1146,10 +1158,24 @@ impl Snapshot {
             objects: Sees::store_objects(seen),
             vault: Sees::vault_configured(seen),
             wall_ms: seen.wall_ms(),
+            nothing_asked: None,
             seed,
             transition,
             trace,
         }
+    }
+
+    /// The same, saying how the quiet phase's pass with nothing asking went, if it ran.
+    #[must_use]
+    pub const fn after_nothing_asked(mut self, nothing_asked: Option<NothingAsked>) -> Self {
+        self.nothing_asked = nothing_asked;
+        self
+    }
+
+    /// How the quiet phase's pass with nothing asking went, if it ran.
+    #[must_use]
+    pub const fn nothing_asked(&self) -> Option<NothingAsked> {
+        self.nothing_asked
     }
 
     fn node(&self, node: u64) -> Option<&NodeSeen> {

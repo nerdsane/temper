@@ -1,0 +1,186 @@
+//! Each arming due by the end of the quiet phase's pass with nothing asking has ended by then: a fire or a give-up names
+//! it, or a cancel or a new arming of its timer replaced it (S-WORK-03: a timer is delivered at least once while it is
+//! set, even on an actor that is not loaded, with nothing else happening). The quiet phase's other waits ask every actor
+//! the storm asked of for a write, and a write loads its actor, which fires what is due on it then; so a node that fires
+//! only loaded actors' timers passes them. This judge's pass comes first, before any ask (quiet.rs `nothing_asking`).
+//!
+//! It keeps, through the whole run, every arming a look saw in any node's log of any actor, by its actor, its timer and
+//! the position of the commit that armed it, with its due time; and every end of one it saw, with the run's wall time at
+//! the first look that saw it. Nothing is dropped when no node holds an actor any more: an actor no node holds with a
+//! due arming, which only the scanner's wake can fire, is the case it is for. At the run's end, after the quiet phase,
+//! each kept arming due by the pass's `due_by_ms` must have an end first seen by the pass's `ended_ms`
+//! (`invariant::NothingAsked`), or it breaks this by its actor, timer and position. A run with no such pass (a written
+//! schedule's) judges nothing here.
+//!
+//! What an end is, as quiet.rs's `armings_due` reads one: a fire or a give-up names the arming it spends by its timer
+//! (`fired`) and the position that armed it (`caused_by`), refused or not; an applied commit's new arming of a timer ends
+//! the arming of it before, and its cancel ends it. A refused commit arms and cancels nothing. A due time that does not
+//! read as milliseconds is due at once.
+//!
+//! Each node's log of each actor a commit or a restore of a transition changed is read after it (decision 208:
+//! `Seen::shown`), and every log every node serves at the run's end; a log a look can't read is deferred, never skipped
+//! (scenarios/suite/unread.rs), and one still unread at the run's end breaks this. Known gap: an arming that compaction
+//! takes from a log before any look reads it is never seen, nor its end.
+//!
+//! It names no SPEC promise in `covers` until a plant shows it failing (v2-dst-claims writes them: SPEC's own, a node
+//! whose scanner's due wakes are dropped so that only loaded actors fire, and a give-up row dropped).
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
+use super::unread::Unread;
+use temper_ir::values::{Name, Time, Value};
+use temper_kernel::commit::CommitRecord;
+use temper_step::Planned;
+
+/// One arming: its actor, its timer, and the position of the commit that armed it.
+type Arming = (String, Name, u64);
+/// What one log shows of armings: each one it arms, by its timer, the position that armed it and its due time; and each
+/// one it ends, by its timer and the position that armed it.
+struct Armings {
+    arms: Vec<(Name, u64, u64)>,
+    ends: Vec<(Name, u64)>,
+}
+
+#[derive(Debug, Default)]
+pub struct DueArmingsEndWithNothingAsking {
+    unread: Unread,
+    /// Each arming a look saw, with its due time on its holder's clock.
+    armed: RefCell<BTreeMap<Arming, u64>>,
+    /// Each arming a look saw end, with the run's wall time at the first look that saw it end.
+    ended: RefCell<BTreeMap<Arming, u64>>,
+    /// How many armings due by the pass's end were held to it, at the run's end.
+    judged: RefCell<u64>,
+}
+
+impl Invariant for DueArmingsEndWithNothingAsking {
+    fn name(&self) -> &'static str {
+        "due_armings_end_with_nothing_asking"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &[]
+    }
+    fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
+        self.look(Some(new), now)
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        self.look(None, seen)?;
+        self.unread.none_left().map_err(|what| self.broken(what))?;
+        let Some(asked) = seen.nothing_asked() else {
+            return Ok(());
+        };
+        let (Ok(armed), Ok(ended), Ok(mut judged)) = (
+            self.armed.try_borrow(),
+            self.ended.try_borrow(),
+            self.judged.try_borrow_mut(),
+        ) else {
+            return Err(self.broken("this check's state is already in use by another look".to_owned()));
+        };
+        for (arming, due) in armed.iter().filter(|(_, due)| **due <= asked.due_by_ms) {
+            *judged = judged.saturating_add(1);
+            let end = ended.get(arming).copied();
+            if end.is_some_and(|at| at <= asked.ended_ms) {
+                continue;
+            }
+            let (actor, timer, position) = arming;
+            let held = seen.nodes().into_iter().any(|node| seen.held(node).contains(actor));
+            let end = end.map_or_else(|| "it never ended".to_owned(), |at| format!("it ended first at {at}"));
+            return Err(self.broken(format!(
+                "{actor}'s arming of {} at position {position}, due at {due}, had not ended by {}, the end of the quiet \
+                 phase's pass with nothing asking, which held each arming due by {}: {end}; at the run's end {} node \
+                 holds {actor}",
+                timer.as_str(),
+                asked.ended_ms,
+                asked.due_by_ms,
+                if held { "a" } else { "no" },
+            )));
+        }
+        Ok(())
+    }
+    fn judged(&self) -> Vec<(&'static str, u64)> {
+        let Ok(judged) = self.judged.try_borrow() else {
+            return vec![];
+        };
+        vec![("due armings held to ending with nothing asking", *judged)]
+    }
+}
+
+impl DueArmingsEndWithNothingAsking {
+    /// One look: each log a commit or a restore of this transition changed (`new`, decision 208), or at the run's end
+    /// each log every node serves, and each kept unread from an earlier look; each arming and each end in it kept.
+    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
+        let read = match new {
+            Some(new) => self.unread.look_at(new, seen, |_| None),
+            None => self.unread.look(seen, |_| None),
+        }
+        .map_err(|what| self.broken(what))?;
+        let now = seen.wall_ms();
+        let (Ok(mut armed), Ok(mut ended)) = (self.armed.try_borrow_mut(), self.ended.try_borrow_mut()) else {
+            return Err(self.broken("this check's state is already in use by another look".to_owned()));
+        };
+        for (node, actor, rows) in read {
+            let (log, failed) = seen.commits_of(node, &actor, &rows);
+            if let Some((at, why)) = failed {
+                return Err(self.broken(format!("{actor} on node {node}: row {at} does not decode: {why:?}")));
+            }
+            let Armings { arms, ends } = armings_of(&log);
+            for (timer, position, due) in arms {
+                armed.entry((actor.clone(), timer, position)).or_insert(due);
+            }
+            for (timer, position) in ends {
+                ended.entry((actor.clone(), timer, position)).or_insert(now);
+            }
+        }
+        Ok(())
+    }
+
+    fn broken(&self, what: String) -> Broken {
+        Broken {
+            invariant: self.name(),
+            what,
+        }
+    }
+}
+
+/// Each arming this log holds, by its timer, the position that armed it and its due time; and each arming it ends, by
+/// its timer and the position that armed it: a fire or a give-up naming it, refused or not, or an applied commit's new
+/// arming of its timer or cancel of it.
+fn armings_of(log: &[CommitRecord]) -> Armings {
+    let (mut arms, mut ends) = (vec![], vec![]);
+    let mut live: BTreeMap<Name, u64> = BTreeMap::new();
+    for commit in log {
+        if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by) {
+            ends.push((timer.clone(), armed));
+            if live.get(timer) == Some(&armed) {
+                live.remove(timer);
+            }
+        }
+        if commit.refused.is_some() {
+            continue;
+        }
+        for one in &commit.follow_ons {
+            match one {
+                Planned::ArmTimer { timer, at, .. } => {
+                    let due = match at {
+                        Value::Time(Time(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
+                        _ => None,
+                    };
+                    if let Some(before) = live.insert(timer.clone(), commit.position) {
+                        ends.push((timer.clone(), before));
+                    }
+                    arms.push((timer.clone(), commit.position, due.unwrap_or_default()));
+                }
+                Planned::CancelTimer { timer } => {
+                    if let Some(before) = live.remove(timer) {
+                        ends.push((timer.clone(), before));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Armings { arms, ends }
+}

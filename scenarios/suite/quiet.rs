@@ -1,5 +1,11 @@
 //! The suite's one phase with no faults, last, after a storm (decision 189), as temperd's own DST ends one
 //! (vendor/temperd/crates/dst/src/scenarios/quiet.rs). The faults stop and every paused node runs again (`Sim::quiet`).
+//! First, before anything here asks, time passes with nothing asking (`nothing_asking`): the longest timer an app the
+//! storm loaded declares and then as long as an unloaded actor's due timer may take to fire with nothing else happening,
+//! by the scanner's own timing (`unasked_fire_ms`). Each arming due by that pass's end, less that time, has ended by its
+//! end, its actor loaded or not (S-WORK-03), which `due_armings_end_with_nothing_asking` (inv_due_armings.rs) holds at
+//! the run's end. Every wait after it asks, and an ask loads its actor, which fires what is due on it; so this pass,
+//! with no ask, is the one that sees a node fire only loaded actors' timers.
 //! Then, each within a bound from the run's lease, the stated skew and a node's promise to its caller:
 //! - every request of the install path the storm left with no answer goes through when its caller sends it again under
 //!   its key, as an operator does: the platform's making a tenant and binding its issuer, a person's making an app
@@ -53,7 +59,7 @@ use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, W
 use temper_step::Planned;
 use temper_step::interpret::declared_wait;
 
-use super::invariant::{Observed, ServedLog};
+use super::invariant::{NothingAsked, Observed, ServedLog};
 use super::storm::Run;
 use crate::client::To;
 
@@ -91,6 +97,7 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
             ),
         ));
     }
+    nothing_asking(run)?;
     // Each request of the install path the storm left goes through within its own bound, one at a time in its order, as
     // its caller sends it again under its key. One that goes through may bring the next (an app's deploy after its make),
     // which has its own bound in turn. A request that goes through again, under the key it already went through under
@@ -232,6 +239,40 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
         Ok(run.observed(|seen| every_due_passed(seen, due_by, past)))
     })?;
     Ok(())
+}
+
+/// Time passes on every node with nothing asking, before any wait of the quiet phase asks (S-WORK-03): the longest timer
+/// an app the storm loaded declares, so every arming the storm left comes due in it, and then `unasked_fire_ms`, so each
+/// due one has had the time an unloaded actor's timer may take to fire. What it records, its end and the latest due time
+/// held to it, `due_armings_end_with_nothing_asking` judges at the run's end (inv_due_armings.rs).
+fn nothing_asking(run: &mut Run) -> Result<(), Failure> {
+    let longest = longest_timer_ms(run).map_err(|why| broke(run, why))?;
+    let fire_within = unasked_fire_ms(run);
+    let up: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+    run.sim.pass(longest.saturating_add(fire_within), &up, &mut run.judge)?;
+    let ended_ms = run.sim.world().wall_ms();
+    run.judge.nothing_asked = Some(NothingAsked {
+        ended_ms,
+        due_by_ms: ended_ms.saturating_sub(fire_within),
+    });
+    Ok(())
+}
+
+/// How long after its due time an unloaded actor's timer may take to fire with nothing asking, as the simulator's nodes
+/// run their timers (`temper_sim::scanner_timing`, read from where the engine reads it): the elected scanner's record may
+/// just have expired, so a node renews and takes it over (its expiry and one renew); the scan that lists the timer may
+/// just have passed it (two scans: the one it missed and the one that lists it); the wake then loads its actor on its
+/// holder within a lease, and is one ask, within a node's promise to its caller (`ASK_WITHIN_MS` and
+/// `ASK_HEAR_ITS_END_MS`); and a holder's clock may be set off by the widest skew.
+fn unasked_fire_ms(run: &Run) -> u64 {
+    let scanner = temper_sim::scanner_timing();
+    2 * scanner.scan_ms
+        + scanner.expiry_ms
+        + scanner.renew_ms
+        + run.sim.lease_ms()
+        + WIDEST_SKEW_MS
+        + ASK_WITHIN_MS
+        + ASK_HEAR_ITS_END_MS
 }
 
 /// What a write's actor decided, if it did: its log committed it, or its app's rules refused it. The kernel's own

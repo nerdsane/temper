@@ -14,6 +14,7 @@ mod inv_acts_in;
 mod inv_commit;
 mod inv_deploy;
 mod inv_door;
+mod inv_due_armings;
 mod inv_durable;
 mod inv_grants;
 mod inv_grants_told;

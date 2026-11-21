@@ -111,6 +111,29 @@ const DELAYED_MS: u64 = 200;
 const CONTROL_ACTOR: &str = "control";
 /// How far a skew puts one wall clock from the others, either way.
 pub const WIDEST_SKEW_MS: u64 = 4_000;
+
+/// The elected scanner's timing as the simulator runs every node's timers, which is what an unloaded actor's due timer
+/// waits for: how often the scanner lists what is due (the engine's `scan_ms`, which `Sim::start` sets to
+/// `WAKE_SCAN_EVERY`), and how often its record is renewed and how old it is once it has expired, which the engine leaves
+/// at the timers' own defaults (temperd's dst `exec.rs`, `ExecTuning::config`). Read from where the engine reads them,
+/// so no copy of them can drift.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScannerTiming {
+    pub scan_ms: u64,
+    pub renew_ms: u64,
+    pub expiry_ms: u64,
+}
+
+/// The scanner's timing every simulated node runs by.
+#[must_use]
+pub fn scanner_timing() -> ScannerTiming {
+    let timers = temperd_execution::Config::default().timers;
+    ScannerTiming {
+        scan_ms: WAKE_SCAN_EVERY.value().0,
+        renew_ms: timers.scanner_renew_ms,
+        expiry_ms: timers.scanner_expiry_ms,
+    }
+}
 /// A scripted drive that takes more steps than this has wedged, a drive of the simulator's or a written schedule's.
 pub const DRIVE_STEPS: usize = 20_000;
 /// While a disk is full, a tick of time gets this many steps. The runtime tries a commit the disk refuses again at
