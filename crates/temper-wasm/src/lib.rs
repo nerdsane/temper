@@ -242,8 +242,9 @@ fn door_call<'a>(
     })
 }
 
-/// Tells the host's calls that time has passed. An elapsed-time stop for a node's `main` to drive from its clock, every
-/// `MODULE_DEADLINE_TICK`, since this crate reads no clock. A simulated node has none and stops by instructions alone.
+/// Tells the host's calls that time has passed. An elapsed-time stop for a node's outside work to drive from its node's
+/// clock, every `MODULE_DEADLINE_TICK` (`temper_host::outside`), since this crate reads no clock: a served node's is the
+/// host's, a simulated node's the run's.
 #[derive(Clone)]
 pub struct DeadlineClock {
     engine: Engine,
