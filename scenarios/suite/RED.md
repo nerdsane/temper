@@ -801,3 +801,20 @@ that commit, on W-kernel-a's build box (opt-level 0):
 scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 26389: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
+
+## A due timer of an actor no ask loads is not delivered with nothing asking (S-WORK-03, due_armings_end_with_nothing_asking)
+
+SPEC's host facts: a timer is delivered at least once while set, even on an unloaded actor, with nothing else
+happening. The quiet phase's pass with nothing asking (quiet.rs `nothing_asking`) runs, after the faults stop, as long as
+the longest timer and the time an unasked fire takes (two scanner wakes, its expiry and renew, a lease, the widest
+clock skew and an ask's bounds), and asks nothing. On these seeds a `Wait` record's `lapsing` timer, armed by its first
+commit, was due during the storm, long before the pass (117 s on the commits storm's seed 1, unfired at 4618 s), and no
+fire or give-up naming it came while nothing asked; it fired only once the quiet phase's later asks loaded its actor,
+40-45 s after the pass. Not a bound: the first is 75 minutes overdue, against temperd's wake backoff of at most 120 s.
+With the same change on 7e9a17432, before its rebase, 26 seeds of the six storms' 0-15 held a due arming to the pass,
+and 23 ended each one in it. From `temper-scenarios --run` at that commit as `temper-v2 dst` runs it (`env -i`, an empty directory), seeds 0-15 of the
+every-invariant, commits and follow-ons storms on box 3n9me1g87a69k7lq7ap00 (opt-level 0):
+
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 58735: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0's arming of lapsing at position 0, due at 117669, had not ended by 4618601, the end of the quiet phase's pass with nothing asking, which held each arming due by 4339601: it ended first at 4663230; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0
+scenario=follow_ons_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 38181: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2's arming of lapsing at position 0, due at 168227, had not ended by 3283995, the end of the quiet phase's pass with nothing asking, which held each arming due by 3004995: it ended first at 3321453; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2
+scenario=follow_ons_hold_through_a_storm seed=2 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 18902: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 1037375, had not ended by 2595292, the end of the quiet phase's pass with nothing asking, which held each arming due by 2306292: it ended first at 2633264; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
