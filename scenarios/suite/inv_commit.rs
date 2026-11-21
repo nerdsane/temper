@@ -69,6 +69,16 @@
 //! id, and a record of each of two types under one id each standing in its own actor; a log whose start compaction
 //! took, and a commit under a bundle the storm did not load.
 //!
+//! It names S-COMMIT-04 in `covers()` on v2-dst-claims's plant
+//! (plants/S-COMMIT-04/a-first-move-onto-a-held-id-updates-it), an initial action asked onto an id a record already
+//! holds run as an update of that record, keeping its created stamp: it broke first on the commits storm's clean seeds
+//! 0 and 2 at f53e94bf (`temper-v2 plant`, 21 November). An earlier plant that overwrote the held record outright was
+//! cut short on those seeds by commit_time_moves_only_forward, which reads the new created stamp, and was not filed.
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "records_begin_with_their_first_move"
+//! covers = ["S-COMMIT-04"] owner = "suite-commit-log"
+//! route = "dst"
+//!
 //! [`ARepeatGetsItsFirstReceipt`], written for S-COMMIT-03: "Every write carries an idempotency key ... kept in its
 //! commit record with its action, a digest of its resolved params and its principal ... a repeat that matches all three
 //! returns the first receipt ... the same key with a different action, params or principal is a typed conflict;
@@ -405,7 +415,7 @@ impl Invariant for RecordsBeginWithTheirFirstMove {
         "records_begin_with_their_first_move"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-COMMIT-04"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
