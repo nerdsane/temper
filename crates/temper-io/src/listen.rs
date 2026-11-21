@@ -15,6 +15,9 @@ use temper_ir::limits::{
     REQUESTS_AT_ONCE,
 };
 
+use temper_ir::views::{Shown, View, ViewWriter};
+
+use crate::log::LogWriter;
 use crate::{IoFailure, failed};
 
 const LOOPBACK: &str = "127.0.0.1";
@@ -289,7 +292,12 @@ impl Listener for OsListener {
                 Ok(taken) => break taken,
                 Err(error) => {
                     if tries == 0 {
-                        eprintln!("listener: could not take a connection ({error}); taking again");
+                        // The OS's error by its number alone: a log line is a typed view (S-DOOR-09).
+                        let os_error = error.raw_os_error().and_then(|code| u64::try_from(code).ok());
+                        let _logged = LogWriter.write(&View {
+                            what: "listener: could not take a connection, taking again",
+                            fields: &[("os_error", Shown::Number(os_error.unwrap_or(0)))],
+                        });
                     }
                     tries = tries.saturating_add(1);
                     thread::sleep(Duration::from_millis(ACCEPT_AGAIN_AFTER.value().get()));
@@ -297,7 +305,10 @@ impl Listener for OsListener {
             }
         };
         if tries > 0 {
-            eprintln!("listener: took a connection after {tries} that could not be");
+            let _logged = LogWriter.write(&View {
+                what: "listener: took a connection again",
+                fields: &[("tries_that_could_not", Shown::Number(tries))],
+            });
         }
         let (stream, _) = taken;
         let connection: Box<dyn Connection> = Box::new(OsConnection {
