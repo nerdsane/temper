@@ -2026,3 +2026,29 @@ Each entry's row is in audit G.
 - **Wrong:** the scenario's half at random runs up to 16 seeds of disk damage and crashes until the damage lands. It threw away each run's failure and asked only that the damage landed. So whatever such a run broke went unsaid, and only the scripted half's failure was recorded. With the failures kept, seed 0 at 95df8e98 failed at random, at transition 621, on the trace check: "stage is broken: file 3 of Hold { holder: Holder { node: 2, boot: 2 }, actor: …-c, epoch: 2 } was built holding commit 9, and its pages hold Some(8)". That is the known-failing fact itself, a damaged database's file reaching the bucket with what its owner never committed, caught earlier than the harness's audit catches it. On main at 546d413f, seeds 0 to 23 failed only in the scripted half, all on "TXID 4's rows hash to 81efd7d14ddddc62, and its owner's to Some(8cd708bc9078b615) at commit 3". No random run failed there.
 - **Where:** the scenario, `scenarios/host/conformance/corrupted_disk_keeps_answered_writes.rs`. The runtime's own fault behind it is still the known-failing fact in `scenarios/host/conformance/KNOWN-FAILING.md`.
 - **Fixed:** this push. A random run's failure is the scenario's ending. `KNOWN_FAILING`'s `fails_with` holds each way a fact is recorded to fail, and today that is one way for this fact. `known_failing_facts_still_fail` takes any listed way and no other, with a new red where the audit is taken out.
+
+## 241. A node let its app's grants run out while it was being asked, and refused callers' requests before their key
+
+- **Scenario:** `grants_kept_current_while_asked` (`scenarios/hotpath/mod.rs`), seeds 0, 1 and 2 at e2f23e64: with
+  the faults over and the control actor up, a counter held by a node that holds neither the control actor nor the
+  bumps' door, bumped once a second, had 1 to 3 asks in 23 to 28 refused before their key, "this node last asked for
+  its app's grants more than their window ago" (scenarios/hotpath/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-r2bench, r2-benchmark-2026-11-21.md): 68 reads answered
+  `503 failed:store` and 353 moves `503 unknown`, 5-7% of cold reads and 20% of the moves on a hot record under 64
+  writers, each with that sentence in serve.log, though nothing was written. Not by a DST run: no scenario asked a
+  node's machines steadily for longer than the window while its own door was idle.
+- **Wrong:** S-POLICY-04 says a node "asks that control actor again before deciding one once 10 s have passed since it
+  last asked". A node asked again only at its own door when that door's own 10 s had passed, or after a machine found
+  the window already over (`GrantsHere::wanted_now`, which sent only with none adopted or none in the window). So a
+  request through another node's door, or one whose handler ran after the window ended (a cold start's ~1 s, a hot
+  record's queue), was refused, and the ask came after the refusal.
+- **Where:** `temper_host::grants::GrantsHere::wanted_now`.
+- **Fixed:** the green commit after b59a87e6. Each machine's run that decides under its app's grants already marks the
+  app wanted; the node program's next turn now asks the control actor once `GRANTS_ASK_AHEAD` (5 s, half the
+  window) has passed since the ask of what it adopted, so the answer has the other half to arrive before any request it
+  decides would find them past the window. A node no one asks still asks nothing (S-WORK-04, decision 177): the ask
+  comes from a machine being asked, never from a clock.
+- **Not changed:** a request that finds the grants past their window, when no ask could answer in time (the control
+  actor down or cut off), is still refused before its key, and a keyed move refused so is still told unknown, as
+  S-COMMIT-02 prescribes for "a try ... that failed before its key was looked up". needs-sesh.md, W-hotpath, says what
+  naming that cause in the answer would need.

@@ -1170,6 +1170,18 @@ pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-POLICY-04: as long as a change may take to reach a node while no barrier brings it"),
 );
 
+/// How long after the ask of the grants a node last adopted it asks for them again when a machine of the app is asked
+/// something, before their window ends: half of [`GRANTS_ASK_AGAIN`], so the ask has the other half to be answered
+/// before any request the node decides would find them past their window.
+pub const GRANTS_ASK_AHEAD: Limit<Milliseconds> = Limit::new(
+    "a wait to ask an app's control actor again, while its machines are asked, before the grants' window ends",
+    Milliseconds(5_000),
+    Reason::Spec(
+        "S-POLICY-04 with S-WORK-04 (decision 177): a node asked to decide under its app's grants asks again before \
+         their 10 s window ends, so a request it decides is not refused for a window it let run out",
+    ),
+);
+
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.
 pub const BOOT_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask the cluster's log again at boot",

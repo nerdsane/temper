@@ -139,7 +139,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
                                                 ("scenarios/lists/converges.rs",
-                                                 "a_list_catches_up_with_no_move_left")},
+                                                 "a_list_catches_up_with_no_move_left"),
+                                                # The grants' window kept by a node that is asked (W-hotpath, 21 November).
+                                                ("scenarios/hotpath/mod.rs", "grants_kept_current_while_asked")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

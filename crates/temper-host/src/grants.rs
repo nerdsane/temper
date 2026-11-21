@@ -29,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
 
-use temper_ir::limits::GRANTS_ASK_AGAIN;
+use temper_ir::limits::{GRANTS_ASK_AGAIN, GRANTS_ASK_AHEAD};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
@@ -114,16 +114,20 @@ impl GrantsHere {
     }
 
     /// Whether a machine was to decide since this was last looked at, by this reading of the node's monotonic clock, and
-    /// found none adopted or what was adopted last heard past its window, so an ask goes for it now: what it looks at
-    /// ends. At most one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes
+    /// found none adopted or what was adopted no longer fresh ([`GRANTS_ASK_AHEAD`] since its ask), so an ask goes for
+    /// it now, before its window ends, and the requests the node decides from then on are under what it answers: what it
+    /// looks at ends. A node asked nothing asks nothing (S-WORK-04, decision 177); one asked keeps its window from running
+    /// out (S-POLICY-04), which before only the ask at the door did, so a request through another node's door, or whose
+    /// handler ran after the window ended, was refused before its key though nothing was written (r2-benchmark,
+    /// 21 November). At most one ask a mark sends is out for an app at a time. A mark found while one is out is kept, and goes
     /// once that ask ends with none adopted ([`NodeGrants::heard`]); an answer adopted meanwhile is what it wanted.
     fn wanted_now(&self, mono_ms: u64) -> bool {
-        let in_window = self.in_window(mono_ms);
+        let fresh = self.fresh(mono_ms);
         self.change(|place| {
             if place.asking {
                 return false;
             }
-            let sends = std::mem::take(&mut place.wanted) && (place.adopted.is_none() || !in_window);
+            let sends = std::mem::take(&mut place.wanted) && (place.adopted.is_none() || !fresh);
             place.asking = sends;
             sends
         })
@@ -143,6 +147,14 @@ impl GrantsHere {
     fn in_window(&self, mono_ms: u64) -> bool {
         let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
         heard.is_some_and(|heard| heard_within_the_window(heard, mono_ms))
+    }
+
+    /// Whether this life sent the ask of the answer it adopted no more than [`GRANTS_ASK_AHEAD`] before this reading of
+    /// its node's monotonic clock: while it is, a machine's need asks nothing; past it, the next need asks again, with the
+    /// rest of the window for the answer.
+    fn fresh(&self, mono_ms: u64) -> bool {
+        let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
+        heard.is_some_and(|heard| mono_ms.saturating_sub(heard) <= GRANTS_ASK_AHEAD.value().0)
     }
 
     /// What this life has adopted, if it has adopted anything.
@@ -186,7 +198,8 @@ impl GrantsHere {
 
     /// A run of a machine of this app is to decide: its node's program looks at its next turn whether to ask for the app's
     /// grants ([`NodeGrants::wanted`]), since this is it being asked, and asks if this life has adopted none or last heard
-    /// them past their window (`wanted_now`), so a node no front of its own asks of still hears them again. The place is
+    /// them [`GRANTS_ASK_AHEAD`] or more ago (`wanted_now`), so a node no front of its own asks of still hears them again,
+    /// before their window ends. The place is
     /// marked first and the life after, so a turn that finds the life's mark finds the place's.
     fn want(&self) {
         self.change(|place| place.wanted = true);
@@ -502,10 +515,10 @@ impl NodeGrants {
     }
 
     /// What to ask now, by this reading of the node's monotonic clock, because a machine of an app here was asked
-    /// something it couldn't decide, having adopted none of that app's grants, or none heard within their window
-    /// (DST-FINDINGS 209): a start's ask that was lost, or one never answered, leaves a life so, and so does a cut from
+    /// something to decide, having adopted none of that app's grants, or none heard within [`GRANTS_ASK_AHEAD`], before
+    /// their window ends (DST-FINDINGS 209): a start's ask that was lost, or one never answered, leaves a life so, and so does a cut from
     /// the control actor, and only an ask brings it out. Each such app is asked at most once for each time a machine
-    /// wanted its grants with none adopted or past their window, which is the node asking as it is asked (S-WORK-04),
+    /// wanted its grants with none adopted or none fresh, which is the node asking as it is asked (S-WORK-04),
     /// never on a clock. A node's program looks at this at each turn of its pointers, and the simulator at each node's
     /// grants turn (DST-FINDINGS 161).
     ///
