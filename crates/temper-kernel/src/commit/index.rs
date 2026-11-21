@@ -1034,8 +1034,10 @@ impl MoveMachine {
         let row = commit_row_at(position, txn)?
             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
         let commit = CommitRecord::from_row(&row)?;
-        let view = self.index_view(txn)?;
-        view.fold_on(&app, &commit)?;
+        // The view was the log's end before this commit, so this commit folds onto it, and no fold of the whole log runs.
+        if let Some(view) = self.index_view.as_mut() {
+            view.fold_on(&app, &commit)?;
+        }
         Ok(vec![b'w'])
     }
 
