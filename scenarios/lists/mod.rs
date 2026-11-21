@@ -31,6 +31,7 @@ use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 use temper_sim::Failure;
 
+mod sources;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -41,6 +42,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_wait_answers_the_move_it_waits_for",
         run: waits::a_wait_answers_the_move_it_waits_for,
+    },
+    Entry {
+        name: "an_install_names_the_commit_it_came_from",
+        run: sources::an_install_names_the_commit_it_came_from,
     },
 ];
 
