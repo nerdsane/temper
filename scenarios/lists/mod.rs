@@ -44,8 +44,8 @@ pub const SCENARIOS: &[Entry] = &[
         run: waits::a_wait_answers_the_move_it_waits_for,
     },
     Entry {
-        name: "an_install_names_the_commit_it_came_from",
-        run: sources::an_install_names_the_commit_it_came_from,
+        name: "a_pinned_ref_names_one_commit",
+        run: sources::a_pinned_ref_names_one_commit,
     },
 ];
 
