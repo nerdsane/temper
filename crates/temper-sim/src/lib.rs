@@ -2149,6 +2149,9 @@ pub struct Sim<M: MakesMachine> {
     kinds_on: Vec<FaultKind>,
     /// The seed's faults while a run started with them held has not begun them ([`Self::start_with_faults_held`]).
     held_faults: Option<Vec<FaultKind>>,
+    /// What each node's engine was configured with as the run began, which a restart under a file table keeps but for
+    /// the actors loaded at once ([`Self::restart_holding_open_files`]).
+    engine: Option<ExecTuning>,
     /// How many asks under the install path's mark are entering a node now (`with_held_pass`).
     passes_open: usize,
     /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
@@ -2272,6 +2275,12 @@ impl<M: MakesMachine> Sim<M> {
     /// says of a node's file table, and nothing of what the node decides.
     pub fn restart_holding_open_files(&mut self, files: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.take(Step::HoldOpenFiles(Some(files)), scenario)?;
+        // A node's program keeps no more actors loaded than its files hold, as `temperd_runtime::node` configures it: the
+        // simulated process has no connections or logs, so its whole file table is its actors'.
+        if let Some(engine) = self.engine.clone() {
+            let loaded_limit = temperd_execution::Config::of_a_node_holding(files).loaded_limit;
+            self.take(Step::UseEngine(ExecTuning { loaded_limit, ..engine }), scenario)?;
+        }
         for node in self.options.nodes.clone() {
             if self.cluster.booted(node) {
                 self.take(Step::Crash(node), scenario)?;
@@ -2470,6 +2479,7 @@ impl<M: MakesMachine> Sim<M> {
             modules_store: None,
             kinds_on: vec![],
             held_faults: None,
+            engine: None,
             passes_open: 0,
             held_refused: None,
         };
@@ -2597,6 +2607,7 @@ impl<M: MakesMachine> Sim<M> {
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
+        sim.engine = Some(engine.clone());
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
         let messaging = MessagingTuning {

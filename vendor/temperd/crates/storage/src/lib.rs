@@ -21,6 +21,11 @@ pub mod node;
 pub mod wal;
 pub mod written;
 
+/// The files one loaded actor's database keeps open: its writer, its reader and its checkpointer each hold the database
+/// and its log, and the three share one file of shared memory. docs/execution.md measured 70,024 files for 10,000
+/// loaded actors, 7.0 each. A node sizes how many actors it keeps loaded by this (v2's own patch, W-kernel-a).
+pub const FILES_PER_LOADED_ACTOR: u64 = 7;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Upload a fresh snapshot after this many change files.

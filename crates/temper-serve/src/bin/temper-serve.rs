@@ -45,7 +45,10 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::limits::{Count, DepthLeft, Milliseconds, RECURSION, STATUS_WAIT_HELD, WAKE_SCAN_EVERY};
+use temper_ir::limits::{
+    Count, DepthLeft, FILES_BESIDE_REQUESTS, Milliseconds, RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD,
+    WAKE_SCAN_EVERY,
+};
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
@@ -939,6 +942,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
             messaging,
+            // A connection for each request the listener takes at once, and what else the node holds beside its actors.
+            files_beside_actors: REQUESTS_AT_ONCE
+                .value()
+                .0
+                .saturating_add(FILES_BESIDE_REQUESTS.value().0),
         },
         given,
         Some(Box::new(hear)),
