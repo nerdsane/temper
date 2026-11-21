@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use temper_sdk::determinism::{Clock, Config, install, scope};
+use temper_sdk::determinism::{Clock, Config, Entropy, install, scope};
 use temperd_execution::actor::{BoardRow, NodeBoard, Shared};
 use temperd_execution::engine::{Engine, Input as EngineInput};
 use temperd_messaging::router::{Input as RouterInput, Router};
@@ -430,6 +430,11 @@ pub struct Tuning {
     /// it, a disk's seed is its node number, as in schedules saved before it existed.
     #[serde(default)]
     pub disk_seed: Option<u64>,
+    /// Seeds what each life of each node draws through the determinism SDK (random values, hash keys), mixed with the
+    /// node and the life. Without it, those draws are seeded by the node and the life alone, as in schedules saved
+    /// before it existed.
+    #[serde(default)]
+    pub draw_seed: Option<u64>,
 }
 impl Tuning {
     /// For a run following a model, or a journal a model will read. No clock moves in
@@ -447,6 +452,7 @@ impl Tuning {
             retry_ms: temperd_ownership::RETRY_MS,
         },
         disk_seed: None,
+        draw_seed: None,
     };
 }
 
@@ -477,11 +483,31 @@ impl Clock for NoClockHere {
     }
 }
 
-/// From now on, in this process, a clock read outside a node's scope panics: what reads time does it on a node, under
-/// that node's own clock, and anything else would read the real one, which no seed drives. Installed once; a later call
-/// changes nothing.
-pub fn forbid_clocks_outside_a_node() {
-    let _ = install(Config::passthrough().with_clock(Arc::new(NoClockHere)));
+/// What a draw outside every node's scope says, under the simulator: it would have drawn from the machine the run is on.
+const NO_ENTROPY_HERE: &str = "entropy was drawn outside every node's scope under the simulator, which draws from the machine";
+
+/// The entropy of no node: what draws from it is code the simulator runs outside a node, which has no seed to draw from.
+#[derive(Debug)]
+struct NoEntropyHere;
+impl Entropy for NoEntropyHere {
+    fn fill(&self, _dst: &mut [u8]) {
+        panic!("{NO_ENTROPY_HERE}")
+    }
+}
+
+/// From now on, in this process, a clock read or a draw (a random value, a seeded collection's hash keys) outside a
+/// node's scope panics: what reads time or draws does it on a node, under that node's own clock and seed, and anything
+/// else would read the real ones, which no seed drives. A draw straight from the machine panics anywhere, a node
+/// included, since the patched getrandom asks these sources first (`temper_sdk::determinism::the_machine_may_draw`).
+/// Installed once; a later call changes nothing.
+pub fn forbid_clocks_and_entropy_outside_a_node() {
+    let nowhere: Arc<dyn Entropy> = Arc::new(NoEntropyHere);
+    let _ = install(
+        Config::passthrough()
+            .with_clock(Arc::new(NoClockHere))
+            .with_entropy(Arc::clone(&nowhere))
+            .with_hash_entropy(nowhere),
+    );
 }
 
 /// A node's clock. Reads go through `Now::sample` under the SDK's scope.
@@ -552,6 +578,9 @@ struct Host<A: SimActor> {
     local: LocalActors,
     exec: exec::Exec<A>,
     clock: Arc<NodeClock>,
+    /// What this life's code reads time and draws through: its node's clock, and a seed of its own for this node and
+    /// this life, which continues from poll to poll.
+    sources: Config,
     /// What this node's program started its actors' code with.
     given: Arc<A::Given>,
     /// What this life of the node keeps for its actors' code.
@@ -582,8 +611,7 @@ impl<A: SimActor> Host<A> {
         Ok(self.local.capture(a, txid, snapshot, self.now().wall_ms)?)
     }
     fn now(&self) -> Now {
-        let clock: Arc<dyn Clock> = self.clock.clone();
-        scope(Config::seeded(0).with_clock(clock), Now::sample)
+        scope(self.sources.clone(), Now::sample)
     }
 }
 
@@ -654,6 +682,8 @@ pub struct Cluster<A: SimActor = TestActor> {
     peers_look_dead: bool,
     /// See [`Tuning::disk_seed`].
     disk_seed: Option<u64>,
+    /// See [`Tuning::draw_seed`].
+    draw_seed: Option<u64>,
     /// Whether the last `Step::Checkpoint` was allowed to run.
     checkpoint_ran: bool,
     /// What every actor's context on every node reaches, unless its node runs one of `releases`.
@@ -800,6 +830,7 @@ impl<A: SimActor> Cluster<A> {
             listing_began: BTreeMap::new(),
             peers_look_dead: false,
             disk_seed: None,
+            draw_seed: None,
             checkpoint_ran: false,
             shared,
             releases: BTreeMap::new(),
@@ -1387,16 +1418,23 @@ impl<A: SimActor> Cluster<A> {
         let rows = h.local.slot(actor)?.observe(|txn| txn.timers())?;
         Ok(Some(rows.into_iter().map(|row| row.name).collect()))
     }
-    /// This, run under this node's own clock, as what runs on that node reads time. A node that never booted has no clock,
-    /// and then what reads one panics, as anywhere outside a node.
+    /// This, run under this node's own clock and this life's draws, as what runs on that node reads time and draws. A
+    /// node that is down runs nothing, and then what reads a clock or draws panics, as anywhere outside a node.
     pub fn on_its_clock<T>(&self, node: u64, work: impl FnOnce() -> T) -> T {
-        match self.clocks.get(&node) {
-            Some(clock) => {
-                let clock: Arc<dyn Clock> = clock.clone();
-                scope(Config::seeded(0).with_clock(clock), work)
-            }
+        match self.nodes.get(&node) {
+            Some(h) => scope(h.sources.clone(), work),
             None => work(),
         }
+    }
+    /// What this node's code draws now through the determinism SDK, as anything the node runs draws it: the next value of
+    /// its life's own stream. None while the node is down, since nothing runs there.
+    #[must_use]
+    pub fn drawn_on(&self, node: u64) -> Option<u64> {
+        let h = self.nodes.get(&node)?;
+        Some(scope(
+            h.sources.clone(),
+            temper_sdk::determinism::rand::random::<u64>,
+        ))
     }
     /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
@@ -1827,6 +1865,7 @@ impl<A: SimActor> Cluster<A> {
                     ..temperd_storage::Config::default()
                 };
                 self.disk_seed = tuning.disk_seed;
+                self.draw_seed = tuning.draw_seed;
                 if tuning.instant_retries {
                     self.config.retry_base_ms = 0;
                     self.config.retry_max_ms = 0;
@@ -2263,6 +2302,11 @@ impl<A: SimActor> Cluster<A> {
         clock.wall_ms.store(reads, Ordering::Relaxed);
         clock.mono_ms.store(0, Ordering::Relaxed);
         let clock = clock.clone();
+        let node_clock: Arc<dyn Clock> = clock.clone();
+        // Each life draws a stream of its own, so a restart does not draw its last life's values again.
+        let life = format!("node {node} life {boots}");
+        let sources = Config::seeded(stream_seed(self.draw_seed.unwrap_or_default(), &life))
+            .with_clock(node_clock);
         let disk = self.disks.entry(node).or_insert_with(|| {
             let disk_clock: Arc<dyn Clock> = clock.clone();
             // A disk that replaces a lost one gets a stream of its own.
@@ -2317,6 +2361,7 @@ impl<A: SimActor> Cluster<A> {
                 local: LocalActors::new(local, "data", self.config),
                 exec: exec::Exec::default(),
                 clock,
+                sources,
                 given: self
                     .given_to
                     .get(&node)

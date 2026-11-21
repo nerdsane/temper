@@ -341,6 +341,7 @@ pub fn storm(c: &mut Cluster, seed: u64, steps: usize) -> Result<(), String> {
     c.step(Step::Configure(Tuning {
         timing: swarm.timing,
         disk_seed: Some(stream_seed(seed, "disk")),
+        draw_seed: Some(stream_seed(seed, "draws")),
         ..tuning_for(seed)
     }))?;
     let mut next_call = 1;

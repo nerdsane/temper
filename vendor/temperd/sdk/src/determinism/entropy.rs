@@ -88,6 +88,11 @@ impl Entropy for SystemEntropy {
     fn fill(&self, dst: &mut [u8]) {
         self.inner.fill(dst);
     }
+
+    #[inline]
+    fn is_the_machines(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

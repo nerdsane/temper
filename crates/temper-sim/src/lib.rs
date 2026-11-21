@@ -2222,6 +2222,45 @@ pub struct Sim<M: MakesMachine> {
     passes_open: usize,
     /// A request of the workload's own the scheduler drew while the faults were held, refused at its step.
     held_refused: Option<(String, usize)>,
+    /// What of its steps this run keeps for replay ([`keep_steps`]), read once as it starts.
+    kept: KeptSteps,
+    /// The lines kept so far, handed to [`take_step_lines`] as the run ends.
+    step_lines: Vec<String>,
+    /// The fault the seed drew last, until its step is taken, so the kept fault list can name it.
+    drawn_now: Option<Step>,
+}
+
+/// What a run keeps of its steps, for replaying it and finding where two runs of one seed part. Only the scenarios
+/// binary's replay modes ask for any; a run keeping nothing does nothing more, and no run's trace changes by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeptSteps {
+    Nothing,
+    /// The run's trace hash before every `DIGEST_EVERY`th transition, and at its end: `at <transition> <hash>`.
+    Digests,
+    /// Each fault the seed drew, as its step is taken: `fault <transition> <step>`.
+    Faults,
+    /// Each step from transition `from` up to `to`, with the trace hash before it: `step <transition> <hash> <step>`.
+    Steps {
+        from: usize,
+        to: usize,
+    },
+}
+
+/// How many transitions apart a run's kept digests are: two runs that part first differ within that many.
+const DIGEST_EVERY: usize = 1_024;
+
+static KEPT_STEPS: Mutex<KeptSteps> = Mutex::new(KeptSteps::Nothing);
+static STEP_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// From now on each run keeps this of its steps, for [`take_step_lines`].
+pub fn keep_steps(kept: KeptSteps) {
+    *KEPT_STEPS.lock().unwrap_or_else(PoisonError::into_inner) = kept;
+}
+
+/// The kept lines of the runs that have ended since this was last called, in the order they were kept. The binary says
+/// them; a run reaches nothing outside itself.
+pub fn take_step_lines() -> Vec<String> {
+    std::mem::take(&mut *STEP_LINES.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Whether each run keeps its fault coverage when it ends. Only the scenarios binary's `--coverage` sets it, so no trace
@@ -2243,6 +2282,14 @@ pub fn take_fault_coverage() -> Vec<String> {
 
 impl<M: MakesMachine> Drop for Sim<M> {
     fn drop(&mut self) {
+        if self.kept == KeptSteps::Digests {
+            self.step_lines
+                .push(format!("at {} {}", self.transitions, self.trace_hash()));
+        }
+        if !self.step_lines.is_empty() {
+            let mut lines = STEP_LINES.lock().unwrap_or_else(PoisonError::into_inner);
+            lines.append(&mut self.step_lines);
+        }
         if KEEP_COVERAGE.load(Ordering::Relaxed) {
             let line = self.fault_coverage();
             COVERAGE.lock().unwrap_or_else(PoisonError::into_inner).push(line);
@@ -2429,8 +2476,9 @@ impl<M: MakesMachine> Sim<M> {
 
     /// Boot the nodes, and let them take their leases.
     pub fn start(seed: u64, options: Options, scenario: &mut impl Scenario) -> Result<Self, Failure> {
-        // Nothing the simulator runs may read the machine's clock: what reads time does it on a node, under its clock.
-        temperd_dst::forbid_clocks_outside_a_node();
+        // Nothing the simulator runs may read the machine's clock or draw from it: what reads time or draws does it on a
+        // node, under its clock and its life's seed.
+        temperd_dst::forbid_clocks_and_entropy_outside_a_node();
         let mut sim = Self {
             cluster: Peeked::new(Cluster::of_actor()),
             seed,
@@ -2557,6 +2605,9 @@ impl<M: MakesMachine> Sim<M> {
             engine: None,
             passes_open: 0,
             held_refused: None,
+            kept: *KEPT_STEPS.lock().unwrap_or_else(PoisonError::into_inner),
+            step_lines: Vec::new(),
+            drawn_now: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
@@ -2660,6 +2711,7 @@ impl<M: MakesMachine> Sim<M> {
             peers_look_dead: false,
             timing,
             disk_seed: Some(stream_seed(seed, "disk")),
+            draw_seed: Some(stream_seed(seed, "draws")),
         };
         let engine = ExecTuning {
             scanner: true,
@@ -2897,6 +2949,14 @@ impl<M: MakesMachine> Sim<M> {
             return Ok(());
         }
         self.a_fault_between(scenario)
+    }
+
+    /// What this node's code draws now through the determinism SDK, as anything the node runs draws it: the next value of
+    /// its life's own stream. None while the node is down, since nothing runs there. For C-17's check that what a node
+    /// draws follows the run's seed, the node and its life, and that each draw goes on from the one before.
+    #[must_use]
+    pub fn drawn_on(&self, node: u64) -> Option<u64> {
+        self.cluster.drawn_on(node)
     }
 
     /// Runs what a node does outside any handler, such as a call through the door, on a node the seed
@@ -4107,7 +4167,9 @@ impl<M: MakesMachine> Sim<M> {
             return None;
         }
         self.moves_before_a_draw = self.options.work_between_faults;
-        self.fault_step()
+        let step = self.fault_step();
+        self.drawn_now.clone_from(&step);
+        step
     }
     /// A fault on this transition, if the seed draws one and one can happen now. Faults come per
     /// transition, so they are no likelier when little else can happen, except that while a node
@@ -5042,6 +5104,31 @@ impl<M: MakesMachine> Sim<M> {
         }
         Ok(())
     }
+    /// What [`keep_steps`] asked this run to keep of the step about to be taken as its next transition.
+    fn keep_step(&mut self, step: &Step) {
+        let at = self.transitions + 1;
+        let drawn = self.drawn_now.take().is_some_and(|drawn| drawn == *step);
+        match self.kept {
+            KeptSteps::Nothing => {}
+            KeptSteps::Digests => {
+                if self.transitions.is_multiple_of(DIGEST_EVERY) {
+                    let line = format!("at {} {}", self.transitions, self.trace_hash());
+                    self.step_lines.push(line);
+                }
+            }
+            KeptSteps::Faults => {
+                if drawn {
+                    self.step_lines.push(format!("fault {at} {step:?}"));
+                }
+            }
+            KeptSteps::Steps { from, to } => {
+                if (from..to).contains(&at) {
+                    let line = format!("step {at} {} {step:?}", self.trace_hash());
+                    self.step_lines.push(line);
+                }
+            }
+        }
+    }
     fn failure(&self, message: String) -> Failure {
         Failure {
             seed: self.seed,
@@ -5403,6 +5490,7 @@ impl<M: MakesMachine> Sim<M> {
         let rolls_own = matches!(step, Step::Crash(n) if self.roll_is_stopping(n));
         let harms_before = self.cluster.landed.len();
         self.note_step(&step);
+        self.keep_step(&step);
         self.trace.absorb(&step);
         self.transitions += 1;
         let up = self.options.nodes.iter().copied().filter(|n| self.cluster.booted(*n));

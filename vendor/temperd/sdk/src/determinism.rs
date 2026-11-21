@@ -109,6 +109,13 @@ pub struct LogicalClock {
 pub trait Entropy: fmt::Debug + Send + Sync {
     /// Fill `dst` with random bytes.
     fn fill(&self, dst: &mut [u8]);
+
+    /// Whether this source is the machine's own, so that code which draws from the machine directly (the OS's
+    /// random source, through `getrandom`) draws what this would. Only [`SystemEntropy`] is.
+    #[inline]
+    fn is_the_machines(&self) -> bool {
+        false
+    }
 }
 
 /// A deterministic generator: the same seed always yields the same sequence.
@@ -222,6 +229,13 @@ impl Config {
         self.entropy = entropy;
         self
     }
+
+    /// Replace the source of seeded collections' hash keys, keeping the rest of the configuration.
+    #[inline]
+    pub fn with_hash_entropy(mut self, entropy: Arc<dyn Entropy>) -> Self {
+        self.hash_entropy = Some(entropy);
+        self
+    }
 }
 
 /// Returned by [`install`] when a process-wide configuration already exists.
@@ -300,6 +314,22 @@ where
     let mut pinned_future = pin!(future);
     // Keep the scope guard inside each poll, never across an await point.
     poll_fn(move |cx| scope(config.clone(), || pinned_future.as_mut().poll(cx))).await
+}
+
+/// Whether code may draw from the machine's own random source directly, as `getrandom` does: only where the
+/// configuration in effect draws from it too, as passthrough does. A seeded configuration, or one whose entropy panics,
+/// says no, so a draw that would go around it is refused instead of making the run depend on the machine.
+#[must_use]
+#[inline]
+pub fn the_machine_may_draw() -> bool {
+    // A draw while this thread's locals are torn down sees no scope, as `config` would see none.
+    let scoped = SCOPED
+        .try_with(|stack| stack.borrow().last().cloned())
+        .ok()
+        .flatten();
+    scoped
+        .or_else(|| INSTALLED.get().cloned())
+        .is_none_or(|config| config.entropy.is_the_machines())
 }
 
 /// The configuration in effect, or `None` if nothing is installed.
