@@ -7,3 +7,4 @@ files its process may open (temperd's `Config::of_a_node`). Run on W-kernel-a's 
 ## A node holds more records than its open files (S-CLUSTER-06)
 
 scenario=a_node_holds_more_records_than_its_open_files seed=0 commit=b389b0aec31b57c269e08f13b2a59bc0dff778b9 assertion=transition 4232: the nodes' disks refused 144 opens for a full file table of 112: a node held more actors loaded than its files allow (18 on one at the end)
+scenario=a_node_holds_more_records_than_its_open_files seed=0 commit=36220b14bf060acec51a41133179fcf0df25eda6 assertion=transition 2089: 32 of the 48 records' first moves committed in 6 sends, under a file table of 112

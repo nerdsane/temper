@@ -27,6 +27,8 @@ use rustls::client::{ClientConnectionData, Resumption, UnbufferedClientConnectio
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::ServerName;
 use rustls::time_provider::{DefaultTimeProvider, TimeProvider};
+
+use crate::sign::StoreKeys;
 use rustls::unbuffered::{
     ConnectionState, EncodeError, EncodeTlsData, EncryptError, InsufficientSizeError, WriteTraffic,
 };
@@ -149,7 +151,7 @@ mod target {
         }
 
         /// As a `Host` header says it.
-        pub(super) fn authority(&self) -> String {
+        pub(crate) fn authority(&self) -> String {
             let host = if self.host.contains(':') {
                 format!("[{}]", self.host)
             } else {
@@ -324,28 +326,64 @@ pub struct Client {
     network: Box<dyn Network>,
     /// What every `https` connection is guarded by, a copy of it for each, or why none can be.
     guard: Result<ClientConfig, NetError>,
+    /// The clock its TLS reads, which a signed request's time is read from too.
+    calendar: Arc<dyn TimeProvider>,
+    /// The keys it signs each request with, when it calls an S3 store that wants them (the vault's, S-DOOR-03).
+    signs: Option<StoreKeys>,
 }
 
 impl Client {
     /// The client a node uses: this host's OS network, and rustls's standard provider, trusting exactly these
     /// authorities, which its operator names in one file. With none, no `https` target is reached.
     pub fn on_this_host(trusted: &Authorities) -> Self {
-        let crypto = Arc::new(rustls::crypto::ring::default_provider());
+        let (crypto, calendar) = (
+            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(DefaultTimeProvider),
+        );
         Self {
             network: Box::new(OsNetwork),
-            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
+            guard: guard_of(crypto, calendar.clone(), trusted.0.clone()),
+            calendar,
+            signs: None,
         }
     }
 
     /// The client over another world's network, such as the simulator's, with the TLS that world gives.
     pub fn over(network: Box<impl World + 'static>) -> Self {
-        let guard = guard_of(network.crypto(), network.calendar(), network.authorities());
-        Self { network, guard }
+        let calendar = network.calendar();
+        let guard = guard_of(network.crypto(), calendar.clone(), network.authorities());
+        Self {
+            network,
+            guard,
+            calendar,
+            signs: None,
+        }
+    }
+
+    /// This client signing each request it sends with these keys, by the clock its TLS reads.
+    #[must_use]
+    pub fn signing_with(self, keys: StoreKeys) -> Self {
+        Self {
+            signs: Some(keys),
+            ..self
+        }
     }
 
     /// Sends one request and reads its whole reply.
     pub async fn send(&self, request: &Request<'_>, bounds: Bounds) -> Result<Reply, ClientError> {
-        let head = head_of(request)?;
+        let head = match &self.signs {
+            None => head_of(request)?,
+            Some(keys) => {
+                let now = (self.calendar.current_time()).ok_or(malformed("the clock a signed request is made at"))?;
+                let signed = keys.headers(request.method, request.target, request.body, now.as_secs());
+                let mut headers = request.headers.to_vec();
+                headers.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
+                head_of(&Request {
+                    headers: &headers,
+                    ..*request
+                })?
+            }
+        };
         let step = bounds.step.value();
         let mut stream = self.connect(request.target, bounds).await?;
         stream.send(&head, step).await.map_err(ClientError::Lost)?;

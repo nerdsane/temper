@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# What a node's open files come to as its records grow, measured on the production machine on production nodes over
+# the pinned runtime's own engine and its simulated disk, whose file table counts each file SQLite opens. Each node may
+# hold a file table too small for every record's store, and clients move more records each run: the most files a node
+# held open at once stays within its table whatever the records come to, no open is refused for a full one, every move
+# commits, and a node put idle actors out to make room. The production node's share of its table is printed beside.
+# Exit 1 means a budget is broken, and exit 2 means this could not run.
+# covers = ["S-CLUSTER-06"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/open-files", "vendor"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# What it links is what checks/10-build built, with the features `cargo build --workspace` settles, as temper-v2 dst
+# builds the scenarios: cargo finds it fresh, so nothing builds again. Each library is named by its own file under deps/,
+# which no other build of these features writes while this reads it.
+debug="$(mkdir -p "${CARGO_TARGET_DIR:-target}" && cd "${CARGO_TARGET_DIR:-target}" && pwd)/debug"
+externs=($(cargo build -q --locked --workspace --lib --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_ir", "temper_step", "temper_kernel", "temper_sim"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rmeta") and "/deps/" in built:
+            print("--extern", name + "=" + built[: -len(".rmeta")] + ".rlib")
+')) || exit 2
+if [ "${#externs[@]}" -ne 8 ]; then
+    echo "open-files: cargo named ${#externs[@]} of the 8 words linking the four libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -o "$built/measure" -L "dependency=$debug/deps" "${externs[@]}" \
+    checks/open-files/measure.rs || exit 2
+"$built/measure"

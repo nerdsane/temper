@@ -25,6 +25,7 @@ mod inv_no_gap;
 mod inv_no_panic;
 mod inv_nonces;
 mod inv_outside;
+mod inv_pointer;
 mod inv_policy;
 mod inv_reads;
 mod inv_status_timers;

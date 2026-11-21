@@ -44,11 +44,19 @@
 //! audience a credential presents from its claims, as the caller wrote them (scenarios/suite/caller.rs); whether its
 //! signature verifies is the door's.
 //!
-//! It names no SPEC promise in `covers()` until another hand's plant of S-AUTH-02's own defect is caught against it at
-//! main's tip. plantwriter-2's plant of that defect, the request's tenant taken from its `X-Tenant-Id` header instead of
+//! plantwriter-2's plant of S-AUTH-02's own defect, the request's tenant taken from its `X-Tenant-Id` header instead of
 //! the verified issuer's binding (held on work/suite-plants-2-auth), broke it first on storm seed 6 at 61de4d1e2, and on
 //! none of seeds 0, 1, 2, 6, 16, 35, 54 and 56 at e60b278ae, where seed 6's one try naming another tenant was answered
-//! 503 under the seed's faults.
+//! 503 under the seed's faults: (b) waits on tries naming another tenant, which the storm sends on few seeds. It names
+//! S-AUTH-02 in `covers()` on v2-dst-claims's plant (plants/S-AUTH-02/a-node-answers-whose-from-the-first-claim-it-kept),
+//! a node's kept answer to "whose is this pair" taken from the first claim it kept, not the one for the pair asked, so a
+//! tenant's caller has its binding read in another tenant's log: (a') broke first on each of the tenants storm's clean
+//! seeds 0 to 3 at f53e94bf, on a sign-in's `POST /apps` (`temper-v2 plant`, 21 November). What that plant shows is
+//! (a) and (a'); (b) and (c) are judged and have no plant behind them yet.
+//! check = "tenants_and_sign_in_hold_through_a_storm"
+//! invariant = "a_caller_acts_in_its_issuers_tenant"
+//! covers = ["S-AUTH-02"] owner = "suite-tenant-auth"
+//! route = "dst"
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -142,7 +150,7 @@ impl Invariant for ActsInItsTenant {
         "a_caller_acts_in_its_issuers_tenant"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-AUTH-02"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)

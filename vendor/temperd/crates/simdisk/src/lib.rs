@@ -124,6 +124,8 @@ struct State {
     open_handles: u64,
     /// Opens refused because the file table was full, since the last time someone asked.
     refused_opens: u64,
+    /// The most handles open at once since the file table was last set (v2's own patch, W-kernel-a).
+    open_handles_most: u64,
 }
 
 /// How a read of a file would go wrong now (`SimDisk::reads_go_wrong`), as `x_read` decides it, in its order.
@@ -392,7 +394,14 @@ impl SimDisk {
     /// From now on the node's process holds at most `most` handles open at once, as a file table of that size does, or
     /// with `None` any number. It stays so through crashes and power losses, as the process's limit does.
     pub fn hold_open_files(&self, most: Option<u64>) {
-        self.inner.lock().open_files_most = most;
+        let mut state = self.inner.lock();
+        state.open_files_most = most;
+        state.open_handles_most = state.open_handles;
+    }
+    /// The most handles the node's process held open at once since its file table was last set
+    /// ([`Self::hold_open_files`]), the files SQLite's shared memory holds among them.
+    pub fn most_open_handles(&self) -> u64 {
+        self.inner.lock().open_handles_most
     }
     /// How many opens this disk has refused because the file table was full, since the last time someone asked.
     pub fn take_refused_opens(&self) -> u64 {
@@ -937,6 +946,7 @@ unsafe extern "C" fn x_shm_map(
                     return ffi::SQLITE_CANTOPEN;
                 }
                 state.open_handles += 1;
+                state.open_handles_most = state.open_handles_most.max(state.open_handles);
             }
             let shm = state.shm.entry(path.to_owned()).or_default();
             shm.charged = true;
@@ -1083,6 +1093,7 @@ unsafe extern "C" fn v_open(
         }
         state.files.entry(path.clone()).or_default();
         state.open_handles += 1;
+        state.open_handles_most = state.open_handles_most.max(state.open_handles);
         state.next_handle += 1;
         (path, state.next_handle, state.generation)
     };

@@ -1,4 +1,4 @@
-check: a_storm_holds_every_invariant
+check: follow_ons_hold_through_a_storm
 why: S-AUTH-07: a follow-on's move must be decided with the principal its causing commit stored, and no app's follow-on ever acts as the platform; here the policy side that mints each write's Authorized asks the door about a move a message delivers as the platform, so a desk's take or a runner's path the app's policy permits is refused.
 invariant: policy_holds
 by: plantwriter

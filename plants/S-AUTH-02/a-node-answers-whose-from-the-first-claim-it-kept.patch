@@ -1,0 +1,18 @@
+check: tenants_and_sign_in_hold_through_a_storm
+invariant: a_caller_acts_in_its_issuers_tenant
+by: v2-dst-claims
+why: S-AUTH-02: a credential counts only against the issuer bound to one tenant, and the request then acts only in that tenant. The patch makes a node's kept answers to the door's first ask (whose an issuer and audience pair is) come from the first claim it kept, whichever pair is asked, instead of the claim for that pair's own body. After the node has kept one tenant's claim, every other tenant's caller (and the platform's) is told the first tenant's id and log, so its shell reads the caller's own pair's binding (ReadBinding) in another tenant's platform log. The invariant's (a) sees an ask of another tenant's log and (a') sees a binding read in a log of a tenant whose claim does not name the pair, on any seed where a second tenant's caller reaches a node that already kept a claim, whatever the answer to that ask (it is a NoSuch refusal, so nothing is done and no other invariant sees it).
+
+diff --git a/crates/temper-kernel/src/caller.rs b/crates/temper-kernel/src/caller.rs
+index dce46e1..40a2f29 100644
+--- a/crates/temper-kernel/src/caller.rs
++++ b/crates/temper-kernel/src/caller.rs
+@@ -263,7 +263,7 @@ impl NodeClaims {
+     /// time its ask was sent is within its window.
+     pub fn reply_to(&self, actor: &str, body: &[u8], claim: bool, fresh: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+         if claim {
+-            return self.heard.get(&mint_cluster())?.replies.get(body).cloned();
++            return self.heard.get(&mint_cluster())?.replies.values().next().cloned();
+         }
+         let tenant = is_a_fact_ask(body).then(|| self.tenant_of(actor)).flatten()?;
+         let heard = self.tenants.get(&tenant)?.replies.get(body)?;
