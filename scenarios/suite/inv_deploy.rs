@@ -15,9 +15,14 @@
 //! since the last, against the counts the looks before it kept, as inv_commit and inv_reads read it: each look decoding
 //! every ask again cost a third of a passing storm seed's time (run/logs/storm-slowdown/). The end look counts every
 //! ask from the first, as before.
+//!
+//! It names S-WORK-04 alone. It reads only how many times a deploy's request asks, so no defect of S-EVOLVE-03's own,
+//! a pointer flipped from the wrong parent or two flips from one, can break it. S-EVOLVE-03 is judged by
+//! a_deploy_flips_from_its_parent (inv_pointer.rs), which reads the control log's pointers (taken out here by
+//! v2-dst-claims, as kernel-a asked, 21 November).
 //! check = "a_storm_holds_every_invariant"
 //! invariant = "a_deploy_asks_once"
-//! covers = ["S-WORK-04", "S-EVOLVE-03"] owner = "kernel-names"
+//! covers = ["S-WORK-04"] owner = "kernel-names"
 //! route = "dst"
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -47,7 +52,7 @@ impl Invariant for ADeployAsksOnce {
         "a_deploy_asks_once"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-WORK-04", "S-EVOLVE-03"]
+        &["S-WORK-04"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let mut so_far = self.so_far.try_borrow_mut().map_err(|_| Broken {
