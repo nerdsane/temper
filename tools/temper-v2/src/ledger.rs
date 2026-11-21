@@ -552,7 +552,9 @@ fn finding_number_cases() -> (usize, Vec<String>) {
     for (text, clashes) in cases {
         let told = findings_numbered_twice(text).len();
         if told != clashes {
-            broken.push(format!("the findings' numbers: {text:?} told {told} clashes, and it has {clashes}"));
+            broken.push(format!(
+                "the findings' numbers: {text:?} told {told} clashes, and it has {clashes}"
+            ));
         }
     }
     (cases.len(), broken)
