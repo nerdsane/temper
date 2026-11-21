@@ -93,6 +93,10 @@ pub enum Route {
         app: AppId,
         set: Name,
     },
+    /// The app's changes after a position of its index, held until there are some (S-READ-06, S-WORK-04).
+    Events {
+        app: AppId,
+    },
     NotServedYet {
         app: AppId,
         what: &'static str,
@@ -143,6 +147,7 @@ impl Route {
             | Self::History { app, .. }
             | Self::Described { app, .. }
             | Self::List { app, .. }
+            | Self::Events { app }
             | Self::NotServedYet { app, .. }
             | Self::AppStatus { app, .. } => Some(*app),
             Self::Status { app, .. } => *app,
@@ -264,7 +269,7 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     app,
                     proposal: proposal.parse().ok()?,
                 }),
-                [RECORDS, EVENTS] => not_yet("the app's event stream"),
+                [RECORDS, EVENTS] => Some(Route::Events { app }),
                 [RECORDS, one] => {
                     let one = decoded(one)?;
                     if one.contains('(') {

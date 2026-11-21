@@ -5,6 +5,7 @@ use temper_ir::limits::{
     RECURSION,
 };
 use temper_ir::values::{Name, Type};
+use temper_kernel::commit::index::{Compared, Filter, Literal as Given};
 
 use crate::ApiAnswer;
 use crate::refusal::{Status, refused_naming, refused_past};
@@ -20,6 +21,10 @@ pub const COUNT: &str = "$count";
 pub const EXPAND: &str = "$expand";
 const CURSOR: &str = "$skiptoken";
 const FROM: &str = "from";
+/// The record type a page of changes is of.
+pub const SET: &str = "set";
+/// The index's position a page of changes starts after.
+pub const AFTER: &str = "after";
 pub const CHECK_ONLY: &str = "check_only";
 
 const WORD_TRUE: &str = "true";
@@ -132,12 +137,15 @@ enum Literal {
     Text,
     Number,
     Yes,
+    Null,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Comparison {
     field: String,
     literal: Literal,
+    /// A text search, which only a text field takes.
+    searches: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +160,67 @@ pub struct ListAsk {
     compared: Vec<Comparison>,
     ordered: Vec<String>,
     expanded: Vec<Expansion>,
+    /// What its app's index reads of it.
+    index: Box<IndexParts>,
+}
+
+/// What a list's index reads of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct IndexParts {
+    /// The filter as the index reads it, its literals kept (S-READ-04).
+    filter: Option<Filter>,
+    /// Each field to order by, and whether downward.
+    order: Vec<(String, bool)>,
+    top: Option<u64>,
+    count: bool,
+    /// Where the page asked for starts: the cursor a page before it named, as bytes.
+    after: Option<Vec<u8>>,
+    /// The options as given but the cursor, each written back as a query's part, for the next page's link.
+    query: Vec<(String, String)>,
+}
+
+/// What a list asks of its app's index, held to the IR already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexAsk {
+    pub filter: Option<Filter>,
+    pub order: Vec<(String, bool)>,
+    pub top: u64,
+    pub count: bool,
+    pub after: Option<Vec<u8>>,
+    /// The link to the page after a cursor, as `?<query>&$skiptoken=` before it.
+    pub next_before: String,
+}
+
+/// The bytes a cursor names, written as lower-case hex.
+fn cursor_bytes(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() || text.len().checked_rem(2) != Some(0) {
+        return None;
+    }
+    let digit = |letter: u8| match letter {
+        b'0'..=b'9' => letter.checked_sub(b'0'),
+        b'a'..=b'f' => letter.checked_sub(b'a').and_then(|at| at.checked_add(10)),
+        _ => None,
+    };
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| match pair {
+            [high, low] => Some(digit(*high)?.checked_mul(16)?.checked_add(digit(*low)?)?),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A query's part, written as a URL takes it: what is not a letter, a digit or `-._~$` goes as `%XX`.
+fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'$' | b'\'') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 pub const LIST_OPTIONS: &[&str] = &[SELECT, FILTER, ORDER, TOP, COUNT, EXPAND, CURSOR];
@@ -159,14 +228,20 @@ pub const LIST_OPTIONS: &[&str] = &[SELECT, FILTER, ORDER, TOP, COUNT, EXPAND, C
 impl ListAsk {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
         options.only(LIST_OPTIONS)?;
-        if options.value(CURSOR).is_some() {
-            return Err(invalid_cursor());
-        }
-        if let Some(top) = options.value(TOP) {
-            let rows = top.parse::<u64>().map_err(|_| bad_value(TOP))?;
+        let after = match options.value(CURSOR) {
+            Some(text) => Some(cursor_bytes(text).ok_or_else(invalid_cursor)?),
+            None => None,
+        };
+        let mut top = None;
+        if let Some(text) = options.value(TOP) {
+            let rows = text.parse::<u64>().map_err(|_| bad_value(TOP))?;
+            if rows == 0 {
+                return Err(bad_value(TOP));
+            }
             if PAGE_ROWS.within(Count(rows)).is_err() {
                 return Err(past_limit("top_past_its_limit", TOP, PAGE_ROWS));
             }
+            top = Some(rows);
         }
         if !matches!(options.value(COUNT), None | Some(WORD_TRUE | WORD_FALSE)) {
             return Err(bad_value(COUNT));
@@ -180,29 +255,95 @@ impl ListAsk {
             return Err(bad_value(SELECT));
         }
         let mut ordered = Vec::new();
+        let mut order = Vec::new();
         for item in list(ORDER) {
             let mut words = item.split_whitespace();
             let (field, way) = (words.next(), words.next());
             let way_is_one = matches!(way, None | Some("asc" | "desc"));
             match field {
-                Some(field) if way_is_one && words.next().is_none() => ordered.push(field.to_owned()),
+                Some(field) if way_is_one && words.next().is_none() => {
+                    ordered.push(field.to_owned());
+                    order.push((field.to_owned(), way == Some("desc")));
+                }
                 Some(_) | None => return Err(bad_value(ORDER)),
             }
         }
-        let compared = match options.value(FILTER) {
-            Some(text) => comparisons_of(text)?,
-            None => Vec::new(),
+        let (compared, filter) = match options.value(FILTER) {
+            Some(text) => {
+                let (compared, filter) = comparisons_of(text)?;
+                (compared, Some(filter))
+            }
+            None => (Vec::new(), None),
         };
         let expanded = match options.value(EXPAND) {
             Some(text) => expansions_of(text)?,
             None => Vec::new(),
         };
+        let query = options
+            .given
+            .iter()
+            .filter(|(name, _)| name != CURSOR)
+            .cloned()
+            .collect();
         Ok(Self {
             select,
             compared,
             ordered,
             expanded,
+            index: Box::new(IndexParts {
+                filter,
+                order,
+                top,
+                count: options.value(COUNT) == Some(WORD_TRUE),
+                after,
+                query,
+            }),
         })
+    }
+
+    /// What this list asks of its app's index.
+    #[must_use]
+    pub fn of_the_index(&self) -> IndexAsk {
+        let parts = &self.index;
+        let mut next_before = String::from("?");
+        for (name, value) in &parts.query {
+            next_before.push_str(&encoded(name));
+            next_before.push('=');
+            next_before.push_str(&encoded(value));
+            next_before.push('&');
+        }
+        next_before.push_str(CURSOR);
+        next_before.push('=');
+        IndexAsk {
+            filter: parts.filter.clone(),
+            order: parts.order.clone(),
+            top: parts.top.unwrap_or(PAGE_ROWS.value().0),
+            count: parts.count,
+            after: parts.after.clone(),
+            next_before,
+        }
+    }
+
+    /// A page of changes asks a record type, a filter, how many rows and the position it starts after; a list's
+    /// other options it refuses as unknown.
+    pub fn of_changes(options: &Options) -> Result<(Name, Self, Option<u64>), ApiAnswer> {
+        options.only(&[SET, FILTER, TOP, AFTER])?;
+        let set = options
+            .value(SET)
+            .ok_or_else(|| refused_naming(Status::Malformed, "missing_query_option", SET))?;
+        let set = Name::parse(set).map_err(|_| bad_value(SET))?;
+        let after = match options.value(AFTER) {
+            Some(text) => Some(text.parse::<u64>().map_err(|_| bad_value(AFTER))?),
+            None => None,
+        };
+        let kept: Vec<(String, String)> = options
+            .given
+            .iter()
+            .filter(|(name, _)| name == FILTER || name == TOP)
+            .cloned()
+            .collect();
+        let ask = Self::of(&Options { given: kept })?;
+        Ok((set, ask, after))
     }
 
     pub fn select(&self) -> &[String] {
@@ -214,7 +355,7 @@ impl ListAsk {
     }
 
     pub fn is_plain(&self) -> bool {
-        *self == Self::default()
+        self.select.is_empty() && self.compared.is_empty() && self.ordered.is_empty() && self.expanded.is_empty()
     }
 
     pub fn held_to(&self, app: &App, record: &Record) -> Result<(), ApiAnswer> {
@@ -228,7 +369,11 @@ impl ListAsk {
         }
         for comparison in &self.compared {
             indexed(record, &comparison.field)?;
-            if !literal_fits(record, comparison) {
+            let searchable = field_named(record, &comparison.field).is_some_and(|field| matches!(field.ty, Type::Text));
+            if comparison.searches && !searchable {
+                return Err(refused_naming(Status::Malformed, "not_a_text_field", &comparison.field));
+            }
+            if !comparison.searches && !literal_fits(record, comparison) {
                 return Err(bad_value(FILTER));
             }
         }
@@ -259,6 +404,9 @@ fn indexed(record: &Record, name: &str) -> Result<(), ApiAnswer> {
 }
 
 fn literal_fits(record: &Record, comparison: &Comparison) -> bool {
+    if comparison.literal == Literal::Null {
+        return true;
+    }
     let name = comparison.field.as_str();
     if name == ROW_ID {
         return comparison.literal == Literal::Text;
@@ -279,13 +427,13 @@ fn literal_fits(record: &Record, comparison: &Comparison) -> bool {
     }
 }
 
-fn comparisons_of(text: &str) -> Result<Vec<Comparison>, ApiAnswer> {
+fn comparisons_of(text: &str) -> Result<(Vec<Comparison>, Filter), ApiAnswer> {
     let mut reader = FilterReader {
         words: filter_words(text).ok_or_else(|| bad_value(FILTER))?,
         at: 0,
         found: Vec::new(),
     };
-    reader
+    let filter = reader
         .either(DepthLeft::of(RECURSION))
         .ok_or_else(|| bad_value(FILTER))?;
     if reader.words.get(reader.at).is_some() {
@@ -295,15 +443,16 @@ fn comparisons_of(text: &str) -> Result<Vec<Comparison>, ApiAnswer> {
     if FILTER_TERMS.within(Count(terms)).is_err() {
         return Err(past_limit("filter_past_its_bounds", FILTER, FILTER_TERMS));
     }
-    Ok(reader.found)
+    Ok((reader.found, filter))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FilterWord {
     Plain(String),
-    Quoted,
+    Quoted(String),
     Open,
     Close,
+    Comma,
 }
 
 fn filter_words(text: &str) -> Option<Vec<FilterWord>> {
@@ -314,21 +463,25 @@ fn filter_words(text: &str) -> Option<Vec<FilterWord>> {
             ' ' | '\t' => {}
             '(' => words.push(FilterWord::Open),
             ')' => words.push(FilterWord::Close),
+            ',' => words.push(FilterWord::Comma),
             '\'' => {
+                let mut quoted = String::new();
                 loop {
-                    if letters.next()? == '\'' {
+                    let letter = letters.next()?;
+                    if letter == '\'' {
                         if letters.peek() != Some(&'\'') {
                             break;
                         }
                         letters.next();
                     }
+                    quoted.push(letter);
                 }
-                words.push(FilterWord::Quoted);
+                words.push(FilterWord::Quoted(quoted));
             }
             first => {
                 let mut word = String::from(first);
                 while let Some(next) = letters.peek().copied() {
-                    if matches!(next, ' ' | '\t' | '(' | ')' | '\'') {
+                    if matches!(next, ' ' | '\t' | '(' | ')' | '\'' | ',') {
                         break;
                     }
                     word.push(next);
@@ -360,52 +513,145 @@ impl FilterReader {
         found
     }
 
-    fn either(&mut self, depth: DepthLeft) -> Option<()> {
+    fn either(&mut self, depth: DepthLeft) -> Option<Filter> {
         let below = depth.deeper().ok()?;
-        self.all_terms(below.child())?;
+        let mut any = vec![self.all_terms(below.child())?];
         while self.past_keyword("or") {
-            self.all_terms(below.child())?;
+            any.push(self.all_terms(below.child())?);
         }
-        Some(())
+        Some(if any.len() == 1 {
+            any.pop()?
+        } else {
+            Filter::Either(any)
+        })
     }
 
-    fn all_terms(&mut self, depth: DepthLeft) -> Option<()> {
+    fn all_terms(&mut self, depth: DepthLeft) -> Option<Filter> {
         let below = depth.deeper().ok()?;
-        self.term(below.child())?;
+        let mut every = vec![self.term(below.child())?];
         while self.past_keyword("and") {
-            self.term(below.child())?;
+            every.push(self.term(below.child())?);
         }
-        Some(())
+        Some(if every.len() == 1 {
+            every.pop()?
+        } else {
+            Filter::Every(every)
+        })
     }
 
-    fn term(&mut self, depth: DepthLeft) -> Option<()> {
+    fn next_is(&self, word: &FilterWord) -> bool {
+        self.words.get(self.at) == Some(word)
+    }
+
+    /// One literal, as a filter writes it: a quoted text, `true` or `false`, a whole number, or `null`.
+    fn literal(&mut self) -> Option<(Literal, Given)> {
+        let read = match self.words.get(self.at)? {
+            FilterWord::Quoted(text) => (Literal::Text, Given::Text(text.clone())),
+            FilterWord::Plain(word) if word == WORD_TRUE => (Literal::Yes, Given::Yes(true)),
+            FilterWord::Plain(word) if word == WORD_FALSE => (Literal::Yes, Given::Yes(false)),
+            FilterWord::Plain(word) if word == "null" => (Literal::Null, Given::Null),
+            FilterWord::Plain(word) => (Literal::Number, Given::Number(word.parse::<i128>().ok()?)),
+            FilterWord::Open | FilterWord::Close | FilterWord::Comma => return None,
+        };
+        self.advance();
+        Some(read)
+    }
+
+    fn term(&mut self, depth: DepthLeft) -> Option<Filter> {
         let below = depth.deeper().ok()?;
-        if matches!(self.words.get(self.at), Some(FilterWord::Open)) {
+        if self.next_is(&FilterWord::Open) {
             self.advance();
-            self.either(below.child())?;
-            let closes = matches!(self.words.get(self.at), Some(FilterWord::Close));
+            let inside = self.either(below.child())?;
+            let closes = self.next_is(&FilterWord::Close);
             self.advance();
-            return closes.then_some(());
+            return closes.then_some(inside);
         }
-        let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
+        if self.past_keyword("not") {
+            return Some(Filter::Not(alloc_box(self.term(below.child())?)));
+        }
+        let Some(FilterWord::Plain(word)) = self.words.get(self.at).cloned() else {
             return None;
         };
         self.advance();
+        // `contains(field, 'text')`: a text field holds this text, ignoring case.
+        if word == "contains" {
+            (self.next_is(&FilterWord::Open)).then_some(())?;
+            self.advance();
+            let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
+                return None;
+            };
+            self.advance();
+            self.next_is(&FilterWord::Comma).then_some(())?;
+            self.advance();
+            let Some(FilterWord::Quoted(text)) = self.words.get(self.at).cloned() else {
+                return None;
+            };
+            self.advance();
+            self.next_is(&FilterWord::Close).then_some(())?;
+            self.advance();
+            self.found.push(Comparison {
+                field: field.clone(),
+                literal: Literal::Text,
+                searches: true,
+            });
+            return Some(Filter::Contains { field, text });
+        }
+        let field = word;
         let Some(FilterWord::Plain(operator)) = self.words.get(self.at).cloned() else {
             return None;
         };
         self.advance();
-        matches!(operator.as_str(), "eq" | "ne" | "gt" | "ge" | "lt" | "le").then_some(())?;
-        let literal = match self.words.get(self.at)? {
-            FilterWord::Quoted => Literal::Text,
-            FilterWord::Plain(word) if word == WORD_TRUE || word == WORD_FALSE => Literal::Yes,
-            FilterWord::Plain(word) if word.parse::<i128>().is_ok() => Literal::Number,
-            FilterWord::Plain(_) | FilterWord::Open | FilterWord::Close => return None,
+        // `field in ('a', 'b')`: the field is one of these.
+        if operator == "in" {
+            self.next_is(&FilterWord::Open).then_some(())?;
+            self.advance();
+            let mut among = Vec::new();
+            loop {
+                let (literal, given) = self.literal()?;
+                self.found.push(Comparison {
+                    field: field.clone(),
+                    literal,
+                    searches: false,
+                });
+                among.push(given);
+                if self.next_is(&FilterWord::Comma) {
+                    self.advance();
+                    continue;
+                }
+                self.next_is(&FilterWord::Close).then_some(())?;
+                self.advance();
+                return Some(Filter::Within { field, among });
+            }
+        }
+        let compared = match operator.as_str() {
+            "eq" => Compared::Eq,
+            "ne" => Compared::Ne,
+            "gt" => Compared::Gt,
+            "ge" => Compared::Ge,
+            "lt" => Compared::Lt,
+            "le" => Compared::Le,
+            _ => return None,
         };
-        self.advance();
-        self.found.push(Comparison { field, literal });
-        Some(())
+        let (literal, given) = self.literal()?;
+        let ordering_of_null = literal == Literal::Null && !matches!(compared, Compared::Eq | Compared::Ne);
+        if ordering_of_null {
+            return None;
+        }
+        self.found.push(Comparison {
+            field: field.clone(),
+            literal,
+            searches: false,
+        });
+        Some(Filter::Compare {
+            field,
+            compared,
+            literal: given,
+        })
     }
+}
+
+fn alloc_box(filter: Filter) -> Box<Filter> {
+    Box::new(filter)
 }
 
 fn expansions_of(text: &str) -> Result<Vec<Expansion>, ApiAnswer> {

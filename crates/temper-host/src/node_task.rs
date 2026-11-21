@@ -17,8 +17,9 @@ use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, Milliseconds};
+use temper_ir::limits::{Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, Milliseconds};
 use temper_ir::values::{Name, Value};
+use temper_kernel::commit::index::{INDEX_ACTOR, feed_of, rows_ask};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
@@ -205,12 +206,131 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
     }
 }
 
-/// One app's outside work on a node: every name of it starts with its prefix.
+/// One app's work on a node: every name of it starts with its prefix.
 struct AppsWork<S> {
     prefix: String,
     /// Its control actor, whose commits are its log's: no record's effect rides them.
     control: String,
     work: NodeWork<S>,
+    /// Its index's feed from the commits this node confirms (S-READ-04).
+    index: IndexFeed<S>,
+}
+
+impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
+    fn of(prefix: String, seam: S) -> Self {
+        Self {
+            control: format!("{prefix}{CONTROL_ACTOR}"),
+            index: IndexFeed::new(seam.clone(), format!("{prefix}{INDEX_ACTOR}")),
+            work: NodeWork::new(seam),
+            prefix,
+        }
+    }
+}
+
+/// A batch of an index's feed under way: it comes to the actors whose rows did not get to the index, to feed again.
+type Feeding = Pin<Box<dyn Future<Output = Vec<String>> + Send>>;
+
+/// An app's index, fed from this node (S-READ-04): each actor of the app this node holds whose commit it hears is
+/// asked for its records as they stand, and those go to the index in one feed. Asking an actor after its commit is
+/// confirmed reads what that commit left, and later ones too, so however many commits an actor made while a batch was
+/// under way, the next batch asks it once. One batch is under way at a time, so feeds of one node reach its index in
+/// the order they were asked. What it holds dies with its node: a commit heard here that no feed reached the index
+/// with is fed by that record's next commit, on whichever node holds it then.
+struct IndexFeed<S> {
+    seam: S,
+    index: String,
+    heard: BTreeMap<String, ()>,
+    going: Option<Feeding>,
+}
+
+impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
+    fn new(seam: S, index: String) -> Self {
+        Self {
+            seam,
+            index,
+            heard: BTreeMap::new(),
+            going: None,
+        }
+    }
+
+    /// A commit of this actor of the app is confirmed here.
+    fn heard(&mut self, actor: &str) {
+        self.heard.insert(actor.to_owned(), ());
+    }
+
+    /// The batch under way goes as far as it can, and the next one begins once it has ended, if anything was heard.
+    fn turn(&mut self, cx: &mut Context<'_>) {
+        loop {
+            if let Some(going) = self.going.as_mut() {
+                let Poll::Ready(again) = going.as_mut().poll(cx) else {
+                    return;
+                };
+                self.going = None;
+                // What did not get through goes with the next batch, which begins now: a feed that failed waited before
+                // it ended.
+                for actor in again {
+                    self.heard.insert(actor, ());
+                }
+            }
+            if self.heard.is_empty() {
+                return;
+            }
+            let most = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+            let batch: Vec<String> = self.heard.keys().take(most).cloned().collect();
+            for actor in &batch {
+                self.heard.remove(actor);
+            }
+            let (seam, index) = (self.seam.clone(), self.index.clone());
+            self.going = Some(Box::pin(async move { fed(&seam, &index, batch).await }));
+        }
+    }
+}
+
+/// One batch of an index's feed: each actor asked for its rows at once, and what they answered handed to the index
+/// in one feed. Comes to the actors to feed again, after a wait: those whose ask found no answer, or every one of them
+/// if the feed did not get through. An actor that answered no rows has none here to give (another node holds it, and
+/// that node feeds it).
+async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<String> {
+    let asks: Vec<Asking<'_>> = batch.iter().map(|actor| seam.ask(actor, rows_ask())).collect();
+    let mut answers = Vec::new();
+    let mut again = Vec::new();
+    for (actor, said) in batch.iter().zip(all_of(asks).await) {
+        match said {
+            Ok(answer) => answers.push(answer),
+            Err(AskFailed) => again.push(actor.clone()),
+        }
+    }
+    if let Some(feed) = feed_of(&answers)
+        && seam.ask(index, feed).await.is_err()
+    {
+        again = batch;
+    }
+    if !again.is_empty() {
+        seam.after(INDEX_FEED_AGAIN_AFTER.value()).await;
+    }
+    again
+}
+
+/// Every one of these, each going on beside the others, and what each came to, in their order.
+async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>) -> Vec<T> {
+    let mut came: Vec<Option<T>> = going.iter().map(|_| None).collect();
+    core::future::poll_fn(move |cx| {
+        let mut all_came = true;
+        for (one, slot) in going.iter_mut().zip(came.iter_mut()) {
+            if slot.is_none() {
+                match one.as_mut().poll(cx) {
+                    Poll::Ready(value) => *slot = Some(value),
+                    Poll::Pending => all_came = false,
+                }
+            }
+        }
+        if all_came {
+            Poll::Ready(came.iter_mut().filter_map(Option::take).collect())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await
 }
 
 /// A node's outside work, app by app (S-WORK-07): what a node's program runs off its handlers, and the simulator runs on
@@ -245,18 +365,23 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
         self.tried.insert(prefix, bundle.clone());
         let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle)?;
         let seam = self.seam.load_app(&found)?;
-        Some(AppsWork {
-            control: format!("{}{CONTROL_ACTOR}", found.prefix),
-            work: NodeWork::new(seam),
-            prefix: found.prefix,
-        })
+        Some(AppsWork::of(found.prefix, seam))
     }
 }
 
-/// Whether an app that declares these doors, and has modules or none, has outside work on a node: a destination to call
-/// or a module to run. One that has neither can ask nothing, so its commits cost nothing there.
+/// Whether an app that declares these doors, and has modules or none, has work off its handlers on a node: every app
+/// has, since each node feeds its app's index from the commits it confirms (S-READ-04). What it asks of the outside is
+/// a destination to call or a module to run ([`calls_outside`]); one with neither asks its actors only what comes next,
+/// and is told nothing.
 #[must_use]
-pub fn asks_outside(doors: &[Door], has_modules: bool) -> bool {
+pub const fn asks_outside(_doors: &[Door], _has_modules: bool) -> bool {
+    true
+}
+
+/// Whether an app that declares these doors, and has modules or none, calls anything outside: a destination or a
+/// module.
+#[must_use]
+pub fn calls_outside(doors: &[Door], has_modules: bool) -> bool {
     has_modules || doors.iter().any(|door| matches!(door, Door::Destination(..)))
 }
 
@@ -266,11 +391,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     pub fn new(apps: impl IntoIterator<Item = (String, S)>) -> Self {
         let apps = apps
             .into_iter()
-            .map(|(prefix, seam)| AppsWork {
-                control: format!("{prefix}{CONTROL_ACTOR}"),
-                work: NodeWork::new(seam),
-                prefix,
-            })
+            .map(|(prefix, seam)| AppsWork::of(prefix, seam))
             .collect();
         Self { apps, finding: None }
     }
@@ -298,8 +419,9 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             self.apps.push(work);
         }
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
-        if let Some(app) = its_app.filter(|app| actor != app.control) {
+        if let Some(app) = its_app.filter(|app| actor != app.control && actor != app.index.index) {
             app.work.heard(actor, epoch);
+            app.index.heard(actor);
         }
     }
 
@@ -307,6 +429,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     pub fn turn(&mut self, cx: &mut Context<'_>) {
         for app in &mut self.apps {
             app.work.turn(cx);
+            app.index.turn(cx);
         }
     }
 }

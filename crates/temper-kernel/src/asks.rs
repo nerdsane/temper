@@ -81,6 +81,10 @@ impl Asks {
         if KernelMove::from_bytes(body).is_ok() {
             return Self::UnderItsKey;
         }
+        // An index's list, its page of changes and an actor's rows for its feed only read (S-READ-04).
+        if crate::commit::index::only_reads(body) == Some(true) {
+            return Self::Nothing;
+        }
         Self::UnderNoKey
     }
 }
