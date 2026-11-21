@@ -48,11 +48,10 @@ const TIMER_DUE_IN_MS: u64 = 1_000;
 /// What a scenario says that must come second to the library.
 const SCENARIO_SAYS: &str = "the scenario spoke first";
 
-/// Every fault a run takes unless it asks for fewer: damage to a disk has scenarios of its own.
+/// Every fault these runs can draw, which is every kind their options turn on: what a run cannot draw it cannot be
+/// asked to have met.
 fn every_fault_of_a_run() -> impl Iterator<Item = FaultKind> {
-    FaultKind::ALL
-        .into_iter()
-        .filter(|kind| *kind != FaultKind::DiskCorrupted)
+    Options::default().faults.into_iter()
 }
 
 /// An actor with a little to do, on every node a seed sends it to: each request commits a write, its

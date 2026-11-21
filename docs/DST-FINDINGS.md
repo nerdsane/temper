@@ -2138,8 +2138,12 @@ Each entry's row is in audit G.
 ## 246. No simulated run reaches a module call's deadline stop, as a simulated module computes in no time (open, by decision)
 
 - **Found by:** task t-v2-dst-faults, 21 November 2026, reaching the deadline under `FaultKind::DestinationsSlow`
-  (4c2f8d711d). On `outside_work_holds_through_a_storm` seeds 0-15 a destination answered a calling module's call 6 to
-  10 s late on 4 seeds, and no module call ended `FailedCall::PastDeadline` on any seed.
+  (4c2f8d711d). A destination answers a calling module's call 6 to 10 s late. The 4 seeds of 0-15 first said here were
+  the fault's windows, not its landings; and the keyed app's destination then declared 5 s (keyed.qnt), as the
+  pager's does, so a late answer ended the door call at that deadline, and no module waited one out. Since the
+  review fixes of 4c2f8d711d and a99c00f55d the keyed app's declares 15 s, so its module waits out each late answer,
+  and a late answer lands only when a receive meets it still to come: on `outside_work_holds_through_a_storm` seeds
+  0-31 (arni main 990735e4ff with the fixes) it landed on 8 seeds (1, 2, 4, 6, 11, 14, 24 and 29), and all 32 passed.
 - **Why:** S-MODULE-09's deadline counts what a module computes. `temper_wasm`'s door call sets the epoch deadline
   again at each reply, so a destination's wait never counts, by design. A module's computing runs inside one poll of
   its run, and the run's clock moves only between polls, so no tick of its node's deadline clock

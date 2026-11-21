@@ -256,7 +256,7 @@ pub enum FaultKind {
     /// at that, and a calling module that waits it out goes on, as its deadline counts what it computes and not what a
     /// destination takes (S-MODULE-09, `temper_wasm`'s door call), while its node's deadline clock ticks on the run's
     /// clock (`temper_host::outside`). It has no step of its own (`Sim::slow_a_destination`), and it lands on the run
-    /// when a destination answers late.
+    /// when a node's receive meets a late answer still to come, as it waits on it or gives up.
     DestinationsSlow,
 }
 impl FaultKind {
@@ -2175,6 +2175,9 @@ pub struct Sim<M: MakesMachine> {
     /// What each life of each node follows of its apps' grants, the following a production node's program runs
     /// (`temper_host::grants::NodeGrants`). A boot starts its node's over.
     grants: BTreeMap<u64, NodeGrants>,
+    /// The one copy of that following each life's shell holds, as serve's `Shell` holds one for the node's life: what it
+    /// asks before each request and at its door keeps its own time to ask across every request of that life.
+    shells_grants: BTreeMap<u64, Arc<NodeGrants>>,
     /// The asks of a control actor out now, by call: the node, its life, the ask, and when on the node's monotonic clock
     /// and at which transition it was sent.
     grant_calls: BTreeMap<u64, (u64, u64, GrantsAsk, (u64, usize))>,
@@ -2622,6 +2625,7 @@ impl<M: MakesMachine> Sim<M> {
             between_a_turn: Schedule::stream(seed, "between-a-turn-and-its-work"),
             served: vec![],
             grants: BTreeMap::new(),
+            shells_grants: BTreeMap::new(),
             grant_calls: BTreeMap::new(),
             grants_commits: vec![],
             grant_replies: vec![],
@@ -3073,7 +3077,7 @@ impl<M: MakesMachine> Sim<M> {
             Some(Held::NeverRuns) => return Ok(Begun::NotReady),
             Some(Held::Goes) => {}
         }
-        let Some(grants) = self.grants.get(&node).cloned() else {
+        let Some(grants) = self.shells_grants.get(&node).map(Arc::clone) else {
             return Ok(Begun::Goes);
         };
         let io = CallIo::default();
@@ -3314,11 +3318,11 @@ impl<M: MakesMachine> Sim<M> {
         // The door is the node's, so what it decides under is what that life of the node was started with.
         let (given, grants) = (
             self.cluster.given_of(from),
-            self.grants.get(&from).cloned().unwrap_or_default(),
+            self.shells_grants.get(&from).map(Arc::clone).unwrap_or_default(),
         );
         let (io, name) = (CallIo::default(), runtime_name(actor));
         let running = (name.as_str(), mint_running(&name));
-        let door = ask_at_the_door::<M, _>(&io, (given.as_ref(), &grants), running, body);
+        let door = ask_at_the_door::<M, _>(&io, (given.as_ref(), &*grants), running, body);
         let told = match self.through_the_door(from, door, &io, scenario)? {
             ThroughTheDoor::HandedOn => return self.handed_to_the_actor(from, actor, body, scenario),
             ThroughTheDoor::Gone => return self.told_while_held(from, (actor, body), None, scenario),
@@ -3778,6 +3782,11 @@ impl<M: MakesMachine> Sim<M> {
     /// recovery the faulted run did not have went right.
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
+        // A destination armed to answer late answers on time from here, as quiet draws no fault: an answer already
+        // late on its way still comes when it was due.
+        if let Some(outside) = &self.options.outside {
+            outside.world.answer_late(None);
+        }
         for (_, step) in std::mem::take(&mut self.later) {
             self.take(step, scenario)?;
         }
@@ -3854,7 +3863,8 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// How many calls of this actor's app's modules the nodes ran, by that app's module host's own count, which no
-    /// record of this run's keeps beside it.
+    /// record of this run's keeps beside it: each counts from when it began, so one still waiting on a destination at
+    /// the run's end or cut off as its node went down counts, and one whose inputs were refused does not.
     #[must_use]
     pub fn module_calls_of(&self, actor: &str) -> u64 {
         match mint_running(&runtime_name(actor)) {
@@ -3863,11 +3873,14 @@ impl<M: MakesMachine> Sim<M> {
                     Ok(RunningScope::Actor(ran)) => ran.app().app_key_prefix() == actor.app().app_key_prefix(),
                     _ => false,
                 };
-                self.module_runs()
+                let began = self.outside_work.began().iter().filter(of_its_app).count();
+                let refused = self
+                    .module_runs()
                     .iter()
                     .filter(of_its_app)
-                    .filter(|run| run.ran)
-                    .count() as u64
+                    .filter(|run| !run.ran)
+                    .count();
+                began.saturating_sub(refused) as u64
             }
             _ => 0,
         }
@@ -4413,16 +4426,15 @@ impl<M: MakesMachine> Sim<M> {
     pub fn enabled_steps(&self) -> Vec<Step> {
         self.work_steps()
     }
-    /// The bucket's taking of a door's ask that a scenario says is dropped on its way, while the ask's node is stalled:
-    /// the harness delivers nothing to a stalled node, a drop included, so the drop waits for the node to run again, and
-    /// the ask, lost on its way, never reaches the bucket meanwhile.
+    /// The bucket's taking of a door's ask that a scenario or a seed's window of failed listings says is dropped on its
+    /// way: the bucket never gets it, from the step the window begins on, as the store's own scheduler holds it here,
+    /// so the drop that comes next (`door_lists`) is all that becomes of it. While the ask's node is stalled the drop
+    /// waits for the node to run again, as the harness delivers nothing to a stalled node, a drop included.
     fn held_for_its_drop(&self, step: &Step) -> bool {
         match step {
             Step::Apply(id @ IoId::Door(_)) => {
                 let node = id.process().node;
-                (self.options.listings_fail || self.listings_failing_on(node))
-                    && self.cluster.paused(node)
-                    && self.cluster.unanswered(*id)
+                (self.options.listings_fail || self.listings_failing_on(node)) && self.cluster.unanswered(*id)
             }
             _ => false,
         }
@@ -5840,6 +5852,7 @@ impl<M: MakesMachine> Sim<M> {
             held = held.finding_others_in(store).keeping_what_it_finds_in(found.clone());
             self.found.insert(node, found);
         }
+        self.shells_grants.insert(node, Arc::new(grants.clone()));
         self.grants.insert(node, grants);
         self.cluster.start_node_with(node, Arc::new(held));
     }

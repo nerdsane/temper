@@ -146,6 +146,7 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         let (held, io) = (Arc::clone(&self.modules.held), self.io.clone());
         let (actor, module, input) = (actor.to_owned(), module.clone(), input.clone());
         let running: Going<_> = Box::pin(async move {
+            io.began_a_run(&actor, &module);
             let ran = run_in_its_app(&held, io.running(&actor), &module, &input, door).await;
             io.heard_a_run(&actor, &module, &ran);
             ran

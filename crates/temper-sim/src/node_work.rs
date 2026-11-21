@@ -56,6 +56,8 @@ struct Desk {
     wall_ms: u64,
     /// Which module calls this node has run, since it was last asked.
     runs: Vec<ModuleRun>,
+    /// Which module calls this node has begun, each as it began, whether or not it ended.
+    began: Vec<ModuleRun>,
     /// The listings of the store this node's work has asked for and the run has not answered yet, by ticket.
     to_list: Vec<(u64, String)>,
     /// What each listing found, by ticket, until the work reads it.
@@ -185,6 +187,15 @@ impl OutsideIo for DeskIo {
         }))
     }
 
+    fn began_a_run(&self, actor: &str, module: &Name) {
+        self.desk().began.push(ModuleRun {
+            node: self.node,
+            actor: scenario_name(actor),
+            module: module.clone(),
+            ran: true,
+        });
+    }
+
     fn heard_a_run(&self, actor: &str, module: &Name, ended: &Result<(ModuleEnded, Count), RunStopped>) {
         self.desk().runs.push(ModuleRun {
             node: self.node,
@@ -242,6 +253,8 @@ pub(crate) struct NodesWork {
     calls: BTreeMap<u64, (u64, u64)>,
     /// Which module calls have run on any node, in order, a node that is gone's among them.
     runs: Vec<ModuleRun>,
+    /// Which module calls any node began, in order, a node that is gone's among them.
+    began: Vec<ModuleRun>,
 }
 
 impl Debug for NodesWork {
@@ -255,8 +268,9 @@ impl NodesWork {
     /// A node is gone, and its work with it.
     pub(crate) fn node_down(&mut self, node: u64) {
         if let Some(on) = self.on.get(&node) {
-            let ran = std::mem::take(&mut on.desk().runs);
-            self.runs.extend(ran);
+            let mut desk = on.desk();
+            self.runs.append(&mut desk.runs);
+            self.began.append(&mut desk.began);
         }
         self.on.remove(&node);
         self.calls.retain(|_, (on, _)| *on != node);
@@ -266,6 +280,12 @@ impl NodesWork {
     pub(crate) fn runs(&self) -> Vec<ModuleRun> {
         let still_up = self.on.values().flat_map(|on| on.desk().runs.clone());
         self.runs.iter().cloned().chain(still_up).collect()
+    }
+
+    /// Which module calls any node began, in order, those that never ended among them.
+    pub(crate) fn began(&self) -> Vec<ModuleRun> {
+        let still_up = self.on.values().flat_map(|on| on.desk().began.clone());
+        self.began.iter().cloned().chain(still_up).collect()
     }
 
     /// Which boot of its node this node's work began in, if it has begun.
@@ -292,6 +312,7 @@ impl NodesWork {
             mono_ms: 0,
             wall_ms: 0,
             runs: vec![],
+            began: vec![],
             to_list: vec![],
             listed: BTreeMap::new(),
         }));
