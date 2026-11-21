@@ -58,7 +58,7 @@ struct Desk {
     /// The listings of the store this node's work has asked for and the run has not answered yet, by ticket.
     to_list: Vec<(u64, String)>,
     /// What each listing found, by ticket, until the work reads it.
-    listed: BTreeMap<u64, Vec<(String, StoredAt)>>,
+    listed: BTreeMap<u64, Option<Vec<(String, StoredAt)>>>,
 }
 
 /// An ask waiting to become its step.
@@ -170,7 +170,7 @@ impl OutsideIo for DeskIo {
 
     /// As serve's node lists its store: the run answers it from its bucket as this node sees it, after the turn that
     /// asked ([`NodesWork::listings_asked`]).
-    fn files_for_the_index(&self, prefix: &str) -> Going<Vec<(String, StoredAt)>> {
+    fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>> {
         let (io, prefix, mut ticket) = (self.clone(), prefix.to_owned(), None);
         Box::pin(std::future::poll_fn(move |_| {
             let mut desk = io.desk();
@@ -388,7 +388,7 @@ impl NodesWork {
     }
 
     /// What a listing this node's work asked for found.
-    pub(crate) fn listed(&mut self, node: u64, ticket: u64, found: Vec<(String, StoredAt)>) {
+    pub(crate) fn listed(&mut self, node: u64, ticket: u64, found: Option<Vec<(String, StoredAt)>>) {
         if let Some(on) = self.on.get_mut(&node) {
             on.desk().listed.insert(ticket, found);
         }

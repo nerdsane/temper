@@ -1103,7 +1103,7 @@ impl OutsideIo for ServeIo {
             }
         })
     }
-    fn files_for_the_index(&self, prefix: &str) -> Going<Vec<(String, StoredAt)>> {
+    fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>> {
         let (node, prefix) = (self.node.clone(), prefix.to_owned());
         Box::pin(async move { files_for_the_index(&node, &prefix) })
     }

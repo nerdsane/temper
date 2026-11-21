@@ -54,8 +54,9 @@ pub trait OutsideIo: NodeIo {
     /// call as it is if the node keeps no vault.
     fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>>;
     /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
-    /// as its own reads list them (`crate::node_task::files_for_the_index`).
-    fn files_for_the_index(&self, prefix: &str) -> Going<Vec<(String, StoredAt)>>;
+    /// as its own reads list them, or none if the store did not answer all of it
+    /// (`crate::node_task::files_for_the_index`).
+    fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>>;
     /// A module call of this actor ended so, for whoever watches the node. Nothing decides by it.
     fn heard_a_run(&self, _actor: &str, _module: &Name, _ended: &Result<(ModuleEnded, Count), RunStopped>) {}
 }
