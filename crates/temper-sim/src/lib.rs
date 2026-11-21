@@ -2074,7 +2074,7 @@ pub struct Sim<M: MakesMachine> {
     /// The nodes whose doors' listings the bucket fails, and until when on the run's clock (`FaultKind::ListingsFail`).
     listings_failing: BTreeMap<u64, u64>,
     /// How many answers the run has seen a destination give late (`FaultKind::DestinationsSlow`).
-    late_answers_seen: u64,
+    late_answers_seen: usize,
     /// Full disks whose node has booted on them.
     booted_full: BTreeSet<u64>,
     /// Disks that got their room back and have not filled since.
@@ -3827,16 +3827,17 @@ impl<M: MakesMachine> Sim<M> {
         Ok(())
     }
 
-    /// Each answer a destination gave late since the run last looked lands as a slow destination's work.
+    /// Each answer a destination gave a node's call late since the run last looked lands on that node as a slow
+    /// destination's work.
     fn note_late_answers(&mut self) {
         let Some(outside) = &self.options.outside else {
             return;
         };
         let late = outside.world.late_answers();
-        for _ in self.late_answers_seen..late {
-            self.fire(FaultKind::DestinationsSlow);
+        for node in late.iter().skip(self.late_answers_seen).flatten() {
+            self.land_seen(FaultKind::DestinationsSlow, *node);
         }
-        self.late_answers_seen = self.late_answers_seen.max(late);
+        self.late_answers_seen = late.len();
     }
 
     /// Which module calls have run on any node, in order.

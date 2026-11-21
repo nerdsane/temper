@@ -153,7 +153,7 @@ impl OutsideIo for DeskIo {
 
     /// Over the run's outside world, as serve's goes over its sockets: its steps go on as the run moves.
     fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::over(Box::new(self.world.clone())), doors, refused);
+        let door = EgressDoor::new(Client::over(Box::new(self.world.of_a_node(self.node))), doors, refused);
         Box::pin(async move { call.through(&door).await })
     }
 
