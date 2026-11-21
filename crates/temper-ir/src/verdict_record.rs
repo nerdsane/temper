@@ -10,7 +10,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::hash::{Hash, bytes_of_hex, hex_of};
-use crate::limits::{CALIBRATION_VERSION, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
+use crate::limits::{Amount, CALIBRATION_VERSION, DECIDING_TEXT, PROOF_CHECKER_VERSION, VERIFIER_VERSION};
 use crate::values::OpaqueId;
 
 /*~ data { ~*/
@@ -415,31 +415,58 @@ impl VerdictRecord {
         Ok(text)
     }
 
-    /// What an admission's end is decided on, and nothing else: its key, the step that refused it, the first rule it
-    /// rejected, the version it was compared with, what it rests on but its bounds, and its review's refusal. A
-    /// control actor decides the end of an admission on these alone ([`Self::is_admitting`] under its key, C-15), so
-    /// this is what its request carries: the sheet, the bounds, the stored IR and the modules stay in the admission
-    /// store, where every node that serves the bundle reads them, and the request stays small however large the app
-    /// (one Axia port's whole verdict was 37 MB, past the 4 MB a message may hold, so it could never be deployed).
+    /// What an admission's end is decided on, and nothing else, in a text whose size its making bounds: its key, the
+    /// step that refused it, the first rule it rejected, the version it was compared with, the pinned tools, what it
+    /// rests on, and its review's refusal, each text past [`DECIDING_TEXT`] cut to its start with the sha256 and
+    /// length of the whole. A control actor decides the end of an admission on these alone ([`Self::is_admitting`]
+    /// under its key, C-15), so this is what its request carries, and the request stays within a few kilobytes however
+    /// large the app or its refusal (one Axia port's whole verdict was 37 MB, past the 4 MB a message may hold, and an
+    /// evolution step's refusal of many field changes can be as long). The whole record stays in the admission store,
+    /// where every node that serves the bundle reads it, and the caller of the admission is told its whole refusal.
     #[must_use]
     pub fn deciding(&self) -> Self {
         let rejected = self.rules.iter().find(|rule| rule.outcome.is_rejected());
+        let module = |module: &String| cut_word(module);
+        let review = self.review.refused.as_ref().map(|refused| match refused {
+            ReviewRefusal::Rejected { module: name } => ReviewRefusal::Rejected { module: module(name) },
+            ReviewRefusal::NoReviewerConfigured => ReviewRefusal::NoReviewerConfigured,
+            ReviewRefusal::ReviewerNotReachable { module: name } => {
+                ReviewRefusal::ReviewerNotReachable { module: module(name) }
+            }
+        });
+        let all = |values: &[String]| -> Vec<String> {
+            if values.is_empty() {
+                Vec::new()
+            } else {
+                alloc::vec![cut(&values.join("; "))]
+            }
+        };
         Self {
             key: self.key.clone(),
-            refused_at: self.refused_at.clone(),
-            rules: rejected.into_iter().cloned().collect(),
+            refused_at: self.refused_at.as_deref().map(cut),
+            rules: rejected
+                .map(|rule| RuleVerdict {
+                    rule: cut_word(&rule.rule),
+                    outcome: rule.outcome,
+                })
+                .into_iter()
+                .collect(),
             log_positions: Vec::new(),
             compared_with: self.compared_with.clone(),
             basis: Basis {
+                pinned_tools: self.basis.pinned_tools.clone(),
+                trusted_base: all(&self.basis.trusted_base),
+                not_yet_proven: all(&self.basis.not_yet_proven),
+                kernel_facts: Vec::new(),
                 bounds: Vec::new(),
-                ..self.basis.clone()
+                steps_not_run: Vec::new(),
             },
             sheet: Vec::new(),
             published: Vec::new(),
             stored: None,
             review: ModuleReviews {
                 answers: Vec::new(),
-                refused: self.review.refused.clone(),
+                refused: review,
             },
             modules: Vec::new(),
         }
@@ -554,4 +581,35 @@ impl VerdictRecord {
         let has_basis = names_its_tools && !basis.trusted_base.is_empty() && !basis.not_yet_proven.is_empty();
         (whole && has_basis).then_some(record)
     }
+}
+
+/// The most bytes of one text a verdict's deciding part keeps whole ([`DECIDING_TEXT`]).
+fn deciding_text_most() -> usize {
+    usize::try_from(DECIDING_TEXT.value().get()).unwrap_or(usize::MAX)
+}
+
+/// This text, or, past [`DECIDING_TEXT`], its first half's worth and the sha256 and length of the whole.
+fn cut(text: &str) -> String {
+    let most = deciding_text_most();
+    if text.len() <= most {
+        return text.to_string();
+    }
+    let mut end = most / 2;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let whole = crate::hash::sha256(text.as_bytes()).hex();
+    format!("{}... (sha256 {whole} of {} bytes)", &text[..end], text.len())
+}
+
+/// The same for a text a record holds as one word: past the bound, the sha256 and length of the whole, with no space.
+fn cut_word(word: &str) -> String {
+    if word.len() <= deciding_text_most() {
+        return word.to_string();
+    }
+    format!(
+        "sha256-{}-of-{}-bytes",
+        crate::hash::sha256(word.as_bytes()).hex(),
+        word.len()
+    )
 }

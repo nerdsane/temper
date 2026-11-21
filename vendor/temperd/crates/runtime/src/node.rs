@@ -50,10 +50,34 @@ pub struct NodeSettings {
     pub scan_ms: u64,
     /// How it takes part in Messaging, which carries what an actor's handler sends, to whichever node holds its receiver.
     pub messaging: NodeMessaging,
-    /// The most files its program holds open beside its actors' stores: its connections, its logs, what it keeps for
-    /// its apps. The rest of what the process may open is its actors', and it keeps no more loaded than those hold
-    /// (`temperd_execution::Config::of_a_node_holding`, v2's own patch, W-kernel-a).
+    /// The most files its program holds open beside its actors' stores and its bucket's connections: its other
+    /// connections, its logs, what it keeps for its apps. The rest of what the process may open is its actors', and it
+    /// keeps no more loaded than those hold (`temperd_execution::Config::of_a_node_holding`, v2's own patch, W-kernel-a).
     pub files_beside_actors: u64,
+    /// The most requests its bucket client has out at once. Past it a request waits for one to end, so the client,
+    /// which opens a connection only when none it holds is free, never holds more connections than this (v2's own
+    /// patch, W-kernel-a).
+    pub bucket_requests_at_once: u64,
+}
+
+/// The node's bucket, with at most so many requests out at once: each holds a connection, a file of the process's
+/// table that the node's actors' stores share.
+#[derive(Debug)]
+struct AtMost {
+    bucket: Bucket,
+    room: tokio::sync::Semaphore,
+}
+
+impl ObjectStore for AtMost {
+    fn execute<'a>(&'a self, op: &'a Operation) -> temperd_ownership::store::Answer<'a> {
+        Box::pin(async move {
+            // The semaphore is never closed, so this wait ends only with room.
+            let Ok(_room) = self.room.acquire().await else {
+                return Response::Failed("the bucket's room for requests was closed".into());
+            };
+            self.bucket.execute(op).await
+        })
+    }
 }
 
 /// How a node reaches the others and they it: over mutual TLS, under its operator's own authority.
@@ -390,8 +414,10 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
-        let mut execution =
-            Config::of_a_node_holding(files_for_actors(settings.files_beside_actors)?);
+        let beside = settings
+            .files_beside_actors
+            .saturating_add(settings.bucket_requests_at_once);
+        let mut execution = Config::of_a_node_holding(files_for_actors(beside)?);
         eprintln!(
             "node: keeps at most {} actors loaded",
             execution.loaded_limit
@@ -411,11 +437,16 @@ impl<A: Actor> Node<A> {
             record: false,
             shared: Arc::new(()),
         };
-        let store: Arc<dyn ObjectStore> = Arc::new(Bucket::new(
-            settings.bucket_keys,
-            settings.bucket_name,
-            Some(&settings.bucket_endpoint),
-        ));
+        let store: Arc<dyn ObjectStore> = Arc::new(AtMost {
+            bucket: Bucket::new(
+                settings.bucket_keys,
+                settings.bucket_name,
+                Some(&settings.bucket_endpoint),
+            ),
+            room: tokio::sync::Semaphore::new(
+                usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
+            ),
+        });
         let given = Arc::new(given);
         let messaging = MessagingOptions::new(
             listener,

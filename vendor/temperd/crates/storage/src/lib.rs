@@ -21,10 +21,11 @@ pub mod node;
 pub mod wal;
 pub mod written;
 
-/// The files one loaded actor's database keeps open: its writer, its reader and its checkpointer each hold the database
-/// and its log, and the three share one file of shared memory. docs/execution.md measured 70,024 files for 10,000
-/// loaded actors, 7.0 each. A node sizes how many actors it keeps loaded by this (v2's own patch, W-kernel-a).
-pub const FILES_PER_LOADED_ACTOR: u64 = 7;
+/// The most files one loaded actor's database holds open: its writer, its reader and its checkpointer each hold the
+/// database and its log, and the three share one file of shared memory, 7 at rest (docs/execution.md measured 70,024
+/// files for 10,000 loaded actors); while a new database is made a log-keeping one, SQLite also holds its rollback
+/// journal open, so 8 at once. A node sizes how many actors it keeps loaded by this (v2's own patch, W-kernel-a).
+pub const FILES_PER_LOADED_ACTOR: u64 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {

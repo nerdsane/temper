@@ -44,6 +44,7 @@ fn listings_beside_a_starting_node_leave_its_bucket_calls_answered() {
                 bucket_endpoint: endpoint,
                 bucket_name: BUCKET.to_owned(),
                 files_beside_actors: 1_024,
+                bucket_requests_at_once: 16,
                 bucket_keys: PlainSettings {
                     region: "us-east-1".into(),
                     access_key: "local".into(),
