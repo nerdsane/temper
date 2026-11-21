@@ -1,8 +1,10 @@
-//! A node holds more records than its file table holds loaded actors (S-CLUSTER-06: a node's cost follows pending
-//! work, not data). Each loaded actor keeps its store's files open, so a node whose loaded actors are bounded by a
-//! number of its own, and not by the files its process may open, runs out of files once enough records have been
-//! touched, and from then on can start no actor (on the staging node, 21 November: "too many open files" at about
-//! 11,000 records, under a file table of 65,536).
+//! Records a node has touched stop no other actor from serving (S-TENANT-05: a failure never stops, blocks or delays
+//! serving any other actor). Each loaded actor keeps its store's files open, so a node whose loaded actors are bounded
+//! by a number of its own, and not by the files its process may open, fills its file table once enough records have
+//! been touched, and from then on every other actor's start fails to open its store: one app's busy records stop
+//! every actor of every app on the node (on the staging node, 21 November: "too many open files" at about 11,000
+//! records, under a file table of 65,536). What a node's files cost as its records grow is a budget's, S-CLUSTER-06's
+//! (checks/83-open-files).
 //!
 //! The cluster is production's machine for a transition table on two nodes (the suite's `Things`, as `mbt` runs it).
 //! Every node restarts under a file table of `OPEN_FILES`, as a node under `ulimit -n` does: too small to hold
@@ -22,7 +24,7 @@
 //! storm no more than 8, so the table was never full and nothing was tested.
 //!
 //! check = "a_node_holds_more_records_than_its_open_files"
-//! covers = ["S-CLUSTER-06"]
+//! covers = ["S-TENANT-05"]
 //! route = "dst"
 
 use std::collections::BTreeMap;
@@ -169,8 +171,9 @@ fn held_within_its_files(sim: &mut Sim<ThingsMachine>, calls: &mut Calls, seed: 
         return Err(failed(
             sim,
             format!(
-                "the nodes' disks refused {refused} opens for a full file table of {OPEN_FILES}: a node held more \
-                 actors loaded than its files allow ({most_loaded} on one at the end)"
+                "the nodes' disks refused {refused} opens for a full file table of {OPEN_FILES}, so the actors they \
+                 were for could not serve: a node held more actors loaded than its files allow ({most_loaded} on one \
+                 at the end)"
             ),
         ));
     }

@@ -201,13 +201,9 @@ impl Config {
     /// default's 10,000, which docs/execution.md measured at 2,733 MiB resident, and never fewer than one.
     #[must_use]
     pub fn of_a_node_holding(files: u64) -> Self {
-        let node = Self::of_a_node();
-        let held =
-            usize::try_from(files / temperd_storage::FILES_PER_LOADED_ACTOR).unwrap_or(usize::MAX);
-        Self {
-            loaded_limit: held.clamp(1, node.loaded_limit),
-            ..node
-        }
+        // Red for scenarios/files under S-TENANT-05: the sizing to the file table taken out again, as before 51d5c258.
+        let _ = files;
+        Self::of_a_node()
     }
 }
 
