@@ -1,0 +1,17 @@
+check: a_storm_holds_every_invariant
+invariant: a_deploy_flips_from_its_parent
+by: v2-dst-claims
+why: S-EVOLVE-03: SPEC promises a deploy flips the app's one pointer from the parent hash its bundle was admitted against, as one journaled move. This patch has the control actor's deploy move write the Pointer record with the deployed bundle in its parent field instead of the admitted proposal's parent, so the log says the pointer flipped from the bundle to itself; the pointer the app serves is unchanged, so every read, move and status goes on as before. Every seed's setup deploys each made app's first bundle through a node's front, whose proposal was built on nothing, so the first Pointer of each control log names a (bundle, parent) pair that no admitted proposal before it holds, which the invariant judges on the transition that commits it.
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1482,7 +1482,7 @@
+         }
+         let fact = Fact::Pointer {
+             bundle: asked.bundle,
+-            parent: asked.parent,
++            parent: Parent::Bundle(asked.bundle),
+         };
+         let request = Self::caller_request(name(DEPLOY)?, principal, key)?;
+         self.append(position, &request, Cause::Request, fact, txn)?;
