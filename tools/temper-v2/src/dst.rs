@@ -24,6 +24,9 @@ pub const RAISED_TARGET: &str = "dst-opt2";
 /// name: `judged: <invariant> <count>` (scenarios/suite/storm.rs, `Judge::report`). A pass counts for an invariant's
 /// covers only where it said it judged one or more (the ledger, `DstLine::judged_on`).
 const JUDGED: &str = "judged: ";
+/// How a storm's seed says, on stderr, its receipts: `receipts: <under faults> <after healing>`, each a count or `-`
+/// where it has none (scenarios/suite/storm.rs, `say_receipts`), said with the seed's verdict.
+const RECEIPTS: &str = "receipts: ";
 
 fn workers() -> usize {
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
@@ -164,6 +167,41 @@ fn judged_of(text: &str) -> BTreeMap<String, Vec<u64>> {
         .collect()
 }
 
+/// What a seed said on stderr of its receipts (`RECEIPTS`), under the faults and after healing, if it said them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Receipts {
+    under_faults: Option<u64>,
+    after_healing: Option<u64>,
+}
+
+fn receipts_said(stderr: &str) -> Option<Receipts> {
+    let rest = stderr.lines().find_map(|line| line.strip_prefix(RECEIPTS))?;
+    let mut counts = rest.split_whitespace().map(|count| match count {
+        "-" => Some(None),
+        count => count.parse().ok().map(Some),
+    });
+    let (Some(Some(under_faults)), Some(Some(after_healing)), None) = (counts.next(), counts.next(), counts.next())
+    else {
+        return None;
+    };
+    Some(Receipts {
+        under_faults,
+        after_healing,
+    })
+}
+
+/// A seed's receipts as its verdict line says them, or nothing when it said none.
+fn receipts_text(receipts: Option<Receipts>) -> String {
+    let said = |count: Option<u64>| count.map_or_else(|| "-".to_string(), |count| count.to_string());
+    receipts.map_or_else(String::new, |receipts| {
+        format!(
+            " receipts {} under faults, {} after healing",
+            said(receipts.under_faults),
+            said(receipts.after_healing)
+        )
+    })
+}
+
 /// What a seed said on stderr of the events each invariant that covers a SPEC ID judged (`JUDGED`).
 fn judged_said(stderr: &str) -> Vec<(String, u64)> {
     let said = stderr.lines().filter_map(|line| line.strip_prefix(JUDGED));
@@ -207,6 +245,8 @@ struct Run {
     outcome: Outcome,
     /// How many events each invariant that covers a SPEC ID said it judged, on stderr (`JUDGED`).
     judged: Vec<(String, u64)>,
+    /// Its receipts, under the faults and after healing, as it said them on stderr (`RECEIPTS`).
+    receipts: Option<Receipts>,
 }
 
 pub fn dst_cmd(args: &[String]) -> Result<bool> {
@@ -656,6 +696,22 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
             "a seed's judged lines must read as each invariant's count, and read as {said:?}"
         ));
     }
+    let receipts = [
+        ("note: seed 3 receipts: 1 2\nreceipts: 3 4\n", Some((Some(3), Some(4)))),
+        ("receipts: - 0\n", Some((None, Some(0)))),
+        ("receipts: 5 -\n", Some((Some(5), None))),
+        ("receipts: 5\n", None),
+        ("receipts: x 1\n", None),
+        ("judged: first 1\n", None),
+    ];
+    for (stderr, said) in receipts {
+        let read = receipts_said(stderr).map(|one| (one.under_faults, one.after_healing));
+        if read != said {
+            broken.push(format!(
+                "a seed's receipts line {stderr:?} must read as {said:?}, and read as {read:?}"
+            ));
+        }
+    }
     let judged = BTreeMap::from([("first".to_string(), vec![]), ("second".to_string(), vec![1, 2])]);
     if judged_of(&judged_text(&judged)) != judged {
         broken.push(format!(
@@ -670,7 +726,7 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
         broken.push("a list of scenarios that names one twice must be refused for it".to_string());
     }
-    (agree.len() + 8, broken)
+    (agree.len() + receipts.len() + 8, broken)
 }
 
 fn listed_twice(names: &[String]) -> Option<&String> {
@@ -807,6 +863,7 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
                 hash: hash.map(|h| h.trim().to_string()),
                 outcome: classify(bench.root, scenario, seed, &out),
                 judged: judged_said(&String::from_utf8_lossy(&out.stderr)),
+                receipts: receipts_said(&String::from_utf8_lossy(&out.stderr)),
                 stdout,
             }
         }
@@ -816,6 +873,7 @@ fn run_once(bench: &Bench, scenario: &str, seed: u64) -> Run {
             hash: None,
             outcome: Outcome::Crash(e.to_string()),
             judged: Vec::new(),
+            receipts: None,
         },
     }
 }
@@ -904,9 +962,10 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 line.twice_on.push(*seed);
             }
             let hash = one.hash.as_deref().unwrap_or("-");
+            let receipts = receipts_text(one.receipts);
             match &one.outcome {
                 Outcome::Pass => {
-                    say(format!("{scenario} seed {seed} trace {hash}"));
+                    say(format!("{scenario} seed {seed} trace {hash}{receipts}"));
                     for (invariant, count) in &one.judged {
                         let seeds = line.judged.entry(invariant.clone()).or_default();
                         if *count > 0 {
@@ -920,7 +979,7 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                     }
                 }
                 Outcome::Assertion(text) => {
-                    say(format!("{scenario} seed {seed} trace {hash} FAILED: {text}"));
+                    say(format!("{scenario} seed {seed} trace {hash}{receipts} FAILED: {text}"));
                     line.assertion.push(*seed);
                     line.why
                         .push(format!("scenario={scenario} seed={seed} assertion={text}"));

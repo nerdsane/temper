@@ -578,7 +578,7 @@ pub struct UnderFaults {
 /// end: of the answers the client heard once the faults stopped (the quiet phase's), its look after the quiet phase,
 /// which has asked again every storm move whose caller was told nothing, holds a receipt to the bucket, so a run that
 /// committed nothing once its faults stopped is no pass, however much it committed under them.
-fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
+pub fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
     if healed.receipts == 0 {
         return Err(format!(
             "the audit after the quiet phase ({}; S-LOG-02 in part: a confirmed commit is in storage): of the answers \
@@ -595,21 +595,16 @@ fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
 /// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
 /// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
-/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard after the first
-/// `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written schedule); of any other, the
-/// look after the storm holds that. What it gives is how much it judged, by rule, of the answers heard under the faults
-/// and of those heard after them.
+/// in its quiet phase, which its caller holds on what this gives once it has said the seed's receipts
+/// (`the_floor_after_the_quiet_phase`); of any other, the look after the storm holds that. What it gives is how much it
+/// judged, by rule, of the answers heard under the faults, the first `heard_under_faults` (the look after the storm's,
+/// `UnderFaults::heard`; none for a written schedule), and of those heard after them.
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
-    holds_its_floor: bool,
     other_writes: &[Vec<u8>],
     heard_under_faults: usize,
 ) -> Result<[AuditCounts; 2], String> {
-    let [under, after] = Audit::with_other_writes(other_writes.to_vec())
+    Audit::with_other_writes(other_writes.to_vec())
         .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
-        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
-    if holds_its_floor {
-        the_floor_after_the_quiet_phase(after)?;
-    }
-    Ok([under, after])
+        .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))
 }
