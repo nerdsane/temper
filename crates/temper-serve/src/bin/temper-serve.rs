@@ -29,11 +29,16 @@ use temper_api::{
 use temper_egress::authorities::Authorities;
 use temper_egress::client::Client;
 use temper_egress::cluster_api::host_alone;
+use temper_egress::door::{EgressDoor, Outcome};
+use temper_egress::effects::DoorCall;
 use temper_egress::sign::StoreKeys;
 use temper_egress::vault::Vault;
-use temper_host::door::{AtTheDoor, at_the_door};
-use temper_host::grants::{GrantsAsk, NodeGrants, heard_within_the_window};
+use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
+use temper_host::grants::{NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
+use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
+use temper_host::node_task::files_for_the_index;
+use temper_host::outside::{self, OutsideBegins, outside_work};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
@@ -46,6 +51,7 @@ use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
+use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
     BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, RECURSION,
     REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
@@ -55,8 +61,9 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
+use temper_kernel::commit::index::StoredAt;
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::keys::{KeyTable, RootKey};
+use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
@@ -67,14 +74,13 @@ use temper_kernel::scope::{
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
-use temper_wasm::{DeadlineClock, ModuleHost, NamedArtefact};
+use temper_wasm::{ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
     run_here,
 };
 use temperd_s3::PlainSettings;
 
-use crate::outside::AppHeld;
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
 /// Whether this node's start has ended: until it has, the listener answers a probe of `/readyz` with 503 at once.
@@ -358,13 +364,6 @@ impl FindsBundles for AdmissionStores {
     }
 }
 
-/// Asks a control actor what its log holds of its app's grants, and adopts the answer, its window counted from the ask.
-fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: &GrantsAsk) {
-    let asked_ms = temper_host::mono_ms();
-    let ended = node.ask(&ask.control, &ask.body);
-    grants.heard(ask, ended_of(&ended).reply(), asked_ms);
-}
-
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
 /// turn at a time on a loop of its own: an app this node found as it ran among them, looked for among the actors it
 /// holds and the starts its board says wait for their grants, each by the runtime's own name. Each is asked once for
@@ -372,29 +371,33 @@ fn adopt_grants(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants, ask: 
 /// door's own asks apart. Each ask goes on
 /// a thread of its own, so an app whose control actor doesn't answer holds back no other app's ask, start or pointer
 /// work (S-TENANT-05).
-fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &NodeGrants) -> Result<(), WillNotServe> {
-    let grants = grants.clone();
-    node.keep_running(PointerTurns::every_ms(), move |node| {
-        let held = || {
-            let held = node.held_under("");
-            held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
-        };
-        let waiting = || {
-            let rows = node.board_rows();
-            waits_for_grants(&rows)
-                .filter_map(|name| mint_running(name).ok())
-                .collect()
-        };
-        for ask in grants.wanted(temper_host::mono_ms(), held, waiting) {
-            let (asking, following) = (node.clone(), grants.clone());
-            // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
-            let mut on_its_own = Box::pin(on_a_thread(move || adopt_grants(&asking, &following, &ask)));
-            let _started = on_its_own
-                .as_mut()
-                .poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
-        }
-    })
-    .map_err(node_failed("asking its apps' grants"))
+fn keep_asking_what_is_wanted(io: &ServeIo, grants: &NodeGrants) -> Result<(), WillNotServe> {
+    let (grants, io) = (grants.clone(), io.clone());
+    io.node
+        .clone()
+        .keep_running(PointerTurns::every_ms(), move |node| {
+            let held = || {
+                let held = node.held_under("");
+                held.iter().filter_map(|actor| mint_running(actor).ok()).collect()
+            };
+            let waiting = || {
+                let rows = node.board_rows();
+                waits_for_grants(&rows)
+                    .filter_map(|name| mint_running(name).ok())
+                    .collect()
+            };
+            for ask in grants.wanted(temper_host::mono_ms(), held, waiting) {
+                let (asking, following) = (io.clone(), grants.clone());
+                // Its first look starts its thread, and what is dropped then runs on to its end (`on_a_thread`).
+                let mut on_its_own = Box::pin(on_a_thread(move || {
+                    temper_io::listen::on_this_thread(adopt_grants(&asking, &following, &ask));
+                }));
+                let _started = on_its_own
+                    .as_mut()
+                    .poll(&mut core::task::Context::from_waker(core::task::Waker::noop()));
+            }
+        })
+        .map_err(node_failed("asking its apps' grants"))
 }
 
 /// A node decides under what each app's control actor's log holds (S-POLICY-03, S-POLICY-04), so its program hears it
@@ -402,14 +405,14 @@ fn keep_asking_what_is_wanted(node: &Node<Hosted<PlatformMachine>>, grants: &Nod
 /// which on one node is every commit it has; an app this node finds as it runs has its place from its control actor's
 /// first commit here. What a request finds still unread is the shell's to ask, as `Shell::answer` does. What to ask, and
 /// when, is the one following the simulator runs too (`temper_host::grants::NodeGrants`).
-fn hear_grants(node: &Node<Hosted<PlatformMachine>>, grants: NodeGrants) -> impl FnMut(&Confirmed) + Send + 'static {
-    let on_this_node = node.clone();
+fn hear_grants(io: &ServeIo, grants: NodeGrants) -> impl FnMut(&Confirmed) + Send + 'static {
+    let on_this_node = io.clone();
     move |commit: &Confirmed| {
         let Ok(running) = mint_running(&commit.actor) else {
             return;
         };
         for ask in grants.on_commit(&running) {
-            adopt_grants(&on_this_node, &grants, &ask);
+            temper_io::listen::on_this_thread(adopt_grants(&on_this_node, &grants, &ask));
         }
     }
 }
@@ -481,7 +484,7 @@ fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
 /// The node, the API and what its answers are made with: everything a connection needs.
 struct Shell {
     api: Api,
-    node: Node<Hosted<PlatformMachine>>,
+    io: ServeIo,
     /// What it says of itself in a status: its kernel's commit, what its starts have said, and what it has heard.
     kernel_commit: Option<KernelCommit>,
     starts: StartsHere,
@@ -505,48 +508,14 @@ struct Shell {
 }
 
 impl Shell {
-    /// One ask of an actor, through this node's door: on an actor with no files, what leaves nothing gets its answer
-    /// with no claim, and a listing that failed is no answer, so nothing is said to be absent (S-CLUSTER-02).
-    fn ask(&self, actor: &str, body: &[u8]) -> Asked {
-        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        // An actor of an app this node found as it ran: that app's grants first, if this life's following says to.
-        if let Ok(running) = mint_running(actor)
-            && let Some(ask) = self.grants.before_asking(&running, now_ms)
-        {
-            adopt_grants(&self.node, &self.grants, &ask);
-        }
-        let listed = self.node.has_files(actor);
-        match at_the_door::<PlatformMachine>(
-            self.node.given(),
-            mint_running(actor),
-            (listed, |key: &[u8]| self.node.board_get(key)),
-            body,
-            (now_ms, temper_host::mono_ms()),
-        ) {
-            AtTheDoor::ToTheActor => self.node.ask(actor, body),
-            AtTheDoor::Answered(reply) => Asked::Replied(reply),
-            AtTheDoor::ListingFailed => {
-                say(&format!("serve: a listing of {actor} failed"));
-                Asked::NeverRan
-            }
-            AtTheDoor::Unreadable(why) => {
-                say(&format!(
-                    "serve: the door of {actor} could not read what it was asked: {why:?}"
-                ));
-                Asked::HandlerFailed
-            }
-        }
-    }
-
-    /// What this request comes to, after any ask of a control actor a machine here has needed an answer to.
+    /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node
+    /// blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is polled, on this
+    /// connection's own thread, as it always ran here.
     fn answer(&self, request: &ApiRequest) -> ApiAnswer {
-        let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-        for ask in self.grants.before_a_request(now_ms) {
-            adopt_grants(&self.node, &self.grants, &ask);
-        }
-        // This node blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is
-        // polled, on this connection's own thread, as it always ran here.
-        temper_io::listen::on_this_thread(shell::answer(&self.api, self, request))
+        temper_io::listen::on_this_thread(async {
+            before_a_request(&self.io, &self.grants).await;
+            shell::answer(&self.api, self, request).await
+        })
     }
 }
 
@@ -596,10 +565,11 @@ impl ShellsNode for Shell {
         temper_host::request_nonce(&self.seed, self.node_number, self.boot, count)
     }
     fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
-        core::future::ready(asked_ended(Self::ask(self, actor, body)))
+        let running = (actor, mint_running(actor));
+        ask_at_the_door::<PlatformMachine, _>(&self.io, (self.io.node.given(), &self.grants), running, body)
     }
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
-        core::future::ready(asked_ended(self.node.ask(log, body)))
+        core::future::ready(asked_ended(self.io.node.ask(log, body)))
     }
     fn keeps_a_vault(&self) -> bool {
         self.vault.is_some()
@@ -636,6 +606,7 @@ impl ShellsNode for Shell {
         // The runtime gives a node's program no earliest timer of an actor, so none is said (docs/NOT-WIRED.md).
         // A node whose runtime did not say how it holds its actors can't say what it serves them under either.
         let placed: Vec<Placed> = self
+            .io
             .node
             .actors_held()?
             .into_iter()
@@ -651,7 +622,7 @@ impl ShellsNode for Shell {
             };
             placed.into_iter().map(report).collect()
         });
-        let board = self.node.board_rows();
+        let board = self.io.node.board_rows();
         Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
     }
     fn hold_until(&self, moved: &dyn Fn(&NodeHeard<'_>) -> bool) -> impl Future<Output = ()> {
@@ -712,16 +683,6 @@ fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     }
 }
 
-/// How an ask of an actor ended, in the terms the kernel reads, which is what its caller hears (S-COMMIT-02).
-const fn ended_of(asked: &Asked) -> CallEnded<'_> {
-    match asked {
-        Asked::Replied(reply) => CallEnded::Replied(reply.as_slice()),
-        Asked::HandlerFailed => CallEnded::HandlerFailed,
-        Asked::NeverRan => CallEnded::NeverRan,
-        Asked::MayHaveRun => CallEnded::MayHaveRun,
-    }
-}
-
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHearing>) -> Result<(), WillNotServe> {
@@ -760,17 +721,10 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHe
     .map_err(node_failed("keeping its pointers"))
 }
 
-/// What this node's outside work begins with, once its program's start has ended.
-struct OutsideBegins {
-    apps: Vec<AppHeld>,
-    /// What this life finds in its store as it runs, and that store, for the work of an app it finds there.
-    finding: Option<(FoundBundles, FoundIn)>,
-    clock: DeadlineClock,
-    jitter: KeyBytes,
-    /// What its outside work reads of how its operator configured it: the authorities it trusts, this cluster's own API
-    /// names, which the door refuses (S-DOOR-07), and where the node's vault is, which a call that asks for a key reads
-    /// that key's value from (S-DOOR-03, S-DOOR-10).
-    held: outside::Held,
+/// What this node's outside work begins with, once its program's start has ended, and this host's I/O it runs on.
+struct ServeBegins {
+    io: ServeIo,
+    outside: OutsideBegins,
     /// What it follows of each app's grants from then on: those it was started with, and those it finds as it runs.
     grants: NodeGrants,
 }
@@ -789,10 +743,10 @@ impl<T: Unpin> core::future::Future for Done<T> {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam(Node<Hosted<PlatformMachine>>, NodeGrants, Arc<StatusHearing>);
+struct ServeSeam(ServeIo, NodeGrants, Arc<StatusHearing>);
 
 impl ProgramSeam for ServeSeam {
-    type Parts = OutsideBegins;
+    type Parts = ServeBegins;
     type Failed = WillNotServe;
     // Each of this host's calls holds its thread until it is done, so what is under way is already done.
     type Listing<'a> = Done<Option<bool>>;
@@ -813,10 +767,10 @@ impl ProgramSeam for ServeSeam {
         Done(Some(()))
     }
     fn has_files<'a>(&'a self, actor: &'a str) -> Self::Listing<'a> {
-        Done(Some(self.0.has_files(actor)))
+        Done(Some(self.0.node.has_files(actor)))
     }
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Self::Asking<'a> {
-        Done(Some(reply_of(self.0.ask(actor, &body))))
+        Done(Some(reply_of(self.0.node.ask(actor, &body))))
     }
     fn heard_at_start(&self, said: &StartSaid) {
         say(&format!("serve: {}", start_said(said)));
@@ -835,10 +789,10 @@ impl ProgramSeam for ServeSeam {
                 None | Some(StartWork::Done) => break,
                 Some(StartWork::Wait(ms)) => Node::<Hosted<PlatformMachine>>::wait_ms(ms),
                 Some(StartWork::List) => {
-                    starting.listed(mint_running(CLUSTER_LOG), self.0.has_files(CLUSTER_LOG));
+                    starting.listed(mint_running(CLUSTER_LOG), self.0.node.has_files(CLUSTER_LOG));
                 }
                 Some(StartWork::Ask(ask)) => {
-                    let reply = reply_of(self.0.ask(CLUSTER_LOG, &ask));
+                    let reply = reply_of(self.0.node.ask(CLUSTER_LOG, &ask));
                     starting.heard(reply.as_deref());
                 }
             }
@@ -850,24 +804,26 @@ impl ProgramSeam for ServeSeam {
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_asking_what_is_wanted(&self.0, &self.1)?;
-        keep_the_pointers(&self.0, &self.2)
+        keep_the_pointers(&self.0.node, &self.2)
     }
-    fn run_off_handlers(&self, begins: OutsideBegins) -> Result<(), WillNotServe> {
-        let OutsideBegins {
-            apps,
-            finding,
-            clock,
-            jitter,
-            held,
-            grants,
-        } = begins;
-        let mut hear_grants = hear_grants(&self.0, grants);
+    fn run_off_handlers(&self, begins: ServeBegins) -> Result<(), WillNotServe> {
+        let ServeBegins { io, outside, grants } = begins;
+        let mut hear_grants = hear_grants(&io, grants);
         let status = self.2.clone();
-        let hear_commit = move |commit: &Confirmed| {
-            status.tell(StatusMoved::Commit(commit.actor.clone()));
-            hear_grants(commit);
-        };
-        outside::start(&self.0, (apps, finding), clock, (jitter, &held), hear_commit)
+        let (mut works, mut ticking) = outside_work(&io, outside);
+        self.0
+            .node
+            .run_off_handlers(move |commit: Option<Confirmed>, turn: &mut core::task::Context<'_>| {
+                let _started = ticking.as_mut().poll(turn).is_ready();
+                works.serves(served_on_board(&io.node.board_rows()).into_iter().map(|app| app.actors));
+                if let Some(commit) = commit {
+                    status.tell(StatusMoved::Commit(commit.actor.clone()));
+                    hear_grants(&commit);
+                    works.heard(&commit.actor, commit.epoch);
+                }
+                works.turn(turn);
+            })
+            .map_err(node_failed("running off its handlers"))
     }
 }
 
@@ -894,7 +850,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     } else {
         NodeGrants::new()
     };
-    let (bundles, outside_work) =
+    let (bundles, outside_work_of_apps) =
         settings
             .started_with
             .bundles(&settings.overdue_fires, &mut api, (&host, &mut grants))?;
@@ -986,7 +942,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), &trusted)?;
     let shell = Shell {
         api,
-        node,
+        io: ServeIo {
+            node,
+            trusted,
+            vault_at,
+        },
         kernel_commit,
         starts,
         status: status.clone(),
@@ -1002,7 +962,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
-    let node = shell.node.clone();
+    let io = shell.io.clone();
     let following = grants.started();
     // The node takes connections from now, and answers each request once its program below has ended its start
     // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
@@ -1021,7 +981,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     let answering = move |request: ApiRequest| {
         if request.path == "/readyz" {
             // A name no actor has, so the node keeps no answer of it and each probe asks the bucket.
-            let listed = shell.node.has_files("readyz-probe");
+            let listed = shell.io.node.has_files("readyz-probe");
             return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
         }
         let answer = shell.answer(&request);
@@ -1035,16 +995,17 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this node and this life, under what only this operator's root key says.
     let jitter = temper_host::Jitter::of_a_life(&seed, node_number, boot);
-    let seam = ServeSeam(node, grants.clone(), status);
-    let parts = OutsideBegins {
-        apps: outside_work,
-        finding,
-        clock: host.deadline_clock(),
-        jitter,
-        held: outside::Held {
-            trusted,
-            api_names: settings.api_names,
-            vault: vault_at,
+    let seam = ServeSeam(io.clone(), grants.clone(), status);
+    let parts = ServeBegins {
+        io,
+        outside: OutsideBegins {
+            apps: outside_work_of_apps,
+            finding,
+            clock: host.deadline_clock(),
+            jitter,
+            held: outside::Held {
+                api_names: settings.api_names,
+            },
         },
         grants,
     };
@@ -1085,328 +1046,80 @@ fn main() -> ExitCode {
     }
 }
 
-/// A node's outside work on this host (S-WORK-07): the production [`temper_host::node_task::NodeWork`] over the door
-/// and the module host, each app's own. A wait of any kind gets a thread of its own, since this host's network and a
-/// node's ask both hold theirs, so one slow destination delays only its own effect, a destination's deadline can end a
-/// wait for it, and a module call runs beside what handlers do, under its limits (S-MODULE-09).
-///
-/// What it starts from is each commit this node confirms, and what it does then is ask that actor what comes next. What
-/// a restart lost is in the logs, and the actor's wake-up behind pending work brings it back here (S-WORK-01).
-mod outside {
-    use core::future::Future;
-    use core::pin::Pin;
-    use std::sync::Arc;
-    use std::task::Context;
+/// This host's I/O, as a node's shell, program and outside work meet it (`temper_host::node_io`): each call holds its
+/// thread until it is done, as the node's own calls do, so work that waits goes on a thread of its own.
+#[derive(Clone)]
+struct ServeIo {
+    node: Node<Hosted<PlatformMachine>>,
+    /// The authorities every https call of this node trusts, as its operator named them (decision 143, item 12).
+    trusted: Authorities,
+    /// Where its vault is, if its operator named a store for one.
+    vault_at: Option<VaultAt>,
+}
 
-    use temper_egress::authorities::Authorities;
-    use temper_egress::client::Client;
-    use temper_egress::door::{EgressDoor, Outcome};
-    use temper_egress::effects::{DoorCall, DoorCalling};
-    use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-    use temper_host::node_task::{
-        AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, Waiting, asks_outside, files_for_the_index,
-    };
-    use temper_host::status::served_on_board;
-    use temper_host::{Hosted, Jitter};
-    use temper_ir::kinds::door::Door;
-    use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
-    use temper_ir::values::{Name, Value};
-    use temper_kernel::keys::VaultKey;
-    use temper_kernel::module_call::{ModuleEnded, RunStopped};
-    use temper_kernel::platform::PlatformMachine;
-    use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap, mint_running};
-    use temper_kernel::seal::KeyBytes;
-    use temper_wasm::{AppModules, DeadlineClock, ModuleDoor, ModuleHost, run_in_its_app};
-    use temperd_runtime::node::{Asked, Confirmed, Node, on_a_thread, run_here};
-
-    use super::{VaultAt, WillNotServe, as_loaded, node_failed, say, vault_of};
-
-    type ThisNode = Node<Hosted<PlatformMachine>>;
-
-    /// The node part of what one app's outside work needs. Each pass and each call has a clone of its own, and no two share
-    /// a door.
-    struct OnThisHost {
-        node: ThisNode,
-        doors: Vec<Door>,
-        door: EgressDoor,
-        modules: ModulesHere,
-        /// What its jitter draws from: the root key's file, this node and this life, or the seam it was copied from.
-        jitter: Jitter,
-        /// What the node holds that its outside work reads, as its operator configured it.
-        held: Held,
+impl NodeIo for ServeIo {
+    fn now_ms(&self) -> u64 {
+        Node::<Hosted<PlatformMachine>>::now_ms()
     }
-
-    /// What a node holds that its outside work reads, as its operator configured it.
-    #[derive(Clone)]
-    pub struct Held {
-        /// The authorities this node's https calls trust, as its operator named them.
-        pub trusted: Authorities,
-        /// The names this cluster's own API answers under, as its operator named them, which the door refuses on every
-        /// hop (S-DOOR-07).
-        pub api_names: Vec<String>,
-        /// Where the node's vault is, if it keeps one.
-        pub vault: Option<VaultAt>,
+    fn mono_ms(&self) -> u64 {
+        temper_host::mono_ms()
     }
+    fn sleep(&self, ms: u64) -> Going<()> {
+        Box::pin(async move { Node::<Hosted<PlatformMachine>>::wait_ms(ms) })
+    }
+    fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
+        let (node, actor) = (self.node.clone(), actor.to_owned());
+        Box::pin(async move { asked_ended(node.ask(&actor, &body)) })
+    }
+    fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T> {
+        Box::pin(on_a_thread(move || run_here(work)))
+    }
+    fn say(&self, said: &str) {
+        say(&format!("serve: {said}"));
+    }
+}
 
-    impl OnThisHost {
-        /// It takes its authorities whole and copies nothing, so `clone` calls this and this never calls back: a copy is the
-        /// caller's to make.
-        fn of(node: ThisNode, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
-            let refused: Vec<&str> = held.api_names.iter().map(String::as_str).collect();
-            Self {
-                node,
-                door: EgressDoor::new(Client::on_this_host(&held.trusted), doors, &refused),
-                doors: doors.to_vec(),
-                modules,
-                jitter,
-                held,
+impl OutsideIo for ServeIo {
+    fn keep_loaded(&self, actor: &str, keep: bool) {
+        self.node.keep_loaded(actor, keep);
+    }
+    fn running(&self, actor: &str) -> Result<RunningScope, InputError> {
+        mint_running(actor)
+    }
+    /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
+    fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
+        let door = EgressDoor::new(Client::on_this_host(&self.trusted), doors, refused);
+        Box::pin(async move { call.through(&door).await })
+    }
+    /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node
+    /// started with no `--vault-store` keeps no vault, and holds no value.
+    fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>> {
+        let vault = vault_of(self.vault_at.as_ref(), (0, 0), &self.trusted).ok().flatten();
+        let key = key.clone();
+        Box::pin(async move {
+            match vault {
+                Some(vault) => vault.key(&key, version, call).await,
+                None => Some(call),
             }
-        }
-
-        /// The seam an app this node finds in its store as it runs is loaded from: no doors, and no modules yet.
-        fn finding(node: ThisNode, modules: ModulesHere, made: (Jitter, Held)) -> Self {
-            Self::of(node, &[], modules, made)
-        }
-    }
-
-    impl Clone for OnThisHost {
-        fn clone(&self) -> Self {
-            Self::of(
-                self.node.clone(),
-                &self.doors,
-                self.modules.clone(),
-                (self.jitter.clone(), self.held.clone()),
-            )
-        }
-    }
-
-    impl NodeSeam for OnThisHost {
-        fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
-            let (node, actor) = (self.node.clone(), actor.to_owned());
-            Box::pin(on_a_thread(move || match node.ask(&actor, &body) {
-                Asked::Replied(reply) => Ok(reply),
-                Asked::HandlerFailed | Asked::NeverRan | Asked::MayHaveRun => Err(AskFailed),
-            }))
-        }
-
-        fn after(&self, wait: Milliseconds) -> Waiting<'_> {
-            Box::pin(on_a_thread(move || ThisNode::wait_ms(wait.0)))
-        }
-
-        fn mono_ms(&self) -> u64 {
-            temper_host::mono_ms()
-        }
-
-        fn now_ms(&self) -> u64 {
-            ThisNode::now_ms()
-        }
-
-        fn random(&self) -> u64 {
-            self.jitter.random()
-        }
-
-        fn send(&self, call: DoorCall) -> DoorCalling<'_> {
-            let seam = self.clone();
-            Box::pin(on_a_thread(move || {
-                let going: Pin<Box<dyn Future<Output = Outcome> + Send>> =
-                    Box::pin(async move { call.through(&seam.door).await });
-                run_here(going)
-            }))
-        }
-
-        /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
-        fn keep_loaded(&self, actor: &str, keep: bool) {
-            self.node.keep_loaded(actor, keep);
-        }
-
-        /// A call reaches the modules of its actor's own app, or none, and fails as one that could not be made. A calling
-        /// module's run goes on its thread to the end, waiting there on each door call.
-        fn run_module<'a>(
-            &'a self,
-            actor: &'a str,
-            module: &'a Name,
-            input: &'a Value,
-            door: ModuleDoor,
-        ) -> Running<'a> {
-            let going = self.modules.run(actor, module, input, door);
-            Box::pin(on_a_thread(move || run_here(going)))
-        }
-
-        /// An app this node found in its store as it ran: a seam over its doors alone, with its modules as its verdict named
-        /// them, loaded by this node's engine; or none, said, if what was found of a module is not what the verdict named.
-        fn load_app(&self, found: &FoundApp) -> Option<Self> {
-            let artefacts: Vec<_> = found.artefacts.iter().cloned().map(as_loaded).collect();
-            let loaded = ModuleHost::ticking_by(&self.modules.clock)
-                .map_err(|_| None)
-                .and_then(|host| AppModules::load(&host, &found.ir, &artefacts).map_err(Some));
-            match loaded {
-                Ok(loaded) => {
-                    let mut held = ScopedMap::new();
-                    held.insert(&found.app, loaded);
-                    let modules = ModulesHere {
-                        held: Arc::new(held),
-                        clock: self.modules.clock.clone(),
-                        found: self.modules.found.clone(),
-                    };
-                    Some(Self::of(
-                        self.node.clone(),
-                        &found.ir.doors,
-                        modules,
-                        (self.jitter.clone(), self.held.clone()),
-                    ))
-                }
-                Err(Some(refused)) => {
-                    say(&format!(
-                        "serve: {} holds no sound artefact of module {}, so {} has no outside work here",
-                        found.bundle,
-                        refused.module.as_str(),
-                        found.prefix
-                    ));
-                    None
-                }
-                Err(None) => {
-                    say(&format!(
-                        "serve: no module engine for {}, so it has no outside work here",
-                        found.prefix
-                    ));
-                    None
-                }
-            }
-        }
-
-        fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>> {
-            match mint_running(actor) {
-                Ok(RunningScope::Actor(running)) => Some(running.app()),
-                Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
-            }
-        }
-
-        fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
-            self.modules.found.as_ref()?.bundle_of(app)
-        }
-
-        /// The node's store listed on a thread of its own, as each of this host's asks holds its thread until done.
-        fn files_for_the_index<'a>(&'a self, start: &'a str) -> Listing<'a> {
-            let (node, start) = (self.node.clone(), start.to_owned());
-            Box::pin(on_a_thread(move || files_for_the_index(&node, &start)))
-        }
-
-        /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
-        /// holds its thread until done; a read draws nothing, so node and life name no draw. A node started with no
-        /// `--vault-store` keeps no vault, and holds no value.
-        fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a> {
-            let (held, key) = (self.held.clone(), key.clone());
-            Box::pin(on_a_thread(move || {
-                let vault = vault_of(held.vault.as_ref(), (0, 0), &held.trusted).ok().flatten();
-                let Some(vault) = vault else { return Some(call) };
-                run_here(Box::pin(async move { vault.key(&key, version, call).await }))
-            }))
-        }
-    }
-
-    /// Every app's modules on this node, each reached only through its app's handle.
-    #[derive(Clone)]
-    struct ModulesHere {
-        held: Arc<ScopedMap<AppModules>>,
-        /// The clock the modules of an app found as the node runs stop at their deadlines by, as the started ones' do.
-        clock: DeadlineClock,
-        /// What this life of the node found in its store, by each app's handle, if it reads a store.
-        found: Option<FoundBundles>,
-    }
-
-    impl ModulesHere {
-        /// A call of a module of this actor's own app, or of none, which fails as a call that could not be made.
-        fn run(&self, actor: &str, module: &Name, input: &Value, door: ModuleDoor) -> Ran {
-            let (here, running) = (self.clone(), mint_running(actor));
-            let (module, input) = (module.clone(), input.clone());
-            Box::pin(async move { run_in_its_app(&here.held, running, &module, &input, door).await })
-        }
-    }
-
-    /// A module call or a calling module's run under way, which owns all it reads.
-    type Ran = Pin<Box<dyn Future<Output = Result<(ModuleEnded, Count), RunStopped>> + Send>>;
-
-    /// What this node's outside work holds of one app: its key prefix and handle, its doors and its modules.
-    pub struct AppHeld {
-        pub prefix: String,
-        pub app: ScopeHandle<AppScope>,
-        pub doors: Vec<Door>,
-        pub modules: AppModules,
-    }
-
-    /// Starts this node's outside work: each app here, the clock its module calls' deadlines count, a seed of jitter with
-    /// the authorities its https calls trust and this cluster's own API names, and what else hears of each commit, since a
-    /// node tells one reader. An app that declares no destination and no module can ask nothing, so its commits cost
-    /// nothing here.
-    pub fn start(
-        node: &ThisNode,
-        (apps, finding): (Vec<AppHeld>, Option<(FoundBundles, FoundIn)>),
-        clock: DeadlineClock,
-        (seed, keeps): (KeyBytes, &Held),
-        mut hear_commit: impl FnMut(&Confirmed) + Send + 'static,
-    ) -> Result<(), WillNotServe> {
-        // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
-        let asking: Vec<(String, Vec<Door>)> = apps
-            .iter()
-            .filter(|app| asks_outside(&app.doors, !app.modules.is_empty()))
-            .map(|app| (app.prefix.clone(), app.doors.clone()))
-            .collect();
-        let mut held = ScopedMap::new();
-        for app in apps {
-            held.insert(&app.app, app.modules);
-        }
-        let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
-        // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
-        // node serves, doors or not, over a seam that loads no app's modules (temper_host::node_task::OutsideWork::serves
-        // and ::heard, DST findings 238).
-        let passing = OnThisHost::finding(
-            node.clone(),
-            ModulesHere {
-                held: Arc::new(ScopedMap::new()),
-                clock: clock.clone(),
-                found: found.clone(),
-            },
-            (Jitter::from_seed(seed), keeps.clone()),
-        );
-        let modules = ModulesHere {
-            held: Arc::new(held),
-            clock: clock.clone(),
-            found: found.clone(),
-        };
-        let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
-            let made = (Jitter::from_seed(seed), keeps.clone());
-            (prefix, OnThisHost::of(node.clone(), &doors, modules.clone(), made))
-        }))
-        .passing_over(passing);
-        // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
-        // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
-        if let Some(found_in) = found_in {
-            let none = ModulesHere {
-                held: Arc::new(ScopedMap::new()),
-                clock: clock.clone(),
-                found,
-            };
-            let seam = OnThisHost::finding(node.clone(), none, (Jitter::from_seed(seed), keeps.clone()));
-            works = works.finding_others_by(found_in, seam);
-        }
-        // A module call stops at its deadline only if this goes on (S-MODULE-09). It never ends, and dies with the process.
-        let mut ticking: Pin<Box<dyn Future<Output = ()> + Send>> = Box::pin(on_a_thread(move || {
-            loop {
-                ThisNode::wait_ms(MODULE_DEADLINE_TICK.value().0);
-                clock.tick();
-            }
-        }));
-        let serving = node.clone();
-        node.run_off_handlers(move |commit: Option<Confirmed>, turn: &mut Context<'_>| {
-            let _started = ticking.as_mut().poll(turn).is_ready();
-            works.serves(served_on_board(&serving.board_rows()).into_iter().map(|app| app.actors));
-            if let Some(commit) = commit {
-                hear_commit(&commit);
-                works.heard(&commit.actor, commit.epoch);
-            }
-            works.turn(turn);
         })
-        .map_err(node_failed("running off its handlers"))
+    }
+    fn files_for_the_index(&self, prefix: &str) -> Going<Option<Vec<(String, StoredAt)>>> {
+        let (node, prefix) = (self.node.clone(), prefix.to_owned());
+        Box::pin(async move { files_for_the_index(&node, &prefix) })
+    }
+}
+
+impl DoorIo for ServeIo {
+    fn has_files(&self, actor: &str) -> Going<Option<bool>> {
+        let (node, actor) = (self.node.clone(), actor.to_owned());
+        Box::pin(async move { node.has_files(&actor) })
+    }
+    fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.node.board_get(key)
+    }
+    /// A caller's ask goes to its actor as the node's own do, through `Node::ask`.
+    fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
+        self.ask(actor, body)
     }
 }
 
@@ -1429,8 +1142,8 @@ mod startup {
     use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
     use temperd_runtime::node::file_under;
 
-    use super::outside::AppHeld;
     use super::{StatedFires, WillNotServe, as_loaded, modules, verdicts_on};
+    use temper_host::outside::AppHeld;
 
     /// One app this node is told to serve.
     #[derive(Clone, Debug)]

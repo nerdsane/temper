@@ -321,6 +321,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     focus: Focus {
         families: COMMITS_FAMILIES,
         corrupts_disks: true,
+        fails_listings: false,
     },
     judges: invariant::every,
     steps: &COMMITS_STEPS,
@@ -342,6 +343,7 @@ pub const FOLLOW_ONS: Storm = Storm {
     focus: Focus {
         families: FOLLOW_ONS_FAMILIES,
         corrupts_disks: false,
+        fails_listings: false,
     },
     judges: invariant::every,
     steps: &FOLLOW_ONS_STEPS,
@@ -368,6 +370,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
     focus: Focus {
         families: TENANTS_FAMILIES,
         corrupts_disks: false,
+        fails_listings: false,
     },
     judges: invariant::every,
     steps: &TENANTS_STEPS,
@@ -412,6 +415,7 @@ pub const OUTSIDE_WORK: Storm = Storm {
     focus: Focus {
         families: OUTSIDE_FAMILIES,
         corrupts_disks: false,
+        fails_listings: false,
     },
     judges: invariant::every,
     steps: &OUTSIDE_STEPS,

@@ -122,6 +122,9 @@ fn proposed(run: &mut Run, key: &str, bytes: &str, headers: &[(&str, &str)]) -> 
     Ok(None)
 }
 
+/// A pinned ref a proposal is refused for: what it is, the headers it is sent with, and the code it is refused with.
+type Refused<'a> = (&'a str, Vec<(&'a str, &'a str)>, &'a str);
+
 fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let fixture = apps::waits().map_err(|why| failure_of(run, why))?;
     let bytes = fixture.written.as_str();
@@ -130,7 +133,7 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let other_hash = "0".repeat(fixture.hash.len());
     let branch = format!("git {LOCATOR} app main");
     let short = format!("git {LOCATOR} app {}", &COMMIT[..12]);
-    let refused: [(&str, Vec<(&str, &str)>, &str); 4] = [
+    let refused: [Refused<'_>; 4] = [
         (
             "a pinned ref beside a claim of other bytes",
             vec![(SOURCE_HEADER, &pinned), (CLAIMED_HEADER, &other_hash)],

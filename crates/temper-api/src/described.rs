@@ -10,6 +10,7 @@ use temper_ir::values::{Int, Name, Type};
 use crate::json::written;
 use crate::kernel_routes::{KERNEL_ROUTES, RouteBody};
 use crate::query;
+use crate::source::SOURCE_HEADER;
 
 const NAMESPACE_ALIAS: &str = "App";
 pub const UNDER_THE_ALIAS: &str = "App.";
@@ -474,7 +475,13 @@ pub fn kernel_openapi() -> Json {
             parameters.push(parameter(option, "query", false, string_schema()));
         }
         for header in route.headers {
-            parameters.push(parameter(header, "header", false, integer_schema()));
+            // A pinned ref is text (`kind locator path id`, decision 190), not a number.
+            let schema = if *header == SOURCE_HEADER {
+                string_schema()
+            } else {
+                integer_schema()
+            };
+            parameters.push(parameter(header, "header", false, schema));
         }
         let body = match route.body {
             RouteBody::Nothing => None,

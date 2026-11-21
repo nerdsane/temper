@@ -425,6 +425,31 @@ judge every heard ask at every look: door_holds took 1,024 s of 2,020, a_later_a
 no_tenant_crossed 210 s. So it is the draw, as above, and a per-look cost of the invariants that grows with what was
 heard.
 
+## An index's folded rows (`no_tenant_crossed`'s commits, task t-v2-dst-liveness)
+
+Since every storm's quiet phase asks again each storm write whose caller was told nothing (3d43b8483), the storm of
+every invariant's seed 19 fails `no_tenant_crossed` on an app's index actor: its commit names a tenant no request sent
+to the index named. The request was a person of another tenant naming this one (callers_across.rs
+`AnotherTenantsPersonNamingThis`, told 503 under the faults and asked again in the quiet phase); its record's own
+commit carries that tenant's id as the request gave it, and is judged by that request. The index takes its rows by
+its node's feed from its own app's records (S-READ-04: `IndexFeed` and the catch-up pass in temper-host's
+node_task), asks that are not the one client's and commits no message caused, so the judge's `commits` held the
+row it folded to none of the paths it knows, and broke. v2-index2 read the feed's code and found no row an index takes
+but its own app's records' (Forum a Forum post). The red is the judge's, not production's. Run as `temper-v2
+dst a_storm_holds_every_invariant --seed 19 --seeds 1` on a 16-CPU Tensorlake sandbox, at main 3d43b8483:
+
+scenario=a_storm_holds_every_invariant seed=19 commit=3d43b848332027b317d90b693db7c85ed26bf6f0 assertion=transition 56091: no_tenant_crossed () broke: td48f3ce7a954f0458dbd04ed6106a417-a9cc59f2d4527bf5fc9a37d2ddbcaf51a-index on node 3: its commit at 2 names tenant eaca29d548843eae4646f3be4859ff31, which no request sent to it, its name or a message it took named, and it is tenant d48f3ce7a954f0458dbd04ed6106a417's
+
+Green: `commits` holds an app's index to its app's records together (`Carried::folded_into`): a tenant an index row
+names is one some row kept of another actor of its app names, on any node, and nothing else, so a row folded from
+another app's records, or one no record's kept rows name, still breaks it. The same push gives `answers` the path
+`commits` had: an answer may name a tenant a request the client sent that actor up to it named, a request's text the
+actor holds coming back in a later answer; tenants storm seed 100, unmasked by the first fix, broke there on a
+runner's answer naming the desk an earlier move gave it. With both, seed 19 above passes, and over seeds 0-199 on one
+16-CPU Tensorlake sandbox at main 3d43b8483 with the fix, the tenants storm passed 200, where 190 did at main
+94703e95d (9 broke on an index's commit, 1 on policy_holds), and the storm of every invariant 199: its seed 198 fails
+on a module call with no journaled outcome after healing, which no run before main's tip held.
+
 ## The node keeps no vault (sim-vault, S-DOOR-03)
 
 At 4ac4a967e the storm has one outside world with the operator's store and tells each node of its vault and root key, but
@@ -764,3 +789,15 @@ the failed-listing fault merged (d398be555) the follow-ons storm reaches it on 1
 lands only with Sesh's answer to the 7:18 PM row. Its last measures: the commits storm 6 of 64 at 91537d884 and 3 of 64
 at 540811a39 (0 of 0-31 there); the follow-ons storm 6 of 64 at 9cb089004 and at 540811a39; the installs storm 13 of 32
 at 3f7f94753.
+
+## A refused admission's end carries its rule lines and its caller is not told the rule (verdict_end.rs, S-VERIFY-02)
+
+At c78a6a7c1 a person's first bundle whose verdict rejects the counter's rule `count_stays_positive` is refused, but its
+caller is told only the control actor's "its verdict does not admit it": the whole verdict's `refused_at` is empty when
+a rule refused it, and the API passed that on. The end of its admission carried the rejected rule's line and the pinned
+tools, which checks/85 holds no production crate to name (Forum a Forum post). From `temper-scenarios --run` at
+that commit, on W-kernel-a's build box (opt-level 0):
+
+scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 26389: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
+scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
+scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule

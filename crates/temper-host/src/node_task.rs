@@ -19,7 +19,7 @@ use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard}
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
     Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, INDEX_PASS_AFTER_START, INDEX_PASS_EVERY,
-    INDEX_PASS_PAGE, Milliseconds,
+    INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
 use temper_ir::values::{Name, Value};
 use temper_kernel::commit::index::{INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, pass_feed_of, rows_ask};
@@ -29,7 +29,7 @@ use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{AppScope, ScopeHandle};
-use temperd_execution::facts::{NodeReads, listed};
+use temperd_execution::facts::NodeReads;
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{actor_prefix, is_shortened, named_in};
 
@@ -54,7 +54,7 @@ pub type RunsDoor = Box<
 /// A call still being handed the value of its key from a node's vault: the call keyed, the call as it was, or nothing yet.
 pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>>;
 /// A listing of the store under way, which comes to each actor it names with its newest file's place ([`files_for_the_index`]).
-pub type Listing<'a> = Pin<Box<dyn Future<Output = Vec<(String, StoredAt)>> + Send + 'a>>;
+pub type Listing<'a> = Pin<Box<dyn Future<Output = Option<Vec<(String, StoredAt)>>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
 pub trait NodeSeam: Send + Sync {
@@ -108,15 +108,16 @@ pub trait NodeSeam: Send + Sync {
 /// makes each app's pass, the one its index's own work is on, and no node lists the bucket for an index it does not hold.
 /// A file is `actors/<segment>/e<epoch>/<txid>`, or that with `.snapshot`, and the actor's name is its segment, or, for
 /// a shortened one, what its owner record names (`temperd_ownership::named_in`), as
-/// `temperd_execution::facts::stored_under` reads it. A listing that failed names fewer, and says nothing of those it
-/// left out.
-pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Vec<(String, StoredAt)> {
+/// `temperd_execution::facts::stored_under` reads it. A page of the listing, or such an owner record, that the store
+/// did not answer leaves no listing at all (`None`): the actors it would have named are the ones the index may be behind
+/// on, so a pass never takes a short listing for the whole.
+pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<(String, StoredAt)>> {
     if reads.view_of(&format!("{prefix}{INDEX_ACTOR}")).is_none() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let start = prefix;
     let mut newest: BTreeMap<String, StoredAt> = BTreeMap::new();
-    for key in listed(reads, &actor_prefix(start)) {
+    for key in every_key(reads, &actor_prefix(start))? {
         let Some((segment, file)) = key.strip_prefix("actors/").and_then(|rest| rest.split_once("/e")) else {
             continue;
         };
@@ -131,19 +132,47 @@ pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Ve
         let place = newest.entry(segment.to_owned()).or_insert(at);
         *place = (*place).max(at);
     }
-    newest
-        .into_iter()
-        .filter_map(|(segment, at)| {
-            if !is_shortened(&segment) {
-                return Some((segment, at));
-            }
-            let owner = format!("actors/{segment}/owner.json");
-            let Response::Found { bytes, .. } = reads.of_store(Operation::get(owner))? else {
-                return None;
-            };
-            named_in(&segment, &bytes).map(|name| (name, at))
-        })
-        .collect()
+    let mut found = Vec::new();
+    for (segment, at) in newest {
+        if !is_shortened(&segment) {
+            found.push((segment, at));
+            continue;
+        }
+        let owner = format!("actors/{segment}/owner.json");
+        match reads.of_store(Operation::get(owner))? {
+            Response::Found { bytes, .. } => found.extend(named_in(&segment, &bytes).map(|name| (name, at))),
+            // No owner record names no actor: its files are no actor's the index keeps.
+            Response::Missing => {}
+            // Any other answer is not the owner record read, so the listing is not whole.
+            Response::Stored { .. }
+            | Response::Conflict
+            | Response::Contended
+            | Response::Listed { .. }
+            | Response::Deleted
+            | Response::Failed(_) => return None,
+        }
+    }
+    Some(found)
+}
+
+/// Every key under this, page by page, or `None` if the store did not answer a page.
+fn every_key<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut token = None;
+    loop {
+        let asked = Operation::List {
+            prefix: prefix.to_owned(),
+            token: token.take(),
+        };
+        let Response::Listed { keys: page, next } = reads.of_store(asked)? else {
+            return None;
+        };
+        keys.extend(page);
+        match next {
+            Some(more) => token = Some(more),
+            None => return Some(keys),
+        }
+    }
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that
@@ -381,9 +410,11 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
     seam.after(INDEX_PASS_AFTER_START.value()).await;
     loop {
         // The index names an actor as its own machine does, by what follows its app's prefix.
-        let listed: Vec<(String, StoredAt)> = seam
-            .files_for_the_index(&prefix)
-            .await
+        let Some(listing) = seam.files_for_the_index(&prefix).await else {
+            seam.after(INDEX_PASS_RELIST.value()).await;
+            continue;
+        };
+        let listed: Vec<(String, StoredAt)> = listing
             .into_iter()
             .filter(|(actor, _)| *actor != control && *actor != index)
             .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
@@ -525,10 +556,10 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             return;
         };
         for prefix in prefixes {
-            if !self.passes.contains_key(&prefix) {
+            self.passes.entry(prefix).or_insert_with_key(|prefix| {
                 let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"));
-                self.passes.insert(prefix, (None, Box::pin(pass)));
-            }
+                (None, Box::pin(pass))
+            });
         }
     }
 

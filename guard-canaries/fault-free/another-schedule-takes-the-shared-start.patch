@@ -1,16 +1,17 @@
-# A canary: another written schedule takes the written schedules' start set up before the faults, with no review
-# letting it. The guard must still fail it: that start is named only by the schedules HELD_ENDS lets take it.
-# expect: decision 207: start_set_up_before_the_faults is named once, at scenarios/suite/grants_cut_off.rs scheduled; it is named at
-diff --git a/scenarios/suite/grants_wait.rs b/scenarios/suite/grants_wait.rs
-index 8b0452322..5ddae7410 100644
---- a/scenarios/suite/grants_wait.rs
-+++ b/scenarios/suite/grants_wait.rs
-@@ -579,7 +579,7 @@ pub fn tries(run: &mut Run) -> Result<(), Failure> {
- /// The run, holding the guarded counter too, which its first tenant installs through the front.
- pub fn run_of(seed: u64) -> Result<Run, Ending> {
-     let guarded = apps::guarded().map_err(|why| Ending::failed(String::new(), why))?;
--    Run::start_holding(seed, vec![("guarded", guarded)])
-+    Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded)])
- }
+# A canary: another written schedule, one the review left on the plain start (the lists unit's sources), takes
+# the written schedules' start set up before the faults, with no review letting it. The guard must still fail it:
+# that start is named only by the schedules HELD_ENDS lets take it.
+# expect: decision 207: start_set_up_before_the_faults is named once, at
+diff --git a/scenarios/lists/sources.rs b/scenarios/lists/sources.rs
+index 4739bac81f..c2f7a6f143 100644
+--- a/scenarios/lists/sources.rs
++++ b/scenarios/lists/sources.rs
+@@ -53,7 +53,7 @@ const BETWEEN: usize = 40;
+ const ASKS: usize = 20;
  
- /// The last try, under the seed's faults, on fresh counters placed as a try places its own (`placed`): the node holding
+ pub fn a_pinned_ref_names_one_commit(seed: u64) -> Ending {
+-    let mut run = match Run::start(seed) {
++    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+         Ok(run) => run,
+         Err(ending) => return ending,
+     };

@@ -45,6 +45,7 @@ use crate::{Ending, Entry};
 use temper_sim::Failure;
 
 mod converges;
+mod restarts;
 mod sources;
 mod waits;
 
@@ -60,6 +61,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_list_catches_up_with_no_move_left",
         run: converges::a_list_catches_up_with_no_move_left,
+    },
+    Entry {
+        name: "a_pass_after_a_restart_asks_only_what_moved",
+        run: restarts::a_pass_after_a_restart_asks_only_what_moved,
     },
     Entry {
         name: "a_pinned_ref_names_one_commit",

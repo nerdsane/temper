@@ -17,6 +17,7 @@ p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 time = { version = "0.3", default-features = false }
+temper-api = { path = "../temper-api" }
 temper-egress = { path = "../temper-egress" }
 temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }

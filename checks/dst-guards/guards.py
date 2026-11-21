@@ -77,7 +77,9 @@ OTHER_DEPENDENCIES = {
     "time": "the simulated world's TLS: a certificate's dates from the run's clock (decision 143, item 12)",
 }
 SEAMS = {
-    "temper_host::node_task::NodeSeam": "a node's outside work's I/O: asks, waits, sends, module runs; its jitter is no I/O, and both sides draw it from temper_host::Jitter",
+    "temper_host::node_io::NodeIo": "a node's clocks, waits and asks, and where work that holds a thread goes on; what a node does over them is temper_host's (outside, door), which serve and the simulator both run",
+    "temper_host::node_io::OutsideIo": "what a node's outside work meets beside that: its engine's pin, its actors' running scopes, a call sent out through an egress door over its network, a key read from its vault, its store's listing for an index's pass, a watcher of its module calls",
+    "temper_host::node_io::DoorIo": "what a node's door meets as it takes a caller's ask: the bucket's listing of the actor's files, the node's board, and the ask handed on to the actor",
     "temper_io::net::Network": "the network",
     "temper_io::net::Stream": "a connection on the network",
     "temper_egress::client::World": "the network an egress client goes out on",
@@ -143,6 +145,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 (f"{SUITE}/schedules.rs", "a_wait_settled_before_its_timer"),
                                                 (f"{SUITE}/schedules.rs", "scheduled_on_lives"),
                                                 (f"{SUITE}/schedules.rs", "scheduled"),
+                                                # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
+                                                # Forum a Forum post, 21 November).
+                                                (f"{SUITE}/verdict_end.rs", "run_of"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),

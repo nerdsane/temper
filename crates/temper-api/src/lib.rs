@@ -2417,7 +2417,8 @@ impl Api {
         if proposing.check_only {
             return done(Self::check_answer(&proposing, verdict));
         }
-        proposing.refused_at = verdict.and_then(|verdict| verdict.refused_at.clone());
+        // The caller hears the whole refusal: the step that refused the bundle, or the rule it rejected by its name.
+        proposing.refused_at = verdict.and_then(VerdictRecord::refusal);
         // What the control actor decides the end on, a text its making bounds (`VerdictRecord::deciding`); the whole
         // record stays in the admission store, and the caller hears the whole refusal (`refused_at` above).
         let text = verdict.map(|verdict| verdict.deciding().text());
