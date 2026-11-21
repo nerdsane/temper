@@ -134,7 +134,7 @@ impl GrantsHere {
     }
 
     /// Whether this start, of the actor the runtime holds under `start`, waits for its grants and nothing has woken it:
-    /// an adoption's wake takes every start out, and a start that ends takes only itself out.
+    /// an ask's end wakes and takes every start out, and a start that ends takes only itself out.
     fn holds_the_start(&self, start: &str) -> bool {
         locked(&self.kept)
             .get(&self.app)
@@ -168,15 +168,15 @@ impl GrantsHere {
     /// what this life holds is what it decides under from here on, by the kernel's rule ([`AdoptedGrants::heard`]), its
     /// window counted from when that ask was sent, which bounds how stale it is however long its answer took (the lead's
     /// ruling on decision 200), and whatever asked, each start that waited for any goes on (S-CLUSTER-03), woken once the
-    /// place is let go.
+    /// place is let go. Every wait here is woken at an ask's end whatever it came to, adopted or not: a caller's request
+    /// that waits for grants heard within their window waits one window at most, and looks at its clock again only when
+    /// woken (DST-FINDINGS 248), and a start woken with none adopted looks, finds none, and waits again.
     fn heard(&self, reply: Option<&[u8]>, asked_ms: u64) {
         let starts = self.change(|place| {
             if AdoptedGrants::heard(reply, &mut place.adopted) {
                 place.heard_ms = place.heard_ms.max(Some(asked_ms));
-                std::mem::take(&mut place.starts)
-            } else {
-                Vec::new()
             }
+            std::mem::take(&mut place.starts)
         });
         starts.into_iter().for_each(|(_, waker)| waker.wake());
     }
@@ -512,6 +512,37 @@ impl NodeGrants {
         };
         let (_, body) = asks_before_a_request(due, unheard, now_ms).into_iter().next()?;
         Some(GrantsAsk::of(&app, body, false))
+    }
+
+    /// Whether this node's own ask of this actor waits for its app's grants, by this reading of its monotonic clock: it
+    /// does while this life has adopted none of them or sent the ask of what it adopted [`GRANTS_ASK_AHEAD`] or more ago,
+    /// and each look while it does marks the app wanted, so the node program's next turn asks its control actor
+    /// ([`NodeGrants::wanted`]), at most one such ask out at a time. S-POLICY-04: a node "asks that control actor again
+    /// before deciding one once 10 s have passed since it last asked". A request at the door asks first
+    /// ([`NodeGrants::before_a_request`], [`NodeGrants::before_asking`]); the node's own asks, an index's passes and its
+    /// outside work's, come with no caller at any door, so without this a pass's first ask after a quiet longer than
+    /// the window found the grants past it and was refused before its key though the control actor was up
+    /// (DST-FINDINGS 247). It goes by the window alone, never asking before every ask as a node that holds the control
+    /// actor does before a caller's request (DST findings 179, which is about what a caller who heard a grant change
+    /// answered reads next: the node's own work has no such caller). The control actor decides under its own log and
+    /// waits for nothing; an app this life neither started with nor finds has no grants here to wait for.
+    #[must_use]
+    pub fn waits_before_its_own_ask(&self, actor: &RunningScope, mono_ms: u64) -> bool {
+        let Some(app) = app_of(actor).filter(|_| !is_control(actor)) else {
+            return false;
+        };
+        let here = if self.started_with(&app) {
+            self.place(&app)
+        } else if self.finds {
+            self.found_place(&app)
+        } else {
+            return false;
+        };
+        if here.adopted().is_some() && here.fresh(mono_ms) {
+            return false;
+        }
+        here.want();
+        true
     }
 
     /// What to ask now, by this reading of the node's monotonic clock, because a machine of an app here was asked

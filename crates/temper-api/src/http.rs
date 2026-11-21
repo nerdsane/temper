@@ -110,6 +110,27 @@ pub fn framed(answer: &ApiAnswer) -> Vec<u8> {
     out
 }
 
+/// The two probes a node's listener answers itself, which reach no actor: whether its process is up, and whether it is
+/// ready to serve (S-CLUSTER-03).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    /// `/healthz`, answered while the process is up.
+    Alive,
+    /// `/readyz`, answered as unavailable until the node's start has ended, and after it by whether the bucket answers a
+    /// listing.
+    Ready,
+}
+
+/// The probe a request's path asks, if it asks one.
+#[must_use]
+pub fn probe_of(path: &str) -> Option<Probe> {
+    match path {
+        "/healthz" => Some(Probe::Alive),
+        "/readyz" => Some(Probe::Ready),
+        _ => None,
+    }
+}
+
 /// What a listener answers a whole request it held to its deadline before its node was ready (S-CLUSTER-03): serve
 /// frames it (`framed`), and the simulator's front gives it to its caller as it is.
 pub fn not_ready() -> ApiAnswer {

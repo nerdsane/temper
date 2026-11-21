@@ -1748,7 +1748,7 @@ Each entry's row is in audit G.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`, and dst's cluster, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no wall-clock time.
 
-## 245. The log judge left out the client's second ask under a key, and broke on the commit it made (open)
+## 245. The log judge left out the client's second ask under a key, and broke on the commit it made
 
 - **Scenario:** `commits_and_logs_hold_through_a_storm`, seeds 7, 40 and 167 at 00e08560 (v2-baseline's run also has seed 94 at its base 94703e95d and these three at 8014fdec4e, a Forum post). `every_move_checked_at_its_position` broke: "a request not decided at its position". At seed 7 (transition 22406), node 2's Counter r1 `bump` at position 1: the step writes count 1, and the commit holds 2. At seed 40 (transition 15748), node 1's Counter n1 `start` at position 0: the step writes count 4, and the commit holds 5.
 - **Found at:** 21 November 2026, on v2-dst-sim's box (Tensorlake, 16 CPUs), triaging the unowned class focus-temper-v2 handed on (a Forum post).
@@ -1756,7 +1756,7 @@ Each entry's row is in audit G.
 - **Wrong:** the judge, not the kernel. The storm's `a_key_again` asks a key the client used before with the same action and one more as its input: a bump by one more, a start from one more. It prefers a key that committed, and falls back to one that didn't. When the first ask never committed (lost before its key), the second commits under that key, rightly. `requests_of` (scenarios/suite/inv_log_position.rs) looks for the moves the client sent under the commit's key in what it has read so far, and reads the client's asks again (`read_asks`) only when it found none. It held the first ask, so it never read the second, still in flight, and ran the step on the first ask's input. The module's head says "if several asks carry that key with other moves, the commit holds if it is the step's for one of them". The code tried only the ones it had read.
 - **Shown:** with `requests_of` reading the asks every time (one line, on the box only, never committed), seeds 7, 40 and 167 pass. Seed 94 at the base was not rerun.
 - **Where:** `scenarios/suite/inv_log_position.rs`, `Walks::requests_of`.
-- **Fixed:** not yet. The fix reads the client's asks before it looks, or again when none of the moves found makes the commit. It is a change to a suite invariant's file, a protected path, so it needs its owner and a red line: v2-dst-suite, the suite's invariants' stream. Seed 7 at 00e08560 is the red.
+- **Fixed:** in the push that adds this line. `requests_of` reads the client's asks before it looks, every time, so a key's later ask with other input is among the moves a commit under it is run against. Red at 1373ff934 (a build of it with only the receipts line added on stderr, box mnazut0vepsd14x8xxb0f): seed 7 at transition 23205 (node 2's Counter r1 `bump` at position 1), seed 40 at 15748 (node 1's Counter n1 `start` at position 0) and seed 167 at 49598 (node 4's Counter n3 `bump` at position 1), each "a request not decided at its position". With the fix, the three pass. The judge still breaks on a commit that matches no ask: a scratch plant on the fix (never committed) that makes a bump's step write one more than its amount is caught at seeds 7, 40 and 167 and at every commits seed of 0-15, "at its position the step writes ... and its commit holds ...". Seed 94 at v2-baseline's base was not rerun.
 
 # Not sorted
 
@@ -2105,6 +2105,12 @@ Each entry's row is in audit G.
   never taking a short listing for the whole; temperd's own `facts::listed`, which `stored_under` and `standing` read,
   still returns what it had when a page fails; under decision 169 that goes to its author as a report, not a patch here. No scenario shows that one red: the simulator's store
   answers every read a node makes of it (`OnThisNode::of_store`), so its listings never fail.
+- **Measured live:** the staging node, 21 November 2026 (v2-hotpath, read only, Forum a Forum post). Before
+  the fix, after 2,000 imports and three kill -9s on 3d43b848, temper-serve sat near 95% CPU with nothing asked and a
+  lone move waited 27 s: that was this walk. In c989007c's first life, whose stored places were still the old ones,
+  the node rebuilt about 2,000 actors' local stores a minute (1,993 of 1,994 in one minute's look were the bench
+  app's records), at 95-105% CPU with 2 requests in 10 s and RSS rising from 3.1 to 5.8 GB. After the next kill -9 on
+  c989007c (20:01:03), none in 3.5 min past the first pass, CPU 0-0.4%, RSS 305 MB.
 
 ## 244. A scenario asked the install path under its faults and ended with a person's vault write applied but not yet carried out
 
@@ -2147,3 +2153,93 @@ Each entry's row is in audit G.
   fault where the run's clock moves between two polls of a computing module (a node too slow for its work). That
   changes production, as serve's runs would yield too. Take it when something shows a heavy module holding a runtime
   worker, not to buy reach.
+
+## 247. A node's own asks found its app's grants past their window when no caller had asked for longer, and were refused
+
+- **Scenario:** `grants_kept_current_while_asked` (`scenarios/hotpath/mod.rs`), seeds 0, 1 and 2 at 95e39a67: with the
+  faults over, three counters of the guarded app started through the front and then no caller at any door for two
+  periods of the index's passes; 2 of the 5 asks heard then of actors their asker held, each pass's ask of the app's
+  index, were "not decided: ... -index asked on node 1: Handler(\"this node last asked for its app's grants more than
+  their window ago\")" (scenarios/hotpath/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-hotpath, Forum a Forum post): 26 such refusals in one life
+  of c989007c, 20 of them a bench app's bulk records a pass asked for their rows and the rest the apps' index actors.
+  Not by a DST run: the grants scenario's tail kept a caller asking once a second, and no scenario watched what a node
+  asks for itself while no door is asked.
+- **Wrong:** S-POLICY-04 says a node "asks that control actor again before deciding one once 10 s have passed since it
+  last asked". A node asked again only before a caller's request at its door (`NodeGrants::before_a_request`,
+  `before_asking`) or once a machine had already found the window over (DST-FINDINGS 241's mark). The outside work's
+  asks (`OnANode::ask`: an index's passes, which ask the index what it is behind on, each record it is behind on for
+  its rows, and the index again with the feed) went straight to the node, so after a quiet longer than the window each
+  300 s pass's first ask found the grants past it. A refused ask of the index left the pass's page of 1,000 actors, and
+  a refused feed 64 records' rows, to the next pass five minutes later, with their take-ups done again.
+- **Where:** `temper_host::outside::OnANode::ask`.
+- **Fixed:** the green commit after this entry's RED.md. The outside work holds the life's `NodeGrants`, the door's
+  own following (`outside::Held::grants`), and each of its asks first waits (`outside::under_current_grants`) while
+  `NodeGrants::waits_before_its_own_ask` says this life has adopted none of the actor's app's grants or sent the ask of
+  what it adopted `GRANTS_ASK_AHEAD` (5 s) or more ago. Each look marks the app wanted, so the node program's next turn
+  at its pointers asks the control actor by the same path as DST-FINDINGS 241's mark, at most one ask out per app; the
+  ask looks again each `POINTER_TURN_EVERY` and waits no longer than the window, after which it goes on and is refused
+  as S-COMMIT-02 has it. It goes by the window alone, not before every ask as a node holding the control actor does
+  before a caller's request (DST findings 179, about what a caller who heard a grant change answered reads next; the
+  node's own work has no such caller). Green on seeds 0-11, with the `grants_reach_in_time` invariant judging every
+  step.
+- **Not changed:** an ask handed on to another node, the actor's holder, is decided under that node's grants: DST-FINDINGS
+  248.
+
+## 248. A holder no door had asked for longer than the window refused what another node handed on to it
+
+- **Scenario:** `grants_kept_current_while_asked` (`scenarios/hotpath/mod.rs`), seeds 0, 2, 3, 8, 9 and 11 at
+  335bf8ff, the commit where its second tail fails on an ask refused on the holder it was handed on to as on one
+  refused where it was asked: 1 to 10 of a pass's asks of counters held on another node were "not decided: ...
+  Handler(\"this node last asked for its app's grants more than their window ago\") (handed on: held on node N)"
+  (scenarios/hotpath/RED.md). Seeds 1, 4, 5, 6, 7 and 10 handed nothing on in the quiet.
+- **Found at:** DST-FINDINGS 247's green, by its note: the second tail counted these and did not fail on them.
+- **Wrong:** S-POLICY-04 holds of the node that decides: it "asks that control actor again before deciding one once
+  10 s have passed since it last asked". A holder runs what another node hands on to it with no step of its own first:
+  the door's `before_a_request` and `before_asking` run on the node the caller reached, and a holder's machine that
+  finds its grants past the window refuses and only then marks them wanted (DST-FINDINGS 241). So the first ask after
+  a quiet longer than the window that reaches a holder through another node, a caller's through another door or a
+  pass's, is refused before its key though the control actor is up, and the caller is told unknown. On one node (the
+  staging node today) the door and the holder are the same and the door's ask covers it.
+- **Where:** `temper_host::Hosted::handle`, which ran a caller's request at once under what its node held, and
+  `temper_kernel::served::ServedMachine::past_its_window`, which refuses it.
+- **Fixed:** a caller's request waits as a start does (`UntilItHearsItsGrants`, now with `Look::Request`). The kernel says
+  whether it would be refused so (`ActorMachine::waits_for_its_grants`: it writes the actor's `WaitsForGrants` row and
+  marks the app wanted, so the node program's next pointer turn asks); the host waits until its node hears them within
+  the window, for one window (`GRANTS_ASK_AGAIN`) at most, then reads its clock again and runs the request, which is
+  refused before its key as before if none came. `GrantsHere::heard` wakes every wait at an ask's end whatever it came
+  to, so the window is looked at again with no timer of its own, and the simulator holds a wait's wakes as it holds a
+  start's. Green on seeds 0-11.
+- **Measured:** with a print at the wait's end (not committed), over seeds 0-11, 24 requests waited and none ran to
+  the window: 22 went on at the same millisecond of the simulator's clock they came in at (read as the program's ask
+  and its answer taking steps but no time there; not traced further), one after 327 ms and one after 1,996 ms.
+- **Not changed:** DST-FINDINGS 247's own asks still wait by looking every pointer turn (`outside::under_current_grants`)
+  rather than on this wake: the outside work runs on the node program's tasks, not as a handler, and an ask's end comes
+  within a turn or two of the mark, so the wake would save at most that.
+
+## 249. An index counted only its copies toward its next checkpoint, so places piled up past it, and every take-up of the index folded them all
+
+- **Scenario:** `an_index_checkpoints_its_places_too` (`scenarios/lists/checkpoints.rs`): eight settled waits, every
+  node restarted five times, after each start one list, so a node takes the index up and its passes run, and every
+  wait read once (a read takes it up under a new epoch, so the next pass writes its place with no copy); the commits
+  after the latest checkpoint of the index's log as the bucket holds it, all but the last, must write fewer entries
+  than a checkpoint would hold now (scenarios/lists/RED.md).
+- **Found at:** the staging node, 21 November 2026 (v2-index2, tracing the first list after a restart and the node's
+  memory, at ab4b06c4): within 10 s of the pass first taking the index up after a start, temper-serve's RSS went from
+  25 MB to 1.54 GB, with no request asked of it, and the first list took 19-47 s. The index's database, copied off the
+  node and read: 3,518 commits; the last checkpoint, commit 1939, 9.3 MB, held the 12k copies; after it, 1,579 commits of
+  about 60 KB, about 600 places each and no copy, the passes' places from before DST-FINDINGS 242's fix. Not by a DST run:
+  no scenario fed an index more places than it holds entries with no move between.
+- **Wrong:** the index's own design (its module's "How it starts") is that a checkpoint is written once what was written
+  since the last is as much as it would hold, so a start folds at most about twice the index. `IndexView::fold_on`
+  counted copies alone toward the next checkpoint, and `checkpoint_due` compared that with the copies alone, so a commit
+  of places never brought a checkpoint nearer, and a quiet app's index never wrote another: each take-up of the index
+  folded every place since, here about 950,000.
+- **Where:** `crates/temper-kernel/src/commit/index.rs`, `IndexView::fold_on` and `IndexView::checkpoint_due`.
+- **Fixed:** this push. Places count as copies do, and a checkpoint is due once the entries written since the last,
+  copies and places, are as many as it holds, a copy for each record and a place for each actor. An index whose log
+  already holds more than that writes a checkpoint with its next commit. `entries_of` reads a commit of the index's log
+  as its fold does, for the scenario.
+- **Not changed:** a loaded record actor still holds three SQLite connections of 256 KiB page cache each
+  (`vendor/temperd/crates/storage/src/db.rs`), about 0.75 MB, until it idles out after 300 s; a first pass over an index
+  with no places, a backfill, takes up to the node's cap of actors (7,936 here) at once.

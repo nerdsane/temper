@@ -325,10 +325,9 @@ pub trait World: Network {
 /// The kernel's one HTTP client.
 pub struct Client {
     network: Box<dyn Network>,
-    /// What every `https` connection is guarded by, a copy of it for each, or why none can be.
+    /// What every `https` connection is guarded by, a copy of it for each, or why none can be. Its clock, which it
+    /// reads a certificate's dates by, is the one a signed request's time is read from too.
     guard: Result<ClientConfig, NetError>,
-    /// The clock its TLS reads, which a signed request's time is read from too.
-    calendar: Arc<dyn TimeProvider>,
     /// The keys it signs each request with, when it calls an S3 store that wants them (the vault's, S-DOOR-03).
     signs: Option<StoreKeys>,
 }
@@ -344,26 +343,20 @@ impl Client {
     /// rustls's standard provider, trusting exactly these authorities, which its operator names in one file. With none,
     /// no `https` target is reached.
     pub fn on_this_host(trusted: &Authorities, open: &OutsideConnections) -> Self {
-        let (crypto, calendar) = (
-            Arc::new(rustls::crypto::ring::default_provider()),
-            Arc::new(DefaultTimeProvider),
-        );
+        let crypto = Arc::new(rustls::crypto::ring::default_provider());
         Self {
             network: Box::new(CountedNetwork::counted_in(open.0.clone())),
-            guard: guard_of(crypto, calendar.clone(), trusted.0.clone()),
-            calendar,
+            guard: guard_of(crypto, Arc::new(DefaultTimeProvider), trusted.0.clone()),
             signs: None,
         }
     }
 
     /// The client over another world's network, such as the simulator's, with the TLS that world gives.
     pub fn over(network: Box<impl World + 'static>) -> Self {
-        let calendar = network.calendar();
-        let guard = guard_of(network.crypto(), calendar.clone(), network.authorities());
+        let guard = guard_of(network.crypto(), network.calendar(), network.authorities());
         Self {
             network,
             guard,
-            calendar,
             signs: None,
         }
     }
@@ -382,7 +375,9 @@ impl Client {
         let head = match &self.signs {
             None => head_of(request)?,
             Some(keys) => {
-                let now = (self.calendar.current_time()).ok_or(malformed("the clock a signed request is made at"))?;
+                let now = (self.guard.as_ref().ok())
+                    .and_then(|guard| guard.time_provider.current_time())
+                    .ok_or(malformed("the clock a signed request is made at"))?;
                 let signed = keys.headers(request.method, request.target, request.body, now.as_secs());
                 let mut headers = request.headers.to_vec();
                 headers.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));

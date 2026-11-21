@@ -65,3 +65,9 @@ took every wait up again. Seed 0 failed on this assertion at a677750c; seed 1 pa
 of them up).
 
 scenario=a_pass_after_a_restart_asks_only_what_moved seed=0 commit=a677750c2305fcad37cb89ba11c6e9452635c89f assertion=transition 22171: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-0-0 (epoch Some(3) to Some(5)), rw-0-1 (epoch Some(3) to Some(5)), rw-0-2 (epoch Some(2) to Some(4)), rw-0-3 (epoch Some(2) to Some(4)), rw-0-4 (epoch Some(2) to Some(4))
+
+21 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before a commit of places counted toward the next
+checkpoint, five starts with a read of each wait wrote 64 entries of places after the index's first checkpoint, which
+held 16, and no checkpoint came. Seeds 0 to 3 all failed on this assertion at ced659e2 (DST-FINDINGS 249).
+
+scenario=an_index_checkpoints_its_places_too seed=0 commit=ced659e2fa529e06b5b9106d5272f3009dc9d140 assertion=transition 36542: after 5 starts the commits after the index's checkpoint at 0, all but the last, write 64 entries, and a checkpoint now would hold 16: the next take-up of the index folds more than a checkpoint would (10 commits in its log)

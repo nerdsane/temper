@@ -29,9 +29,7 @@ use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{AppScope, ScopeHandle};
-use temperd_execution::facts::NodeReads;
-use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{actor_prefix, is_shortened, named_in};
+use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
 
@@ -106,73 +104,29 @@ pub trait NodeSeam: Send + Sync {
 /// Each actor of the app under this key prefix that the store holds files of, with its newest file's place, from one
 /// listing, for the pass of the app's index: none unless this node holds that index now, so one node in the cluster
 /// makes each app's pass, the one its index's own work is on, and no node lists the bucket for an index it does not hold.
-/// A file is `actors/<segment>/e<epoch>/<txid>`, or that with `.snapshot`, and the actor's name is its segment, or, for
-/// a shortened one, what its owner record names (`temperd_ownership::named_in`), as
-/// `temperd_execution::facts::stored_under` reads it. A page of the listing, or such an owner record, that the store
-/// did not answer leaves no listing at all (`None`): the actors it would have named are the ones the index may be behind
-/// on, so a pass never takes a short listing for the whole.
+/// The store's own reading of its keys names each actor and its newest file (`temperd_execution::facts::newest_under`),
+/// and a page of the listing, or a shortened segment's owner record, that the store did not answer leaves no listing at
+/// all (`None`): the actors it would have named are the ones the index may be behind on, so a pass never takes a short
+/// listing for the whole.
 pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<(String, StoredAt)>> {
     if reads.view_of(&format!("{prefix}{INDEX_ACTOR}")).is_none() {
         return Some(Vec::new());
     }
-    let start = prefix;
-    let mut newest: BTreeMap<String, StoredAt> = BTreeMap::new();
-    for key in every_key(reads, &actor_prefix(start))? {
-        let Some((segment, file)) = key.strip_prefix("actors/").and_then(|rest| rest.split_once("/e")) else {
-            continue;
-        };
-        let Some((epoch, txid)) = file.split_once('/') else {
-            continue;
-        };
-        let txid = txid.strip_suffix(".snapshot").unwrap_or(txid);
-        let (Ok(epoch), Ok(txid)) = (epoch.parse::<u64>(), txid.parse::<u64>()) else {
-            continue;
-        };
-        let at = StoredAt { epoch, txid };
-        let place = newest.entry(segment.to_owned()).or_insert(at);
-        *place = (*place).max(at);
-    }
-    let mut found = Vec::new();
-    for (segment, at) in newest {
-        if !is_shortened(&segment) {
-            found.push((segment, at));
-            continue;
-        }
-        let owner = format!("actors/{segment}/owner.json");
-        match reads.of_store(Operation::get(owner))? {
-            Response::Found { bytes, .. } => found.extend(named_in(&segment, &bytes).map(|name| (name, at))),
-            // No owner record names no actor: its files are no actor's the index keeps.
-            Response::Missing => {}
-            // Any other answer is not the owner record read, so the listing is not whole.
-            Response::Stored { .. }
-            | Response::Conflict
-            | Response::Contended
-            | Response::Listed { .. }
-            | Response::Deleted
-            | Response::Failed(_) => return None,
-        }
-    }
-    Some(found)
-}
-
-/// Every key under this, page by page, or `None` if the store did not answer a page.
-fn every_key<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Option<Vec<String>> {
-    let mut keys = Vec::new();
-    let mut token = None;
-    loop {
-        let asked = Operation::List {
-            prefix: prefix.to_owned(),
-            token: token.take(),
-        };
-        let Response::Listed { keys: page, next } = reads.of_store(asked)? else {
-            return None;
-        };
-        keys.extend(page);
-        match next {
-            Some(more) => token = Some(more),
-            None => return Some(keys),
-        }
-    }
+    let newest = newest_under(reads, prefix)?;
+    Some(
+        newest
+            .into_iter()
+            .map(|(actor, file)| {
+                (
+                    actor,
+                    StoredAt {
+                        epoch: file.epoch,
+                        txid: file.txid,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// One step of one record's effect under way. A step that loses its way ends, and the next look finds where that

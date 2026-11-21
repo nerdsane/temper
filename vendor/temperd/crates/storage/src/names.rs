@@ -27,7 +27,23 @@ pub fn object_key(actor: &str, n: Name) -> String {
 }
 #[must_use]
 pub fn parse_key(actor: &str, key: &str) -> Option<Name> {
-    let (epoch, file) = key.strip_prefix(&list_prefix(actor))?.split_once('/')?;
+    parse_under(&list_prefix(actor), key)
+}
+/// The segment and the name of a stored file of any actor, from its bucket key as a listing of many actors gives it:
+/// for an actor whose segment that is, the name [`parse_key`] reads. Nothing for any other key, an owner record's among
+/// them. v2's own patch (decision 188), for a listing of an app's actors whose names it does not know before it reads
+/// them.
+#[must_use]
+pub fn parse_stored(key: &str) -> Option<(&str, Name)> {
+    // Every actor's objects are under the prefix of the actor with no name, and its segment is what follows, up to
+    // its folders.
+    let every_actor = actor_prefix("");
+    let (segment, _) = key.strip_prefix(&every_actor)?.split_once('/')?;
+    let folders = format!("{every_actor}{segment}/e");
+    Some((segment, parse_under(&folders, key)?))
+}
+fn parse_under(folders: &str, key: &str) -> Option<Name> {
+    let (epoch, file) = key.strip_prefix(folders)?.split_once('/')?;
     let (txid, snapshot) = match file.strip_suffix(".snapshot") {
         Some(t) => (t, true),
         None => (file, false),

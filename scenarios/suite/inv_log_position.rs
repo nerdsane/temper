@@ -443,9 +443,12 @@ impl Walks {
                 commit.key
             ));
         };
+        // Every ask read first, whatever it found before: a key asked again with other input, as the storm's key-again
+        // step asks one whose first ask never committed, adds a move a commit under it may run (DST-FINDINGS 245).
+        self.read_asks(seen);
         let at = (actor.to_owned(), key.clone());
         let alike = |request: &&MoveRequest| request.action == commit.action && request.principal == commit.principal;
-        let mut found: Vec<MoveRequest> = self
+        let found: Vec<MoveRequest> = self
             .sent
             .get(&at)
             .into_iter()
@@ -453,17 +456,6 @@ impl Walks {
             .filter(alike)
             .cloned()
             .collect();
-        if found.is_empty() {
-            self.read_asks(seen);
-            found = self
-                .sent
-                .get(&at)
-                .into_iter()
-                .flatten()
-                .filter(alike)
-                .cloned()
-                .collect();
-        }
         if found.is_empty() {
             return Err(format!(
                 "no move the client sent of it under the key {key:?} has its action and principal, so it can't be run \

@@ -1205,7 +1205,22 @@ impl Judge {
         });
         // The seed's report, once each invariant has had its last look, broken or not.
         self.report(seen.seed);
-        last_looks?;
+        // The seed's receipts, on one line `temper-v2 dst` reads (tools/temper-v2/src/dst.rs `RECEIPTS`), the trace
+        // holding nothing of it: how many the audit's look after the storm held to the bucket, under the faults (none
+        // for a run with no storm), and how many of the answers heard in the quiet phase its look after it held (none
+        // when the run ended before that look gave its counts).
+        let say_receipts = |after_healing: Option<u64>| {
+            let said = |count: Option<u64>| count.map_or_else(|| "-".to_owned(), |count| count.to_string());
+            eprintln!(
+                "receipts: {} {}",
+                said(self.under_faults.map(|under| under.receipts)),
+                said(after_healing)
+            );
+        };
+        if let Err(failure) = last_looks {
+            say_receipts(None);
+            return Err(failure);
+        }
         // The audit looks again, by its same rules, at every answer the client heard, the quiet phase's among them, and
         // says how much it judged by each rule, as the invariants that count do: a line on stderr the trace holds
         // nothing of.
@@ -1216,24 +1231,16 @@ impl Judge {
             trace: seen.trace.clone(),
         };
         let heard_under_faults = self.under_faults.map_or(0, |under| under.heard);
-        let [under, after] =
-            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes, heard_under_faults)
-                .map_err(fails)?;
+        let looked =
+            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes, heard_under_faults);
+        say_receipts(looked.as_ref().ok().map(|([_, after], _)| after.receipts));
+        let ([under, after], floor) = looked.map_err(fails)?;
         eprintln!(
             "note: seed {} audit judged: of the answers heard under the faults {under:?}, after them {after:?}",
             seen.seed
         );
-        // Receipts per seed, under the faults (the look after the storm; none for a run with no storm) and after them
-        // (of the answers heard in the quiet phase, which hold the floor of a storm that asks again in it): one line,
-        // read past as a note.
-        eprintln!(
-            "note: seed {} receipts: under faults {}, after healing {}",
-            seen.seed,
-            self.under_faults
-                .map_or_else(|| "-".to_owned(), |under| under.receipts.to_string()),
-            after.receipts
-        );
-        Ok(())
+        // A storm that asks again in its quiet phase holds a receipt among the answers heard in it.
+        floor.map_err(fails)
     }
 
     /// What each invariant has judged so far, by its kinds (`Invariant::judged`), in the order of `invariants`.

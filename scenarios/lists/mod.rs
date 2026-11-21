@@ -44,6 +44,7 @@ use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 use temper_sim::Failure;
 
+mod checkpoints;
 mod converges;
 mod restarts;
 mod sources;
@@ -61,6 +62,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_list_catches_up_with_no_move_left",
         run: converges::a_list_catches_up_with_no_move_left,
+    },
+    Entry {
+        name: "an_index_checkpoints_its_places_too",
+        run: checkpoints::an_index_checkpoints_its_places_too,
     },
     Entry {
         name: "a_pass_after_a_restart_asks_only_what_moved",
