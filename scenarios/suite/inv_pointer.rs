@@ -20,6 +20,14 @@
 //! invariant = "a_deploy_flips_from_its_parent"
 //! covers = ["S-EVOLVE-03", "S-VERIFY-02"] owner = "kernel-a"
 //! route = "dst"
+//!
+//! It is declared on the installs storm too, whose subject is the install path asked under the seed's faults, deploys
+//! asked again under their keys among them; v2-dst-claims's plant
+//! (plants/S-EVOLVE-03/a-deploy-under-faults-records-its-own-bundle-as-its-parent) is filed against it there.
+//! check = "installs_hold_through_a_storm"
+//! invariant = "a_deploy_flips_from_its_parent"
+//! covers = ["S-EVOLVE-03"] owner = "kernel-a"
+//! route = "dst"
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
