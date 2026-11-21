@@ -156,6 +156,27 @@ pub fn behind_of(reply: &[u8]) -> Option<Vec<String>> {
     Some(actors)
 }
 
+/// What one commit of an index's log holds, as the index's own fold reads it: the key of each entry it writes, a copy's
+/// type and id or an actor's place, and the position of the checkpoint it names, if it names one. For whoever reads the
+/// log from outside the index, as a scenario does.
+#[must_use]
+pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>) {
+    let mut entries = Vec::new();
+    let mut named = None;
+    for written in &commit.written {
+        match own_entry(written) {
+            Some(OwnEntry::Checkpoint(at)) => named = Some(at),
+            Some(OwnEntry::StoredAt(actor, _)) => entries.push((String::from(STORED_AT_ID), actor)),
+            None => {
+                if let Some((record, id, _)) = copied(written) {
+                    entries.push((record.as_str().to_string(), id.as_str().to_string()));
+                }
+            }
+        }
+    }
+    (entries, named)
+}
+
 /// A pass's feed: each actor it asked, where its files stood when it was listed, and its answer to [`rows_ask`] as it
 /// came, in one request of the index actor. An answer that is neither an actor's rows nor its word that its log holds
 /// nothing is left out, so an ask that failed is asked again by the next pass.
