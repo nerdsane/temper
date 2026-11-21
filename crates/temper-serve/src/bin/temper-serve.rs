@@ -15,12 +15,13 @@
 //! and `temper-serve --built-from` says only that.
 
 use core::future::Future;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use temper_api::http::{Framing, frame, framed};
+use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
     Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard, StatusHeard, StatusMoved, newly_served,
@@ -72,6 +73,8 @@ use temperd_s3::PlainSettings;
 use crate::outside::AppHeld;
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
 
+/// Whether this node's start has ended: until it has, the listener answers a probe of `/readyz` with 503 at once.
+static STARTED: AtomicBool = AtomicBool::new(false);
 /// A region's name, which a bucket that is not a cloud's takes as given.
 const REGION: &str = "us-east-1";
 /// The curve an issuer's key is on.
@@ -979,12 +982,23 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // The node takes connections from now, and answers each request once its program below has ended its start
     // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
     // never ran if that start has not ended by the time a whole request is given (DST-FINDINGS 169).
+    // A probe is answered here and reaches no actor: `/healthz` while this process is up, `/readyz` as 503 until the
+    // node's start has ended and, after it, by whether the bucket answers a listing.
     let reading = |held: &[u8]| match frame(held) {
         Framing::More => Reading::More,
+        Framing::Whole(request) if request.path == "/healthz" => Reading::Answer(framed(&answer(Status::Done, &[]))),
+        Framing::Whole(request) if request.path == "/readyz" && !STARTED.load(Ordering::Acquire) => {
+            Reading::Answer(framed(&unavailable()))
+        }
         Framing::Whole(request) => Reading::Whole(request),
         Framing::Refused(answer) => Reading::Answer(framed(&answer)),
     };
     let answering = move |request: ApiRequest| {
+        if request.path == "/readyz" {
+            // A name no actor has, so the node keeps no answer of it and each probe asks the bucket.
+            let listed = shell.node.has_files("readyz-probe");
+            return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
+        }
         let answer = shell.answer(&request);
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
         framed(&answer)
@@ -1026,6 +1040,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     }
     began?;
     ready.open();
+    STARTED.store(true, Ordering::Release);
     listening.until_it_stops().map_err(WillNotServe::Listener)
 }
 
