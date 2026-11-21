@@ -14,6 +14,10 @@
 //! - a whole pinned ref beside its own claim is not refused for its ref: it goes on to the door, which, with no
 //!   credential, does not let it in.
 //!
+//! Then it asks the storm's own install path again, under the same faults, until a deploy has asked its app's control
+//! actor whether the barrier answered it, so the run's own invariants, which hold every run to that ask, have one to
+//! judge on every seed.
+//!
 //! That the ref is journaled with the proposal and read back with it needs an app installed through the front, which a
 //! written schedule's setup under the seed's faults does on few seeds; it is checked live (docs/app-source.md).
 //!
@@ -28,6 +32,7 @@ use crate::suite::apps;
 use crate::suite::front;
 use crate::suite::storm::Run;
 use temper_api::ApiAnswer;
+use temper_kernel::control::ControlRequest;
 use temper_sim::Failure;
 
 /// The header a proposal names the ref its bundle was pinned from in: kind, locator, the bundle's directory and the
@@ -52,8 +57,41 @@ pub fn a_pinned_ref_names_one_commit(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let judged = refs_judged(&mut run, seed);
+    let judged = refs_judged(&mut run, seed).and_then(|()| a_deploy_asked(&mut run));
     run.ended(judged.err())
+}
+
+/// Whether a request at a node's front has asked a control actor whether the barrier answered a deploy.
+fn deploy_asked(run: &Run) -> bool {
+    run.observed(|seen| {
+        seen.heard().iter().any(|heard| {
+            heard.front_try.is_some()
+                && matches!(
+                    ControlRequest::from_bytes(&heard.body),
+                    Ok(ControlRequest::AnswerOf { .. })
+                )
+        })
+    })
+}
+
+/// The storm's install path asked again, one request at a time, a stretch of the run apart, until a deploy has asked
+/// whether the barrier answered it, or the path is through. A request asked `ASKS` times in a row without going through
+/// ends it: the run then has nothing for its invariants to judge, and fails saying so, naming the request.
+fn a_deploy_asked(run: &mut Run) -> Result<(), Failure> {
+    let mut not_through = 0;
+    while !deploy_asked(run) && run.installs_pending() > 0 {
+        if not_through >= ASKS {
+            let first = run.the_first_pending();
+            let said = format!(
+                "nothing for the run's invariants to judge: no deploy was asked, and the install path's {first} was \
+                 asked {ASKS} times in a row under the faults without going through"
+            );
+            return Err(failure_of(run, said));
+        }
+        not_through = if run.install_the_first()? { 0 } else { not_through + 1 };
+        run.steps(BETWEEN)?;
+    }
+    Ok(())
 }
 
 fn text_of(answer: &ApiAnswer) -> String {
