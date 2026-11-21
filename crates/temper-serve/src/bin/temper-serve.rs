@@ -47,8 +47,8 @@ use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{
-    Count, DepthLeft, FILES_BESIDE_REQUESTS, Milliseconds, RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD,
-    WAKE_SCAN_EVERY,
+    BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, RECURSION,
+    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -953,11 +953,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             bucket_keys,
             scan_ms: WAKE_SCAN_EVERY.value().0,
             messaging,
-            // A connection for each request the listener takes at once, and what else the node holds beside its actors.
-            files_beside_actors: REQUESTS_AT_ONCE
-                .value()
-                .0
-                .saturating_add(FILES_BESIDE_REQUESTS.value().0),
+            // The node's file table, shared out (`temper_ir::limits`, by `NODE_OWN_FILES`): a connection for each request
+            // its listener and its bucket client have out at once and each outside call it holds open, its own files, and
+            // what is left for its actors' stores.
+            files_beside_actors: [REQUESTS_AT_ONCE, OUTSIDE_CONNECTIONS_AT_ONCE, NODE_OWN_FILES]
+                .iter()
+                .fold(0, |files, part| files.saturating_add(part.value().0)),
+            bucket_requests_at_once: BUCKET_CONNECTIONS.value().0,
         },
         given,
         Some(Box::new(hear)),
@@ -1101,7 +1103,10 @@ mod outside {
     use temper_egress::door::{EgressDoor, Outcome};
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
-    use temper_host::node_task::{AskFailed, Asking, Keying, NodeSeam, OutsideWork, Running, Waiting, asks_outside};
+    use temper_host::node_task::{
+        AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, Waiting, asks_outside, files_for_the_index,
+    };
+    use temper_host::status::served_on_board;
     use temper_host::{Hosted, Jitter};
     use temper_ir::kinds::door::Door;
     use temper_ir::limits::{Count, MODULE_DEADLINE_TICK, Milliseconds};
@@ -1280,6 +1285,12 @@ mod outside {
             self.modules.found.as_ref()?.bundle_of(app)
         }
 
+        /// The node's store listed on a thread of its own, as each of this host's asks holds its thread until done.
+        fn files_for_the_index<'a>(&'a self, start: &'a str) -> Listing<'a> {
+            let (node, start) = (self.node.clone(), start.to_owned());
+            Box::pin(on_a_thread(move || files_for_the_index(&node, &start)))
+        }
+
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
         /// holds its thread until done; a read draws nothing, so node and life name no draw. A node started with no
         /// `--vault-store` keeps no vault, and holds no value.
@@ -1345,6 +1356,18 @@ mod outside {
             held.insert(&app.app, app.modules);
         }
         let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
+        // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
+        // node serves, doors or not, over a seam that loads no app's modules (temper_host::node_task::OutsideWork::serves
+        // and ::heard, DST findings 238).
+        let passing = OnThisHost::finding(
+            node.clone(),
+            ModulesHere {
+                held: Arc::new(ScopedMap::new()),
+                clock: clock.clone(),
+                found: found.clone(),
+            },
+            (Jitter::from_seed(seed), keeps.clone()),
+        );
         let modules = ModulesHere {
             held: Arc::new(held),
             clock: clock.clone(),
@@ -1353,7 +1376,8 @@ mod outside {
         let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors)| {
             let made = (Jitter::from_seed(seed), keeps.clone());
             (prefix, OnThisHost::of(node.clone(), &doors, modules.clone(), made))
-        }));
+        }))
+        .passing_over(passing);
         // An app this node finds in its store as it runs has its outside work here too, by the node's program's rule
         // (temper_host::node_task::OutsideWork, DST findings 184), over a seam this one loads for it.
         if let Some(found_in) = found_in {
@@ -1372,8 +1396,10 @@ mod outside {
                 clock.tick();
             }
         }));
+        let serving = node.clone();
         node.run_off_handlers(move |commit: Option<Confirmed>, turn: &mut Context<'_>| {
             let _started = ticking.as_mut().poll(turn).is_ready();
+            works.serves(served_on_board(&serving.board_rows()).into_iter().map(|app| app.actors));
             if let Some(commit) = commit {
                 hear_commit(&commit);
                 works.heard(&commit.actor, commit.epoch);

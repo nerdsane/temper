@@ -1,4 +1,4 @@
-check: a_storm_holds_every_invariant
+check: follow_ons_hold_through_a_storm
 why: S-AUTH-07: a move a message delivers is decided under the principal its sending commit stored but journaled as made by the platform, so a follow-on's commit names the platform, which no app's follow-on may act as, and holds an authorization its principal never had.
 invariant: policy_holds
 by: plantwriter

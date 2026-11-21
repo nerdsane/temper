@@ -1,18 +1,31 @@
-//! Lists, through the front, against single reads (S-READ-02, S-READ-04): a run started as the storm starts one, faults on
-//! from its first step, installs the waits through the front and opens a few waits of its own, settles some and pokes
-//! others, and then reads one filtered, ordered list of them page by page, beside a single read of each wait it made.
+//! Lists, through the front, against single reads (S-READ-02, S-READ-04): a run that installs the waits through the front
+//! with the seed's faults held, as a schedule whose subject is not installing does (`Run::start_set_up_before_the_faults`,
+//! decision 207), then turns the faults on, opens a few waits of its own, settles some and pokes others, and reads one
+//! filtered, ordered list of them page by page, beside a single read of each wait it made. Before each list it settles
+//! and reopens each wait it keeps waiting, so the reopen starts its 30 s timer again and the list has waiting rows to
+//! hold, and lets `FEED_SETTLE_MS` pass for their feeds: a list is judged caught up only with at least `HELD_WAITING` of them waiting, over at least two pages. It reads
+//! the list round after round, first with the run's faults on in between, judging what every list must hold, then once
+//! they have ended (`Sim::quiet`, the run's liveness tail), where the list must also catch up.
 //!
 //! What it holds each list to, as an observer at the front sees it:
 //! - the list is answered (200), as a list of rows, each naming its actor and the position of that actor's log it
 //!   reflects;
+//! - no page holds more rows than it was asked for (`$top`);
 //! - the pages come in the order asked (`$orderby=id`), each id after the one before, across pages too;
 //! - every row meets the filter (`status eq 'Waiting'`) on its own fields;
+//! - a wait whose opening move was lost under the faults, which a single read finds no record of, is never listed (it is
+//!   opened again for the rounds to come);
 //! - no row is ahead of its record: a single read of it, made after the list, reflects that position or a later one,
 //!   and at the same position it holds the same fields;
 //! - the total (`$count=true`) is the number of rows the pages held, once the list has caught up;
-//! - the list catches up: every wait a single read finds waiting is listed at the position that read reflects, within a
-//!   bounded number of rounds, each round moving the waits it has not caught up with again, since a later feed repairs
-//!   a lost one (S-READ-04).
+//! - once the faults have ended, the list catches up: every wait a single read finds waiting is listed at the position
+//!   that read reflects, at least `HELD_WAITING` of them, over two pages or more, within a bounded number of rounds,
+//!   each round moving the waits it has not caught up with again (S-READ-04).
+//!
+//! Why the catch-up is asked only after the faults: what SPEC promises will come in the end can be seen to come in
+//! bounded time only once faults stop (`Sim::quiet`). Under the storm's faults a node may restart every few seconds
+//! (seed 4: nodes 1 and 2 on their 41st and 47th lives 5 minutes in; seed 5: one node's 16 lives in 82 s; DST-FINDINGS
+//! 240), and then no page, read or move is answered within a caller's 60 s.
 //!
 //! check = "lists_match_single_reads"
 //! covers = ["S-READ-02"]
@@ -31,6 +44,8 @@ use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 use temper_sim::Failure;
 
+mod converges;
+mod sources;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -42,6 +57,14 @@ pub const SCENARIOS: &[Entry] = &[
         name: "a_wait_answers_the_move_it_waits_for",
         run: waits::a_wait_answers_the_move_it_waits_for,
     },
+    Entry {
+        name: "a_list_catches_up_with_no_move_left",
+        run: converges::a_list_catches_up_with_no_move_left,
+    },
+    Entry {
+        name: "a_pinned_ref_names_one_commit",
+        run: sources::a_pinned_ref_names_one_commit,
+    },
 ];
 
 /// The record type the waits app keeps, and the field the list filters on.
@@ -50,10 +73,21 @@ const WAIT_SET: &str = "Wait";
 const WAITS: usize = 7;
 /// How many rows a page holds at most, so that the list takes several pages.
 const PAGE: usize = 2;
-/// How many rounds the list has to catch up with the single reads, each round moving the waits it lags on again.
+/// How many of its waits a caught-up list must hold waiting, as their single reads find them: more than a page holds, so
+/// a list judged caught up is never empty and never one page.
+const HELD_WAITING: usize = 3;
+/// How many pages a caught-up list must take at least.
+const LEAST_PAGES: usize = 2;
+/// How many rounds the list is read with the run's faults on, judged on what every list holds.
+const ROUNDS_UNDER_FAULTS: usize = 12;
+/// How many rounds the list has, once the faults have ended, to catch up with the single reads, each round moving the
+/// waits it lags on again.
 const ROUNDS: usize = 12;
 /// How many steps of the run go by between rounds, faults on, so feeds, takeovers and timers happen in between.
 const BETWEEN_ROUNDS: usize = 40;
+/// How long on the run's clock, after the waits it keeps waiting are settled and reopened, the scenario lets pass before
+/// it lists them, so their feeds can reach the index: well under the waits' 30 s timer (apps/waits.qnt).
+const FEED_SETTLE_MS: u64 = 5_000;
 /// How many pages one list may take before the scenario says it never ended.
 const MOST_PAGES: usize = 64;
 
@@ -194,10 +228,42 @@ pub(crate) fn read_one(run: &mut Run, waits: &Waits, id: &str) -> Result<Option<
     }))
 }
 
+/// What a single read of one wait said: its record, that it has none (a move that would have opened it was lost under the
+/// faults), or nothing now.
+pub(crate) enum Read {
+    Record(Seen),
+    NoRecord,
+    NotNow,
+}
+
+/// A single read of one wait, made after the list.
+pub(crate) fn read_of(run: &mut Run, waits: &Waits, id: &str) -> Result<Read, Failure> {
+    let path = format!("/apps/{}/tdata/{WAIT_SET}('{id}')", waits.app);
+    let Some(answer) = got(run, waits, &path)? else {
+        return Ok(Read::NotNow);
+    };
+    let text = String::from_utf8_lossy(&answer.body).into_owned();
+    if answer.status == 404 && text.contains("\"no_such_record\"") {
+        return Ok(Read::NoRecord);
+    }
+    if !front::done(&answer) {
+        return Ok(Read::NotNow);
+    }
+    let (Some(position), Some(fields)) = (front::number(&answer, "position"), value_after(&text, "fields")) else {
+        return Ok(Read::NotNow);
+    };
+    Ok(Read::Record(Seen {
+        id: id.to_owned(),
+        position,
+        fields,
+    }))
+}
+
 /// One whole list, page after page, as the front answered it: every row, and the last page's total.
 struct Listed {
     rows: Vec<Seen>,
     count: Option<u64>,
+    pages: usize,
 }
 
 /// The filtered, ordered list of waits, read page by page through each page's next link, or none if a page was not
@@ -210,7 +276,7 @@ fn the_list(run: &mut Run, waits: &Waits) -> Result<Result<Option<Listed>, Strin
     let mut path = first;
     let mut rows = Vec::new();
     let mut count = None;
-    for _ in 0..MOST_PAGES {
+    for pages in 1..=MOST_PAGES {
         let Some(answer) = got(run, waits, &path)? else {
             return Ok(Ok(None));
         };
@@ -225,7 +291,14 @@ fn the_list(run: &mut Run, waits: &Waits) -> Result<Result<Option<Listed>, Strin
         let Some(listed) = value_after(&text, "rows") else {
             return Ok(Err(format!("the list page {path} holds no rows: {text}")));
         };
-        for row in objects_in(&listed) {
+        let page = objects_in(&listed);
+        if page.len() > PAGE {
+            return Ok(Err(format!(
+                "the list page {path} holds {} rows, more than the {PAGE} it asked for",
+                page.len()
+            )));
+        }
+        for row in page {
             let (Some(id), Some(position), Some(fields)) = (
                 value_after(&row, "id"),
                 value_after(&row, "position").and_then(|at| at.parse().ok()),
@@ -244,10 +317,54 @@ fn the_list(run: &mut Run, waits: &Waits) -> Result<Result<Option<Listed>, Strin
         count = front::number(&answer, "count").or(count);
         match front::said(&answer, "next") {
             Some(next) => path = format!("/apps/{}/tdata/{WAIT_SET}{next}", waits.app),
-            None => return Ok(Ok(Some(Listed { rows, count }))),
+            None => return Ok(Ok(Some(Listed { rows, count, pages }))),
         }
     }
     Ok(Err(format!("the list took more than {MOST_PAGES} pages")))
+}
+
+/// What a wait's fields say its status is.
+fn status_of(fields: &str) -> String {
+    value_after(fields, "status").map_or_else(String::new, |status| status.trim_matches('"').to_owned())
+}
+
+/// Before a round's list, each wait the scenario keeps waiting is settled and reopened, so its timer starts again and it
+/// is waiting through the list: each that is not settled by design (every third of those it opened first) and that its
+/// last read found waiting or settled, or that no read has found yet; and new ones are opened while too few are left. A move refused under the faults leaves it as it was, for the round's
+/// reads to judge.
+fn kept_waiting(
+    run: &mut Run,
+    waits: &Waits,
+    (ids, status): (&mut Vec<String>, &[(String, String)]),
+    (seed, round): (u64, usize),
+) -> Result<(), Failure> {
+    let mut alive = 0_usize;
+    for (at, id) in ids.iter().enumerate() {
+        if at < WAITS && at.checked_rem(3) == Some(2) {
+            continue;
+        }
+        let last = status
+            .iter()
+            .find(|(read, _)| read == id)
+            .map(|(_, status)| status.as_str());
+        if matches!(last, Some("Lapsed" | "Closed" | "None")) {
+            continue;
+        }
+        alive = alive.saturating_add(1);
+        if last != Some("Settled") {
+            moved(run, waits, (id, "settle"), &format!("{id}-hold-settle-{round}"))?;
+        }
+        moved(run, waits, (id, "reopen"), &format!("{id}-hold-reopen-{round}"))?;
+    }
+    // A wait that lapsed has no move left, so while fewer than one more than `HELD_WAITING` are left to keep, it opens
+    // new ones beside them, which the list must hold as it holds the rest.
+    while alive <= HELD_WAITING {
+        let id = format!("lw-{seed}-{}", ids.len());
+        moved(run, waits, (&id, "open"), &format!("{id}-open"))?;
+        ids.push(id);
+        alive = alive.saturating_add(1);
+    }
+    Ok(())
 }
 
 /// Opens the scenario's waits, settles every third and pokes every second, so the list has rows to leave out and rows
@@ -266,14 +383,10 @@ fn opened(run: &mut Run, waits: &Waits, seed: u64) -> Result<Vec<String>, Failur
 }
 
 pub fn lists_match_single_reads(seed: u64) -> Ending {
-    let mut run = match Run::start(seed) {
+    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    // Its apps come in through the front, as the storm's do, under the same faults, until it has waits to list.
-    if let Err(failure) = run.set_up_the_waits() {
-        return run.ended(Some(failure));
-    }
     let judged = judged_lists(&mut run, seed);
     run.ended(judged.err())
 }
@@ -285,10 +398,21 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
             "nothing tested: the setup installed no waits through the front to list".to_owned(),
         ));
     };
-    let ids = opened(run, &waits, seed)?;
+    let mut ids = opened(run, &waits, seed)?;
     let mut last = String::new();
-    for round in 0..ROUNDS {
+    // What each wait's last single read found it, so the waits kept waiting are the ones a read last found waiting or
+    // settled: a lapsed one has no move left.
+    let mut status: Vec<(String, String)> = Vec::new();
+    for round in 0..ROUNDS_UNDER_FAULTS.saturating_add(ROUNDS) {
+        let under_faults = round < ROUNDS_UNDER_FAULTS;
+        if round == ROUNDS_UNDER_FAULTS {
+            run.sim.quiet(&mut run.judge)?;
+            run.drain()?;
+        }
         run.steps(BETWEEN_ROUNDS)?;
+        kept_waiting(run, &waits, (&mut ids, &status), (seed, round))?;
+        let nodes: Vec<u64> = run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
+        run.sim.pass(FEED_SETTLE_MS, &nodes, &mut run.judge)?;
         let listed = match the_list(run, &waits)? {
             Ok(Some(listed)) => listed,
             Ok(None) => {
@@ -315,12 +439,33 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
         }
         // Each wait's single read, made after the list, so no row may be ahead of it.
         let mut behind = Vec::new();
+        let mut opens: Vec<String> = Vec::new();
+        let mut waiting_listed = 0_usize;
+        status.clear();
         for id in &ids {
-            let Some(read) = read_one(run, &waits, id)? else {
-                behind.push((id.clone(), "poke"));
-                continue;
-            };
             let row = listed.rows.iter().find(|row| row.id == *id);
+            let read = match read_of(run, &waits, id)? {
+                Read::Record(read) => read,
+                // Its opening move was lost under the faults: no row may list it, and it is opened again for the rounds
+                // to come.
+                Read::NoRecord => {
+                    if let Some(row) = row {
+                        let said = format!(
+                            "the list holds {id} at {}, and a later single read finds no such record",
+                            row.position
+                        );
+                        return Err(failure_of(run, said));
+                    }
+                    status.push((id.clone(), "None".to_owned()));
+                    opens.push(id.clone());
+                    continue;
+                }
+                Read::NotNow => {
+                    behind.push((id.clone(), "poke"));
+                    continue;
+                }
+            };
+            status.push((id.clone(), status_of(&read.fields)));
             if let Some(row) = row {
                 if row.position > read.position {
                     let said = format!(
@@ -342,6 +487,9 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 Some(row) => row.position == read.position,
                 None => !waiting,
             };
+            if caught_up && waiting {
+                waiting_listed = waiting_listed.saturating_add(1);
+            }
             if !caught_up {
                 // The move that takes it on from where the read finds it: a poke while it waits, a reopen once settled,
                 // and none once closed or lapsed, whose list row only a feed already on its way can bring up to date.
@@ -355,7 +503,18 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 behind.push((id.clone(), again));
             }
         }
+        for id in &opens {
+            moved(run, &waits, (id, "open"), &format!("{id}-open-{round}"))?;
+        }
         let ours = listed.rows.iter().filter(|row| ids.contains(&row.id)).count();
+        if behind.is_empty() && (waiting_listed < HELD_WAITING || listed.pages < LEAST_PAGES) {
+            last = format!(
+                "after round {round} the list held {waiting_listed} of its waits waiting over {} pages, fewer than \
+                 {HELD_WAITING} over {LEAST_PAGES}",
+                listed.pages
+            );
+            continue;
+        }
         if behind.is_empty() {
             let count = listed.count.unwrap_or(u64::MAX);
             if count != u64::try_from(listed.rows.len()).unwrap_or(u64::MAX) {
@@ -365,8 +524,10 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 );
                 return Err(failure_of(run, said));
             }
-            eprintln!("note: seed {seed}: the list caught up in round {round}, {ours} of its rows ours");
-            return Ok(());
+            if !under_faults {
+                eprintln!("note: seed {seed}: the list caught up in round {round}, {ours} of its rows ours");
+                return Ok(());
+            }
         }
         last = format!("{behind:?} behind after round {round}");
         // A later feed repairs a lost one: each wait the list lags on moves again, if it has a move left.
@@ -376,6 +537,6 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
     Err(failure_of(
         run,
-        format!("in {ROUNDS} rounds the list never caught up with the single reads: {last}"),
+        format!("in {ROUNDS} rounds after the faults ended the list never caught up with the single reads: {last}"),
     ))
 }

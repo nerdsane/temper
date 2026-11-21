@@ -63,6 +63,9 @@ struct Shm {
     /// The handles that have mapped this. Once none has, the next to map it starts afresh, as a real
     /// VFS's dead man's switch makes it, and SQLite recovers from the log.
     mappers: BTreeSet<u64>,
+    /// Whether this holds a file of the process's table, as a real VFS's shared memory holds its `-shm` file from
+    /// the first map to the last unmap (v2's own patch, W-kernel-a).
+    charged: bool,
 }
 
 #[derive(Debug, Default)]
@@ -121,6 +124,8 @@ struct State {
     open_handles: u64,
     /// Opens refused because the file table was full, since the last time someone asked.
     refused_opens: u64,
+    /// The most handles open at once since the file table was last set (v2's own patch, W-kernel-a).
+    open_handles_most: u64,
 }
 
 /// How a read of a file would go wrong now (`SimDisk::reads_go_wrong`), as `x_read` decides it, in its order.
@@ -389,7 +394,14 @@ impl SimDisk {
     /// From now on the node's process holds at most `most` handles open at once, as a file table of that size does, or
     /// with `None` any number. It stays so through crashes and power losses, as the process's limit does.
     pub fn hold_open_files(&self, most: Option<u64>) {
-        self.inner.lock().open_files_most = most;
+        let mut state = self.inner.lock();
+        state.open_files_most = most;
+        state.open_handles_most = state.open_handles;
+    }
+    /// The most handles the node's process held open at once since its file table was last set
+    /// ([`Self::hold_open_files`]), the files SQLite's shared memory holds among them.
+    pub fn most_open_handles(&self) -> u64 {
+        self.inner.lock().open_handles_most
     }
     /// How many opens this disk has refused because the file table was full, since the last time someone asked.
     pub fn take_refused_opens(&self) -> u64 {
@@ -922,7 +934,22 @@ unsafe extern "C" fn x_shm_map(
 ) -> c_int {
     unsafe {
         live(f, ffi::SQLITE_IOERR, |state, path, id| {
+            let charged = state.shm.get(path).is_some_and(|shm| shm.charged);
+            if !charged {
+                // The first map opens the file of shared memory, and an open past a full table fails as any
+                // other does.
+                if state
+                    .open_files_most
+                    .is_some_and(|most| state.open_handles >= most)
+                {
+                    state.refused_opens += 1;
+                    return ffi::SQLITE_CANTOPEN;
+                }
+                state.open_handles += 1;
+                state.open_handles_most = state.open_handles_most.max(state.open_handles);
+            }
             let shm = state.shm.entry(path.to_owned()).or_default();
+            shm.charged = true;
             shm.mappers.insert(id);
             while extend != 0 && shm.regions.len() <= page as usize {
                 shm.regions
@@ -994,6 +1021,9 @@ unsafe extern "C" fn x_shm_unmap(f: *mut ffi::sqlite3_file, delete: c_int) -> c_
             if (delete != 0 || last)
                 && let Some(shm) = state.shm.remove(path)
             {
+                if shm.charged {
+                    state.open_handles = state.open_handles.saturating_sub(1);
+                }
                 // Another handle on this file may still hold pointers into it.
                 state.retired.push(shm);
             }
@@ -1063,6 +1093,7 @@ unsafe extern "C" fn v_open(
         }
         state.files.entry(path.clone()).or_default();
         state.open_handles += 1;
+        state.open_handles_most = state.open_handles_most.max(state.open_handles);
         state.next_handle += 1;
         (path, state.next_handle, state.generation)
     };

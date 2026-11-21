@@ -78,13 +78,27 @@
 //! It names S-AUTH-08 in `covers()`, of which it holds (a) and (b''), and not the kind carried in every policy request,
 //! a node's certificate, a tenant's credential acting as the platform in a control actor or a platform log, or the
 //! "signs people in" mark (above). plantwriter-2's plant of that entry's defect, a credential whose subject starts
-//! `service:` read as the kernel's own principal (plants/S-AUTH-08/a-service-subject-acts-as-the-platform.patch), broke
-//! it first on storm seeds 16, 35 and 54 at e60b278ae (main 7c73ca3e3); seeds 1 and 56 passed, and 0, 2 and 6 ended as
-//! the clean tree's do there (0 installing nothing, 2 and 6 failing the audit's floor). S-AUTH-01 waits for a plant of
-//! its own defect caught against it.
-//! check = "a_storm_holds_every_invariant"
+//! `service:` read as the kernel's own principal, broke it first on storm seeds 16, 35 and 54 at e60b278ae (main
+//! 7c73ca3e3), but on none of the clean seeds 0 to 3 the plant runner tries, on this storm or the tenants storm, at
+//! f53e94bf: no storm caller presents such a credential on those seeds. It was taken out (v2-dst-claims, 21 November),
+//! and v2-dst-claims's plant (plants/S-AUTH-08/a-made-app-records-its-maker-as-the-app.patch) stands for the entry: a
+//! person's request that makes an app is committed on the tenant's platform log as the app kind, which no credential
+//! yields, so (a) broke first on each of the tenants storm's clean seeds 0 to 3 at f53e94bf, at setup's app make.
+//! check = "tenants_and_sign_in_hold_through_a_storm"
 //! invariant = "a_move_records_its_caller"
 //! covers = ["S-AUTH-08"] owner = "suite-tenant-auth"
+//! route = "dst"
+//!
+//! It names S-AUTH-01 in `covers()`, of which it holds (a): a move the kernel makes on its own is the platform's, for
+//! no one, and acting_for comes only from a verified credential. v2-dst-claims's plant
+//! (plants/S-AUTH-01/an-identity-record-is-made-for-its-person.patch) has a tenant's platform log record the identity
+//! record the kernel makes the first time a person is verified there as the platform acting for that person; every
+//! seed's setup verifies its tenants' people, so (a) broke first on each of the tenants storm's clean seeds 0 to 3 at
+//! f53e94bf (`temper-v2 plant`, 21 November). The header defect above, which the storm's callers across send on few
+//! seeds, missed on those seeds and was not filed.
+//! check = "tenants_and_sign_in_hold_through_a_storm"
+//! invariant = "a_move_records_its_caller"
+//! covers = ["S-AUTH-01"] owner = "suite-tenant-auth"
 //! route = "dst"
 //!
 //! While the run goes on a look reads, after each transition, each log a commit or a restore of it changed (decision
@@ -253,7 +267,7 @@ impl Invariant for MovesRecordTheirCaller {
         "a_move_records_its_caller"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-AUTH-08"]
+        &["S-AUTH-01", "S-AUTH-08"]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)

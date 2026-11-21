@@ -1877,14 +1877,19 @@ Each entry's row is in audit G.
   then on it could open no store, accept no connection, and start no actor.
 - **Where:** `temperd_runtime::node` (`Node::start_hearing`, which took `Config::of_a_node()` as it was), and the
   engine's `loaded_limit`.
-- **Fixed:** this push. A node reads its file table's soft limit (`/proc/self/limits`), keeps for its actors what is
-  left past its requests' connections (`REQUESTS_AT_ONCE`) and its own files beside them (`FILES_BESIDE_REQUESTS`,
-  1,024), and keeps no more actors loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (7) each
-  (`Config::of_a_node_holding`), never more than the default's 10,000. Past that the engine puts out the idle actor it
-  used least recently, so the records a node holds are bounded by its disk. The simulator's node is configured the
-  same way under its file table. The listener ending its serve on an EMFILE in `accept` is not changed here.
+- **Fixed:** 51d5c258, and the push answering review rv-de2db938. A node reads its file table's soft limit
+  (`/proc/self/limits`) and shares it out: its requests' connections (`REQUESTS_AT_ONCE`, held by the listener), its
+  bucket's (`BUCKET_CONNECTIONS`, held by the node's store), its handlers' outside calls'
+  (`OUTSIDE_CONNECTIONS_AT_ONCE`, held by `OsNetwork`), its own files (`NODE_OWN_FILES`), and the rest to its actors,
+  keeping no more loaded than those files hold at `temperd_storage::FILES_PER_LOADED_ACTOR` (8, with the rollback
+  journal a new database holds while it is made a log-keeping one) each (`Config::of_a_node_holding`), never more
+  than the default's 10,000: under 65,536, (65,536 - 2,048) / 8 = 7,936. Past that the engine puts out the idle
+  actor it used least recently, so the records a node holds are bounded by its disk. The simulator's node is
+  configured the same way under its file table, which now counts the file of shared memory from an actor's first map
+  of it to its last unmap. The listener backs off and takes connections again after a full file table in `accept`,
+  where it had ended its serve.
 
-## 238. A feed lost with its node leaves a record's last move out of its app's index (open)
+## 238. A feed lost with its node leaves a record's last move out of its app's index
 
 - **Scenario:** `lists_match_single_reads` seed 4, on branch `v2-index/dst` merged with the index's commit (the
   scenarios binary lists it once Sesh signs its main.rs line). Red at 85231ff8 before the index existed; still red
@@ -1897,9 +1902,58 @@ Each entry's row is in audit G.
   ends unknown is followed by a fresh one. The feed here is each node's work off its handlers (`IndexFeed` in
   `temper_host::node_task`), which dies with its node.
 - **Where:** `crates/temper-host/src/node_task.rs` (`IndexFeed`, `fed`), `crates/temper-kernel/src/commit/index.rs`.
-- **Fixed:** not yet. The choice of fix is with Sesh and Rita (needs-sesh.md item 3): a feed in the commit, as
-  S-READ-04 says, costs a journal commit per feed; a repair of the batch feed (re-feeding an actor when it loads, or a
-  sweep at a node's start) keeps about one row per move.
+- **Fixed:** this push, by catching the index up from the records' logs, which is also the backfill of records older
+  than the index. Each copy keeps the position it was caught up to, and the index keeps, per actor, the newest file of
+  that actor's log it has caught up from (`StoredAt`, rows of the index actor's own log, `crates/temper-kernel/src/
+  commit/index.rs`). Each node keeps a pass for each app its board says it serves (`OutsideWork::serves` in
+  `temper_host::node_task`), 10 s after its work begins and every 5 minutes after (`INDEX_PASS_AFTER_START`,
+  `INDEX_PASS_EVERY`), and a pass lists nothing unless the node holds the app's index then (`files_for_the_index`), so
+  one node in the cluster passes over an app. A commit of the index under an epoch the app's passes here did not begin
+  under begins them again (`OutsideWork::heard`), so a node that took the index up from its checkpoint passes 10 s
+  later, not at the next 5 minutes of passes that found it held elsewhere. A pass lists the app's actors' files in the
+  bucket, asks the index which of them it is behind on (`behind_ask`), a page of 1,000 at a time, asks those actors for
+  their rows, and feeds them (`S` feed), 64 asks at once. A lost feed is repaired by the next pass, and a pass that
+  finds nothing behind asks no record. Live feeds still go one per batch of heard commits, so a move costs about one
+  index row. The work off a node's handlers now begins once at its start (`Node::run_off_handlers`, vendor/temperd), so
+  a node no commit comes to still makes its passes; the simulator begins it the same way.
+  - Red: `a_list_catches_up_with_no_move_left` (scenarios/lists/converges.rs, written for this) and the lists
+    scenarios as review rv-3be0f6e3 tightened them, at the scenario commit before the code (scenarios/lists/RED.md).
+  - Green: seeds 0-7 on v2-index2's build sandbox, 21 November 2026. At the commit where every node passed over
+    every app it served: `a_list_catches_up_with_no_move_left` passed 0, 1, 3, 4, 5, 6 and 7, caught up 25-41 s after
+    the faults end (red at the scenario commit on 1, 2, 3, 4 and 6, the index holding waits at position 0 or not at all
+    while their reads say 1), and seed 2 caught up in 25 s and then failed `door_holds` at the run's end on an index
+    log a disk I/O error left unread, the class scenarios/suite/RED.md holds for the storm; `lists_match_single_reads`
+    passed 0, 1, 3, 4, 5, 6 and 7 (red at the scenario commit on 0, 1, 2, 3, 4 and 6 for rows behind their reads, and
+    on 7 for finding 229's shape), and seed 2 failed the audit's rule B after the quiet, finding 229's shape. At the
+    commit where only the node holding the index passes (41cd8150): `a_list_catches_up_with_no_move_left`,
+    `lists_match_single_reads` and `a_wait_answers_the_move_it_waits_for` each pass all of seeds 0-7; seed 2's two
+    failures above, in classes of their own, are not met on this schedule, and are not fixed by it.
+
+## 240. The storm of every invariant restarts nodes every few seconds, so nothing waits out a caller's window under it (open)
+
+- **Question:** is `EVERY_INVARIANT`'s fault mix (`Focus::NONE` in `Options::weighted_for_a_storm`) one a cluster can
+  be held to for liveness while it lasts, or only for safety? Sesh and Rita's answer for now (hub chat, 21 November
+  2026): safety under it in every round, liveness only after it (`Sim::quiet`), within a stated bound.
+- **Found at:** the lists unit's scenarios set up before the faults (`Run::start_set_up_before_the_faults`, review
+  rv-3be0f6e3), on main de2db938 and with the index's catch-up, 21 November 2026, on v2-index2's build sandbox
+  (Tensorlake, 16 CPUs), by prints of each try of a held read and its poke (never landed):
+  - seed 4, `a_wait_answers_the_move_it_waits_for` (trace 2e32555e9cdda720): 292-373 s into the run nodes 1 and 2
+    were on their 41st to 43rd and 47th to 49th lives, a restart every 6-7 s on average since the run began; every
+    try of the held read and of the poke printed went to node 1, 2 or 3 and ended 503 or with its node's life, so
+    after its 60 s (`ASK_WITHIN_MS`) the caller's last answer was 503;
+  - seed 5, the same scenario (trace 0f154833a1c480fa): node 3 went from its 190th life to its 206th in 82 s
+    (1,660-1,742 s in), one restart every 5 s, and node 4 from its 216th to its 253rd;
+  - over seeds 0-7, on main's code and with the index's catch-up alike: the held read was answered with the poke on
+    1 seed of 8, and `lists_match_single_reads`' list never caught up within twelve rounds on any, 6 of them with a
+    page unanswered in the last round.
+- **Why it may be wrong:** each crash family is drawn on for 3 seeds in 4 and weighed 1, 2 or 4 times its kinds'
+  weights, every node at once, for the whole run. A production node restarts after a deploy or a failure, not every
+  few seconds for hours. Under such a mix no request can be held to an answer, so a scenario that asks one under it
+  fails for the mix, not for the code (the lists unit's three did, red on main's code and the fix the same).
+- **Where:** `crates/temper-sim/src/lib.rs` (`Options::weighted_for_a_storm`, the crash family's weights and the rate
+  each step draws a fault at); `scenarios/suite/storm.rs` (`EVERY_INVARIANT`).
+- **Fixed:** not a fix: the question is Sesh's. Meanwhile the lists unit's scenarios judge safety in every round
+  under the faults and liveness after `Sim::quiet`, each quiet a row in checks/dst-guards/fault-free.txt.
 
 ## Not sure
 

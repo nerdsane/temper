@@ -3,9 +3,10 @@ use std::future::{Future, ready};
 use std::io::{BufRead, BufReader, Error, ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use temper_ir::limits::{Amount, Milliseconds};
+use temper_ir::limits::{Amount, Milliseconds, OUTSIDE_CONNECTIONS_AT_ONCE};
 
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, NetError>> + Send + 'a>>;
 
@@ -58,15 +59,47 @@ impl Network for OsNetwork {
     }
 }
 
+/// The connections to outside destinations this process holds open, under `OUTSIDE_CONNECTIONS_AT_ONCE`: one count
+/// for the process, as the file table they come from is one.
+static OUTSIDE_OPEN: AtomicU64 = AtomicU64::new(0);
+
+/// One connection's place in `OUTSIDE_OPEN`, given back when the connection closes.
+struct Place;
+
+impl Place {
+    /// A place, or none while the process holds as many connections as the limit allows.
+    fn take() -> Option<Self> {
+        let most = OUTSIDE_CONNECTIONS_AT_ONCE.value().get();
+        // A take past the limit gives its count back at once: no socket is opened under it.
+        if OUTSIDE_OPEN.fetch_add(1, Ordering::SeqCst) < most {
+            Some(Self)
+        } else {
+            OUTSIDE_OPEN.fetch_sub(1, Ordering::SeqCst);
+            None
+        }
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        OUTSIDE_OPEN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn open_socket(address: SocketAddr, within: Milliseconds) -> Result<Box<dyn Stream>, NetError> {
+    // Past the limit the attempt fails before it opens a file, as one the OS could not open does.
+    let place = Place::take().ok_or(NetError::Failed(ErrorKind::ResourceBusy))?;
     let socket = TcpStream::connect_timeout(&address, clock(within)).map_err(classify)?;
     Ok(Box::new(OsStream {
         reader: BufReader::new(socket),
+        _place: place,
     }))
 }
 
 struct OsStream {
     reader: BufReader<TcpStream>,
+    /// Dropped after the socket is, with the stream.
+    _place: Place,
 }
 
 impl OsStream {

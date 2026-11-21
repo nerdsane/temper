@@ -134,7 +134,12 @@ HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "
 # that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
              "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
-             "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled")},
+             "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled"),
+                                                # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
+                                                ("scenarios/lists/mod.rs", "lists_match_single_reads"),
+                                                ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
+                                                ("scenarios/lists/converges.rs",
+                                                 "a_list_catches_up_with_no_move_left")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
