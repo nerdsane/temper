@@ -134,7 +134,7 @@ impl GrantsHere {
     }
 
     /// Whether this start, of the actor the runtime holds under `start`, waits for its grants and nothing has woken it:
-    /// an adoption's wake takes every start out, and a start that ends takes only itself out.
+    /// an ask's end wakes and takes every start out, and a start that ends takes only itself out.
     fn holds_the_start(&self, start: &str) -> bool {
         locked(&self.kept)
             .get(&self.app)
@@ -168,15 +168,15 @@ impl GrantsHere {
     /// what this life holds is what it decides under from here on, by the kernel's rule ([`AdoptedGrants::heard`]), its
     /// window counted from when that ask was sent, which bounds how stale it is however long its answer took (the lead's
     /// ruling on decision 200), and whatever asked, each start that waited for any goes on (S-CLUSTER-03), woken once the
-    /// place is let go.
+    /// place is let go. Every wait here is woken at an ask's end whatever it came to, adopted or not: a caller's request
+    /// that waits for grants heard within their window waits one window at most, and looks at its clock again only when
+    /// woken (DST-FINDINGS 248), and a start woken with none adopted looks, finds none, and waits again.
     fn heard(&self, reply: Option<&[u8]>, asked_ms: u64) {
         let starts = self.change(|place| {
             if AdoptedGrants::heard(reply, &mut place.adopted) {
                 place.heard_ms = place.heard_ms.max(Some(asked_ms));
-                std::mem::take(&mut place.starts)
-            } else {
-                Vec::new()
             }
+            std::mem::take(&mut place.starts)
         });
         starts.into_iter().for_each(|(_, waker)| waker.wake());
     }

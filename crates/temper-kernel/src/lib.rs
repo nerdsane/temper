@@ -168,6 +168,19 @@ pub trait ActorMachine {
     fn hears_its_grants(&mut self, _given: &impl served::FindsTables, _txn: &mut impl OnNode) -> bool {
         true
     }
+    /// Whether this request, run now, would find what its node holds of its app's grants asked for more than their
+    /// window ago, by what `given` says now, and be told so before its key (S-POLICY-04). A machine that says yes has
+    /// told its node which actor waits and that it wants them, and its host waits for its node to hear them again before
+    /// it runs the request, for one window at most (DST-FINDINGS 248). Most machines decide under no grants. One that
+    /// wraps another hands this on.
+    fn waits_for_its_grants(
+        &mut self,
+        _request: &[u8],
+        _given: &impl served::FindsTables,
+        _txn: &mut impl OnNode,
+    ) -> bool {
+        false
+    }
     /// From here on this runs under what its node has adopted of its app's pointer, given as that row of the node's
     /// board, before it decides anything. Most machines serve one bundle for good. One that wraps another hands this on
     /// to it, or a deploy never reaches its moves.

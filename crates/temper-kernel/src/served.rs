@@ -426,6 +426,23 @@ impl ActorMachine for ServedMachine {
         false
     }
 
+    /// A caller's request on a holder whose node last asked for its app's grants more than their window ago would be
+    /// refused before its key, though its node's program can ask again within the window: a request handed on to a holder
+    /// no door had asked for that long was refused so (DST-FINDINGS 248). So its run waits, as a start does: its row on
+    /// the board names it to its node, the look marks the need, and whatever adopts them wakes it. A message, an answer,
+    /// a claim's own steps and the kernel's own moves go under what was last heard and never wait (`past_its_window`).
+    fn waits_for_its_grants(&mut self, request: &[u8], given: &impl FindsTables, txn: &mut impl OnNode) -> bool {
+        if is_control_actor(txn.running()) {
+            return false;
+        }
+        self.hand_in(given, txn.running(), true);
+        if self.past_its_window(request).is_none() {
+            return false;
+        }
+        txn.tell_node(NodeRow::WaitsForGrants, &[]);
+        true
+    }
+
     /// From here on this runs under what its node has adopted, before it decides anything. A bundle its node can't find,
     /// or that reads as no bundle, fails this app's actors alone, typed (S-TENANT-05), and never goes on under the last.
     fn follow_the_pointer(
