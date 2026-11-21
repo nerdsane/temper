@@ -2055,7 +2055,7 @@ Each entry's row is in audit G.
 
 ## 242. A pass after a restart took up again every record it had ever asked, and the last records of an app never caught up
 
-- **Scenario:** `a_pass_after_a_restart_asks_only_what_moved` (`scenarios/lists/restarts.rs`), seed 0 at 87b284ff:
+- **Scenario:** `a_pass_after_a_restart_asks_only_what_moved` (`scenarios/lists/restarts.rs`), seed 0 at a677750c:
   five settled waits, every node restarted three times with no move between, and after the second start "a pass took
   up 5 of the 5 waits again", each a new epoch of files (scenarios/lists/RED.md). Seed 1 passed.
 - **Found at:** the staging node, 21 November 2026 (v2-index2, the 8-writer kill -9 run of

@@ -61,7 +61,7 @@ scenario=a_pinned_ref_names_one_commit seed=4 commit=79a86f8cd486ec0474c5f8847dd
 
 21 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before a pass recorded the place an actor answered
 from, it kept the place as it had listed it, so the snapshot of its own take-up read as newer at the next start and it
-took every wait up again. Seed 0 failed on this assertion at 87b284ff; seed 1 passed (its first start's pass took none
+took every wait up again. Seed 0 failed on this assertion at a677750c; seed 1 passed (its first start's pass took none
 of them up).
 
-scenario=a_pass_after_a_restart_asks_only_what_moved seed=0 commit=87b284ffd59e04f515598d7fa75e0dcc59209057 assertion=transition 22171: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-0-0 (epoch Some(3) to Some(5)), rw-0-1 (epoch Some(3) to Some(5)), rw-0-2 (epoch Some(2) to Some(4)), rw-0-3 (epoch Some(2) to Some(4)), rw-0-4 (epoch Some(2) to Some(4))
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=0 commit=a677750c2305fcad37cb89ba11c6e9452635c89f assertion=transition 22171: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-0-0 (epoch Some(3) to Some(5)), rw-0-1 (epoch Some(3) to Some(5)), rw-0-2 (epoch Some(2) to Some(4)), rw-0-3 (epoch Some(2) to Some(4)), rw-0-4 (epoch Some(2) to Some(4))
