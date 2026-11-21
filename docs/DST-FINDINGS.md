@@ -1901,6 +1901,32 @@ Each entry's row is in audit G.
   S-READ-04 says, costs a journal commit per feed; a repair of the batch feed (re-feeding an actor when it loads, or a
   sweep at a node's start) keeps about one row per move.
 
+## 240. The storm of every invariant restarts nodes every few seconds, so nothing waits out a caller's window under it (open)
+
+- **Question:** is `EVERY_INVARIANT`'s fault mix (`Focus::NONE` in `Options::weighted_for_a_storm`) one a cluster can
+  be held to for liveness while it lasts, or only for safety? Sesh and Rita's answer for now (hub chat, 21 November
+  2026): safety under it in every round, liveness only after it (`Sim::quiet`), within a stated bound.
+- **Found at:** the lists unit's scenarios set up before the faults (`Run::start_set_up_before_the_faults`, review
+  rv-3be0f6e3), on main de2db938 and with the index's catch-up, 21 November 2026, on v2-index2's build sandbox
+  (Tensorlake, 16 CPUs), by prints of each try of a held read and its poke (never landed):
+  - seed 4, `a_wait_answers_the_move_it_waits_for` (trace 2e32555e9cdda720): 292-373 s into the run nodes 1 and 2
+    were on their 41st to 43rd and 47th to 49th lives, a restart every 6-7 s on average since the run began; every
+    try of the held read and of the poke printed went to node 1, 2 or 3 and ended 503 or with its node's life, so
+    after its 60 s (`ASK_WITHIN_MS`) the caller's last answer was 503;
+  - seed 5, the same scenario (trace 0f154833a1c480fa): node 3 went from its 190th life to its 206th in 82 s
+    (1,660-1,742 s in), one restart every 5 s, and node 4 from its 216th to its 253rd;
+  - over seeds 0-7, on main's code and with the index's catch-up alike: the held read was answered with the poke on
+    1 seed of 8, and `lists_match_single_reads`' list never caught up within twelve rounds on any, 6 of them with a
+    page unanswered in the last round.
+- **Why it may be wrong:** each crash family is drawn on for 3 seeds in 4 and weighed 1, 2 or 4 times its kinds'
+  weights, every node at once, for the whole run. A production node restarts after a deploy or a failure, not every
+  few seconds for hours. Under such a mix no request can be held to an answer, so a scenario that asks one under it
+  fails for the mix, not for the code (the lists unit's three did, red on main's code and the fix the same).
+- **Where:** `crates/temper-sim/src/lib.rs` (`Options::weighted_for_a_storm`, the crash family's weights and the rate
+  each step draws a fault at); `scenarios/suite/storm.rs` (`EVERY_INVARIANT`).
+- **Fixed:** not a fix: the question is Sesh's. Meanwhile the lists unit's scenarios judge safety in every round
+  under the faults and liveness after `Sim::quiet`, each quiet a row in checks/dst-guards/fault-free.txt.
+
 ## Not sure
 
 - **227. `made_keys_in_the_table`**, `a_commit_after_its_new_holders_clock_steps_back` seed 2. First seen at c1d3c8b0c (run as 1fd15f4e6, the same tree), trace 0a9b6fecffc5e362, transition 17314, the clock stepped back at try 0 on node 3 (records: run/logs/clock-back/clock-back-clean-and-planted-1fd15f4e6.log). At the run's end, the app the platform log answered Applied at position 4 of its tenant's log has no data key on the store ("nothing holds /suite-cluster/keys/...-/app").
