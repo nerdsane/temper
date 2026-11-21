@@ -2277,7 +2277,7 @@ impl<M: MakesMachine> Sim<M> {
         self.take(Step::HoldOpenFiles(Some(files)), scenario)?;
         // A node's program keeps no more actors loaded than its files hold, as `temperd_runtime::node` configures it: the
         // simulated process has no connections or logs, so its whole file table is its actors'.
-        if let Some(engine) = self.engine.clone() {
+        if let Some(engine) = self.engine {
             let loaded_limit = temperd_execution::Config::of_a_node_holding(files).loaded_limit;
             self.take(Step::UseEngine(ExecTuning { loaded_limit, ..engine }), scenario)?;
         }
@@ -2307,6 +2307,14 @@ impl<M: MakesMachine> Sim<M> {
         self.cluster
             .coverage
             .contains("execution: idle actor closed to make room")
+    }
+
+    /// The most files each node's process held open at once since its file table was last set
+    /// ([`Self::restart_holding_open_files`]), as its disk counted them: each store's files and its shared memory.
+    #[must_use]
+    pub fn most_open_files_on_each_node(&self) -> Vec<(u64, u64)> {
+        let nodes = self.options.nodes.iter().copied();
+        nodes.map(|node| (node, self.cluster.most_open_files(node))).collect()
     }
 
     /// How many opens the nodes' disks refused for a full file table since the last time this asked
@@ -2607,7 +2615,7 @@ impl<M: MakesMachine> Sim<M> {
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
-        sim.engine = Some(engine.clone());
+        sim.engine = Some(engine);
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
         let messaging = MessagingTuning {

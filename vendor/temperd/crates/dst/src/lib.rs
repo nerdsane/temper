@@ -2101,6 +2101,11 @@ impl<A: SimActor> Cluster<A> {
     pub fn take_refused_opens(&mut self, node: u64) -> u64 {
         self.refused_opens.remove(&node).unwrap_or(0)
     }
+    /// The most files this node's process held open at once since its file table was last set (v2's own patch).
+    #[must_use]
+    pub fn most_open_files(&self, node: u64) -> u64 {
+        self.disks.get(&node).map_or(0, SimDisk::most_open_handles)
+    }
     /// How many of those were plain file writes, since the last time this asked.
     #[must_use]
     pub fn take_file_refusals(&self, node: u64) -> u64 {
