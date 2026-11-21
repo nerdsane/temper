@@ -1900,14 +1900,17 @@ Each entry's row is in audit G.
 - **Fixed:** this push, by catching the index up from the records' logs, which is also the backfill of records older
   than the index. Each copy keeps the position it was caught up to, and the index keeps, per actor, the newest file of
   that actor's log it has caught up from (`StoredAt`, rows of the index actor's own log, `crates/temper-kernel/src/
-  commit/index.rs`). Every node makes a pass over each app its board says it serves (`OutsideWork::serves` in
+  commit/index.rs`). Each node keeps a pass for each app its board says it serves (`OutsideWork::serves` in
   `temper_host::node_task`), 10 s after its work begins and every 5 minutes after (`INDEX_PASS_AFTER_START`,
-  `INDEX_PASS_EVERY`): it lists the app's actors' files in the bucket (`files_under`), asks the index which of them it
-  is behind on (`behind_ask`), a page of 1,000 at a time, asks those actors for their rows, and feeds them (`S` feed),
-  64 asks at once. A lost feed is repaired by the next pass, on any node, and a pass that finds nothing behind asks
-  no record. Live feeds still go one per batch of heard commits, so a move costs about one index row. The work off a
-  node's handlers now begins once at its start (`Node::run_off_handlers`, vendor/temperd), so a node no commit comes
-  to still makes its passes; the simulator begins it the same way.
+  `INDEX_PASS_EVERY`), and a pass lists nothing unless the node holds the app's index then (`files_for_the_index`), so
+  one node in the cluster passes over an app. A commit of the index under an epoch the app's passes here did not begin
+  under begins them again (`OutsideWork::heard`), so a node that took the index up from its checkpoint passes 10 s
+  later, not at the next 5 minutes of passes that found it held elsewhere. A pass lists the app's actors' files in the
+  bucket, asks the index which of them it is behind on (`behind_ask`), a page of 1,000 at a time, asks those actors for
+  their rows, and feeds them (`S` feed), 64 asks at once. A lost feed is repaired by the next pass, and a pass that
+  finds nothing behind asks no record. Live feeds still go one per batch of heard commits, so a move costs about one
+  index row. The work off a node's handlers now begins once at its start (`Node::run_off_handlers`, vendor/temperd), so
+  a node no commit comes to still makes its passes; the simulator begins it the same way.
   - Red: `a_list_catches_up_with_no_move_left` (scenarios/lists/converges.rs, written for this) and the lists
     scenarios as review rv-3be0f6e3 tightened them, at the scenario commit before the code (scenarios/lists/RED.md).
   - Green: at the index's commit, seeds 0-7 on v2-index2's build sandbox, 21 November 2026:

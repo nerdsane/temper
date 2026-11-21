@@ -1087,7 +1087,7 @@ mod outside {
     use temper_egress::effects::{DoorCall, DoorCalling};
     use temper_host::modules::{FoundApp, FoundBundles, FoundIn};
     use temper_host::node_task::{
-        AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, Waiting, asks_outside, files_under,
+        AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, Waiting, asks_outside, files_for_the_index,
     };
     use temper_host::status::served_on_board;
     use temper_host::{Hosted, Jitter};
@@ -1269,9 +1269,9 @@ mod outside {
         }
 
         /// The node's store listed on a thread of its own, as each of this host's asks holds its thread until done.
-        fn files_under<'a>(&'a self, start: &'a str) -> Listing<'a> {
+        fn files_for_the_index<'a>(&'a self, start: &'a str) -> Listing<'a> {
             let (node, start) = (self.node.clone(), start.to_owned());
-            Box::pin(on_a_thread(move || files_under(&node, &start)))
+            Box::pin(on_a_thread(move || files_for_the_index(&node, &start)))
         }
 
         /// A vault of the node's own store reads the value off it, on a thread of its own, as each of this host's calls
@@ -1339,8 +1339,9 @@ mod outside {
             held.insert(&app.app, app.modules);
         }
         let (found, found_in) = finding.map_or((None, None), |(found, found_in)| (Some(found), Some(found_in)));
-        // Each app's index is caught up from its records' logs by passes over every app this node serves, doors or not,
-        // over a seam that loads no app's modules (temper_host::node_task::OutsideWork::serves, DST findings 238).
+        // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
+        // node serves, doors or not, over a seam that loads no app's modules (temper_host::node_task::OutsideWork::serves
+        // and ::heard, DST findings 238).
         let passing = OnThisHost::finding(
             node.clone(),
             ModulesHere {
@@ -1381,11 +1382,11 @@ mod outside {
         let serving = node.clone();
         node.run_off_handlers(move |commit: Option<Confirmed>, turn: &mut Context<'_>| {
             let _started = ticking.as_mut().poll(turn).is_ready();
+            works.serves(served_on_board(&serving.board_rows()).into_iter().map(|app| app.actors));
             if let Some(commit) = commit {
                 hear_commit(&commit);
                 works.heard(&commit.actor, commit.epoch);
             }
-            works.serves(served_on_board(&serving.board_rows()).into_iter().map(|app| app.actors));
             works.turn(turn);
         })
         .map_err(node_failed("running off its handlers"))

@@ -10,7 +10,7 @@
 //! A slow destination delays only its own: a record's step waits on its own call, while the actor's other records
 //! take theirs, and every actor of this node takes its turn.
 
-use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -53,7 +53,7 @@ pub type RunsDoor = Box<
 
 /// A call still being handed the value of its key from a node's vault: the call keyed, the call as it was, or nothing yet.
 pub type Keying<'a> = Pin<Box<dyn Future<Output = Option<DoorCall>> + Send + 'a>>;
-/// A listing of the store under way, which comes to each actor it names with its newest file's place ([`files_under`]).
+/// A listing of the store under way, which comes to each actor it names with its newest file's place ([`files_for_the_index`]).
 pub type Listing<'a> = Pin<Box<dyn Future<Output = Vec<(String, StoredAt)>> + Send + 'a>>;
 
 /// What a node's outside work needs of the node it runs on. Each is at the I/O boundary.
@@ -98,16 +98,23 @@ pub trait NodeSeam: Send + Sync {
     /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
     /// (`crate::modules::FoundBundles`), which nothing else writes.
     fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
-    /// Each actor the node's store holds files of whose name starts with this, with its newest file's place, as one
-    /// listing of the store names them ([`files_under`]).
-    fn files_under<'a>(&'a self, start: &'a str) -> Listing<'a>;
+    /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
+    /// as one listing of the store names them, if this node holds that app's index now ([`files_for_the_index`]).
+    fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a>;
 }
 
-/// Each actor the store holds files of whose name starts with this, with its newest file's place, from one listing: a
-/// file is `actors/<segment>/e<epoch>/<txid>`, or that with `.snapshot`, and the actor's name is its segment, or, for a
-/// shortened one, what its owner record names (`temperd_ownership::named_in`), as `temperd_execution::facts::stored_under`
-/// reads it. A listing that failed names fewer, and says nothing of those it left out.
-pub fn files_under<R: NodeReads + ?Sized>(reads: &R, start: &str) -> Vec<(String, StoredAt)> {
+/// Each actor of the app under this key prefix that the store holds files of, with its newest file's place, from one
+/// listing, for the pass of the app's index: none unless this node holds that index now, so one node in the cluster
+/// makes each app's pass, the one its index's own work is on, and no node lists the bucket for an index it does not hold.
+/// A file is `actors/<segment>/e<epoch>/<txid>`, or that with `.snapshot`, and the actor's name is its segment, or, for
+/// a shortened one, what its owner record names (`temperd_ownership::named_in`), as
+/// `temperd_execution::facts::stored_under` reads it. A listing that failed names fewer, and says nothing of those it
+/// left out.
+pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Vec<(String, StoredAt)> {
+    if reads.view_of(&format!("{prefix}{INDEX_ACTOR}")).is_none() {
+        return Vec::new();
+    }
+    let start = prefix;
     let mut newest: BTreeMap<String, StoredAt> = BTreeMap::new();
     for key in listed(reads, &actor_prefix(start)) {
         let Some((segment, file)) = key.strip_prefix("actors/").and_then(|rest| rest.split_once("/e")) else {
@@ -375,7 +382,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
     loop {
         // The index names an actor as its own machine does, by what follows its app's prefix.
         let listed: Vec<(String, StoredAt)> = seam
-            .files_under(&prefix)
+            .files_for_the_index(&prefix)
             .await
             .into_iter()
             .filter(|(actor, _)| *actor != control && *actor != index)
@@ -438,9 +445,9 @@ async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>)
 pub struct OutsideWork<S> {
     apps: Vec<AppsWork<S>>,
     finding: Option<Finding<S>>,
-    /// Each app's index's passes ([`catch_up`]), by the app's key prefix: one for every app this node serves, whether or
-    /// not a commit of it is heard here, over the seam they ask through.
-    passes: BTreeMap<String, Passing>,
+    /// Each app's index's passes ([`catch_up`]), by the app's key prefix, with the epoch of the index's holding here that
+    /// began them, if a commit of the index did: one for every app this node serves, over the seam they ask through.
+    passes: BTreeMap<String, (Option<u64>, Passing)>,
     passing_over: Option<S>,
 }
 
@@ -502,8 +509,8 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         }
     }
 
-    /// From here on each app this node serves has its index caught up from here ([`Self::serves`]), asking through this
-    /// seam, which needs no app's doors or modules.
+    /// From here on each app this node serves has its index caught up from here while this node holds it
+    /// ([`Self::serves`], [`Self::heard`]), asking through this seam, which needs no app's doors or modules.
     #[must_use]
     pub fn passing_over(mut self, seam: S) -> Self {
         self.passing_over = Some(seam);
@@ -511,15 +518,16 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     }
 
     /// The apps this node serves now, by key prefix, as its board says (`temper_host::status::served_on_board`): each
-    /// has its index's passes here from now on, for as long as this life lasts.
+    /// has its index's passes here from now on, for as long as this life lasts. A pass lists nothing while this node does
+    /// not hold the app's index (`files_for_the_index`), so one node in the cluster passes over each app.
     pub fn serves(&mut self, prefixes: impl IntoIterator<Item = String>) {
         let Some(seam) = self.passing_over.as_ref() else {
             return;
         };
         for prefix in prefixes {
-            if let btree_map::Entry::Vacant(new) = self.passes.entry(prefix) {
-                let (prefix, index) = (new.key().clone(), format!("{}{INDEX_ACTOR}", new.key()));
-                new.insert(Box::pin(catch_up(seam.clone(), prefix, index)));
+            if !self.passes.contains_key(&prefix) {
+                let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"));
+                self.passes.insert(prefix, (None, Box::pin(pass)));
             }
         }
     }
@@ -540,7 +548,19 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
     /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
     /// found as it ran gets its work here first, if it has any.
+    ///
+    /// A commit of an app's index says this node holds that index under that epoch: unless the app's passes here began
+    /// under that epoch, they begin again now ([`catch_up`]), so a node that took the index up from its checkpoint
+    /// passes soon after, and not only at the next `INDEX_PASS_EVERY` of passes that found it held elsewhere.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
+        if let Some(seam) = self.passing_over.as_ref()
+            && let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix())
+            && actor.strip_prefix(&prefix) == Some(INDEX_ACTOR)
+            && self.passes.get(&prefix).is_none_or(|(began, _)| *began != Some(epoch))
+        {
+            let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned());
+            self.passes.insert(prefix, (Some(epoch), Box::pin(pass)));
+        }
         if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
             && let Some(work) = self.finding.as_mut().and_then(|finding| finding.work_of(actor))
         {
@@ -560,7 +580,8 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             app.index.turn(cx);
         }
         // A pass never ends but with its node; one that did is begun again by the next word of what this node serves.
-        self.passes.retain(|_, passing| passing.as_mut().poll(cx).is_pending());
+        self.passes
+            .retain(|_, (_, passing)| passing.as_mut().poll(cx).is_pending());
     }
 }
 

@@ -236,7 +236,7 @@ impl NodeSeam for Seam {
 
     /// As serve's seam lists its node's store: the run answers it from its bucket as that node sees it, after the turn
     /// that asked ([`NodesWork::listings_asked`]).
-    fn files_under<'a>(&'a self, start: &'a str) -> Listing<'a> {
+    fn files_for_the_index<'a>(&'a self, start: &'a str) -> Listing<'a> {
         let ticket = {
             let mut desk = self.desk();
             let ticket = desk.next_ticket;

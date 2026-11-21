@@ -1084,10 +1084,11 @@ pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     Reason::Resource("each actor asked is one transaction in flight on its holder, and the feed is one request"),
 );
 
-/// How long after a node's outside work for an app begins its first pass over the app's actors for the index begins
-/// (S-READ-04): a node's start reads the store for what it serves, and a pass's listing of the store waits behind that.
+/// How long after a node's holding of an app's index begins its first pass over the app's actors for the index begins
+/// (S-READ-04): a holding that begins with a node's start reads the store for what it serves, and a pass's listing of the
+/// store waits behind that.
 pub const INDEX_PASS_AFTER_START: Limit<Milliseconds> = Limit::new(
-    "the wait after a node starts serving an app before its index's first pass",
+    "the wait after a node takes up an app's index before its first pass",
     Milliseconds(10_000),
     Reason::Resource("a pass lists the app's files in the store, which a start's own reads should not wait behind"),
 );

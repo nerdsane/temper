@@ -5211,7 +5211,8 @@ impl<M: MakesMachine> Sim<M> {
                         continue;
                     };
                     let mono_ms = self.cluster.mono_ms(node);
-                    // Every app this node's board says it serves has its index's passes here, as serve's turns hear.
+                    // Every app this node's board says it serves has its index's passes here, which pass while this node
+                    // holds the index, as serve's turns hear.
                     let served = served_on_board(&self.cluster.board_rows(node));
                     self.outside_work.serves(node, served.into_iter().map(|app| app.actors));
                     let (cluster, work) = (&self.cluster, &mut self.outside_work);
@@ -5227,14 +5228,14 @@ impl<M: MakesMachine> Sim<M> {
                         self.take_alone(step, scenario)?;
                     }
                     // A listing of the store it asked for is answered from the bucket as this node reads it, as its
-                    // pointers' facts read it (`temper_host::node_task::files_under`), for its next turn to take.
+                    // pointers' facts read it (`temper_host::node_task::files_for_the_index`), for its next turn to take.
                     for (ticket, start) in self.outside_work.listings_asked(node) {
                         let facts = OnThisNode {
                             cluster: &self.cluster,
                             node,
                             now_ms: wall_ms,
                         };
-                        let found = node_task::files_under(&facts, &start);
+                        let found = node_task::files_for_the_index(&facts, &start);
                         self.outside_work.listed(node, ticket, found);
                         listed_any = true;
                     }
