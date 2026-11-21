@@ -29,6 +29,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
+use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
 use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION};
@@ -790,6 +791,40 @@ impl Source {
 /// What the index actor's machine keeps between runs: the fold of its log, as of the position after its last commit.
 pub(crate) struct IndexView {
     log: LogSoFar,
+    /// Each copy's fields and source by its type and id, as the fold holds it: what a list sorts and filters on, since
+    /// the fold's own records are found one by one, which grows with the index (`ActorRecords` is a list of rows).
+    copies: BTreeMap<(Name, String), (BTreeMap<Name, Value>, Source)>,
+}
+
+impl IndexView {
+    /// The fold of the whole log, and the map of its copies.
+    fn of(log: LogSoFar, app: &temper_ir::kinds::App) -> Result<Self, MachineError> {
+        let mut copies = BTreeMap::new();
+        for record in &app.records {
+            for (id, source, stored) in copies_of(&log, &record.name)? {
+                copies.insert((record.name.clone(), id), (stored.fields, source));
+            }
+        }
+        Ok(Self { log, copies })
+    }
+
+    /// This commit of the index's log folded on, and its copies into the map.
+    fn fold_on(&mut self, app: &temper_ir::kinds::App, commit: &CommitRecord) -> Result<(), MachineError> {
+        self.log.fold_commit(app, commit)?;
+        for (record, id, mut fields) in commit.written.iter().filter_map(copied) {
+            if let Some(source) = Source::taken_from(&mut fields) {
+                self.copies.insert((record, id.as_str().to_string()), (fields, source));
+            }
+        }
+        Ok(())
+    }
+
+    /// One copy as the fold holds it, its source taken out of its fields, for the door.
+    fn stored(&self, record: &Name, id: &str) -> Option<(crate::read::StoredRecord, Source)> {
+        let mut stored = self.log.stored(record, &OpaqueId::parse(id).ok()?)?;
+        let source = Source::taken_from(&mut stored.fields)?;
+        Some((stored, source))
+    }
 }
 
 impl core::fmt::Debug for IndexView {
@@ -802,8 +837,7 @@ impl core::fmt::Debug for IndexView {
 struct Candidate {
     key: Vec<Option<Value>>,
     id: String,
-    source: Source,
-    stored: crate::read::StoredRecord,
+    fields: BTreeMap<Name, Value>,
 }
 
 /// A row's place in a list: its order values, each compared downward if asked, then its id upward.
@@ -929,7 +963,8 @@ impl MoveMachine {
         };
         if !kept_is_the_end {
             let log = LogSoFar::read(self.table.app(), txn)?;
-            self.index_view = Some(IndexView { log });
+            let app = self.table.app().clone();
+            self.index_view = Some(IndexView::of(log, &app)?);
         }
         self.index_view
             .as_mut()
@@ -969,9 +1004,9 @@ impl MoveMachine {
                     continue;
                 }
                 let held = view
-                    .log
-                    .stored(&record, &id)
-                    .and_then(|mut stored| Source::taken_from(&mut stored.fields));
+                    .copies
+                    .get(&(record.clone(), id.as_str().to_string()))
+                    .map(|(_, source)| source.clone());
                 let pending = newest
                     .get(&(record.clone(), id.clone()))
                     .and_then(copied)
@@ -1000,7 +1035,7 @@ impl MoveMachine {
             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
         let commit = CommitRecord::from_row(&row)?;
         let view = self.index_view(txn)?;
-        view.log.fold_commit(&app, &commit)?;
+        view.fold_on(&app, &commit)?;
         Ok(vec![b'w'])
     }
 
@@ -1023,7 +1058,7 @@ impl MoveMachine {
         let view = self.index_view(txn)?;
         let index_at = view.log.last_position();
         let now = view.log.commit_time(now_ms);
-        let mut candidates = candidates_of(&view.log, record, &asked.order, asked.filter.as_ref())?;
+        let mut candidates = candidates_of(view, record, &asked.order, asked.filter.as_ref());
         candidates.sort_by(|one, other| ordered(&asked.order, (&one.key, &one.id), (&other.key, &other.id)));
         let at = ReadAt {
             cause: Cause::Request,
@@ -1033,6 +1068,11 @@ impl MoveMachine {
         let mut next = None;
         let mut count = 0_u64;
         let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
+        // Where no read statement of this type has a condition, what the door lets this caller read of one record it
+        // lets through of every one, so a row the page does not hold is counted on what the first decision let through,
+        // and no other is asked of the door (S-READ-04's total within the walk).
+        let uniform = reads_are_uniform(record, &app);
+        let mut let_through: Option<Option<BTreeSet<Name>>> = None;
         for candidate in candidates {
             let past_cursor = after.as_ref().is_none_or(|(key, id)| {
                 ordered(&asked.order, (&candidate.key, &candidate.id), (key, id)) == Ordering::Greater
@@ -1040,8 +1080,34 @@ impl MoveMachine {
             if !past_cursor && !asked.count {
                 continue;
             }
-            let Some(row) = self.read_through_the_door(candidate.stored, &candidate.source, &asked.principal, at)
-            else {
+            let only_counted = !past_cursor || rows.len() >= top;
+            if only_counted
+                && uniform
+                && let Some(readable) = &let_through
+            {
+                let counts = readable.as_ref().is_some_and(|readable| {
+                    let mut fields = candidate.fields.clone();
+                    fields.retain(|name, _| readable.contains(name));
+                    asked
+                        .filter
+                        .as_ref()
+                        .is_none_or(|filter| filter.holds(&candidate.id, &fields))
+                });
+                if counts {
+                    count = count.saturating_add(1);
+                }
+                continue;
+            }
+            let stored = self
+                .index_view
+                .as_ref()
+                .and_then(|view| view.stored(&record.name, &candidate.id));
+            let row =
+                stored.and_then(|(stored, source)| self.read_through_the_door(stored, &source, &asked.principal, at));
+            if uniform && let_through.is_none() {
+                let_through = Some(row.as_ref().map(|row| row.fields.keys().cloned().collect()));
+            }
+            let Some(row) = row else {
                 continue;
             };
             if asked
@@ -1106,12 +1172,10 @@ impl MoveMachine {
         for (_, row) in rows_after {
             let commit = CommitRecord::from_row(&row)?;
             read_to = commit.position;
-            for written in commit
-                .written
-                .into_iter()
-                .filter(|written| written.record == asked.record)
-            {
-                changed.insert(written.id);
+            for (record, id, _) in commit.written.iter().filter_map(copied) {
+                if record == asked.record {
+                    changed.insert(id);
+                }
             }
             if changed.len() >= most {
                 break;
@@ -1125,13 +1189,9 @@ impl MoveMachine {
         };
         let mut found = Vec::new();
         for id in changed {
-            let Some(mut stored) = view.log.stored(&asked.record, &id) else {
-                continue;
-            };
-            let Some(source) = Source::taken_from(&mut stored.fields) else {
-                continue;
-            };
-            found.push((stored, source));
+            if let Some(found_one) = view.stored(&asked.record, id.as_str()) {
+                found.push(found_one);
+            }
         }
         let top = usize::try_from(asked.top.min(PAGE_ROWS.value().0)).unwrap_or(usize::MAX);
         let mut rows = Vec::new();
@@ -1216,34 +1276,50 @@ fn searches<'a>(filter: &'a Filter, into: &mut Vec<&'a str>) {
 /// list orders it by. The filter is tried on the copy's own fields first, which hold all the door could let through, so
 /// what the door lets through can only match less.
 fn candidates_of(
-    log: &LogSoFar,
+    view: &IndexView,
     record: &Record,
     order: &[(String, bool)],
     filter: Option<&Filter>,
-) -> Result<Vec<Candidate>, MachineError> {
+) -> Vec<Candidate> {
+    let mut found = Vec::new();
+    let of_type = view
+        .copies
+        .range((record.name.clone(), String::new())..)
+        .take_while(|((of, _), _)| *of == record.name);
+    for ((_, id), (fields, _)) in of_type {
+        if filter.is_some_and(|filter| !filter.holds(id, fields)) {
+            continue;
+        }
+        let key = order.iter().map(|(field, _)| field_value(id, fields, field)).collect();
+        found.push(Candidate {
+            key,
+            id: id.clone(),
+            fields: fields.clone(),
+        });
+    }
+    found
+}
+
+/// Every copy of this record type the fold holds, with its source taken out of its fields.
+fn copies_of(log: &LogSoFar, record: &Name) -> Result<Vec<(String, Source, crate::read::StoredRecord)>, MachineError> {
     let kernel = kernel_set()?;
     let none = OpaqueId::new(String::new());
     let mut found = Vec::new();
-    for mut stored in log.others_of_type(&record.name, &kernel, &none) {
-        let Some(source) = Source::taken_from(&mut stored.fields) else {
-            continue;
-        };
-        let id = stored.id.as_str().to_string();
-        if filter.is_some_and(|filter| !filter.holds(&id, &stored.fields)) {
-            continue;
+    for mut stored in log.others_of_type(record, &kernel, &none) {
+        if let Some(source) = Source::taken_from(&mut stored.fields) {
+            found.push((stored.id.as_str().to_string(), source, stored));
         }
-        let key = order
-            .iter()
-            .map(|(field, _)| field_value(&id, &stored.fields, field))
-            .collect();
-        found.push(Candidate {
-            key,
-            id,
-            source,
-            stored,
-        });
     }
     Ok(found)
+}
+
+/// Whether no read statement of this record type has a condition, so the door's answer on one of its records is its
+/// answer on every one, for the same caller at the same time.
+fn reads_are_uniform(record: &Record, app: &temper_ir::kinds::App) -> bool {
+    app.policy.statements.iter().all(|statement| match &statement.what {
+        What::Reads { record: of, .. } => of.0 != record.name || statement.condition.is_none(),
+        What::Moves { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => true,
+    })
 }
 
 /// Whether this run is its app's index actor's, by the name the runtime holds it under.
