@@ -2895,11 +2895,7 @@ impl<M: MakesMachine> Sim<M> {
     /// draws follows the run's seed, the node and its life, and that each draw goes on from the one before.
     #[must_use]
     pub fn drawn_on(&self, node: u64) -> Option<u64> {
-        let drawn = || {
-            self.cluster
-                .on_its_clock(node, temper_sdk::determinism::rand::random::<u64>)
-        };
-        self.cluster.booted(node).then(drawn)
+        self.cluster.drawn_on(node)
     }
 
     /// Runs what a node does outside any handler, such as a call through the door, on a node the seed

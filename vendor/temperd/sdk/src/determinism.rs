@@ -323,7 +323,10 @@ where
 #[inline]
 pub fn the_machine_may_draw() -> bool {
     // A draw while this thread's locals are torn down sees no scope, as `config` would see none.
-    let scoped = SCOPED.try_with(|stack| stack.borrow().last().cloned()).ok().flatten();
+    let scoped = SCOPED
+        .try_with(|stack| stack.borrow().last().cloned())
+        .ok()
+        .flatten();
     scoped
         .or_else(|| INSTALLED.get().cloned())
         .is_none_or(|config| config.entropy.is_the_machines())

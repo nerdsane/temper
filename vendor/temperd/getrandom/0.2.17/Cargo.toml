@@ -16,6 +16,7 @@
 [package]
 edition = "2018"
 name = "getrandom"
+publish = false
 version = "0.2.17"
 authors = ["The Rand Project Developers"]
 build = false

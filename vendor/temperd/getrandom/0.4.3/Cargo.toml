@@ -17,6 +17,7 @@
 edition = "2024"
 rust-version = "1.85"
 name = "getrandom"
+publish = false
 version = "0.4.3"
 authors = ["The Rand Project Developers"]
 build = "build.rs"

@@ -921,17 +921,15 @@ impl<A: SimActor> Cluster<A> {
         task.runnable = false;
         task.polls += 1;
         // A handler that reads the clock or draws reads its own node's, and draws on from this life's last draw.
-        let finished = scope(h.sources.clone(), || {
-            match &mut task.body {
-                TaskBody::Handler { future, .. } => match future.as_mut().poll(&mut cx) {
-                    Poll::Pending => None,
-                    Poll::Ready(output) => Some(PollOutput::Handler(output)),
-                },
-                TaskBody::Hook { future } => match future.as_mut().poll(&mut cx) {
-                    Poll::Pending => None,
-                    Poll::Ready(output) => Some(PollOutput::Hook(output)),
-                },
-            }
+        let finished = scope(h.sources.clone(), || match &mut task.body {
+            TaskBody::Handler { future, .. } => match future.as_mut().poll(&mut cx) {
+                Poll::Pending => None,
+                Poll::Ready(output) => Some(PollOutput::Handler(output)),
+            },
+            TaskBody::Hook { future } => match future.as_mut().poll(&mut cx) {
+                Poll::Pending => None,
+                Poll::Ready(output) => Some(PollOutput::Hook(output)),
+            },
         });
         let Some(finished) = finished else {
             return Ok(());

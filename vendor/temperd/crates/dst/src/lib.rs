@@ -484,8 +484,7 @@ impl Clock for NoClockHere {
 }
 
 /// What a draw outside every node's scope says, under the simulator: it would have drawn from the machine the run is on.
-const NO_ENTROPY_HERE: &str =
-    "entropy was drawn outside every node's scope under the simulator, which draws from the machine";
+const NO_ENTROPY_HERE: &str = "entropy was drawn outside every node's scope under the simulator, which draws from the machine";
 
 /// The entropy of no node: what draws from it is code the simulator runs outside a node, which has no seed to draw from.
 #[derive(Debug)]
@@ -1427,6 +1426,16 @@ impl<A: SimActor> Cluster<A> {
             None => work(),
         }
     }
+    /// What this node's code draws now through the determinism SDK, as anything the node runs draws it: the next value of
+    /// its life's own stream. None while the node is down, since nothing runs there.
+    #[must_use]
+    pub fn drawn_on(&self, node: u64) -> Option<u64> {
+        let h = self.nodes.get(&node)?;
+        Some(scope(
+            h.sources.clone(),
+            temper_sdk::determinism::rand::random::<u64>,
+        ))
+    }
     /// What this node's listing of an actor's files found, once it has ended: `None` inside if it failed. Told once.
     pub fn listing_ended(&mut self, id: IoId) -> Option<Option<bool>> {
         self.listings_ended.remove(&id)
@@ -2296,7 +2305,8 @@ impl<A: SimActor> Cluster<A> {
         let node_clock: Arc<dyn Clock> = clock.clone();
         // Each life draws a stream of its own, so a restart does not draw its last life's values again.
         let life = format!("node {node} life {boots}");
-        let sources = Config::seeded(stream_seed(self.draw_seed.unwrap_or_default(), &life)).with_clock(node_clock);
+        let sources = Config::seeded(stream_seed(self.draw_seed.unwrap_or_default(), &life))
+            .with_clock(node_clock);
         let disk = self.disks.entry(node).or_insert_with(|| {
             let disk_clock: Arc<dyn Clock> = clock.clone();
             // A disk that replaces a lost one gets a stream of its own.

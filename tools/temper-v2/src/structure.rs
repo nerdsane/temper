@@ -798,7 +798,9 @@ impl Graph {
             let id = package.get("id").str().unwrap_or_default().to_string();
             let name = package.get("name").str().unwrap_or_default().to_string();
             let named = Path::new(package.get("manifest_path").str().unwrap_or_default());
-            graph.dirs.insert(id.clone(), named.parent().unwrap_or(Path::new(".")).to_path_buf());
+            graph
+                .dirs
+                .insert(id.clone(), named.parent().unwrap_or(Path::new(".")).to_path_buf());
             let manifest = real_path(named);
             let dir = manifest.parent().unwrap_or(Path::new(".")).to_path_buf();
             if dir.starts_with(pinned_dir) {
@@ -904,7 +906,10 @@ pub fn pinned_crates_linked(root: &Path, names: &BTreeSet<String>) -> Result<BTr
     let graph = Graph::new(&full, &root.join(PINNED));
     let own = real_path(&root.join(PINNED).join("crates"));
     let linked = graph.linked_through_everything(names);
-    Ok(linked.into_iter().filter(|(_, dir)| real_path(dir).starts_with(&own)).collect())
+    Ok(linked
+        .into_iter()
+        .filter(|(_, dir)| real_path(dir).starts_with(&own))
+        .collect())
 }
 
 pub fn scenarios_miss_the_simulator(root: &Path, binary: &str) -> Result<Option<String>> {

@@ -3572,7 +3572,6 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-policy",
- "temper-sdk",
  "temper-step",
  "temper-wasm",
  "temperd-dst",
