@@ -631,9 +631,21 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
         1,
         "it seed 3: trace check: G-ACK is broken\nit seed 3: transition 4: first (S-X) broke: y\n",
     );
+    let quoted = run(
+        1,
+        "judged: first 1\nit seed 3: transition 4: first (S-X) broke: \"CREATE TABLE t (\n      a INTEGER\n    )\" (1)\n",
+    );
     let root = Path::new("/");
     if !matches!(classify(root, "it", 3, &one), Outcome::Assertion(_)) {
         broken.push("a seed's one failure line must read as an assertion".to_string());
+    }
+    match classify(root, "it", 3, &quoted) {
+        Outcome::Assertion(what) if what == "transition 4: first (S-X) broke: \"CREATE TABLE t ( a INTEGER )\" (1)" => {
+        }
+        Outcome::Assertion(what) => broken.push(format!(
+            "a failure that quotes line breaks must read as one assertion, its lines joined, and read as {what}"
+        )),
+        _ => broken.push("a failure that quotes line breaks must read as an assertion, not a crash".to_string()),
     }
     if !matches!(classify(root, "it", 3, &two), Outcome::Crash(_)) {
         broken.push("a seed with two failure lines must read as a crash".to_string());
@@ -658,7 +670,7 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
         broken.push("a list of scenarios that names one twice must be refused for it".to_string());
     }
-    (agree.len() + 7, broken)
+    (agree.len() + 8, broken)
 }
 
 fn listed_twice(names: &[String]) -> Option<&String> {
@@ -707,25 +719,35 @@ fn classify(root: &Path, scenario: &str, seed: u64, out: &Output) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let traces = stdout.lines().filter(|l| l.starts_with("trace ")).count();
-    let mut lines = stderr
+    let lines: Vec<&str> = stderr
         .lines()
-        .filter(|l| !l.trim().is_empty() && !l.starts_with("note:"));
-    let said = lines.next_back().unwrap_or_default();
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("note:"))
+        .collect();
+    let said = lines.last().copied().unwrap_or_default();
     if traces > 1 {
         return Outcome::Crash(format!("{traces} trace lines, not one"));
     }
-    let failure_lines = stderr
-        .lines()
-        .filter(|l| l.starts_with(&format!("{scenario} seed {seed}: ")))
-        .count();
+    let prefix = format!("{scenario} seed {seed}: ");
+    let failure_lines = lines.iter().filter(|l| l.starts_with(&prefix)).count();
     if failure_lines > 1 {
         return Outcome::Crash(format!("{failure_lines} lines say how seed {seed} failed, not one"));
     }
+    // A failure can quote text with line breaks in it (a log's SQL, say), so it is the failure line and every line
+    // after it, on one line, as a record holds it: the last line alone would be the quote's end.
+    let failure = lines.iter().position(|l| l.starts_with(&prefix)).map(|at| {
+        let rest: Vec<&str> = lines[at + 1..].iter().map(|l| l.trim()).collect();
+        let first = &lines[at][prefix.len()..];
+        if rest.is_empty() {
+            first.to_string()
+        } else {
+            format!("{first} {}", rest.join(" "))
+        }
+    });
     match out.status.code() {
         Some(0) if traces == 1 => Outcome::Pass,
         Some(0) => Outcome::Crash("exited 0 with no trace line".to_string()),
-        Some(1) => match said.strip_prefix(&format!("{scenario} seed {seed}: ")) {
-            Some(what) if traces == 1 => Outcome::Assertion(what.to_string()),
+        Some(1) => match failure {
+            Some(what) if traces == 1 => Outcome::Assertion(what),
             _ => Outcome::Crash(format!("exit 1 with no failed assertion: {said}")),
         },
         Some(101) => failed_assert(root, &stderr).map_or_else(|| Outcome::Crash(said.to_string()), Outcome::Assertion),
