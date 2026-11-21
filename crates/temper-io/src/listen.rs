@@ -11,7 +11,8 @@ use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 use temper_ir::limits::{
-    A_READ_OF_A_REQUEST, Count, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN, REQUESTS_AT_ONCE,
+    A_READ_OF_A_REQUEST, ACCEPT_AGAIN_AFTER, Amount, Count, Milliseconds, REQUEST_ANSWER_WITHIN, REQUEST_READ_WITHIN,
+    REQUESTS_AT_ONCE,
 };
 
 use crate::{IoFailure, failed};
@@ -279,14 +280,31 @@ pub struct OsListener(TcpListener);
 
 impl Listener for OsListener {
     fn accept(&self) -> Waiting<'_, Box<dyn Connection>> {
-        let taken = self.0.accept().map_err(classify).map(|(stream, _)| {
-            let connection: Box<dyn Connection> = Box::new(OsConnection {
-                stream,
-                chunk: Vec::new(),
-            });
-            connection
+        // No error of the OS's ends the serve: a full file table (EMFILE) or memory clears as connections end and
+        // idle actors are put out, and a connection that went away before it was taken costs only itself. The
+        // listener says so when a run of them starts, waits and takes again.
+        let mut tries = 0_u64;
+        let taken = loop {
+            match self.0.accept() {
+                Ok(taken) => break taken,
+                Err(error) => {
+                    if tries == 0 {
+                        eprintln!("listener: could not take a connection ({error}); taking again");
+                    }
+                    tries = tries.saturating_add(1);
+                    thread::sleep(Duration::from_millis(ACCEPT_AGAIN_AFTER.value().get()));
+                }
+            }
+        };
+        if tries > 0 {
+            eprintln!("listener: took a connection after {tries} that could not be");
+        }
+        let (stream, _) = taken;
+        let connection: Box<dyn Connection> = Box::new(OsConnection {
+            stream,
+            chunk: Vec::new(),
         });
-        Box::pin(ready_now(taken))
+        Box::pin(ready_now(Ok(connection)))
     }
 }
 
