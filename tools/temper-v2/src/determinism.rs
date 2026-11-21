@@ -9,8 +9,8 @@ use std::process::{Command, Output, Stdio};
 
 use crate::json::Json;
 use crate::structure::{
-    ONE_UNSAFE_FILE, build_time_code, deterministic_crates, left_out, members, program_crates, reads_beyond, real_path,
-    verdict,
+    ONE_UNSAFE_FILE, build_time_code, deterministic_crates, left_out, members, pinned_crates_linked, program_crates,
+    reads_beyond, real_path, verdict,
 };
 use crate::{Result, cargo, clean_env, repo_root, run_in_box, toml};
 
@@ -78,8 +78,18 @@ impl Linter {
         command
     }
 
-    fn check(&self, root: &Path, crates: &BTreeSet<String>, target: &Path, profile: &[&str]) -> Result<Output> {
+    fn check(
+        &self,
+        root: &Path,
+        crates: &BTreeSet<String>,
+        pinned: &BTreeSet<&PathBuf>,
+        target: &Path,
+        profile: &[&str],
+    ) -> Result<Output> {
         let mut command = self.cargo_check(target);
+        if !pinned.is_empty() {
+            command.env("RUSTC_WRAPPER", self.pinned_wrapper(target, pinned)?);
+        }
         command
             .args(profile)
             .env("CARGO_ENCODED_RUSTFLAGS", FORCED)
@@ -103,6 +113,35 @@ impl Linter {
             .current_dir(root)
             .output()
             .map_err(|e| format!("cargo check: {e}"))
+    }
+
+    /// A wrapper that builds these pinned crates, which are not the workspace's and so not wrapped by Cargo's workspace
+    /// wrapper, through the driver too. Cargo runs it around everything, the workspace wrapper included, so anything
+    /// else it hands on as Cargo gave it.
+    fn pinned_wrapper(&self, target: &Path, pinned: &BTreeSet<&PathBuf>) -> Result<PathBuf> {
+        let dirs: Vec<String> = pinned.iter().map(|dir| dir.to_string_lossy().into_owned()).collect();
+        let driver = self.driver.to_string_lossy();
+        if dirs.iter().any(|dir| dir.contains('\'')) || driver.contains('\'') {
+            return Err(format!(
+                "a pinned crate's directory or the driver's path can't be written in a script: {} {driver}",
+                dirs.join(" ")
+            ));
+        }
+        let quoted: Vec<String> = dirs.iter().map(|dir| format!("'{dir}'")).collect();
+        let hash = dirs.join(" ").bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        let dir = target.join(format!("pinned-{hash:016x}"));
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let wrapper = dir.join("rustc");
+        let script = format!(
+            "#!/bin/sh\n# temper-v2 determinism: the pinned runtime's crates the deterministic ones link are linted with them.\ncase \"$CARGO_MANIFEST_DIR\" in\n  {}) exec '{driver}' \"$@\" ;;\nesac\nexec \"$@\"\n",
+            quoted.join("|")
+        );
+        fs::write(&wrapper, script).map_err(|e| format!("{}: {e}", wrapper.display()))?;
+        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("{}: {e}", wrapper.display()))?;
+        Ok(wrapper)
     }
 
     fn judged_wrapper(&self, target: &Path, judged: &BTreeSet<String>) -> Result<PathBuf> {
@@ -230,10 +269,15 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
     let (members, target) = members(root)?;
     let target = target.join("determinism");
     let judged = deterministic_crates(root)?;
+    // What the simulator runs of the pinned runtime is held as the crates that link it are.
+    let pinned = pinned_crates_linked(root, crates)?;
+    let pinned_dirs: BTreeSet<&PathBuf> = pinned.values().collect();
+    let pinned_real: BTreeSet<PathBuf> = pinned.values().map(|dir| real_path(dir)).collect();
     let dirs: BTreeSet<&PathBuf> = members
         .iter()
         .filter(|m| judged.contains(&m.name))
         .map(|m| &m.dir)
+        .chain(&pinned_real)
         .collect();
     let programs = program_crates(root)?;
     let program_dirs: BTreeSet<&PathBuf> = members
@@ -247,7 +291,7 @@ fn lint(root: &Path, crates: &BTreeSet<String>, profiles: &[&[&str]]) -> Result<
     let one_call_file = real_path(&root.join(ONE_UNSAFE_FILE));
 
     for profile in profiles {
-        let out = linter.check(root, crates, &target.join("check"), profile)?;
+        let out = linter.check(root, crates, &pinned_dirs, &target.join("check"), profile)?;
         let lines = messages(&out.stdout);
         let found = findings(&lines, is_determinism_finding)
             .into_iter()

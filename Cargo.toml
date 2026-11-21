@@ -42,3 +42,9 @@ opt-level = 3
 # differ on values an app controls (C-03).
 [profile.release]
 overflow-checks = true
+
+# A draw from the machine through getrandom asks the determinism SDK first, so under the simulator it panics as a clock
+# read outside a node does; in production, where nothing is seeded, it draws as before (vendor/temperd/VENDORED.md).
+[patch.crates-io]
+getrandom = { path = "vendor/temperd/getrandom/0.4.3" }
+getrandom_0_2 = { path = "vendor/temperd/getrandom/0.2.17", package = "getrandom" }

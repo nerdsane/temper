@@ -498,7 +498,9 @@ impl Entropy for NoEntropyHere {
 
 /// From now on, in this process, a clock read or a draw (a random value, a seeded collection's hash keys) outside a
 /// node's scope panics: what reads time or draws does it on a node, under that node's own clock and seed, and anything
-/// else would read the real ones, which no seed drives. Installed once; a later call changes nothing.
+/// else would read the real ones, which no seed drives. A draw straight from the machine panics anywhere, a node
+/// included, since the patched getrandom asks these sources first (`temper_sdk::determinism::the_machine_may_draw`).
+/// Installed once; a later call changes nothing.
 pub fn forbid_clocks_and_entropy_outside_a_node() {
     let nowhere: Arc<dyn Entropy> = Arc::new(NoEntropyHere);
     let _ = install(

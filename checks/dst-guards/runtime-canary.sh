@@ -4,8 +4,10 @@
 # install path's (scenarios/suite/front.rs `Front::drive`), and a node no ask but under that mark
 # (crates/temper-sim/src/lib.rs `Sim::refuse_while_held`, first in `Sim::call` and `Sim::send`). Each patch in
 # guard-canaries/runtime/ goes into a worktree of HEAD, and storm seed 0 runs there, the scenarios binary as dst runs it
-# (env -i, an empty directory): it must exit 1 with the words its `# expect:` line names. The clean tree's seed 0 must
-# pass. Exit 1 when a canary is not refused so, and 2 when this could not show it (the clean seed failing among that).
+# (env -i, an empty directory): it must exit 1 with the words its `# expect:` line names, or, for one whose line is
+# `# expect-panic:`, end in a panic (exit 101) whose words on stderr are those: a draw or a clock read the simulator
+# refuses panics where it happens, as `temperd_dst::forbid_clocks_and_entropy_outside_a_node` and the patched getrandom
+# have it. The clean tree's seed 0 must pass. Exit 1 when a canary is not refused so, and 2 when this could not show it (the clean seed failing among that).
 # No canary reaches the row-move entry (`Sim::when_a_row_moves`): it hands a held request on only when a pointer turn
 # moves a row, and at storm seed 0 none does, on any node, while a setup holds the faults, so the request goes after
 # they begin, under them (run/logs/dstp-B/held-entries-runtime-canaries-35025690c.log in the records). Its refusal is
@@ -26,12 +28,13 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
 base="${CARGO_TARGET_DIR:-$PWD/target}"
 head=$(git rev-parse HEAD) || exit 2
 mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" && flock 5 || exit 2
-seed0() { # seed0 <tree> <target>: storm seed 0's exit, and its failure line in `said`
+seed0() { # seed0 <tree> <target>: storm seed 0's exit, its failure line in `said` and its stderr in `err`
   (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios 5>&-) || return 2
   local d rc; d=$(mktemp -d)
   (cd "$d" && timeout 3600 env -i "$2/debug/temper-scenarios" --run a_storm_holds_every_invariant --seed 0 \
     < /dev/null > out.txt 2> err.txt 5>&-); rc=$?
   said=$(grep -h '^a_storm_holds_every_invariant seed 0: ' "$d/out.txt" "$d/err.txt" | tail -1)
+  err=$(grep -v '^note: ' "$d/err.txt" | tail -20)
   rm -rf "$d"
   return $rc
 }
@@ -44,8 +47,9 @@ missed=0
 for patch in guard-canaries/runtime/*.patch; do
   [ -e "$patch" ] || continue
   name=$(basename "$patch" .patch)
-  want=$(sed -n 's/^# expect: //p' "$patch")
-  [ -n "$want" ] || { echo "runtime canary $name: names no message by an \`# expect:\` line" >&2; exit 2; }
+  want=$(sed -n 's/^# expect: //p' "$patch") wanted=1
+  [ -n "$want" ] || { want=$(sed -n 's/^# expect-panic: //p' "$patch") wanted=101; }
+  [ -n "$want" ] || { echo "runtime canary $name: names no message by an \`# expect:\` or \`# expect-panic:\` line" >&2; exit 2; }
   tree="$common/temper-v2/runtime-canary-$name"
   fresh=; [ -d "$base/runtime-$name" ] || fresh=1
   if [ -n "$fresh" ] || ! { [ -e "$tree/.git" ] && git -C "$tree" checkout -q -f --detach "$head" && git -C "$tree" clean -q -fd; }; then
@@ -59,8 +63,10 @@ for patch in guard-canaries/runtime/*.patch; do
   fi
   [ -f "$tree/crates/temper-scenarios/src/main.rs" ] && touch "$tree/crates/temper-scenarios/src/main.rs" || exit 2
   seed0 "$tree" "$base/runtime-$name"; planted=$?
-  if [ "$planted" = 1 ] && [[ "$said" == *"$want"* ]]; then
+  if [ "$wanted" = 1 ] && [ "$planted" = 1 ] && [[ "$said" == *"$want"* ]]; then
     echo "runtime canary $name: caught at run time: ${said#a_storm_holds_every_invariant seed 0: }"
+  elif [ "$wanted" = 101 ] && [ "$planted" = 101 ] && [[ "$err" == *"$want"* ]]; then
+    echo "runtime canary $name: panicked at run time: $want"
   else
     echo "runtime canary $name: MISSED, storm seed 0 exited $planted without \"$want\": ${said:-nothing said}"
     missed=1
