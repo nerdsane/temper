@@ -2255,6 +2255,9 @@ pub struct Sim<M: MakesMachine> {
     step_lines: Vec<String>,
     /// The fault the seed drew last, until its step is taken, so the kept fault list can name it.
     drawn_now: Option<Step>,
+    /// A fault of a kind the run was asked for that the scheduler drew and did not let through, and whether a node was
+    /// recovering then: the simulator's own check that its faults stay on (C-09) ends the run at that step.
+    switched_off: Option<(FaultKind, bool)>,
 }
 
 /// What a run keeps of its steps, for replaying it and finding where two runs of one seed part. Only the scenarios
@@ -2636,6 +2639,7 @@ impl<M: MakesMachine> Sim<M> {
             kept: *KEPT_STEPS.lock().unwrap_or_else(PoisonError::into_inner),
             step_lines: Vec::new(),
             drawn_now: None,
+            switched_off: None,
         };
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
@@ -2853,6 +2857,7 @@ impl<M: MakesMachine> Sim<M> {
             Some(step) => step,
             None => self.ordinary_step(scenario),
         };
+        self.faults_stayed_on()?;
         if let Some((actor, bytes)) = self.held_refused.take() {
             return Err(self.failure(format!(
                 "an ask entered a node before the faults began, by the scheduler's draw of the workload: {actor}, {bytes} \
@@ -2953,7 +2958,9 @@ impl<M: MakesMachine> Sim<M> {
     /// A fault, if the seed draws one now, between two steps of a wait: as the schedule draws one between its own moves,
     /// faults that last ending in their time, a creeping clock or a held ask going on as they do there.
     fn a_fault_between(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
-        if let Some(fault) = self.sustained_step().or_else(|| self.drawn_fault()) {
+        let drawn = self.sustained_step().or_else(|| self.drawn_fault());
+        self.faults_stayed_on()?;
+        if let Some(fault) = drawn {
             if let Step::Pause(node) = fault {
                 self.stalled_by_a_wait.insert(node);
             }
@@ -4201,6 +4208,19 @@ impl<M: MakesMachine> Sim<M> {
         self.later = later;
         due.into_iter().map(|(_, step)| step).collect()
     }
+    /// The simulator's own check of its faults (C-09: "faults that stay on through recovery, installs and rolling
+    /// upgrades"): a fault of a kind the run was asked for, drawn by the seed, is never switched off, so a run whose
+    /// faults stopped while a node recovered cannot pass having tested nothing of that recovery.
+    fn faults_stayed_on(&mut self) -> Result<(), Failure> {
+        let Some((kind, recovering)) = self.switched_off.take() else {
+            return Ok(());
+        };
+        let when = if recovering { " while a node recovered" } else { "" };
+        Err(self.failure(format!(
+            "the seed drew a fault of kind {kind:?}, which the run was asked for, and it was switched off{when}: \
+             the simulator's faults did not stay on (C-09)"
+        )))
+    }
     /// A fault, if this transition draws for one, and with no work asked for between faults each does.
     fn drawn_fault(&mut self) -> Option<Step> {
         if let Some(left) = self.moves_before_a_draw.checked_sub(1) {
@@ -4249,6 +4269,9 @@ impl<M: MakesMachine> Sim<M> {
             let weight = weight_of(kind);
             if at < weight {
                 if !self.fault_on(kind) {
+                    if self.options.faults.contains(&kind) {
+                        self.switched_off = Some((kind, self.cluster.recovering()));
+                    }
                     return None;
                 }
                 let mut steps = self.fault_steps(kind, on);
