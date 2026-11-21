@@ -23,8 +23,10 @@
 //!   a count of milliseconds, a cron's, has no such bound, and fails here. An arming in a log no node holds is not
 //!   seen, nor one compaction took.
 //!
-//! A storm that asked nothing has nothing to hold here, and fails. A node that is up and wedged fails here, by what it
-//! did not do.
+//! The installs storm (storm.rs `INSTALLS`), whose install path was under its faults, then asks each counter that path
+//! installed a make of a record of its own (`Run::ask_what_its_install_path_made`), so the app it installed is held to
+//! deciding a write as every actor the storm asked is. A storm that asked nothing has nothing to hold here, and fails.
+//! A node that is up and wedged fails here, by what it did not do.
 //!
 //! Why a phase may have no faults (its rows in checks/dst-guards/fault-free.txt name S-COMMIT-03 and S-CLUSTER-03):
 //! S-COMMIT-02 says a repeat under its key settles a remaining unknown (S-COMMIT-03: with its first receipt), and
@@ -71,12 +73,6 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
     if run.sim.world().elapsed_ms() > stopping.saturating_add(bound) {
         return Err(broke(run, format!("the faults' own end took longer than {bound} ms")));
     }
-    if run.actors().is_empty() {
-        return Err(broke(
-            run,
-            "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
-        ));
-    }
     // Every wait below passes the run's own time, which turns no front: nothing may be in flight at one.
     if run.front.in_flight() > 0 {
         return Err(broke(
@@ -112,6 +108,15 @@ pub fn settle(run: &mut Run) -> Result<(), Failure> {
                 ),
             ));
         }
+    }
+    // The installs storm's apps, installed now, each asked a write of its own (`Run::ask_what_its_install_path_made`);
+    // of any other storm, nothing.
+    run.ask_what_its_install_path_made()?;
+    if run.actors().is_empty() {
+        return Err(broke(
+            run,
+            "the storm asked no actor, so its quiet phase has nothing to hold".to_owned(),
+        ));
     }
     for (to, request, is, unasked) in run.open() {
         let said = format!(

@@ -186,6 +186,23 @@ TornWrite 149 times against 460, Takeover 252 against 914, and the outside world
 StoreConflict rises, 28 seeds against 15. The focused storms and the installs-under-faults storm win this reach back,
 each with a reach floor the lead set from main's numbers; the storm's STEPS stay as they are.
 
+Since task t-v2-dst-setup-first (Sesh and Rita, hub chat, 21 November), every written schedule sets up before its
+faults (`Run::start_set_up_before_the_faults`: grants_wait.rs's `run_of` and schedules.rs's five starts, beside
+grants_cut_off.rs's and the lists unit's three), and the install path under faults is the installs storm's
+(`storm::INSTALLS`, scenario installs_hold_through_a_storm): from its first step, under the seed's faults, its callers'
+moves, the seed's schedule and the install path's own install and deploy steps, then the quiet phase holds every
+request of the path the faults left to go through, and asks each counter the path installed a make of its own. Over
+seeds 0-199 of the change over main 94703e95d (the scenarios binary as `dst` runs it, 16 seeds at once on one
+16-CPU Tensorlake sandbox), no scenario of the suite ended "nothing installed under its faults", and the installs storm
+passed 199: its seed 117 is red after healing, an adoption of the install path, `Adopted(2, 3)` under its key storm-36,
+one of 6 pending, not through within the quiet phase's 109,000 ms (transition 254132), not traced yet. The lists
+unit's two scenarios still ended so on 10 seeds there, at main's code before the lists unit's setup-first landed.
+At seed 0, CI's smoke (`dst all --seeds 1 --twice`) gave each scenario a trace of its own but two pairs: the lists
+unit's two, at main's code before its setup-first, and grants_cut_off.rs's two (890768d2fe9500a2 at main as here),
+whose schedules share their setup and their tries' streams up to the race, which none of seed 0's three tries placed
+("cut-0-proof's start was told None"). The schedules now fail on their own subject: none placed its race (the race
+schedules' placement, task t-v2-dst-races), on seeds where main had them end in setup.
+
 ## A plain status read before the adoption (the setup's asks, DST-FINDINGS 230)
 
 The storm's setup asks each request of the install path once, with every fault held, the outside world's seeded failures
