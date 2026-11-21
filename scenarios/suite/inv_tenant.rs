@@ -13,11 +13,12 @@
 //!   answer, a read's or a move's (tenants storm seed 100: a runner's desk, named by an earlier move, in its answer);
 //! - a commit in a log of tenant T, as any node serves it, read no platform log but T's own and the cluster's; and
 //!   one no message caused names no other tenant that neither a request sent to that actor, nor the actor's own name,
-//!   nor a message its log took named, nor, for an app's index actor, a row kept of another actor of its app, read in
-//!   the rows as the node serves them. An index takes its rows by its node's feed from its own app's records (S-READ-04,
-//!   `IndexFeed` and the catch-up pass in temper-host's node_task): asks that are not the one client's and commits no
-//!   message caused, whose body is a record's own row, so a tenant's id a request gave a record comes into its index
-//!   with that row, and that record's own commit is judged by the request that sent it;
+//!   nor a message its log took named, nor, for an app's index actor, the source of a copy it writes (the actor of its
+//!   app and the position its copy names beside its fields, `FED_FROM`): what that actor's rows kept to that position
+//!   name, read in the rows as the node serves them. An index takes its rows by its node's feed from its own app's
+//!   records (S-READ-04, `IndexFeed` and the catch-up pass in temper-host's node_task): asks that are not the one
+//!   client's and commits no message caused, whose body is a record's own row, so a tenant's id a request gave a record
+//!   comes into its index with that row, and that record's own commit is judged by the request that sent it;
 //! - a commit a message caused in an actor of tenant T has a key that a served sender's commit holds among its
 //!   follow-on keys, and some such sender is in T.
 //!
@@ -27,12 +28,11 @@
 //!
 //! What it passes, as an observer of text and keys can't see it: a crossing that carries no tenant's id (a shared map
 //! or cache keyed by less than the scope), telemetry, two apps of one tenant, a move by one tenant's caller in
-//! another's actor, a message whose sender's log no node serves at that step, an index row that names a tenant some
-//! other record of its app's kept rows names (an index is held to its app's records together, not row by row), and a
-//! tenant id with more leading zero
-//! digits than half its width written as a value. Not here yet: that a deleted tenant's or an erased user's key reads
-//! nowhere (S-TENANT-09, S-LOG-08), which waits until the simulated node runs serve's Vault and its key table (the
-//! lead's row for A2).
+//! another's actor, a message whose sender's log no node serves at that step, an index commit that names a tenant one
+//! of its copies' sources named but under another of the commit's copies (a commit is held to its copies' sources
+//! together, not copy by copy), and a tenant id with more leading zero digits than half its width written as a value.
+//! Not here yet: that a deleted tenant's or an erased user's key reads nowhere (S-TENANT-09, S-LOG-08), which waits
+//! until the simulated node runs serve's Vault and its key table (the lead's row for A2).
 //!
 //! A log a look can't read, whatever failed, and every log of a node whose disk a fault changed where it lay (which
 //! shows nothing of what a commit left), is deferred, never skipped (scenarios/suite/unread.rs): read again at every
@@ -64,9 +64,11 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::principal::Cause;
+use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
+use temper_ir::values::{Name, Value};
 use temper_kernel::claims::{ClaimFact, give_ups_in};
 use temper_kernel::commit::index::is_index_actor;
-use temper_kernel::commit::{CommitKey, CommitRecord};
+use temper_kernel::commit::{CommitKey, CommitRecord, WrittenRecord};
 use temper_kernel::platform::CLUSTER_LOG;
 use temper_kernel::scope::{RunningScope, ScopeHandle, TenantId, TenantScope, mint_running};
 use temper_sim::Event;
@@ -92,8 +94,9 @@ struct Carried {
     places: BTreeMap<(Tenant, Written), usize>,
     /// The client's finished asks read so far.
     heard: HeardSoFar,
-    /// Each actor a finished ask was sent to, and each tenant told (by its place) that one of those asks' requests names.
-    asked: BTreeMap<String, BTreeSet<usize>>,
+    /// Each actor an ask was sent to, finished or still going, and each tenant told (by its place) that one of those
+    /// asks' requests names, with the earliest moment one naming it was sent (`Heard::sent_at`).
+    asked: BTreeMap<String, BTreeMap<usize, usize>>,
     /// Each node's log of each actor, as a look last read it (`RowRead`), by the node, then the actor.
     logs: BTreeMap<u64, BTreeMap<String, Vec<RowRead>>>,
     /// The tenant each actor's name looked up so far names, and how the runtime writes it, if its name names a scope.
@@ -155,6 +158,24 @@ fn index_of(actor: &str) -> Option<String> {
     }
 }
 
+/// The source an index's copy names beside its fields, under the name no app may declare (temper-kernel commit/index.rs
+/// `FED_FROM`, `KERNEL_COMMIT_ACTION`): its actor and the position there it reflects.
+fn source_of(copy: &WrittenRecord) -> Option<(String, u64)> {
+    let Value::Record(source) = copy.fields.get(&Name::parse(KERNEL_COMMIT_ACTION).ok()?)? else {
+        return None;
+    };
+    let part = |name: &str| {
+        source
+            .iter()
+            .find(|(held, _)| held.as_str() == name)
+            .map(|(_, value)| value)
+    };
+    let (Some(Value::Text(actor)), Some(Value::Int(position))) = (part("actor"), part("position")) else {
+        return None;
+    };
+    Some((actor.as_str().to_owned(), u64::try_from(position.small()?).ok()?))
+}
+
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Written {
@@ -185,6 +206,15 @@ fn reply_of(ended: Option<&Event>) -> Option<&[u8]> {
         Some(Event::Answered { reply, .. }) => Some(reply),
         _ => None,
     }
+}
+
+/// Whether a request to this ask's actor that names the tenant told at `place` was sent no later than this ask was, this
+/// ask's own among them, so its answer may name that tenant.
+fn given(asked: &BTreeMap<String, BTreeMap<usize, usize>>, one: &Heard, place: usize) -> bool {
+    asked
+        .get(&one.actor)
+        .and_then(|asked| asked.get(&place))
+        .is_some_and(|sent| *sent <= one.sent_at)
 }
 
 /// This finished ask's answer names this tenant, so written, which its request did not, and its actor is of another
@@ -227,7 +257,7 @@ impl Carried {
             };
             let place = match self.places.get(&(tenant, written.clone())) {
                 Some(place) => *place,
-                None => self.told(tenant, written),
+                None => self.told(tenant, written, seen.asking()),
             };
             now.insert(tenant, place);
         }
@@ -235,21 +265,21 @@ impl Carried {
     }
 
     /// A tenant told for the first time, so written: looked for in each finished ask read so far, in the order heard,
-    /// and in each row kept. An answer that names it counts only if no request to its actor up to it did.
-    fn told(&mut self, tenant: Tenant, written: Written) -> usize {
+    /// and in each ask still going (`going`), and in each row kept. An answer that names it counts only if no request
+    /// to its actor sent no later than it did, its own included, finished or not.
+    fn told(&mut self, tenant: Tenant, written: Written, going: &[Heard]) -> usize {
         let place = self.told.len();
         let read = self.heard.asks();
-        let mut given: BTreeSet<&str> = BTreeSet::new();
+        for heard in read.iter().chain(going) {
+            if written.in_bytes(&heard.body) {
+                let sent = self.asked.entry(heard.actor.clone()).or_default().entry(place);
+                let sent = sent.or_insert(heard.sent_at);
+                *sent = (*sent).min(heard.sent_at);
+            }
+        }
         let mut first_answer = None;
         for (at, heard) in read.iter().enumerate() {
-            if written.in_bytes(&heard.body) {
-                self.asked.entry(heard.actor.clone()).or_default().insert(place);
-                given.insert(&heard.actor);
-            }
-            if first_answer.is_none()
-                && !given.contains(heard.actor.as_str())
-                && answer_names(heard, (tenant, &written))
-            {
+            if first_answer.is_none() && !given(&self.asked, heard, place) && answer_names(heard, (tenant, &written)) {
                 first_answer = Some(at);
             }
         }
@@ -270,17 +300,27 @@ impl Carried {
     }
 
     /// Each finished ask no look has read yet, in the order heard, read for each tenant told so far: an answer that names
-    /// one counts only if no request to its actor up to it did.
+    /// one counts only if no request to its actor sent no later than it did, its own included. Each request is read for
+    /// the tenants it names before any answer is judged, every ask still going among them (`Sees::asking`), so a write
+    /// sent before a read and still in flight, or heard after it, lets the read's answer name what the write named.
     fn hear(&mut self, seen: &dyn Sees) {
         let heard = seen.heard();
         let from = self.heard.read(heard);
+        for one in heard.iter().skip(from).chain(seen.asking()) {
+            for (place, told) in self.told.iter().enumerate() {
+                if told.written.in_bytes(&one.body) {
+                    let sent = self.asked.entry(one.actor.clone()).or_default().entry(place);
+                    let sent = sent.or_insert(one.sent_at);
+                    *sent = (*sent).min(one.sent_at);
+                }
+            }
+        }
         for (at, one) in heard.iter().enumerate().skip(from) {
             for (place, told) in self.told.iter_mut().enumerate() {
-                if told.written.in_bytes(&one.body) {
-                    self.asked.entry(one.actor.clone()).or_default().insert(place);
-                }
-                let given = self.asked.get(&one.actor).is_some_and(|asked| asked.contains(&place));
-                if told.first_answer.is_none() && !given && answer_names(one, (told.tenant, &told.written)) {
+                if told.first_answer.is_none()
+                    && !given(&self.asked, one, place)
+                    && answer_names(one, (told.tenant, &told.written))
+                {
                     told.first_answer = Some(at);
                 }
             }
@@ -325,15 +365,20 @@ impl Carried {
         Ok(())
     }
 
-    /// Each tenant told (by its place) that a row kept of an actor of this app names, on any node, this index aside: what
-    /// the app's index may name, as it folds those rows.
-    fn folded_into(&self, index: &str, app: &str) -> BTreeSet<usize> {
-        self.logs
-            .values()
-            .flat_map(BTreeMap::iter)
-            .filter(|(actor, _)| actor.as_str() != index && actor.starts_with(app))
-            .flat_map(|(_, rows)| rows.iter().flat_map(|row| row.names.iter().copied()))
-            .collect()
+    /// Each tenant told (by its place) that this commit of an app's index may name, as it copies records: of each copy
+    /// it writes, what the rows kept of its source name, on any node, up to the source's position (`source_of`), its
+    /// source being an actor of this app. A copy holds its record as its source's commits to that position left it.
+    fn copied_into(&self, app: &str, commit: &CommitRecord) -> BTreeSet<usize> {
+        let mut names = BTreeSet::new();
+        for (source, position) in commit.written.iter().filter_map(source_of) {
+            if !source.starts_with(app) {
+                continue;
+            }
+            let rows = self.logs.values().filter_map(|of_node| of_node.get(&source));
+            let to_position = rows.flat_map(|rows| rows.iter().filter(|row| row.commit.position <= position));
+            names.extend(to_position.flat_map(|row| row.names.iter().copied()));
+        }
+        names
     }
 
     /// This node's log of this actor as last read.
@@ -397,7 +442,7 @@ impl NoTenantCrossed {
 
     /// No commit of one tenant read another's platform log; and none that no message caused names another tenant that
     /// neither a request sent to its actor, nor its actor's own name, nor a message its log took named, nor, of an app's
-    /// index, a row kept of another actor of its app (`Carried::folded_into`). A caller may
+    /// index, a copy's source (`Carried::copied_into`). A caller may
     /// give an id that holds another tenant's name, which the runtime then holds under the caller's own scope, so that
     /// text comes into an actor by a request, by its name or by a message, and a fire or an intent may carry it on from
     /// its actor's own state. A message's commit is judged by who sent it, in `messages`, not by the text it carries.
@@ -412,9 +457,7 @@ impl NoTenantCrossed {
         let mut judged = vec![];
         for (node, actor) in logs {
             let Some(own) = kept.tenant_of(actor) else { continue };
-            let folded = index_of(actor)
-                .map(|app| kept.folded_into(actor, &app))
-                .unwrap_or_default();
+            let app = index_of(actor);
             let log = kept.log((*node, actor));
             let asked = kept.asked.get(actor);
             let going: Vec<&Heard> = going.iter().filter(|heard| heard.actor == *actor).collect();
@@ -433,6 +476,10 @@ impl NoTenantCrossed {
                 if row.commit.cause.of_move() == Some(Cause::Message) {
                     continue;
                 }
+                let copied = app
+                    .as_deref()
+                    .map(|app| kept.copied_into(app, &row.commit))
+                    .unwrap_or_default();
                 let other = tenants.iter().find(|&(&other, &place)| {
                     let Some(told) = kept.told.get(place) else {
                         return false;
@@ -440,10 +487,10 @@ impl NoTenantCrossed {
                     other != own
                         && row.names.contains(&place)
                         && !told.written.in_bytes(actor.as_bytes())
-                        && !asked.is_some_and(|asked| asked.contains(&place))
+                        && !asked.is_some_and(|asked| asked.contains_key(&place))
                         && !going.iter().any(|heard| told.written.in_bytes(&heard.body))
                         && !by_message().any(|taken| taken.names.contains(&place))
-                        && !folded.contains(&place)
+                        && !copied.contains(&place)
                 });
                 if let Some((other, _)) = other {
                     return Err(self.broken(format!(
