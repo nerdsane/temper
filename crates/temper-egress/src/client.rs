@@ -333,15 +333,16 @@ pub struct Client {
 }
 
 impl Client {
-    /// The client a node uses: this host's OS network, and rustls's standard provider, trusting exactly these
-    /// authorities, which its operator names in one file. With none, no `https` target is reached.
-    pub fn on_this_host(trusted: &Authorities) -> Self {
+    /// The client a node uses: this host's OS network as the node reaches it, its connections counted with the node's
+    /// others, and rustls's standard provider, trusting exactly these authorities, which its operator names in one file.
+    /// With none, no `https` target is reached.
+    pub fn on_this_host(trusted: &Authorities, network: OsNetwork) -> Self {
         let (crypto, calendar) = (
             Arc::new(rustls::crypto::ring::default_provider()),
             Arc::new(DefaultTimeProvider),
         );
         Self {
-            network: Box::new(OsNetwork),
+            network: Box::new(network),
             guard: guard_of(crypto, calendar.clone(), trusted.0.clone()),
             calendar,
             signs: None,

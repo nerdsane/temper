@@ -1422,15 +1422,6 @@ impl Run {
         })
     }
 
-    /// The seed's cluster up, holding the storm's apps, under the seed's faults from its first step: the lists unit's
-    /// scenarios' start until they set up before their faults (scenarios/lists), whose setup asks the install path under
-    /// them.
-    pub fn start(seed: u64) -> Result<Self, Ending> {
-        Self::starting(seed, &A_WRITTEN_SCHEDULE, vec![], |seed, options, judge| {
-            Sim::<PlatformMachine>::start(seed, options, judge)
-        })
-    }
-
     /// The seed's cluster up, holding the storm's apps and these, installed by the storm's own setup with the seed's
     /// faults held (`set_up_before_the_faults`), and then the faults begun: a written schedule's whose subject is not
     /// installing, as temperd's scripted scenarios set up their actors first (decision 207). It hands back a run only

@@ -1748,6 +1748,16 @@ Each entry's row is in audit G.
 - **Where:** the simulator, `crates/temper-sim/src/lib.rs`, and dst's cluster, `vendor/temperd/crates/dst/src/lib.rs`.
 - **Fixed:** this push. Both run under their node's clock (`Cluster::on_its_clock`, the scope the executor uses), and `Sim::start` installs a default clock that panics, so anything that reads a clock outside every node's scope ends the run and reads no wall-clock time.
 
+## 245. The log judge left out the client's second ask under a key, and broke on the commit it made (open)
+
+- **Scenario:** `commits_and_logs_hold_through_a_storm`, seeds 7, 40 and 167 at 00e08560 (v2-baseline's run also has seed 94 at its base 94703e95d and these three at 8014fdec4e, a Forum post). `every_move_checked_at_its_position` broke: "a request not decided at its position". At seed 7 (transition 22406), node 2's Counter r1 `bump` at position 1: the step writes count 1, and the commit holds 2. At seed 40 (transition 15748), node 1's Counter n1 `start` at position 0: the step writes count 4, and the commit holds 5.
+- **Found at:** 21 November 2026, on v2-dst-sim's box (Tensorlake, 16 CPUs), triaging the unowned class focus-temper-v2 handed on (a Forum post).
+- **Found by:** (b) DST: a seed's run under the commits storm's faults.
+- **Wrong:** the judge, not the kernel. The storm's `a_key_again` asks a key the client used before with the same action and one more as its input: a bump by one more, a start from one more. It prefers a key that committed, and falls back to one that didn't. When the first ask never committed (lost before its key), the second commits under that key, rightly. `requests_of` (scenarios/suite/inv_log_position.rs) looks for the moves the client sent under the commit's key in what it has read so far, and reads the client's asks again (`read_asks`) only when it found none. It held the first ask, so it never read the second, still in flight, and ran the step on the first ask's input. The module's head says "if several asks carry that key with other moves, the commit holds if it is the step's for one of them". The code tried only the ones it had read.
+- **Shown:** with `requests_of` reading the asks every time (one line, on the box only, never committed), seeds 7, 40 and 167 pass. Seed 94 at the base was not rerun.
+- **Where:** `scenarios/suite/inv_log_position.rs`, `Walks::requests_of`.
+- **Fixed:** not yet. The fix reads the client's asks before it looks, or again when none of the moves found makes the commit. It is a change to a suite invariant's file, a protected path, so it needs its owner and a red line: v2-dst-suite, the suite's invariants' stream. Seed 7 at 00e08560 is the red.
+
 # Not sorted
 
 ## 232. Not sure: a key's other write with input its action does not declare is refused as bad input, not as the key's conflict
@@ -2095,3 +2105,45 @@ Each entry's row is in audit G.
   never taking a short listing for the whole; temperd's own `facts::listed`, which `stored_under` and `standing` read,
   still returns what it had when a page fails; under decision 169 that goes to its author as a report, not a patch here. No scenario shows that one red: the simulator's store
   answers every read a node makes of it (`OnThisNode::of_store`), so its listings never fail.
+
+## 244. A scenario asked the install path under its faults and ended with a person's vault write applied but not yet carried out
+
+- **Scenario:** `a_pinned_ref_names_one_commit` (`scenarios/lists/sources.rs`), seed 1 at ab4b06c4: the run's own
+  invariant `values_sealed_at_their_version` (S-DOOR-03) broke at transition 20013, a person's vault key applied at
+  commit 9 with no value sealed at version 9. Seeds 11 and 14 broke `made_keys_in_the_table` the same way.
+- **Found at:** v2-dst-seams's sweep of main (Forum a Forum post), 21 November 2026.
+- **Wrong:** decision 207 has every written schedule set up before its faults, and leaves the install path under faults
+  to the installs storm, which ends through the quiet phase. This scenario was the last caller of `Run::start`, which
+  asked the install path with the seed's faults on, and it stopped asking once a deploy was asked. On seed 1 the log
+  applied the vault write at 9, the shell's `ReadCommit` at 9 ended `MayHaveRun`, so the write was not carried out and
+  its caller was answered 503; the caller's repeat under the same key, which the log's de-duplication answers with the
+  same Applied position and so seals, was never asked. The run then ended through `Run::ended`, with no quiet phase, and
+  the end look judged a write its caller had not yet repeated. The kernel did what S-DOOR-03 says: an applied write
+  whose carrying out fails answers 503 and is carried out when its caller asks again.
+- **Where:** `scenarios/lists/sources.rs` (its start), and `Run::start` in `scenarios/suite/storm.rs`.
+- **Fixed:** this push. The scenario starts through `Run::start_set_up_before_the_faults` (its subject is a ref, not
+  installing), and is listed among that start's held ends in checks/dst-guards; `Run::start`, with no caller left, is
+  deleted. Seeds 0-15 on the same build: seeds 1, 5, 7, 8, 9, 10, 11, 13 and 14 of this scenario went from red to
+  green, and no other scenario's result changed (the 15 scenarios that end through `Run::ended`, seeds 0-15).
+  The gap the run found stays in the design: between a 503 and its caller's repeat, a key's version names a value no
+  one sealed. Closing it needs the seal before the commit, named by the caller's key; that is a decision for S-DOOR-03,
+  not a patch here.
+
+## 246. No simulated run reaches a module call's deadline stop, as a simulated module computes in no time (open, by decision)
+
+- **Found by:** task t-v2-dst-faults, 21 November 2026, reaching the deadline under `FaultKind::DestinationsSlow`
+  (4c2f8d711d). On `outside_work_holds_through_a_storm` seeds 0-15 a destination answered a calling module's call 6 to
+  10 s late on 4 seeds, and no module call ended `FailedCall::PastDeadline` on any seed.
+- **Why:** S-MODULE-09's deadline counts what a module computes. `temper_wasm`'s door call sets the epoch deadline
+  again at each reply, so a destination's wait never counts, by design. A module's computing runs inside one poll of
+  its run, and the run's clock moves only between polls, so no tick of its node's deadline clock
+  (`temper_host::outside`, on the run's clock since 10608ddbff) lands while it computes. Only a node on a real clock
+  reaches the stop, where a `memory.fill` loop costs real time for few instructions.
+- **Not changed (focus-temper-v2, a Forum post):** the stop is claimed on serve's real clock only (docs/DST-CLAIMS.md).
+  A judge instead holds that no simulated module call ends past its deadline, which catches a deadline that counts a
+  destination's wait (handed to v2-dst-claims with its plant).
+- **The route if one is ever wanted:** give calling and pure runs a fuel yield interval (wasmtime's
+  `fuel_async_yield_interval`), so a long computation yields to its executor every so many instructions, and add a
+  fault where the run's clock moves between two polls of a computing module (a node too slow for its work). That
+  changes production, as serve's runs would yield too. Take it when something shows a heavy module holding a runtime
+  worker, not to buy reach.
