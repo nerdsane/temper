@@ -2377,7 +2377,7 @@ impl Run {
                 program: Some(format!("agent-of-{}", made.tenant)),
                 ..signer
             }),
-            CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
+            CallerKind::App | CallerKind::Anonymous | CallerKind::Platform | CallerKind::Hook => None,
         };
         Ok((path, asked.key, signer, body))
     }

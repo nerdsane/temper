@@ -389,7 +389,7 @@ fn built_ins_permit(principal: &Principal, user: Option<&OpaqueId>) -> bool {
     match principal.kind() {
         CallerKind::Platform => true,
         CallerKind::Person => user == Some(principal.id()),
-        CallerKind::AgentForPerson | CallerKind::App | CallerKind::Anonymous => false,
+        CallerKind::AgentForPerson | CallerKind::App | CallerKind::Anonymous | CallerKind::Hook => false,
     }
 }
 
