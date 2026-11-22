@@ -372,7 +372,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     // Every secret handle, inbound route and power the app holds as the app principal.
     found.check(has_row(&lines, &["crm_key", "header x-crm-key"]), "the secret handle has no row");
     found.check(
-        has_row(&lines, &["crm_hook", "/hooks/crm", "hmac sha256 after \"sha256=\"", "crm_key", "Contact.pause"]),
+        has_row(&lines, &["crm_hook", "/hooks/crm", "hmac sha256 after \"sha256=\"", "crm_key", "pause of Contact"]),
         "the inbound route has no row",
     );
     found.check(
