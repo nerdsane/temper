@@ -359,12 +359,9 @@ fn named_route(segments: &[&str]) -> Option<Route> {
 
 /// A route's path as a delivery names it under the app's hooks, each segment decoded.
 fn hook_path(rest: &[&str]) -> Option<String> {
-    let mut path = String::new();
-    for segment in rest {
-        path.push('/');
-        path.push_str(&decoded(segment)?);
-    }
-    Some(path)
+    rest.iter()
+        .map(|segment| Some(format!("/{}", decoded(segment)?)))
+        .collect()
 }
 
 fn post_route(segments: &[&str]) -> Option<Route> {

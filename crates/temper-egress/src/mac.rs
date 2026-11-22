@@ -12,19 +12,12 @@ const BLOCK: usize = 64;
 pub fn hmac(digest: Digest, key: &[u8], message: &[u8]) -> Vec<u8> {
     let hash = |bytes: &[u8]| match digest {
         Digest::Sha256 => sha256(bytes).0.to_vec(),
-        Digest::Sha1 => sha1(bytes).to_vec(),
+        Digest::Sha1 => sha1(bytes),
     };
+    let hashed = (key.len() > BLOCK).then(|| hash(key));
     let mut block = [0u8; BLOCK];
-    let hashed;
-    let key = if key.len() > BLOCK {
-        hashed = hash(key);
-        hashed.as_slice()
-    } else {
-        key
-    };
-    for (place, byte) in block.iter_mut().zip(key) {
-        *place = *byte;
-    }
+    let placed = block.iter_mut().zip(hashed.as_deref().unwrap_or(key));
+    placed.for_each(|(place, byte)| *place = *byte);
     let padded = |pad: u8| block.iter().map(|byte| byte ^ pad).collect::<Vec<u8>>();
     let mut inner = padded(0x36);
     inner.extend_from_slice(message);
@@ -34,20 +27,17 @@ pub fn hmac(digest: Digest, key: &[u8], message: &[u8]) -> Vec<u8> {
 }
 
 /// SHA-1 of these bytes (FIPS 180-4, section 6.1).
-fn sha1(message: &[u8]) -> [u8; 20] {
+fn sha1(message: &[u8]) -> Vec<u8> {
     let mut state: [u32; 5] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476, 0xc3d2_e1f0];
     let mut padded = message.to_vec();
     padded.push(0x80);
-    while padded.len() % BLOCK != BLOCK - 8 {
-        padded.push(0);
-    }
+    padded.resize((padded.len() + 8).next_multiple_of(BLOCK) - 8, 0);
     let bits = u64::try_from(message.len()).unwrap_or(u64::MAX).wrapping_mul(8);
     padded.extend_from_slice(&bits.to_be_bytes());
     for chunk in padded.as_chunks::<BLOCK>().0 {
         let mut words = [0u32; 80];
-        for (word, bytes) in words.iter_mut().zip(chunk.as_chunks::<4>().0) {
-            *word = u32::from_be_bytes(*bytes);
-        }
+        let read = words.iter_mut().zip(chunk.as_chunks::<4>().0);
+        read.for_each(|(word, bytes)| *word = u32::from_be_bytes(*bytes));
         for at in 16_usize..80 {
             let back = |by: usize| words[at.wrapping_sub(by)];
             words[at] = (back(3) ^ back(8) ^ back(14) ^ back(16)).rotate_left(1);
@@ -60,25 +50,16 @@ fn sha1(message: &[u8]) -> [u8; 20] {
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8f1b_bcdc),
                 _ => (b ^ c ^ d, 0xca62_c1d6),
             };
-            let next = a
-                .rotate_left(5)
-                .wrapping_add(mixed)
-                .wrapping_add(e)
-                .wrapping_add(constant)
-                .wrapping_add(*word);
+            let next = a.rotate_left(5).wrapping_add(mixed).wrapping_add(e);
+            let next = next.wrapping_add(constant).wrapping_add(*word);
             e = d;
             d = c;
             c = b.rotate_left(30);
             b = a;
             a = next;
         }
-        for (held, added) in state.iter_mut().zip([a, b, c, d, e]) {
-            *held = held.wrapping_add(added);
-        }
+        let added = state.iter_mut().zip([a, b, c, d, e]);
+        added.for_each(|(held, added)| *held = held.wrapping_add(added));
     }
-    let mut out = [0u8; 20];
-    for (bytes, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
-        bytes.copy_from_slice(&word.to_be_bytes());
-    }
-    out
+    state.iter().flat_map(|word| word.to_be_bytes()).collect()
 }

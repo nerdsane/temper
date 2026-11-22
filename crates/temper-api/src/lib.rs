@@ -178,13 +178,10 @@ impl Asking {
         let At::Hook(at) = self.at.as_ref() else {
             return None;
         };
-        match at.as_ref() {
-            hooks::HookAt::Verify(checking) => Some(checking.asked()),
-            hooks::HookAt::Tenant(_)
-            | hooks::HookAt::App { .. }
-            | hooks::HookAt::Pointer { .. }
-            | hooks::HookAt::KeyVersion(_) => None,
-        }
+        let hooks::HookAt::Verify(checking) = at.as_ref() else {
+            return None;
+        };
+        Some(checking.asked())
     }
 
     /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
@@ -1419,13 +1416,10 @@ impl Api {
         let At::Hook(at) = *asked.at else {
             return done(unavailable());
         };
-        match *at {
-            hooks::HookAt::Verify(checking) => self.heard_hook_checked(said, *checking),
-            hooks::HookAt::Tenant(_)
-            | hooks::HookAt::App { .. }
-            | hooks::HookAt::Pointer { .. }
-            | hooks::HookAt::KeyVersion(_) => done(unavailable()),
-        }
+        let hooks::HookAt::Verify(checking) = *at else {
+            return done(unavailable());
+        };
+        self.heard_hook_checked(said, *checking)
     }
 
     fn read_of(route: Route, request: &ApiRequest, options: &Options) -> Result<Read, ApiAnswer> {

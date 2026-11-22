@@ -18,7 +18,7 @@ use temper_ir::json::Json;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::{Door, HookMove, KeyPlace, Part, Route, VerifierKind};
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{Bytes, HOOK_FRESHNESS, IDEMPOTENCY_KEY, Milliseconds};
+use temper_ir::limits::{HOOK_FRESHNESS, Milliseconds};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::caller::platform_read;
@@ -77,13 +77,8 @@ pub(crate) struct Checking {
 
 /// The route's path under the app, as a delivery names it, matched segment by segment.
 fn same_path(declared: &str, asked: &str) -> bool {
-    let segments = |path: &str| {
-        path.split('/')
-            .filter(|segment| !segment.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    segments(declared) == segments(asked)
+    let declared = declared.split('/').filter(|segment| !segment.is_empty());
+    declared.eq(asked.split('/').filter(|segment| !segment.is_empty()))
 }
 
 /// The value of the one header by this name, which a delivery must carry once.
@@ -219,11 +214,8 @@ impl Api {
         let Some(route) = route_at(held.app(), &hooking.path) else {
             return crate::undeclared_route("POST", &hooking.path);
         };
-        let carried = header(
-            &hooking.headers,
-            header_of_key(held.app(), &route.verifier.key).as_deref().unwrap_or(""),
-        );
-        let carried = carried.unwrap_or_default();
+        let key_header = header_of_key(held.app(), &route.verifier.key).unwrap_or_default();
+        let carried = header(&hooking.headers, &key_header).unwrap_or_default();
         let mut doomed = carried.is_empty();
         let signed_time = match &route.verifier.kind {
             VerifierKind::RequestSignature {
@@ -291,17 +283,12 @@ impl Api {
             // name its event id, or the second is answered as a redelivery of the first.
             None => sha256(&hooking.body).hex(),
         };
-        let mut key = format!("hook/{}/{event}", checking.route.name.as_str());
-        if IDEMPOTENCY_KEY
-            .within(Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX)))
-            .is_err()
-        {
-            key = format!(
-                "hook/{}/{}",
-                checking.route.name.as_str(),
-                sha256(event.as_bytes()).hex()
-            );
-        }
+        // The event's digest, not the event, so the key holds whatever a provider names an event by and stays one length.
+        let key = format!(
+            "hook/{}/{}",
+            checking.route.name.as_str(),
+            sha256(event.as_bytes()).hex()
+        );
         let Some(record) = text_of(hooking, &one.id).and_then(|id| OpaqueId::parse(&id).ok()) else {
             return done(refused(Status::Malformed, "no_record_id"));
         };
@@ -344,16 +331,13 @@ fn route_at(app: &App, path: &str) -> Option<Route> {
 
 /// The header a route's key handle is read from, which admission holds is a header (`RouteKeyNotInAHeader`).
 fn header_of_key(app: &App, handle: &Name) -> Option<String> {
-    match app.door(handle)? {
-        Door::KeyHandle(key) => {
-            if let KeyPlace::Header(name) = &key.place {
-                Some(name.as_str().to_owned())
-            } else {
-                None
-            }
-        }
-        Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
-    }
+    let Door::KeyHandle(key) = app.door(handle)? else {
+        return None;
+    };
+    let KeyPlace::Header(name) = &key.place else {
+        return None;
+    };
+    Some(name.as_str().to_owned())
 }
 
 /// Whether every condition of this move holds of this delivery.
