@@ -16,7 +16,7 @@
 //! - and their answer naming the version's own hash is journaled.
 //!
 //! The proposer then asks again under the proposal's key, and the version goes live: its deploy is answered with the
-//! bundle, and the proposal reads back admitted. Every invariant judges every step, so no pointer moves to the held
+//! bundle, and the proposal reads back admitted. A decision its proposer asks of the app twice is filed once. Every invariant judges every step, so no pointer moves to the held
 //! version before its answer (`a_deploy_flips_from_its_parent` holds a flip only to a proposal whose row says admitted).
 //!
 //! Each request is asked under the seed's faults, under its one key, by the client's tries, and asked again a lease
@@ -211,6 +211,32 @@ pub fn held(run: &mut Run) -> Result<(), Failure> {
                 "the answered proposal does not read back admitted: {}",
                 told(read.as_ref())
             ),
+        ));
+    }
+    // A decision asked of the same app's control actor takes the step an answer takes: asked twice, under two keys, it
+    // is filed once, and both are told its id.
+    let decisions = format!("/apps/{id}/decisions");
+    let asking = r#"{"action":"bump","record":"held-decision"}"#;
+    let mut filed = Vec::new();
+    for key in ["held-decision-0", "held-decision-1"] {
+        let answer = to_an_end(run, &proposer, ("POST", &decisions, key), asking)?;
+        filed.push(
+            answer
+                .as_ref()
+                .filter(|answer| front::done(answer))
+                .and_then(|answer| front::number(answer, "decision")),
+        );
+        if filed.last().is_some_and(Option::is_none) {
+            return Err(failed(
+                run,
+                format!("a decision asked was not filed: {}", told(answer.as_ref())),
+            ));
+        }
+    }
+    if filed.first() != filed.last() {
+        return Err(failed(
+            run,
+            format!("one decision asked twice was filed twice: {filed:?}"),
         ));
     }
     Ok(())
