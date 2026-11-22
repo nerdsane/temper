@@ -316,9 +316,11 @@ where
     poll_fn(move |cx| scope(config.clone(), || pinned_future.as_mut().poll(cx))).await
 }
 
-/// Whether code may draw from the machine's own random source directly, as `getrandom` does: only where the
-/// configuration in effect draws from it too, as passthrough does. A seeded configuration, or one whose entropy panics,
-/// says no, so a draw that would go around it is refused instead of making the run depend on the machine.
+/// Whether code may draw from the machine's own random source directly, as `getrandom` does.
+///
+/// It may only where the configuration in effect draws from it too, as passthrough does. A seeded configuration, or
+/// one whose entropy panics, says no, so a draw that would go around it is refused instead of making the run depend on
+/// the machine.
 #[must_use]
 #[inline]
 pub fn the_machine_may_draw() -> bool {

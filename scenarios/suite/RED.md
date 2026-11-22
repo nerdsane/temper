@@ -92,6 +92,14 @@ scenario=commits_and_logs_hold_through_a_storm seed=30 commit=91537d884 assertio
 scenario=commits_and_logs_hold_through_a_storm seed=48 commit=91537d884 assertion=transition 91503: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 0 rows, and 1 were committed there, or a row this process never wrote (1 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=50 commit=91537d884 assertion=transition 47537: a_log_has_no_gap () broke at the run's end: cluster-platform on node 4: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 4: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
 
+At main c02f57aea5 (and at 875bf247af, the rule B fix of DST-FINDINGS 229 merged with it, the same trace 21f63f885e94f0d5
+twice at each) commits storm seed 116 is this class by another judge: a judge's read of Counter-n1's log on node 1 met
+a disk I/O error, that copy is never read again before the run's end, and `door_holds` says the writes it holds were
+never asked of the door. Held for Sesh with the three above (v2-baseline's line, 22 Nov; the class's question is
+Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class.
+
+scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
 ## The waits beside the counter (S-COMMIT-03's own defect; work/commits-two-actions)
 
 The commits storm's tenant installs the waits beside its counter (work/commits-two-actions), whose moves all take no
@@ -358,6 +366,10 @@ the commit, which a fifth was told `Replayed`; the audit's `made_later` names a 
 `Applied`. DST-FINDINGS 229 (Part 2); the judge's fix is its own landing (decision 208), whose log runs fd400c4c6's
 tree with and without it. At c28a0cf2e the seed passed with 2 receipts, and at 3108a7723 it passes with 19; the line
 below is fd400c4c6's, where it was red.
+
+The judge's fix (task t-v2-dst-seams, v2-baseline): each run names the client's call it serves, and rule B excuses a
+commit only when every run that wrote the bucket's row there served a later ask's call under the key (DST-FINDINGS
+229, "Fixed"). Its plant is plants/S-COMMIT-02/its-own-try-told-failed-after-it-applied.patch.
 
 scenario=a_storm_holds_every_invariant seed=38 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 13734: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6", position: None } }
 
@@ -713,6 +725,28 @@ broke it. Nothing crossed tenants: the runner's own tenant wrote the text and re
 of the read's request and reply (scratch afb2939e1, never to land). Letting the answer rule take what the commit rule
 takes would pass what the judge failed before, so it waits for Sesh. At b41c850d7 no seed of 0-63 draws it; one that
 does stays red with this cause.
+
+## 84-release-integrity: hosted workflows and the line image's base (W-84-hosted and W-line-image, held for Sesh)
+
+checks/84-release-integrity is red on main, at 84932a2032 (the base of the whole-set compare of de00471496, 22 Nov),
+with four lines: its HOSTED rule refuses every file under `.github/workflows/` whether or not it
+can publish, so ci.yml and deploy.yml are each red; deploy/deploy.sh's `gh run download` reads as publishing outside a
+commit where every check passed; and tools/line-image/Dockerfile's FROM names no digest. The rule's change (refuse a
+hosted file only when it can publish) is W-84-hosted, and the digest-pinned base is W-line-image, both waiting on Sesh.
+Until then 84 is this known red at both trees of a compare, not a new one.
+
+check=84-release-integrity commit=84932a2032 lines="names an image by no digest: FROM tensorlake/cas/ubuntu-minimal; .github/workflows/ci.yml is run by a hosted machine; .github/workflows/deploy.yml is run by a hosted machine; deploy/deploy.sh publishes outside a commit where every check passed"
+
+## 85-suite-verdicts-are-admissions: three held verdicts are not what admission journals (v2-dst-seams's)
+
+checks/85-suite-verdicts-are-admissions is red at e2795435e1 (v2-baseline-ruleb with main 78a9cbbe17 merged, which
+changes nothing under scenarios/suite/apps or crates/temper-admission), on a box from temper-v2-tools-b420c2058de6ecbb
+with module_compile built from the tree, 22 Nov: pager.verdict, keyed.verdict and teller.verdict each say "its sheet
+lines differ" from what admission journals on their .qnt now, while pager.artefact and keyed.artefact still match byte
+for byte and the other five apps' verdicts match. They are the three 0bdfe60ca2 re-recorded. v2-dst-seams owns it
+(a Forum post); until it is fixed it is a known red at both trees of a compare, not a new one.
+
+check=85-suite-verdicts-are-admissions commit=e2795435e1 lines="scenarios/suite/apps/pager.verdict: its sheet lines differ; scenarios/suite/apps/keyed.verdict: its sheet lines differ; scenarios/suite/apps/teller.verdict: its sheet lines differ"
 
 ## Check 72's clean run and C-11's plant (audit row 1's class)
 

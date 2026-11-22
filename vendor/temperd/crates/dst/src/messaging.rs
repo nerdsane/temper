@@ -147,6 +147,9 @@ pub struct Sent {
 pub struct SendAudit {
     pub sent: BTreeMap<u64, Sent>,
     wires: BTreeMap<WireId, u64>,
+    /// Each client's send by its name on the network, kept as it is sent, opaque or not, and read by nothing the audit
+    /// judges: `wires` is the audit's own, from the frames it reads (v2's own patch, decision 188).
+    calls: BTreeMap<WireId, u64>,
     /// How many runs ended each way, for the coverage a storm has to reach.
     pub never_ran: u64,
     pub unknown: u64,
@@ -241,18 +244,46 @@ impl<A: SimActor> Cluster<A> {
                 sender_died: false,
             },
         );
-        self.router_step(
-            node,
-            Input::Send {
-                call: id,
-                actor,
-                body: A::program_body(id, program),
-                limit_ms,
-                wait_ms,
-                has_caller,
-                retry_ms,
-            },
-        )
+        let input = Input::Send {
+            call: id,
+            actor,
+            body: A::program_body(id, program),
+            limit_ms,
+            wait_ms,
+            has_caller,
+            retry_ms,
+        };
+        // The message's name on the network, kept by its call before anything it led to is read, so a run can say
+        // which call it serves (`call_of_arrival`), the opaque body naming none (v2's own patch, decision 188).
+        let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
+        let Runner::Router(router) = &mut h.node else {
+            return Err("this node runs no router".into());
+        };
+        // A send the core refused before it took a sequence leaves none of its own, so an older send under the same
+        // number (a handler's, whose numbers are its own) is not taken for it.
+        let before = router.messaging().sequence_of_call(id);
+        let out = router.step(now, input);
+        if let Some(sequence) = router.messaging().sequence_of_call(id)
+            && Some(sequence) != before
+        {
+            self.sends.calls.insert(WireId { sender, sequence }, id);
+        }
+        if router.messaging().counts().refusal_limit_ended > 0 {
+            self.coverage.insert("three refusals ended a send");
+        }
+        self.process_router(node, out)
+    }
+    /// The call a message that arrived on this node was sent for, by its message ID there, if a client's send made it:
+    /// none for a handler's send or a wake (v2's own patch, decision 188).
+    #[must_use]
+    pub fn call_of_arrival(&self, node: u64, message: u64) -> Option<u64> {
+        let Runner::Router(router) = &self.nodes.get(&node)?.node else {
+            return None;
+        };
+        self.sends
+            .calls
+            .get(&router.messaging().arrival_wire(message)?)
+            .copied()
     }
     fn router_step(&mut self, node: u64, input: Input) -> Result<(), String> {
         let h = self.nodes.get_mut(&node).ok_or("node not booted")?;

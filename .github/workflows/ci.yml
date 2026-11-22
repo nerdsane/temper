@@ -97,3 +97,148 @@ jobs:
           pattern: dst-*-${{ github.sha }}
           merge-multiple: true
       - run: python3 -I .github/dst-compare.py dst-base.txt dst-commit.txt
+
+  # The fast checks at the commit, in four shares: each check under five minutes on this runner (.github/check-seconds.txt)
+  # that background-only.txt does not list, and every serve and vault check, which runs a Docker bucket a box can't run
+  # yet. The heavy and admission checks (`checks-compare.py causes` names each with why) run on a Tensorlake box from
+  # the pinned image: until the line node triggers them per push, in the landing rule's gate at each change's merged
+  # head (dst-common addendum 3), so none goes unrun before a landing (choice (b) for W-ci, 22 Nov). The three TLC
+  # checks run nowhere yet, here or on a box, until the pinned jar reaches the boxes. Then the base again for
+  # only the checks red at the commit (a check green at the commit needs no base, and the runners, 7-15 jobs at once
+  # since the Enterprise move, are shared with the DST jobs); then one compare: a check green at the base and red at the
+  # commit fails the line, a check red at both is main's known red and does not (.github/checks-compare.py, the rule
+  # dst-compare holds for seeds). The tools come from tools/setup/setup.sh at the tree's own pins, module_compile built
+  # from the tree as admission's lock pins it. The base's job takes the commit's steps by their anchors.
+  checks-at-the-commit:
+    name: checks at commit, share ${{ matrix.share }} of 4
+    runs-on: ubuntu-24.04
+    # Each share holds about 1,670 s of checks by run 44951801962's times, after about 25 minutes of tools and builds.
+    timeout-minutes: 120
+    env:
+      TREE: commit
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - &checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - &script
+        name: the commit's share script, which the base may not hold
+        run: cp .github/checks-compare.py "$RUNNER_TEMP/checks-compare.py"
+      - name: this share's checks
+        id: only
+        run: echo "only=$(python3 -I "$RUNNER_TEMP/checks-compare.py" share ${{ matrix.share }} 4)" >> "$GITHUB_OUTPUT"
+      # A runner starts with about 20 GB free, and a share's builds, solvers and images fill it (run 44935454180 ran
+      # out of space mid-check); these preinstalled toolsets are ones no check uses.
+      - &room
+        name: room on the runner's disk
+        if: steps.only.outputs.only != ''
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          sudo docker image prune -af > /dev/null
+          df -h /
+      - &node
+        if: steps.only.outputs.only != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - &toolchain
+        name: toolchain from rust-toolchain.toml
+        if: steps.only.outputs.only != ''
+        run: rustup toolchain install
+      - &toolcache
+        if: steps.only.outputs.only != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/opt
+          key: checks-tools-${{ hashFiles('tools/setup/**', 'crates/temper-admission/src/tool_lock.rs', 'checks/43-small-checker', 'checks/44-serve-runs', 'checks/49-core-proofs', 'proofs/lean/translation/lean-toolchain') }}
+      - &tools
+        name: the checks' tools, at this tree's pins
+        if: steps.only.outputs.only != ''
+        run: |
+          bash tools/setup/setup.sh rust solvers lean logos verus quint module-compile seaweedfs || echo "setup exit $?"
+          bash tools/setup/setup.sh verify || true
+      - &rustcache
+        if: steps.only.outputs.only != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: checks-${{ matrix.share }}
+          cache-on-failure: true
+      - &check
+        name: temper-v2 check, this share
+        if: steps.only.outputs.only != ''
+        env:
+          ONLY: ${{ steps.only.outputs.only }}
+        run: |
+          set +e
+          . ~/opt/temper-v2-env.sh
+          export TEMPER_V2_SPEC=$PWD/SPEC.md
+          # The answers go outside the checkout: a file growing in the tree is a tree a check changed (tree-unchanged).
+          out="$RUNNER_TEMP/checks-$TREE-${{ matrix.share }}.txt"
+          cargo run -q --locked -p temper-v2 -- check --only "$ONLY" 2>&1 | tee "$out"
+          echo "exit ${PIPESTATUS[0]}" | tee -a "$out"
+          df -h /
+      - &answers
+        if: always() && steps.only.outputs.only != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-${{ env.TREE }}-${{ matrix.share }}-${{ github.sha }}
+          path: ${{ runner.temp }}/checks-${{ env.TREE }}-${{ matrix.share }}.txt
+
+  checks-at-the-base:
+    name: checks at base, share ${{ matrix.share }} of 4 (the commit's reds)
+    needs: checks-at-the-commit
+    if: always()
+    runs-on: ubuntu-24.04
+    # Each share holds about 1,670 s of checks by run 44951801962's times, after about 25 minutes of tools and builds.
+    timeout-minutes: 120
+    env:
+      TREE: base
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    steps:
+      - *checkout
+      - *script
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checks-commit-*-${{ github.sha }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/at-the-commit
+      - name: this share of the checks red at the commit
+        id: only
+        run: echo "only=$(python3 -I "$RUNNER_TEMP/checks-compare.py" reds "$RUNNER_TEMP/at-the-commit" ${{ matrix.share }} 4)" >> "$GITHUB_OUTPUT"
+      - name: the base, the commit this push moved from
+        if: steps.only.outputs.only != ''
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$BEFORE
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
+          git checkout -q "$base" && git log --oneline -1
+      - *room
+      - *node
+      - *toolchain
+      - *toolcache
+      - *tools
+      - *rustcache
+      - *check
+      - *answers
+
+  checks-compare:
+    name: checks, no new reds against the base
+    needs: [checks-at-the-commit, checks-at-the-base]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checks-*-${{ github.sha }}
+          merge-multiple: true
+          path: answers
+      - run: python3 -I .github/checks-compare.py compare answers 4

@@ -12,13 +12,16 @@
 //!   position, the actor's rebuilt log holds an applied commit at that position under the key the write was sent
 //!   under. An actor whose files rebuild to nothing fails this.
 //! - **A refused or failed write committed nothing (S-COMMIT-02).** When the client heard one, the rebuilt log holds
-//!   no applied commit under its key. One commit is not held against it, at either look: the one a later ask under
-//!   its key, sent after that answer's end was heard, was told `Applied` at, the very position the bucket holds it at,
-//!   which was that ask's own move. A refused or failed try keeps no key, and its caller asks again under the same key,
+//!   no applied commit under its key. One commit is not held against it, at either look: one that a later ask's own
+//!   run made, that is, every run its node's report said committed the row the bucket holds at that position, byte for
+//!   byte, served the call of an ask under its key sent after that answer's end was heard (`MadeBy`, from each run's call as its message's name on the network says:
+//!   `temper_sim::Event::Committed`'s `call`), whatever that ask was told, `Unknown` among them (DST-FINDINGS 229).
+//!   Never by timing alone: a run of the refused or failed ask's own call, a late copy of its frame among them, and a
+//!   run whose call can't be told are held against it. A refused or failed try keeps no key, and its caller asks again under the same key,
 //!   within the storm by the one client's tries (a handler that failed on a node's disk, its request asked again and
 //!   committed on another node: DST-FINDINGS 201) and in the quiet phase for every keyed write the storm left with no
-//!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: the commit was there
-//!   before it, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
+//!   answer, which may then commit. A later ask told `Replayed` onto that commit is no such ask: its run made no
+//!   commit, so the refused or failed answer is held to it. Nor is the commit of another write under the same key
 //!   (the commits storm's key-again step sends one under a move's key: decision 208) held against a write refused as
 //!   that key's conflict (S-COMMIT-03: "the same key with a different action, params or principal is a typed
 //!   conflict"), and only where the bucket and what the client heard show the commit is not the refused write's and was
@@ -106,6 +109,13 @@ pub struct AuditCounts {
     pub unjudged: u64,
 }
 
+/// Which runs committed each row of each actor's log, by the actor and the row's key: each run as the client's call
+/// whose message it served, or `None` for one no client's send started or whose call can't be told
+/// (`temper_sim::Event::Committed`'s `call`), with the bytes it wrote there. Its node's report said each committed
+/// (`Judge::made_by`). Runs on several nodes may write one position's row, a lost node's among them, and the bucket
+/// holds one of them: the bytes say which.
+pub type MadeBy = BTreeMap<(String, Vec<u8>), Vec<(Option<u64>, Vec<u8>)>>;
+
 /// What the audit has looked at so far: the answers, by their place in what the client heard.
 #[derive(Debug, Default)]
 pub struct Audit {
@@ -113,16 +123,29 @@ pub struct Audit {
     /// The writes the key-again step sent as another write under a move's key, in the kernel's form
     /// (`another_writes`).
     other_writes: Vec<Vec<u8>>,
+    /// Which calls' runs committed each row (`MadeBy`), so a refused or failed write's key is excused only a commit a
+    /// later ask's own run made.
+    made_by: MadeBy,
 }
 
 impl Audit {
-    /// An audit that knows which writes the storm sent as another write under a move's key (`Judge::other_writes`).
+    /// An audit that knows which writes the storm sent as another write under a move's key (`Judge::other_writes`), and
+    /// which calls' runs committed each row (`Judge::made_by`).
     #[must_use]
-    pub const fn with_other_writes(other_writes: Vec<Vec<u8>>) -> Self {
+    pub const fn of_the_storm(other_writes: Vec<Vec<u8>>, made_by: MadeBy) -> Self {
         Self {
             judged: BTreeSet::new(),
             other_writes,
+            made_by,
         }
+    }
+}
+
+/// The call an ask went as, as its end said: none for an ask that ended with nothing heard.
+fn call_of(heard: &Heard) -> Option<u64> {
+    match heard.ended.as_ref()? {
+        Event::Answered { call, .. } | Event::NotAnswered { call, .. } => Some(*call),
+        _ => None,
     }
 }
 
@@ -271,18 +294,6 @@ pub(super) fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>
     Ok(log)
 }
 
-/// The position a reply this ask heard says its own move was applied at, if it was told `Applied`: not a repeat's
-/// receipt, which names a commit made before it.
-fn applied_by(heard: &Heard) -> Option<u64> {
-    let Some(Event::Answered { reply, .. }) = heard.ended.as_ref() else {
-        return None;
-    };
-    match MoveReply::from_bytes(reply) {
-        Ok(MoveReply::Applied { position }) => Some(position),
-        _ => None,
-    }
-}
-
 /// The commit at this position of a rebuilt log, read.
 fn commit_at(log: &BTreeMap<u64, Vec<u8>>, position: u64) -> Option<CommitRecord> {
     CommitRecord::from_row(log.get(&position)?).ok()
@@ -404,16 +415,33 @@ impl Audit {
                                 ));
                             }
                         }
-                        // The commit under its key may be a later ask's own: one under that key, sent after this one's
-                        // end was heard, the client was told Applied at that very position. A later ask told Replayed
-                        // onto it is not.
+                        // The commit under its key may be a later ask's own: every run that committed the row the
+                        // bucket holds there, byte for byte, served the call of an ask under that key, sent after this
+                        // one's end was heard, whatever that ask was told (DST-FINDINGS 229: a later try told Unknown
+                        // made it). A run of this ask's own call, a run no client's call can be told for, and a later
+                        // ask told Replayed onto the commit (its run made none) are no such ask. A row no reported
+                        // commit made is excused nothing.
                         let made_later = |applied: u64| {
-                            heard.iter().any(|later| {
-                                later.sent_after_the_end_of(one)
-                                    && later.actor == one.actor
-                                    && key_of(&later.body).as_ref() == Some(&key)
-                                    && applied_by(later) == Some(applied)
-                            })
+                            let held_row = held.get(&applied);
+                            let mut runs = self
+                                .made_by
+                                .get(&(actor.to_owned(), log_key(applied)))
+                                .into_iter()
+                                .flatten()
+                                .filter(|(_, row)| Some(row) == held_row)
+                                .map(|(call, _)| *call)
+                                .peekable();
+                            runs.peek().is_some()
+                                && runs.all(|run| {
+                                    run.is_some_and(|call| {
+                                        heard.iter().any(|later| {
+                                            later.sent_after_the_end_of(one)
+                                                && later.actor == one.actor
+                                                && key_of(&later.body).as_ref() == Some(&key)
+                                                && call_of(later) == Some(call)
+                                        })
+                                    })
+                                })
                         };
                         // Or another write's: refused as its key's conflict (S-COMMIT-03), where the bucket shows the one
                         // applied commit under the key is another write's and not this one's (`another_writes`). Then
@@ -438,9 +466,25 @@ impl Audit {
                                 judged.refusals = judged.refusals.saturating_add(1);
                             }
                             Some(applied) => {
+                                let runs: Option<Vec<(Option<u64>, bool)>> =
+                                    self.made_by.get(&(actor.to_owned(), log_key(applied))).map(|runs| {
+                                        runs.iter()
+                                            .map(|(call, row)| (*call, held.get(&applied) == Some(row)))
+                                            .collect()
+                                    });
+                                let later: Vec<(Option<u64>, bool)> = heard
+                                    .iter()
+                                    .filter(|later| {
+                                        later.actor == one.actor && key_of(&later.body).as_ref() == Some(&key)
+                                    })
+                                    .map(|later| (call_of(later), later.sent_after_the_end_of(one)))
+                                    .collect();
                                 return Err(format!(
                                     "{actor}: the client heard {key} refused or failed, and the bucket holds its move \
-                                     applied at {applied}: {outcome:?}"
+                                     applied at {applied}: {outcome:?} (its call {:?}; the runs that committed that row \
+                                     served calls, each with whether it wrote the row the bucket holds, {runs:?}; the asks under its key, by call and whether sent after its \
+                                     end: {later:?})",
+                                    call_of(one)
                                 ));
                             }
                             None => judged.refusals = judged.refusals.saturating_add(1),
@@ -556,7 +600,7 @@ pub fn after_the_storm(run: &mut Run) -> Result<(), Failure> {
         trace: run.sim.trace_hash(),
     };
     let sim = &run.sim;
-    let judged = Audit::with_other_writes(run.judge.other_writes.clone())
+    let judged = Audit::of_the_storm(run.judge.other_writes.clone(), run.judge.made_by.clone())
         .look(&run.judge.heard, |actor| sim.rebuilt_rows(actor))
         .map_err(fails)?;
     run.judge.under_faults = Some(UnderFaults {
@@ -593,20 +637,20 @@ fn the_floor_after_the_quiet_phase(healed: AuditCounts) -> Result<(), String> {
 /// end. By the same rules, every answer the client heard, the quiet phase's among them (each open ask's settling
 /// repeat, and each actor's write it decided), held to the bucket as the end look's snapshot rebuilt it. So a receipt
 /// the quiet phase hears is held to the bucket too, and a storm's receipt is held again after the quiet phase. As at
-/// the look after the storm, only the commit a later ask under a refused or failed write's key was told `Applied` at is
-/// not held against that write (the module's doc says why). It asks a floor of its own only of a storm that asks again
-/// in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard after the first
-/// `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written schedule); of any other, the
-/// look after the storm holds that. What it gives is how much it judged, by rule, of the answers heard under the faults
-/// and of those heard after them, and apart from them what the floor found, so its caller says the seed's receipts
-/// whether the floor held or not.
+/// the look after the storm, a commit is not held against a refused or failed write when only runs serving later asks
+/// under its key wrote the row the bucket holds (the module's doc says why). It asks a floor of its own only of a storm
+/// that asks again in its quiet phase (`holds_its_floor`, `the_floor_after_the_quiet_phase`), of the answers heard
+/// after the first `heard_under_faults` (the look after the storm's, `UnderFaults::heard`; none for a written
+/// schedule); of any other, the look after the storm holds that. What it gives is how much it judged, by rule, of the
+/// answers heard under the faults and of those heard after them, and apart from them what the floor found, so its
+/// caller says the seed's receipts whether the floor held or not.
 pub fn after_the_quiet_phase(
     seen: &Snapshot,
     holds_its_floor: bool,
-    other_writes: &[Vec<u8>],
+    (other_writes, made_by): (&[Vec<u8>], &MadeBy),
     heard_under_faults: usize,
 ) -> Result<([AuditCounts; 2], Result<(), String>), String> {
-    let [under, after] = Audit::with_other_writes(other_writes.to_vec())
+    let [under, after] = Audit::of_the_storm(other_writes.to_vec(), made_by.clone())
         .look_apart(Sees::heard(seen), heard_under_faults, |actor| seen.rebuilt(actor))
         .map_err(|message| format!("the audit after the quiet phase ({}): {message}", COVERS.join(", ")))?;
     let floor = if holds_its_floor {
