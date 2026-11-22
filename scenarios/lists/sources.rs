@@ -71,23 +71,23 @@ fn text_of(answer: &ApiAnswer) -> String {
     String::from_utf8_lossy(&answer.body).into_owned()
 }
 
-/// A request made by `request` for each try, signed as this person when one is given, asked at the fronts until a node
-/// answers it: that answer, or, where `to_an_end`, the first answer that ends it (anything but a 503 or a proposal still
-/// under way). Only the journaled case asks to an end, as verdict_end.rs does: its deploy goes on through an admission
-/// under the faults, and a refusal the other cases look for is never under way, so a 503 there still fails them. A
-/// caller's tries can all land while the nodes are down, so it asks again after another stretch of the run, under the
-/// same key, up to `ASKS` times. Asked to an end, it is held to one only after the faults (t-v2-dst-liveness, Sesh and
-/// Rita, hub chat, 21 November 2026: safety is judged under the faults, liveness after them, within the quiet phase's
-/// bound): a request told no end in its `ASKS` asks under them is asked `ASKS` times more once the run is quiet, and a
-/// run whose fronts end none of those is not live, a failure of its own (seed 5 at 27cc54d1: every ask under the faults
-/// told 503 or nothing, and the first once quiet deployed).
+/// A request made by `request` for each try, signed as this person when one is given, asked at the fronts until one ends
+/// it: the first answer that is neither a 503 nor a proposal still under way. Its first such answer is judged at once,
+/// faults or not; an unavailable answer says nothing of the ref, so it waits for liveness, which is held only after the
+/// faults (t-v2-dst-liveness, Sesh and Rita, hub chat, 21 November 2026: safety is judged under the faults, liveness after
+/// them, within the quiet phase's bound). A caller's tries can all land while the nodes are down, so it asks again after
+/// another stretch of the run, under the same key, `ASKS` times under the faults and `ASKS` times more once the run is
+/// quiet; a run whose fronts end none of those is not live, a failure of its own. Seed 5 at 27cc54d1: the journaled
+/// deploy was told 503 or nothing on every ask under the faults, and deployed on the first once quiet. Seed 180
+/// (DST-FINDINGS 261): a ref cut short was told the front's `temper_api::http::not_ready` (a node's listener held the
+/// request to its deadline while its start had not ended, `scenarios/suite/front.rs`), so `Api::begin`, which refuses
+/// it at once, never ran.
 fn asked(
     run: &mut Run,
-    (person, to_an_end): (Option<&(Issuer, String)>, bool),
+    person: Option<&(Issuer, String)>,
     request: impl Fn(Option<&str>) -> ApiRequest + Clone + 'static,
 ) -> Result<Option<ApiAnswer>, Failure> {
-    let asks = if to_an_end { 2 * ASKS } else { ASKS };
-    for at in 0..asks {
+    for at in 0..2 * ASKS {
         if at == ASKS {
             run.sim.quiet(&mut run.judge)?;
         }
@@ -100,7 +100,7 @@ fn asked(
             request(credential.as_deref())
         });
         if let Some(answer) = run.at_a_front(To::Any, None, signed)? {
-            if !to_an_end || (!front::unavailable(&answer) && !front::under_way(&answer)) {
+            if !front::unavailable(&answer) && !front::under_way(&answer) {
                 return Ok(Some(answer));
             }
         }
@@ -108,8 +108,8 @@ fn asked(
     Ok(None)
 }
 
-/// A proposal of these bytes for this app under this key, with these headers: signed as this person and asked to an end
-/// when one is given (the journaled case), and unsigned and its first answer taken otherwise.
+/// A proposal of these bytes for this app under this key, with these headers, signed as this person when one is given
+/// (the journaled case), and asked to an end.
 fn proposed(
     run: &mut Run,
     (app, person): (&str, Option<&(Issuer, String)>),
@@ -122,7 +122,7 @@ fn proposed(
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
     let (key, bytes) = (key.to_owned(), bytes.to_owned());
-    asked(run, (person, person.is_some()), move |credential| {
+    asked(run, person, move |credential| {
         let mut request = front::post(&path, &key, credential, &bytes);
         request.headers.extend(headers.iter().cloned());
         request
@@ -176,7 +176,7 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
             None => {
                 return Err(failure_of(
                     run,
-                    format!("{what} was not answered at any front, asked {ASKS} times"),
+                    format!("{what} was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"),
                 ));
             }
         }
@@ -196,7 +196,7 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
         Some(_) => Ok(()),
         None => Err(failure_of(
             run,
-            format!("a whole pinned ref beside its own claim was not answered at any front, asked {ASKS} times"),
+            format!("a whole pinned ref beside its own claim was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"),
         )),
     }
 }
@@ -222,7 +222,7 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let person = (made.issuer.clone(), person_of(0, &made.tenant));
     let key = format!("pinned-{seed}-app");
     let body = r#"{"readable_name":"sourced"}"#;
-    let made_app = asked(run, (Some(&person), true), move |credential| {
+    let made_app = asked(run, Some(&person), move |credential| {
         front::post("/apps", &key, credential, body)
     })?;
     let Some(id) = made_app
@@ -264,9 +264,7 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     };
     let path = format!("/apps/{id}/bundles/{proposal}");
-    let read = asked(run, (Some(&person), true), move |credential| {
-        front::get(&path, credential)
-    })?;
+    let read = asked(run, Some(&person), move |credential| front::get(&path, credential))?;
     match read {
         Some(answer) if front::done(&answer) && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {
             Ok(())
