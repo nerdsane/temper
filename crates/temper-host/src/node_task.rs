@@ -30,7 +30,7 @@ use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Worki
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
-use temper_kernel::scope::{AppScope, ScopeHandle, mint_running};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -88,6 +88,9 @@ pub trait NodeSeam: Send + Sync {
     fn load_app(&self, found: &FoundApp) -> Option<Self>
     where
         Self: Sized;
+    /// The scope the runtime holds this actor under, as the node's one door reads that name (`mint_running`, which only
+    /// the door's callers make), or `None` for a name in no scope.
+    fn running(&self, actor: &str) -> Option<RunningScope>;
     /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
     /// only the door's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
@@ -537,11 +540,8 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// under that epoch, they begin again now ([`catch_up`]), so a node that took the index up from its checkpoint
     /// passes soon after, and not only at the next `INDEX_PASS_EVERY` of passes that found it held elsewhere.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
-        // Which of its app's actors this is, the kernel says from the name the runtime holds it under.
-        let running = mint_running(actor).ok();
-        let (control, index) = (is_control_actor(running.as_ref()), is_index_actor(running.as_ref()));
-        if index
-            && let Some(seam) = self.passing_over.as_ref()
+        if let Some(seam) = self.passing_over.as_ref()
+            && is_index_actor(seam.running(actor).as_ref())
             && let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix())
             && self.passes.get(&prefix).is_none_or(|(began, _)| *began != Some(epoch))
         {
@@ -554,9 +554,13 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             self.apps.push(work);
         }
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
-        if let Some(app) = its_app.filter(|_| !control && !index) {
-            app.work.heard(actor, epoch);
-            app.index.heard(actor);
+        // Which of its app's actors this is, the kernel says from the scope the runtime holds it under.
+        if let Some(app) = its_app {
+            let running = app.work.seam.running(actor);
+            if !is_control_actor(running.as_ref()) && !is_index_actor(running.as_ref()) {
+                app.work.heard(actor, epoch);
+                app.index.heard(actor);
+            }
         }
     }
 
