@@ -267,7 +267,7 @@ fn hex_of(bytes: &[u8]) -> String {
 fn from_states(sources: &Sources) -> Vec<FromState> {
     let statuses = |list: &[Name]| list.iter().cloned().map(FromState::Status).collect::<Vec<_>>();
     match sources {
-        Sources::Absent => vec![FromState::Absent],
+        Sources::Absent | Sources::Imported => vec![FromState::Absent],
         Sources::Statuses(list) => statuses(list),
         Sources::Opening(list) => {
             let mut all = vec![FromState::Absent];

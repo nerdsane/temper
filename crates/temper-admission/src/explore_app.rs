@@ -1214,7 +1214,7 @@ fn sum_values<'v>(
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     let is_first_move = |(record, target): &(&Name, &Name)| {
         app.action(record, target)
-            .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
+            .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Imported | Sources::Opening(_)))
     };
     actions_it_sends_to_input(action, key).iter().any(is_first_move)
 }
@@ -1614,7 +1614,7 @@ impl AppOnTheStep {
             _ => true,
         };
         match &action.sources {
-            Sources::Absent => found.is_some(),
+            Sources::Absent | Sources::Imported => found.is_some(),
             Sources::Statuses(from) => found.is_none_or(|fields| !among(from, fields)),
             Sources::Opening(from) => found.is_some_and(|fields| !among(from, fields)),
         }

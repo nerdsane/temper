@@ -1880,7 +1880,8 @@ pub enum Began<T> {
     Goes(Option<T>),
 }
 
-/// Where the action may start: S-IR-04's three ways, on whether the record is there.
+/// Where the action may start: S-IR-04's three ways, on whether the record is there. An import action starts as an
+/// initial action does (S-EVOLVE-05).
 pub closed spec fn began<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     action: Action,
@@ -1891,6 +1892,10 @@ pub closed spec fn began<S: ValueSide>(
 ) -> Option<Began<S::Term>> {
     match action.sources {
         Sources::Absent => match answers(Asked::Not(exists)) {
+            Some(absent) => Some(if S::goes_on(absent) { Began::Goes(None) } else { Began::Refused(Refusal::RecordExists) }),
+            None => None,
+        },
+        Sources::Imported => match answers(Asked::Not(exists)) {
             Some(absent) => Some(if S::goes_on(absent) { Began::Goes(None) } else { Began::Refused(Refusal::RecordExists) }),
             None => None,
         },
@@ -2987,6 +2992,14 @@ pub fn transition<S: ValueSide>(
     let exists = side.has_key(table, &id)?;
     let this = match &action.sources {
         Sources::Absent => {
+            let absent = side.not(&exists)?;
+            if !side.may_go_on(&absent)? {
+                return stop_short(Refusal::RecordExists);
+            }
+            /*@ proof { assert(began::<S>(answers, *action, *record, *table, id, exists) == Some(Began::<S::Term>::Goes(None))); } @*/
+            None
+        }
+        Sources::Imported => {
             let absent = side.not(&exists)?;
             if !side.may_go_on(&absent)? {
                 return stop_short(Refusal::RecordExists);

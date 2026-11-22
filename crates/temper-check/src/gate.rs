@@ -348,7 +348,7 @@ const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored rec
 
 fn statuses_it_leaves(action: &Action) -> &[Name] {
     match &action.sources {
-        Sources::Absent => &[],
+        Sources::Absent | Sources::Imported => &[],
         Sources::Statuses(statuses) | Sources::Opening(statuses) => statuses,
     }
 }

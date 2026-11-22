@@ -27,7 +27,7 @@ impl Writes {
         let mut written: BTreeMap<(Name, Name), Vec<&Expr>> = BTreeMap::new();
         let mut creations: BTreeMap<Name, Vec<BTreeSet<Name>>> = BTreeMap::new();
         for action in &app.actions {
-            let creates = matches!(action.sources, Sources::Absent | Sources::Opening(_));
+            let creates = matches!(action.sources, Sources::Absent | Sources::Imported | Sources::Opening(_));
             let parts = ActionParts::of(action);
             for (written_to, value) in parts.sets {
                 written.entry(written_to).or_default().push(value);

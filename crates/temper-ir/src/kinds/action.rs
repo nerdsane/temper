@@ -50,6 +50,11 @@ pub enum Sources {
     /// An action declared opening: on an absent id it runs from the type's blank record as a first move,
     /// on a present id as a normal move from these statuses (S-COMMIT-04).
     Opening(Vec<Name>),
+    /// An initial action that brings a record in from another system (S-EVOLVE-05): like `Absent`, the record must not
+    /// exist. It is the one action that may carry the record's first and last move times, and the time it entered its
+    /// status, as its inputs `first_at`, `last_at` and `entered_at` (`import_times`). Until those times are carried, it
+    /// moves as `Absent` does.
+    Imported,
 }
 
 /// One link of a guard: the library's `require(condition, sentence)`.
@@ -198,6 +203,12 @@ impl Clone for OutcomePaths {
 
 /*~ } ~*/
 //@ } // verus!
+
+/// The inputs an import action declares, each a Time (`Sources::Imported`): its record's first and last move times, and
+/// the time it entered its status, in that order.
+pub fn import_times() -> [Name; 3] {
+    ["first_at", "last_at", "entered_at"].map(Name::of_the_library)
+}
 
 impl OutcomePaths {
     pub fn named(&self) -> impl Iterator<Item = &Name> {

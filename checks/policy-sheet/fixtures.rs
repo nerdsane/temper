@@ -490,7 +490,7 @@ fn nothing_declared_is_left_out(path: &str, found: &mut Findings) -> Result<(), 
     }
     for action in &app.actions {
         let from: Vec<String> = match &action.sources {
-            Sources::Absent => vec!["absent".to_owned()],
+            Sources::Absent | Sources::Imported => vec!["absent".to_owned()],
             Sources::Statuses(list) => list.iter().map(|one| one.as_str().to_owned()).collect(),
             Sources::Opening(list) => {
                 let mut all = vec!["absent".to_owned()];

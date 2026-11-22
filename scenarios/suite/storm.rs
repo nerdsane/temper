@@ -3779,7 +3779,7 @@ impl Run {
         for write in status_writes(app, action).into_iter().filter(|write| write.own_record) {
             left = Some(one(write.after)?);
         }
-        if left.is_none() && matches!(action.sources, Sources::Absent) {
+        if left.is_none() && matches!(action.sources, Sources::Absent | Sources::Imported) {
             left = Some(one(starting_status(record))?);
         }
         Some(left)
@@ -3792,7 +3792,7 @@ impl Run {
         };
         let takes = |sources: &Sources| match sources {
             Sources::Statuses(from) | Sources::Opening(from) => from.contains(status),
-            Sources::Absent => false,
+            Sources::Absent | Sources::Imported => false,
         };
         STORM_MOVES
             .iter()

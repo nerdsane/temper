@@ -1809,6 +1809,7 @@ impl Canonical for Sources {
     //@         Sources::Absent => seq![0u8],
     //@         Sources::Statuses(p0) => seq![1u8] + fields1(p0),
     //@         Sources::Opening(p0) => seq![2u8] + fields1(p0),
+    //@         Sources::Imported => seq![3u8],
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
@@ -1816,6 +1817,7 @@ impl Canonical for Sources {
     //@         Sources::Absent => true,
     //@         Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
     //@         Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Sources::Imported => true,
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
@@ -1823,6 +1825,7 @@ impl Canonical for Sources {
     //@         (Sources::Absent, Sources::Absent) => true,
     //@         (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b),
     //@         (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b),
+    //@         (Sources::Imported, Sources::Imported) => true,
     //@         _ => false,
     //@     }
     //@ }
@@ -1842,6 +1845,9 @@ impl Canonical for Sources {
                 out.push(b'\x02');
                 //@ proof { lemma_fields1(*p0); }
                 p0.encode(out, below.child())?;
+            }
+            Sources::Imported => {
+                out.push(b'\x03');
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -1879,6 +1885,7 @@ impl Canonical for Sources {
                 //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
                 Ok((Sources::Opening(got_p0), next))
             }
+            b'\x03' => Ok((Sources::Imported, n0)),
             _ => Err(InputError::Malformed {
                 reading: "an action's sources",
             }),

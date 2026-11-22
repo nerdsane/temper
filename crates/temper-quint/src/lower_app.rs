@@ -1069,6 +1069,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     ) -> Result<Action, Refusal> {
         let name = self.lowering.wire(index, one.name, one.span)?;
         let sources = match &one.from {
+            None if one.imported => Sources::Imported,
             None => Sources::Absent,
             Some(statuses) => {
                 let mut from = Vec::new();

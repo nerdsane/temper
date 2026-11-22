@@ -1546,6 +1546,29 @@ fn action_breaks() -> Vec<Break> {
             problem: Problem::OpeningWithNoBlankValue(name("status")),
         },
         Break {
+            what: "an import action that carries no time it entered its status",
+            change: |app| {
+                let open = the_action(app, "OpenOrder");
+                open.sources = Sources::Imported;
+                open.input.keys.extend(["first_at", "last_at"].map(|time| caller_key(time, Type::Time)));
+            },
+            kind: Kind::Action,
+            problem: Problem::ImportWithoutTime(name("entered_at")),
+        },
+        Break {
+            what: "a second import action on one record type",
+            change: |app| {
+                let open = the_action(app, "OpenOrder");
+                open.sources = Sources::Imported;
+                open.input.keys.extend(["first_at", "last_at", "entered_at"].map(|time| caller_key(time, Type::Time)));
+                let mut again = open.clone();
+                again.name = name("OpenOrderAgain");
+                app.actions.push(again);
+            },
+            kind: Kind::Action,
+            problem: Problem::TwoImportActions(name("Order")),
+        },
+        Break {
             what: "an opening action with no source status",
             change: |app| the_action(app, "Pay").sources = Sources::Opening(Vec::new()),
             kind: Kind::Action,

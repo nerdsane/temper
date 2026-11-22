@@ -1,4 +1,4 @@
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 17 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 18 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -12,7 +12,9 @@ pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 1
 //   pure val record: RecordDecl                          its wire name and which field is its status, a payload-free sum
 //   pure val moves: List[MoveDecl[Status]]               its transition table: each action's source statuses, or `Opening`'s,
 //                                                        for one wire name that also runs on an absent id from `initial`,
-//                                                        which then gives every field
+//                                                        which then gives every field; `FirstMove` for an initial action,
+//                                                        or `Imported` for the one that brings a record in from another
+//                                                        system, whose `In` holds `first_at`, `last_at` and `entered_at`
 //   pure def <move>_guard(t: Row, i: In, c: Ctx): bool   a chain of require(condition, sentence), or `true`
 //   pure def <move>_apply(t: Row, i: In, c: Ctx): Move[Row, Do, Msg, Ask]  { next: ..., follow: [ ... ] }
 //                                                        `follow` may be `if (c) [ ... ] else [ ... ]`, where `c` reads only
@@ -293,7 +295,9 @@ module temper {
   // ---- Declarations of a record module
 
   type RecordDecl = { name: str, status: str }
-  type From[s] = Statuses(List[s]) | FirstMove | Opening(List[s])
+  /// `Imported` is an initial action that brings a record in from another system, one per record type, taking the times
+  /// it moved first and last and entered its status as `first_at`, `last_at` and `entered_at`, each a Time (S-EVOLVE-05).
+  type From[s] = Statuses(List[s]) | FirstMove | Opening(List[s]) | Imported
   type MoveDecl[s] = { name: str, from: From[s] }
   type WireName = { quint: str, wire: str }
 

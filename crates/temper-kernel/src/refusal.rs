@@ -901,7 +901,7 @@ pub(crate) fn of_move(
     let declared = app.action(&asked.set, action);
     let statuses = || match declared.map(|one| &one.sources) {
         Some(Sources::Statuses(statuses) | Sources::Opening(statuses)) => statuses.clone(),
-        Some(Sources::Absent) | None => Vec::new(),
+        Some(Sources::Absent | Sources::Imported) | None => Vec::new(),
     };
     let on_policy = |who| {
         let move_of_it = Asked::Move { action: action.clone() };

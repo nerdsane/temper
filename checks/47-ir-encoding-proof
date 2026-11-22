@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 17;
-const LIBRARY_BY_VERSION: [(u64, &str); 17] = [
+const STATED_VERSION: u64 = 18;
+const LIBRARY_BY_VERSION: [(u64, &str); 18] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -145,6 +145,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 17] = [
     (15, "7b0634598562eef47842331748e1b6ae2fd526a1f08d3ac1d639cd2ef0906b5d"),
     (16, "ca8dd49368af5c5e429acea3d04c01aa9156086e758c6073b1d942994042200f"),
     (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
+    (18, "LIBRARY-18-DIGEST-FROM-THE-BOX"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1382,15 +1383,16 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Sources()
         ensures
-            forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()) },
-            forall|one: Sources, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Sources::Absent => true, Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: Sources, other: Sources| #[trigger] one.same_as(&other) == match (one, other) { (Sources::Absent, Sources::Absent) => true, (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b), (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()), Sources::Imported => seq![3u8] },
+            forall|one: Sources, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Sources::Absent => true, Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Imported => true }),
+            forall|one: Sources, other: Sources| #[trigger] one.same_as(&other) == match (one, other) { (Sources::Absent, Sources::Absent) => true, (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b), (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b), (Sources::Imported, Sources::Imported) => true, _ => false },
     {
-        assert forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()) } by {
+        assert forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()), Sources::Imported => seq![3u8] } by {
             match one {
                 Sources::Absent => {  }
                 Sources::Statuses(p0) => { lemma_fields1(p0); }
                 Sources::Opening(p0) => { lemma_fields1(p0); }
+                Sources::Imported => {  }
             }
         }
     }
