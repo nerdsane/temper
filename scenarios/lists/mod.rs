@@ -50,6 +50,7 @@ mod converges;
 mod restarts;
 mod sources;
 mod starting;
+mod trims;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -76,6 +77,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_pass_after_a_restart_asks_only_what_moved",
         run: restarts::a_pass_after_a_restart_asks_only_what_moved,
+    },
+    Entry {
+        name: "an_index_keeps_no_log_before_its_checkpoint",
+        run: trims::an_index_keeps_no_log_before_its_checkpoint,
     },
     Entry {
         name: "a_pinned_ref_names_one_commit",

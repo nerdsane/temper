@@ -19,7 +19,7 @@
 use std::collections::BTreeSet;
 
 use super::starting::{listed, past_its_passes, read, restarted};
-use super::{failure_of, moved, waits_of};
+use super::{Waits, failure_of, moved, waits_of};
 use crate::Ending;
 use crate::suite::storm::Run;
 use temper_kernel::commit::CommitRecord;
@@ -28,13 +28,13 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_sim::Failure;
 
 /// A commit of the index's log as the check reads it: its position, the entries it writes, and the checkpoint it names.
-type Read = (u64, Vec<(String, String)>, Option<u64>);
+pub(super) type Read = (u64, Vec<(String, String)>, Option<u64>);
 
 /// How many waits the scenario opens of its own: each start writes a place for each, so a few starts write more places
 /// than the index holds entries.
 const WAITS: usize = 8;
 /// How many times every node starts again, each followed by a read of every wait and a pass.
-const STARTS: usize = 5;
+pub(super) const STARTS: usize = 5;
 
 pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -46,28 +46,9 @@ pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
 }
 
 fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let Some(waits) = waits_of(run) else {
-        return Err(failure_of(
-            run,
-            "nothing tested: the setup installed no waits through the front to list".to_owned(),
-        ));
-    };
+    let waits = installed(run)?;
     run.sim.quiet(&mut run.judge)?;
-    run.drain()?;
-    let ids: Vec<String> = (0..WAITS).map(|at| format!("cw-{seed}-{at}")).collect();
-    for id in &ids {
-        moved(run, &waits, (id, "open"), &format!("{id}-open"))?;
-        moved(run, &waits, (id, "settle"), &format!("{id}-settle"))?;
-    }
-    run.drain()?;
-    for start in 0..STARTS {
-        restarted(run)?;
-        listed(run, &waits, 1, start)?;
-        for id in &ids {
-            read(run, &waits, id, start)?;
-        }
-        past_its_passes(run, start)?;
-    }
+    started_again(run, &waits, &format!("cw-{seed}"))?;
     let index = waits.place.actor(INDEX_ACTOR);
     let log = stored_log(run, &index)?;
     let Some((checkpoint, size, since)) = since_the_checkpoint(&log) else {
@@ -89,6 +70,38 @@ fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 log.len()
             ),
         ));
+    }
+    Ok(())
+}
+
+/// The waits app the setup installed through the front, or the failure that nothing is tested without it.
+pub(super) fn installed(run: &Run) -> Result<Waits, Failure> {
+    waits_of(run).ok_or_else(|| {
+        failure_of(
+            run,
+            "nothing tested: the setup installed no waits through the front to list".to_owned(),
+        )
+    })
+}
+
+/// Once the faults have ended, opens and settles [`WAITS`] waits of its own, named from `tag`, and starts every node
+/// again [`STARTS`] times, each followed by a list, a read of every wait and the index's passes: each start writes a
+/// place for every wait, so the index's checkpoints come as its places pile up.
+pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str) -> Result<(), Failure> {
+    run.drain()?;
+    let ids: Vec<String> = (0..WAITS).map(|at| format!("{tag}-{at}")).collect();
+    for id in &ids {
+        moved(run, waits, (id, "open"), &format!("{id}-open"))?;
+        moved(run, waits, (id, "settle"), &format!("{id}-settle"))?;
+    }
+    run.drain()?;
+    for start in 0..STARTS {
+        restarted(run)?;
+        listed(run, waits, 1, start)?;
+        for id in &ids {
+            read(run, waits, id, start)?;
+        }
+        past_its_passes(run, start)?;
     }
     Ok(())
 }
@@ -118,7 +131,7 @@ fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize)> {
 
 /// The index's log as its files in the bucket hold it, each commit read as the kernel reads it: what a node that takes the
 /// index up next restores and folds.
-fn stored_log(run: &Run, index: &str) -> Result<Vec<CommitRecord>, Failure> {
+pub(super) fn stored_log(run: &Run, index: &str) -> Result<Vec<CommitRecord>, Failure> {
     let rows = run
         .sim
         .world()
