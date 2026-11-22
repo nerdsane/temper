@@ -128,7 +128,8 @@ pub struct TenantAsked {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Waiting {
     pub(crate) request: ApiRequest,
-    apps: Vec<String>,
+    /// The apps it reads, by the prefix of their actors' names.
+    pub(crate) apps: Vec<String>,
     logs: Vec<String>,
 }
 
@@ -143,11 +144,6 @@ impl Waiting {
 
     pub fn moved_by_adoption_of(&self, actors: &str) -> bool {
         self.apps.iter().any(|prefix| prefix == actors)
-    }
-
-    /// The apps it reads, by the prefix of their actors' names.
-    pub fn apps(&self) -> &[String] {
-        &self.apps
     }
 }
 

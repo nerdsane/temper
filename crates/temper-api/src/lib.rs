@@ -186,12 +186,11 @@ impl Asking {
     /// The apps a held status wait reads, by the prefix of their actors' names: none for any other wait. A status wait is
     /// held only once its whole read was answered, so only after the route's own check let its caller read them: the
     /// platform's, or the app's policy's for its own tenant's caller (`ControlRequest::MayRead`), decision 221's (b).
-    pub fn status_waits_on(&self) -> Vec<String> {
-        if let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() {
-            waiting.apps().to_vec()
-        } else {
-            Vec::new()
-        }
+    pub fn status_waits_on(&self) -> &[String] {
+        let At::Status(StatusAt::Change(waiting)) = self.at.as_ref() else {
+            return &[];
+        };
+        &waiting.apps
     }
 
     pub fn moved_by(&self, heard: &NodeHeard<'_>) -> bool {
