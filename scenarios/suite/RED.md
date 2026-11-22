@@ -977,3 +977,14 @@ the context forms' one way, so it leaves 91568 as it found it. Until the cut, 81
 compare, with the implementation's count the one number that moves.
 
 check=81-lines-and-packages commit=3c86d2ed29 lines="the implementation's 91568 is not below 91537"
+
+## 61-no-unrun-code: no verdict on a box, and past a box's hour (v2-dst-claims)
+
+checks/61-no-unrun-code can give no verdict on a Tensorlake box: the 14 serve and vault checks it runs say "docker is
+not here", so what only they reach reads as unrun, and a script that did not pass makes that exit 2. It also overruns a
+3600 s box: at the combo 8fd1abdc5c (box 5396ck18hrp2hy965qhzl, 22 Nov, 16 cores) it had run its 90 scenario runs and
+93 of its 98 scripts when the box's hour ended, and its coverage build and llvm-cov never began. Its own header gives
+86 minutes on one 4-core slot. Until it runs where docker is, in time, it is measured nowhere a landing waits on. Owner:
+v2-dst-claims, who owns the checks' reach (focus-temper-v2, a Forum post).
+
+check=61-no-unrun-code commit=8fd1abdc5c lines="no verdict: docker is not here for 14 of its scripts, and it ran past the box's 3600 s"
