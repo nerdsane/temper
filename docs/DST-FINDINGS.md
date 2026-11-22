@@ -2316,13 +2316,33 @@ Each entry's row is in audit G.
   a commit before it, and each checkpoint writes every copy and every place again. The log grows by a whole index at
   each checkpoint, and since 249 a checkpoint comes once the entries after the last are as many as it holds.
 - **Where:** `crates/temper-kernel/src/commit/index.rs`, `run_feed` and `checkpoint_due`.
-- **Not fixed yet:** a fix that takes out the log before a checkpoint in the checkpoint's own transaction makes this
-  red green on seeds 0 to 3, and with it every index log fails the suite's `a_log_has_no_gap` (the commit after 0
-  others is at position 3), which holds every actor's log to S-LOG-10: an entry leaves a log only after its 30-day
-  window. So the fix waits on Sesh, with this ask (focus-temper-v2, a Forum post): "S-LOG-10's 30-day window
-  applies to logs a reader can ask for. A kernel-run view's log (the index) may drop entries before its latest committed
-  checkpoint, because S-READ-05 reads the records' own logs, never the view's." With a yes, `a_log_has_no_gap` lets a
-  view's log start at its latest checkpoint, in the same push.
+- **Fixed (22 November 2026, Sesh and Rita's yes on W-SPEC-LOG-10):** every commit of an index takes out, in its own
+  transaction, what is left of its log before its latest checkpoint, this commit's if it is one (`run_feed`,
+  `taken_out_before`), so a crash keeps both or neither. Every commit, not only a checkpoint, so a log already at the
+  cap, as Axia's is, is trimmed by its next commit whatever it is: the commits before the one it follows go first, so
+  it has their room. A checkpoint is due once the commits since the last write `INDEX_CHECKPOINT_AFTER` (10, in
+  `temper-ir`'s limits with its reason) times what the index holds. S-LOG-10 now says its window holds for every log a
+  reader can ask for, and a kernel-run view's log may drop its entries and older snapshots in the store before its
+  latest committed checkpoint; S-READ-05 never reads a view's log. The suite's `a_log_has_no_gap` lets an index's log
+  start past 0 only at a checkpoint, the one its last commit names, and `every_move_checked_at_its_position` lets a
+  held index lose the rows before it, the rows left judged from there: without that it broke on seeds 0-3 of both
+  checkpoint scenarios at the fix, "a row moved or vanished once written". temper-sim's
+  `a_restore_holds_every_answered_write` broke the same way ("restored at epoch 23 without write commit/0…"): a
+  commit's sighting now carries the checkpoint its row names (`kept_from`, read by the simulator's rig), and a write
+  before the latest checkpoint an answered commit named is owed no more; the checkpoint's own write still is, which its
+  second hand-written case holds, and `ForgetsItsLog`, which names none, still breaks it. A plant that takes the log out
+  one row too far (`taken_out_before(from.saturating_add(1).min(position), txn)` for the second take-out in
+  `MoveMachine`'s index commit) breaks `an_index_keeps_no_log_before_its_checkpoint` on seeds 0-3 at 3110f0977d, each
+  first by `a_log_has_no_gap` ("its log starts at position 1, which is not its latest checkpoint"; box
+  bkdzm3kq80nhvi2lsky9j, run by hand). It is not under plants/: S-LOG-10's route is proven, and `a_log_has_no_gap`
+  names no promise yet, so 50-ledger can count it against nothing, and its writer wrote the scenario. It is handed to
+  v2-dst-claims, which keeps the plant set, to file once that invariant names a promise. The checkpoint scenarios start 24 times, so a
+  second checkpoint comes at the new trigger, and hold it to 10 times and 1 + 10 times what the index holds. A log
+  already past the cap is staging's case only: no scenario can plant one (below).
+- **Left:** the store keeps every snapshot file an actor ever wrote, since temperd's storage never deletes an object
+  (`vendor/temperd/crates/storage`), and a database never shrinks once its pages are freed, so each snapshot of
+  Axia's index stays at its 268 MB high-water mark. Dropping the files before an actor's newest snapshot is a
+  storage change of its own.
 - **The checkpoint's size:** at the trigger since 249 a checkpoint writes as many entries as were written since the
   last, about 2 rows per move against Rita's target of about 1 (decision 5 of 20 November). A trigger at k times the
   index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
@@ -2367,4 +2387,43 @@ Each entry's row is in audit G.
   time and one object's size (R2's single put takes at most 5 GiB). If that is the reason, the limit belongs beside the
   others as a `Limit` with `Reason::Resource` naming it, and the snapshot bytes are a cost of their own: Axia's index
   kept 688 files, 4.9 GB, for 199 records, about 18 times its database (255).
-- **Not fixed:** a change to the cap or its reason is in `vendor/temperd` and Sesh's (W-db-cap, with 255's trim).
+- **Fixed (22 November 2026, W-db-cap):** the cap is `temper_ir::limits::ACTOR_DATABASE`, the same 256 MiB, with its
+  reason as `Reason::Resource`: a snapshot is one put of the whole database, a restore reads it before the actor
+  serves, and each store read is given time for a file this large. temper-serve hands it to the vendored runtime
+  (`NodeSettings::actor_database_bytes`, a VENDORED.md row), which sets `max_db_bytes` from it. The cap counts every
+  page of the file, free ones too (SQLite's `max_page_count`), and a database never shrinks: pages a trim frees are
+  reused under it. Measured with SQLite 3.53.2 at a 2,560-page cap: a database full at 2,551 pages took, in one
+  transaction, a delete of all but its last row and a row 4 times the size, and 30 commits after it, with its page
+  count still 2,551.
+
+## 258. A node said nothing of its index's take-ups and passes, so a node at 100% CPU could not say what its passes did
+
+- **Scenario:** `a_node_says_its_index_passes` (`scenarios/lists/passes.rs`): eight settled waits installed with the
+  seed's faults held, the faults ended, then every node started again five times with a list, a read of every wait and
+  the index's passes after each start, as `an_index_checkpoints_its_places_too` drives it. What the nodes said must
+  name a take-up of the index under at least as many epochs as there were starts, and at least one round of its passes,
+  each round's counts holding together (behind at most listed, feeds through at most feeds made) (scenarios/lists/RED.md).
+- **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026; 255). The node sat at
+  100% CPU at +900 s with almost no requests while every feed to Axia's index failed, and serve.log had no line that
+  could say whether its passes were taking the same actors up again and again.
+- **Where:** `OutsideWork::heard` (`crates/temper-host/src/node_task.rs`) begins the index's passes again when the index
+  commits under a new epoch, and `catch_up` lists, asks the actors behind and feeds the index each round, without a
+  word to whoever runs the node. The sim's `DeskIo::say` (`crates/temper-sim/src/node_work.rs`) dropped what a node
+  said, so no scenario could read it.
+- **Fixed:** `NodeSeam::tell`, which `OnANode` hands to the new `NodeIo::tell`: a typed view (S-OBSERVE-01, S-DOOR-09),
+  a what and fields that are names and numbers only, which serve says in the view's own text (`what label=value…`)
+  through `say`, one of its declared inputs: serve may not name temper-io's `log` (44-admission-out-of-serve), and
+  widening that list is Sesh's. `catch_up` tells, for each round that listed anything, one view,
+  `index: a round of its passes`, with `tenant`, `app`, the `epoch` a take-up began the passes under (none for the
+  passes a node's start began), `round`, `listed`, `behind` (each one asked for its rows), `feeds` and `through`. A
+  take-up is a round 1 under a new epoch, so a second view for it would say nothing the rounds do not (check 81's
+  budget, focus-temper-v2, a Forum post). The sim keeps each view's one
+  line (`Sim::node_said`). Counting the take-ups and rounds a minute on staging tests the claim behind c02f57aea5's
+  100% CPU. No OTLP exporter is wired yet (temper-egress's `TelemetryWriter` has no caller), so the log's view writer
+  is where these reach.
+- **Not in the view:** the log position. The index's commit answer and the Behind reply carry none, so the view names
+  the epoch; a position would need the Behind reply to carry one.
+- **Gap, not fixed here:** no check flags a kernel log line written outside the telemetry path, though S-OBSERVE-01
+  says no other kernel code writes one. temper-host already writes plain text through `NodeIo::say`: `door.rs`
+  ("a listing of ... failed") and `outside.rs` (two lines), and serve writes those to its log. They are breaches a
+  later change fixes, with a check that fails on a stray line, as S-OBSERVE-01's planted defect asks.

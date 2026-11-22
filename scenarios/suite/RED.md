@@ -971,3 +971,22 @@ first-parent pushes (focus-temper-v2, on the Mac, a Forum post) the counted impl
 not a new one.
 
 check=81-lines-and-packages commit=dac7494951 lines="lines: the implementation's 91568 is not below 91537"
+
+## Main's storm seed 1: a log never read again (the commits storm and disk corruption's class; v2-dst-suite's)
+
+22 November 2026, v2-index2, Tensorlake build sandbox, at main 3c86d2ed29, for v2-land's gate (owner: v2-dst-suite, this
+file's). Seed 1 of `commits_and_logs_hold_through_a_storm` breaks `a_log_has_no_gap` at the run's end, a log read
+back what its node never wrote and was never read again, the class of seeds 30, 48 and 50 above (DST-FINDINGS 6), and
+the same at v2-land's head on 7314531e30, at the same transition. Seed 2, the same class, is in v2-baseline's section above.
+
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 49] with a value this process never wrote there (1 log(s) unread in all)
+
+At main 90bbed400b both seeds still break the same way, at the same transitions: seed 1 at 61838 on a tenant's platform
+log and seed 2 at 26191 on an app's index log, each one that read back what its node never wrote and was never read
+again (box f61djf49kg81zt0aogu1r, v2-land's gate, 22 Nov; the trace ids differ from 3c86d2ed29's as the binary does).
+The disk-corruption class above, whatever actor's log the storm's fault lands on, so seed 2's index is no index
+finding; owners as at 3c86d2ed29: seed 1 v2-dst-suite, seed 2 v2-kernel.
+
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=90bbed400b8ed68136aead26bb76d8747a672d6c assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48
+
+scenario=commits_and_logs_hold_through_a_storm seed=2 commit=90bbed400b8ed68136aead26bb76d8747a672d6c owner=v2-kernel assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 lo

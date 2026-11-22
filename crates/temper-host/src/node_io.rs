@@ -13,6 +13,7 @@ use temper_egress::effects::DoorCall;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Count;
 use temper_ir::values::Name;
+use temper_ir::views::View;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::{ModuleEnded, RunStopped};
@@ -36,6 +37,9 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
     /// Says this, for whoever runs the node.
     fn say(&self, said: &str);
+    /// Tells this record of the node's own work to its telemetry (S-OBSERVE-01): a typed view, whose fields are names and
+    /// numbers only (S-DOOR-09), written by a view writer and by nothing else.
+    fn tell(&self, view: &View<'_>);
 }
 
 /// What a node's outside work meets of it beside its asks and clocks: its engine's pin, the egress door its calls go out

@@ -22,6 +22,7 @@ use super::starting::{listed, past_its_passes, read, restarted};
 use super::{Waits, failure_of, moved, waits_of};
 use crate::Ending;
 use crate::suite::storm::Run;
+use temper_ir::limits::INDEX_CHECKPOINT_AFTER;
 use temper_kernel::commit::CommitRecord;
 use temper_kernel::commit::index::{INDEX_ACTOR, entries_of};
 use temper_kernel::log::LOG_PREFIX;
@@ -35,6 +36,19 @@ pub(super) type Read = (u64, Vec<(String, String)>, Option<u64>);
 const WAITS: usize = 8;
 /// How many times every node starts again, each followed by a read of every wait and a pass.
 pub(super) const STARTS: usize = 5;
+/// [`STARTS`] for `started_again`.
+pub(super) const STARTS_AGAIN: u64 = 5;
+/// What an index's commits since its checkpoint write, as times what it holds, before the next is due.
+pub(super) const AFTER: u64 = INDEX_CHECKPOINT_AFTER.value().0;
+/// How many starts the checkpoint scenarios make: an index holds a copy and a place for each wait, and a start writes a
+/// place for each, so a checkpoint comes about every `2 * AFTER` starts, and these see one after the first, with room
+/// for the setup's own records.
+pub(super) const CHECKPOINT_STARTS: u64 = AFTER.saturating_mul(2).saturating_add(4);
+
+/// `AFTER` times this many entries.
+pub(super) fn times_after(entries: usize) -> usize {
+    entries.saturating_mul(usize::try_from(AFTER).unwrap_or(usize::MAX))
+}
 
 pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -48,7 +62,7 @@ pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
 fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let waits = installed(run)?;
     run.sim.quiet(&mut run.judge)?;
-    started_again(run, &waits, &format!("cw-{seed}"))?;
+    started_again(run, &waits, &format!("cw-{seed}"), CHECKPOINT_STARTS)?;
     let index = waits.place.actor(INDEX_ACTOR);
     let log = stored_log(run, &index)?;
     let Some((checkpoint, size, since)) = since_the_checkpoint(&log) else {
@@ -60,13 +74,15 @@ fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ),
         ));
     };
-    if since >= size {
+    let most = times_after(size);
+    if since >= most {
         return Err(failure_of(
             run,
             format!(
-                "after {STARTS} starts the commits after the index's checkpoint at {checkpoint}, all but the last, \
-                 write {since} entries, and a checkpoint now would hold {size}: the next take-up of the index folds \
-                 more than a checkpoint would ({} commits in its log)",
+                "after {CHECKPOINT_STARTS} starts the commits after the index's checkpoint at {checkpoint}, all but the \
+                 last, write {since} entries, and a checkpoint now would hold {size}: the next take-up of the index \
+                 folds more than the {most} the next checkpoint is due at, {AFTER} times what it holds ({} commits in \
+                 its log)",
                 log.len()
             ),
         ));
@@ -85,9 +101,9 @@ pub(super) fn installed(run: &Run) -> Result<Waits, Failure> {
 }
 
 /// Once the faults have ended, opens and settles [`WAITS`] waits of its own, named from `tag`, and starts every node
-/// again [`STARTS`] times, each followed by a list, a read of every wait and the index's passes: each start writes a
+/// again `starts` times, each followed by a list, a read of every wait and the index's passes: each start writes a
 /// place for every wait, so the index's checkpoints come as its places pile up.
-pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str) -> Result<(), Failure> {
+pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str, starts: u64) -> Result<(), Failure> {
     run.drain()?;
     let ids: Vec<String> = (0..WAITS).map(|at| format!("{tag}-{at}")).collect();
     for id in &ids {
@@ -95,7 +111,7 @@ pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str) -> Result<(
         moved(run, waits, (id, "settle"), &format!("{id}-settle"))?;
     }
     run.drain()?;
-    for start in 0..STARTS {
+    for start in 0..usize::try_from(starts).unwrap_or(usize::MAX) {
         restarted(run)?;
         listed(run, waits, 1, start)?;
         for id in &ids {

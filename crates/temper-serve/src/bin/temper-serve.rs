@@ -53,11 +53,12 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
-    BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, RECURSION,
-    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
+    RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_ir::views::View;
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -914,6 +915,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
                 .iter()
                 .fold(0, |files, part| files.saturating_add(part.value().0)),
             bucket_requests_at_once: BUCKET_CONNECTIONS.value().0,
+            actor_database_bytes: ACTOR_DATABASE.value().0,
         },
         given,
         Some(Box::new(hear)),
@@ -1080,6 +1082,11 @@ impl NodeIo for ServeIo {
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
+    }
+    /// A typed view of the node's own work, said in its own text, `what label=value…`, the one form a view takes in
+    /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it.
+    fn tell(&self, view: &View<'_>) {
+        say(&view.to_string());
     }
 }
 

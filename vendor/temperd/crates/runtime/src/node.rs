@@ -58,6 +58,9 @@ pub struct NodeSettings {
     /// which opens a connection only when none it holds is free, never holds more connections than this (v2's own
     /// patch, W-kernel-a).
     pub bucket_requests_at_once: u64,
+    /// The most bytes each actor's database may hold ([`temperd_storage::Config::max_db_bytes`]), with its reason where
+    /// the program that starts the node keeps its limits (v2's own patch, W-db-cap).
+    pub actor_database_bytes: u64,
 }
 
 /// The node's bucket, with at most so many requests out at once: each holds a connection, a file of the process's
@@ -432,7 +435,10 @@ impl<A: Actor> Node<A> {
             address: listener.local_addr()?.to_string(),
             root: settings.root,
             execution,
-            storage: temperd_storage::Config::default(),
+            storage: temperd_storage::Config {
+                max_db_bytes: settings.actor_database_bytes,
+                ..temperd_storage::Config::default()
+            },
             threads: Threads::default(),
             record: false,
             shared: Arc::new(()),
