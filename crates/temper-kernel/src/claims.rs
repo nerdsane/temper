@@ -95,6 +95,7 @@ const fn caller_kind_tag(kind: CallerKind) -> u8 {
         CallerKind::App => b'A',
         CallerKind::Platform => b'P',
         CallerKind::Anonymous => b'n',
+        CallerKind::Hook => b'h',
     }
 }
 
