@@ -106,3 +106,31 @@ scenario=a_pass_after_a_restart_asks_only_what_moved seed=107 commit=3534a1342c1
 scenario=a_pass_after_a_restart_asks_only_what_moved seed=110 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 26093: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-110-0 (epoch Some(2) to Some(5)), rw-110-1 (epoch Some(3) to Some(5)), rw-110-2 (epoch Some(3) to Some(5)), rw-110-3 (epoch Some(3) to Some(5)), rw-110-4 (epoch Some(2) to Some(4))
 
 scenario=a_pass_after_a_restart_asks_only_what_moved seed=114 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 20485: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-114-0 (epoch Some(2) to Some(4)), rw-114-1 (epoch Some(2) to Some(4)), rw-114-2 (epoch Some(2) to Some(4)), rw-114-3 (epoch Some(2) to Some(4)), rw-114-4 (epoch Some(2) to Some(4))
+
+## Three lists scenarios fail on a clean tree past the seeds they were fixed on (S-READ-02, U-SOURCE-01, S-WORK-04)
+
+At dstc-combo c3f2de2070 (on main 8acec83d45) v2-dst-claims ran each of these three scenarios on all 200 of
+checks/dst-seeds' seeds on the clean tree (box 8m9cqv9bauiahzuobwec7, 22 Nov), and `temper-v2 dst <scenario> --seed
+<n>` at that commit printed the lines below, the first three red seeds of each. lists_match_single_reads fails seeds
+54, 76, 81, 86, 100 and 138, each with the list never catching up with the single reads after the faults end: the class
+6f351c5805 (finding 238) fixed for seeds 0-7, DST-FINDINGS 262, owner v2-index2. a_pinned_ref_names_one_commit fails
+seed 180 only, where a pinned ref naming a commit's id cut short is answered 503 by the runtime instead of being refused
+malformed_source: DST-FINDINGS 261, owner v2-source. a_wait_answers_the_move_it_waits_for fails seeds 52 and 115, where
+a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. A plant of a scenario that is red on the clean tree
+cannot be caught, so each plant below waits out of plants/ until the push that makes its scenario green on all 200
+seeds, which puts it back (focus-temper-v2, a Forum post):
+plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
+plant waiting: U-SOURCE-01/a-branch-reads-as-a-pin (a_pinned_ref_names_one_commit).
+plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
+
+scenario=lists_match_single_reads seed=54 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 147364: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-75", ""), ("lw-54-76", ""), ("lw-54-77", ""), ("lw-54-78", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=76 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 592738: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-38", ""), ("lw-76-39", ""), ("lw-76-40", ""), ("lw-76-41", ""), ("lw-76-50", ""), ("lw-76-58", ""), ("lw-76-59", ""), ("lw-76-61", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=81 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 221748: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-81-39", ""), ("lw-81-40", ""), ("lw-81-41", ""), ("lw-81-42", "")] behind after round 23
+
+scenario=a_pinned_ref_names_one_commit seed=180 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-source assertion=transition 15138: a pinned ref naming a commit's id cut short was answered 503, not refused malformed_source: {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
+
+scenario=a_wait_answers_the_move_it_waits_for seed=52 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 34781: the wait on ww-52-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-52-quiet","position":1,"chain_head":"261b0218b19824f5c24bfeb8dfa6496f45328c329d26b6a11c7156fd449301a0","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":2243069,"lapses":1,"pokes":0,"status":"Lapsed","updated":2273969}}
+
+scenario=a_wait_answers_the_move_it_waits_for seed=115 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 32766: the wait on ww-115-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-115-quiet","position":1,"chain_head":"f05dddc579a996ef2d1642eeea1dbdbafc45285515aac6f94d35ffaacdc0815d","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":748714,"lapses":1,"pokes":0,"status":"Lapsed","updated":778933}}
