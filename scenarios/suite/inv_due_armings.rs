@@ -189,8 +189,8 @@ fn armed_in_the_bucket(seen: &Snapshot, (actor, timer, position): &Arming, due: 
             )),
         };
     };
-    let commit =
-        CommitRecord::from_row(row).map_err(|why| format!("{actor}: the commit at {position} reads as none: {why:?}"))?;
+    let commit = CommitRecord::from_row(row)
+        .map_err(|why| format!("{actor}: the commit at {position} reads as none: {why:?}"))?;
     let Armings { arms, .. } = armings_of(std::slice::from_ref(&commit));
     Ok(arms
         .iter()
