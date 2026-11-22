@@ -46,6 +46,7 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
+use temper_io::log::LogWriter;
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::encoding::from_ir_bytes;
@@ -58,6 +59,7 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_ir::views::{View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -1081,6 +1083,11 @@ impl NodeIo for ServeIo {
     }
     fn say(&self, said: &str) {
         say(&format!("serve: {said}"));
+    }
+    /// A typed view of the node's own work, written by the log's view writer, the one way a view reaches serve's log
+    /// (S-OBSERVE-01, S-DOOR-09).
+    fn tell(&self, view: &View<'_>) {
+        let _logged = LogWriter.write(view);
     }
 }
 

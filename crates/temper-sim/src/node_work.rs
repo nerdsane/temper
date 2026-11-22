@@ -29,6 +29,7 @@ use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Count;
 use temper_ir::values::Name;
+use temper_ir::views::View;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::{ModuleEnded, RunStopped};
@@ -143,6 +144,10 @@ impl NodeIo for DeskIo {
     /// What a node says for whoever runs it, kept for the run to read, as serve writes it to its log.
     fn say(&self, said: &str) {
         self.desk().said.push(said.to_owned());
+    }
+    /// What a node tells its telemetry, kept for the run to read as the one line serve's log writer shows of it.
+    fn tell(&self, view: &View<'_>) {
+        self.desk().said.push(view.to_string());
     }
 }
 

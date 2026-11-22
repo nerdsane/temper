@@ -8,6 +8,7 @@ use std::task::Poll;
 
 use temper_api::shell::AskEnded;
 use temper_host::node_io::{DoorIo, Going, NodeIo};
+use temper_ir::views::View;
 
 /// What the door waits on now, for the run to do.
 pub(crate) enum Wants {
@@ -126,6 +127,11 @@ impl NodeIo for CallIo {
 
     fn say(&self, said: &str) {
         said.clone_into(&mut self.desk().said);
+    }
+
+    /// A call's door tells nothing of a node's own work, so a view kept here is the last, as the last thing said is.
+    fn tell(&self, view: &View<'_>) {
+        self.desk().said = view.to_string();
     }
 }
 
