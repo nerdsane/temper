@@ -2304,7 +2304,9 @@ Each entry's row is in audit G.
   `temper-ir`'s limits with its reason) times what the index holds. S-LOG-10 now says its window holds for every log a
   reader can ask for, and a kernel-run view's log may drop its entries and older snapshots in the store before its
   latest committed checkpoint; S-READ-05 never reads a view's log. The suite's `a_log_has_no_gap` lets an index's log
-  start past 0 only at a checkpoint, the one its last commit names. The checkpoint scenarios start 24 times, so a
+  start past 0 only at a checkpoint, the one its last commit names, and `every_move_checked_at_its_position` lets a
+  held index lose the rows before it, the rows left judged from there: without that it broke on seeds 0-3 of both
+  checkpoint scenarios at the fix, "a row moved or vanished once written". The checkpoint scenarios start 24 times, so a
   second checkpoint comes at the new trigger, and hold it to 10 times and 1 + 10 times what the index holds. A log
   already past the cap is staging's case only: no scenario can plant one (below).
 - **Left:** the store keeps every snapshot file an actor ever wrote, since temperd's storage never deletes an object

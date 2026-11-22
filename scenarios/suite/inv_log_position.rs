@@ -11,7 +11,10 @@
 //! - **A row stays once written.** While one node holds an actor, by its status at the epoch the bucket's owner record
 //!   names (`Sees::holding`), from one look to the next, every row it showed is still there, the same bytes under the
 //!   same key, and its log is no shorter. A row that changed or went breaks it, "a row moved or vanished once written".
-//! - **Each row is at its position.** The commit of row `i` is at position `i`.
+//!   An app's index may take out its log before its latest checkpoint (S-LOG-10): the rows it showed before the one
+//!   its log starts at now went by that rule, and the rest must stay.
+//! - **Each row is at its position.** The commit of row `i` is at position `i`, past the position an index's log starts
+//!   at.
 //! - **Each request and each fire was checked at its position.** For the commit at row `i` of a caller's request or of
 //!   a timer's fire, the move is built again as the machine builds it, by production's own `move_of`, at the commit's
 //!   time, and production's own one step (`temper_step::step`) runs it on the records the rows before `i` leave, under
@@ -100,6 +103,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::inv_no_gap::view_starts_at;
 use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 use temper_ir::kinds::App;
@@ -110,6 +114,7 @@ use temper_kernel::Row;
 use temper_kernel::commit::{
     CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
 };
+use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
@@ -335,6 +340,13 @@ impl Walks {
     fn walk(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row], held: bool) -> Result<(), String> {
         let at = (node, actor.to_owned());
         let mut walk = self.walked.remove(&at).unwrap_or_default();
+        // An app's index may take out its log before its latest checkpoint (S-LOG-10): the rows the walk showed before
+        // the one its log starts at now went by that rule, not moved, and the rows left are judged from there.
+        let start = log_starts_at(node, actor, rows)?;
+        let taken_out = walk.commits.iter().take_while(|commit| commit.position < start).count();
+        walk.rows.drain(..taken_out);
+        walk.commits.drain(..taken_out);
+        walk.kept = walk.kept.saturating_sub(taken_out);
         let unmoved = walk.rows.len() <= rows.len() && walk.rows.iter().zip(rows).all(|(was, now)| was == now);
         if !unmoved && walk.held && held {
             return Err(moved_or_vanished((node, actor), &walk, rows));
@@ -352,9 +364,10 @@ impl Walks {
         walk.held = held;
         for (index, row) in rows.iter().enumerate().skip(walk.rows.len()) {
             let commit = decoded_row(node, actor, &row.1)?;
-            if u64::try_from(index).ok() != Some(commit.position) {
+            if u64::try_from(index).ok().and_then(|index| index.checked_add(start)) != Some(commit.position) {
                 return Err(format!(
-                    "{actor} on node {node}: row {index} of its log holds the commit at position {}",
+                    "{actor} on node {node}: row {index} of its log, which starts at {start}, holds the commit at \
+                     position {}",
                     commit.position
                 ));
             }
@@ -945,6 +958,19 @@ fn moved_or_vanished((node, actor): (u64, &str), walk: &Walk, rows: &[Row]) -> S
             rows.len()
         ),
     }
+}
+
+/// Where this node's log of this actor starts: an app's index's at its latest checkpoint, if it starts there
+/// (`a_log_has_no_gap` judges it does), and every other log at 0.
+fn log_starts_at(node: u64, actor: &str, rows: &[Row]) -> Result<u64, String> {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return Ok(0);
+    };
+    if !is_index_actor(mint_running(actor).ok().as_ref()) {
+        return Ok(0);
+    }
+    let ends = [decoded_row(node, actor, &first.1)?, decoded_row(node, actor, &last.1)?];
+    Ok(view_starts_at(actor, &ends).unwrap_or(0))
 }
 
 /// Whether this runtime name is an app's actor, not its control actor nor a tenant's platform log: the actors an app's

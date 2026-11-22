@@ -118,7 +118,7 @@ impl NoGap {
 
 /// Where this log starts: 0, or, for an app's index, at its latest checkpoint, the one its last commit names, which its
 /// first commit must be. A log of any other actor that starts past 0 is judged from 0, so its gap is named.
-fn view_starts_at(actor: &str, commits: &[CommitRecord]) -> Result<u64, String> {
+pub(super) fn view_starts_at(actor: &str, commits: &[CommitRecord]) -> Result<u64, String> {
     let running = mint_running(actor).ok();
     let Some(first) = commits.first().filter(|_| is_index_actor(running.as_ref())) else {
         return Ok(0);
