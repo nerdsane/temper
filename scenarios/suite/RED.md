@@ -947,3 +947,22 @@ fails first on a grants POST answered 404 `no_such` (box iit5yb7yzc6pceexmr8em, 
 fix, every such seed read as cut short, so this miss could not be told from a catch. At 7bab6a179a, whose storm traces
 differ through the S-TENANT-07 reach, seed 1 catches it. Owner: v2-dst-claims, which owns the plant set
 (focus-temper-v2, a Forum post).
+
+## Plants follow_ons_hold_through_a_storm misses at main (S-AUTH-07, seen 22 Nov)
+
+push.rs's plants for a change to scenarios/suite/inv_due_armings.rs include the two S-AUTH-07 plants judged by
+`follow_ons_hold_through_a_storm`, plants/S-AUTH-07/a-delivered-move-is-journaled-as-the-platform.patch and
+plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch (`policy_holds`). Both are missed at the base
+7314531e30 (clean seeds 0, 3, 4 and 5) and at 7bab6a179a (clean seeds 0-3): the storm passes with each plant in on
+every seed tried, so no seed asks the plant's case, a follow-on whose commit names the platform (box
+iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
+the plant set (focus-temper-v2, a Forum post).
+
+The same push's plants include plants/S-WORK-03/a-wake-of-an-unloaded-actor-is-dropped.patch (v2-dst-claims',
+`due_armings_end_with_nothing_asking`), which the plant runner reads as missed at 7bab6a179a and caught at the base
+7314531e30. The judge does not hide it: the plant breaks it on follow-ons seeds 4 and 5 at both, where an actor the
+storm unloaded holds a due arming, and seeds 0-3 never ask that case (a probe of the judge at 7bab6a179a, DST-FINDINGS
+251). The runner judges a storm plant on the first four seeds the clean tree passes (checks/plant-clean-seeds): 0, 3, 4
+and 5 at the base, where 251 failed seeds 1 and 2, and 0-3 once its fix made them pass. Owner: v2-dst-claims; reach by
+v2-dst-sim. The general rule, a plant naming the seeds that reach its case, is v2-dst-claims' follow-on
+(focus-temper-v2, a Forum post).
