@@ -672,11 +672,11 @@ impl Filter {
                     .any(|literal| compare(&value, literal) == Some(Ordering::Equal))
             }),
             Self::Contains { field, text } => match field_value(id, fields, field) {
-                Some(Value::Text(held)) => held.as_str().to_lowercase().contains(&text.to_lowercase()),
+                Some(Value::Text(held)) => held.holds_folded(text),
                 _ => false,
             },
             Self::StartsWith { field, text } => match field_value(id, fields, field) {
-                Some(Value::Text(held)) => held.as_str().to_lowercase().starts_with(&text.to_lowercase()),
+                Some(Value::Text(held)) => held.starts_folded(text),
                 _ => false,
             },
         }
