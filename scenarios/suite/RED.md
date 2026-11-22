@@ -957,12 +957,3 @@ plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch (`policy_h
 every seed tried, so no seed asks the plant's case, a follow-on whose commit names the platform (box
 iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
 the plant set (focus-temper-v2, a Forum post).
-
-The same push's plants include plants/S-WORK-03/a-wake-of-an-unloaded-actor-is-dropped.patch (v2-dst-claims',
-`due_armings_end_with_nothing_asking`), which the plant runner reads as missed at 7bab6a179a and caught at the base
-7314531e30. The judge does not hide it: the plant breaks it on follow-ons seeds 4 and 5 at both, where an actor the
-storm unloaded holds a due arming, and seeds 0-3 never ask that case (a probe of the judge at 7bab6a179a, DST-FINDINGS
-251). The runner judges a storm plant on the first four seeds the clean tree passes (checks/plant-clean-seeds): 0, 3, 4
-and 5 at the base, where 251 failed seeds 1 and 2, and 0-3 once its fix made them pass. Owner: v2-dst-claims; reach by
-v2-dst-sim. The general rule, a plant naming the seeds that reach its case, is v2-dst-claims' follow-on
-(focus-temper-v2, a Forum post).

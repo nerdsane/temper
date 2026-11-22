@@ -1,6 +1,7 @@
 check: follow_ons_hold_through_a_storm
 invariant: due_armings_end_with_nothing_asking
 by: v2-dst-claims
+seeds: 4 5
 why: S-WORK-03: a due timer fires even when nothing else happens, on an actor no node has loaded too. The patch is SPEC's own defect: the timer scanner's wake of an actor that isn't loaded is dropped, not turned into a load, so only loaded actors fire. An arming whose actor was unloaded by the storm (a restart, a failover, a roll) comes due in the quiet phase's pass with nothing asking and never ends.
 
 diff --git a/vendor/temperd/crates/timers/src/core.rs b/vendor/temperd/crates/timers/src/core.rs

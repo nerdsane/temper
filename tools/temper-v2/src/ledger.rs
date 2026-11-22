@@ -1170,6 +1170,7 @@ impl RedCases {
             invariant: None,
             line: line.map(str::to_string),
             by: None,
+            seeds: None,
         };
         let found = self.history.plant(&plant);
         self.expect_answer(what, (found.caught(), found.stale), (caught, stale));

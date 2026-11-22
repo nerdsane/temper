@@ -22,7 +22,7 @@ use crate::{
 
 const NOT_A_PLANT: [&str; 6] = ["checks/", "tools/", "plants/", "promises/", ".claude/", "AGENTS.md"];
 const SCENARIO_ITSELF: [&str; 2] = ["scenarios/", "crates/temper-scenarios/"];
-const HEADER_KEYS: [&str; 5] = ["check:", "why:", "invariant:", "by:", "line:"];
+const HEADER_KEYS: [&str; 6] = ["check:", "why:", "invariant:", "by:", "line:", "seeds:"];
 /// The verdict of a plant that names no line and no invariant when its check exits 1: red, but nothing shows the plant's
 /// bug is what failed it, so it is never caught and no row counts it.
 pub const UNCONFIRMED: &str = "red-reason-unconfirmed";
@@ -284,6 +284,9 @@ pub struct Plant {
     pub invariant: Option<String>,
     pub line: Option<String>,
     pub by: Option<String>,
+    /// A storm plant's seeds that reach its case, as its header line `seeds:` names them: each is judged beside the
+    /// clean seeds, whatever they are at that commit, so a plant reached only past them is never missed for that.
+    pub seeds: Option<String>,
 }
 
 fn plant_path(file: &str) -> Option<(&str, &str)> {
@@ -309,6 +312,7 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
         let invariant = header.iter().find_map(|l| l.strip_prefix("invariant:"));
         let line = header.iter().find_map(|l| l.strip_prefix("line:"));
         let by = header.iter().find_map(|l| l.strip_prefix("by:"));
+        let seeds = header.iter().find_map(|l| l.strip_prefix("seeds:"));
         plants.push(Plant {
             id: id.to_string(),
             name: name.to_string(),
@@ -316,6 +320,7 @@ pub fn load(root: &Path, tree: &Tree) -> Vec<Plant> {
             invariant: invariant.map(|i| i.trim().to_string()),
             line: line.map(|l| l.trim().to_string()),
             by: by.map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
+            seeds: seeds.map(|s| s.trim().to_string()),
             file,
         });
     }
@@ -739,6 +744,66 @@ impl Bench {
         Ok(("error", why, None))
     }
 
+    /// The seeds a storm plant names as reaching its case (its header line `seeds:`), each on the clean tree at this
+    /// commit: one the clean seeds did not answer runs there now, kept as they are. Each must pass there, since a seed
+    /// the clean tree fails can't tell the plant; a seed the clean tree failed, one `checks/dst-seeds` does not name, a
+    /// word that is no seed and a line that names none are each an error, which the outer `Result` never is.
+    fn reaching(&self, check: &str, text: &str, clean: &Clean) -> Result<std::result::Result<Vec<u64>, String>> {
+        let mut named = Vec::new();
+        for word in text.split([' ', ',']).filter(|word| !word.is_empty()) {
+            match word.parse::<u64>() {
+                Ok(seed) if seed < clean.of => named.push(seed),
+                Ok(seed) => {
+                    return Ok(Err(format!(
+                        "it names seed {seed}, and checks/dst-seeds names {} seeds",
+                        clean.of
+                    )));
+                }
+                Err(_) => {
+                    return Ok(Err(format!(
+                        "its header line `seeds:` holds {word:?}, which is no seed"
+                    )));
+                }
+            }
+        }
+        named.sort_unstable();
+        named.dedup();
+        if named.is_empty() {
+            return Ok(Err("its header line `seeds:` names no seed".to_string()));
+        }
+        if let Some(seed) = named.iter().find(|seed| clean.failed.contains(seed)) {
+            return Ok(Err(format!(
+                "it names seed {seed}, which fails on the clean tree, so that seed can't tell the plant"
+            )));
+        }
+        let earlier = clean.answers.seeds();
+        let answered = |seed: &u64| clean.passed.contains(seed) || earlier.contains_key(seed);
+        let to_run: Vec<u64> = named.iter().copied().filter(|seed| !answered(seed)).collect();
+        let mut ran = Vec::new();
+        if !to_run.is_empty() {
+            self.reset()?;
+            self.build_for_seeds()?;
+            ran = self.run_seeds(check, &to_run, |_, _| false, |_| false, Some(&clean.answers))?;
+        }
+        for seed in &named {
+            if clean.passed.contains(seed) {
+                continue;
+            }
+            let run = ran.iter().find(|run| run.seed == *seed).or_else(|| earlier.get(seed));
+            match run {
+                Some(run) if run.code == 0 => {}
+                run => {
+                    let said = run.map_or_else(|| "no answer".to_string(), |run| seed_line(&run.text, check, *seed));
+                    return Ok(Err(format!(
+                        "it names seed {seed}, which does not pass on the clean tree, so that seed can't tell the \
+                         plant: {said}"
+                    )));
+                }
+            }
+        }
+        Ok(Ok(named))
+    }
+
     fn changed(&self) -> Result<Vec<String>> {
         git(&self.worktree, &["add", "--all"])?;
         git_paths(
@@ -828,6 +893,22 @@ impl Bench {
         let Ok(patch) = git(&self.worktree, &["show", &format!("HEAD:{}", plant.file)]) else {
             return Ok(("error", format!("{} does not read at this commit", plant.file)));
         };
+        let named = match (plant.seeds.as_deref(), base) {
+            (None, _) => Vec::new(),
+            (Some(text), Base::Seeds(clean)) => match self.reaching(&plant.check, text, clean)? {
+                Ok(named) => named,
+                Err(why) => return Ok(("error", why)),
+            },
+            (Some(_), _) => {
+                return Ok((
+                    "error",
+                    format!(
+                        "it names seeds, but {} is none of the suite's storms, and only a storm's plant runs on seeds",
+                        plant.check
+                    ),
+                ));
+            }
+        };
         self.reset()?;
         let scenario = !self.is_script(&plant.check);
         let unfit = match base {
@@ -840,6 +921,7 @@ impl Bench {
         }
         if let Base::Seeds(clean) = base
             && clean.passed.is_empty()
+            && named.is_empty()
         {
             return Ok((
                 NO_CLEAN_SEED,
@@ -896,7 +978,13 @@ impl Bench {
                 (verdict, None)
             }
             Base::Seeds(clean) => {
-                let (verdict, why, seed) = self.on_seeds(plant, &clean.passed)?;
+                let seeds: BTreeSet<u64> = clean.passed.iter().chain(&named).copied().collect();
+                let seeds: Vec<u64> = seeds.into_iter().collect();
+                let (verdict, why, seed) = self.on_seeds(plant, &seeds)?;
+                let why = match (verdict, named.is_empty()) {
+                    ("missed", false) => format!("its named seeds {} reach it no more: {why}", listed(&named)),
+                    _ => why,
+                };
                 ((verdict, why), seed)
             }
         };
@@ -1618,6 +1706,7 @@ fn no_answer_cases() -> (usize, Vec<String>) {
             invariant: None,
             line: line.map(str::to_string),
             by: None,
+            seeds: None,
         };
         let got = unfit_after_no_answer(&plant, &base, &(code, again.to_string()), patch).is_some();
         if got != refused {
@@ -1776,6 +1865,7 @@ fn base_cases() -> (usize, Vec<String>) {
             invariant: None,
             line: line.map(str::to_string),
             by: None,
+            seeds: None,
         };
         let got = before_the_plant(&plant, scenario, base_code, base_said, patch).is_some();
         if got != refused {
@@ -2021,6 +2111,7 @@ fn line_cases() -> (usize, Vec<String>) {
             invariant: invariant.map(str::to_string),
             line: Some(line.to_string()),
             by: None,
+            seeds: None,
         };
         let got = unfit_line(&plant, said_clean, patch).is_some();
         if got != refused {
