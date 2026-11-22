@@ -54,8 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_option, put_position,
-    put_text, read_position, read_value, write, write_value,
+    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
+    put_position, put_text, read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
@@ -174,10 +174,7 @@ pub fn feed_of(answers: &[Vec<u8>]) -> Option<Vec<u8>> {
         return None;
     }
     let mut out = vec![Said::Feed.byte()];
-    put_count(rows.len(), &mut out);
-    for answer in rows {
-        put_bytes(answer, &mut out).ok()?;
-    }
+    put_list(rows, &mut out, |answer, out| put_bytes(answer, out)).ok()?;
     Some(out)
 }
 
@@ -218,10 +215,7 @@ pub fn behind_of(reply: &[u8]) -> Option<Vec<String>> {
     if reader.byte().ok()? != Said::Behind.byte() {
         return None;
     }
-    let mut actors = Vec::new();
-    for _ in 0..reader.number().ok()? {
-        actors.push(reader.text().ok()?);
-    }
+    let actors = reader.many(Reader::text).ok()?;
     reader.finished().ok()?;
     Some(actors)
 }
@@ -262,13 +256,13 @@ pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> 
         return None;
     }
     let mut out = vec![Said::PassFeed.byte()];
-    put_count(taken.len(), &mut out);
-    for (actor, at, answer) in taken {
-        put_text(actor, &mut out).ok()?;
-        write_u64(at.epoch, &mut out);
-        write_u64(at.txid, &mut out);
-        put_bytes(answer, &mut out).ok()?;
-    }
+    put_list(taken, &mut out, |(actor, at, answer), out| {
+        put_text(actor, out)?;
+        write_u64(at.epoch, out);
+        write_u64(at.txid, out);
+        put_bytes(answer, out)
+    })
+    .ok()?;
     Some(out)
 }
 
@@ -401,14 +395,13 @@ impl ListReply {
                 index_at,
             } => {
                 out.push(Said::Listed.byte());
-                put_count(rows.len(), out);
-                for row in rows {
+                put_list(rows, out, |row, out| {
                     put_text(&row.actor, out)?;
                     put_text(&row.id, out)?;
                     write_u64(row.position, out);
                     put_bytes(&row.head, out)?;
-                    write_value(&Value::Record(row.fields.clone().into()), out)?;
-                }
+                    write_value(&Value::Record(row.fields.clone().into()), out)
+                })?;
                 put_optional(next.as_deref(), out, put_bytes)?;
                 put_position(*count, out);
                 put_position(*index_at, out);
@@ -568,10 +561,7 @@ impl Filter {
         match self {
             Self::Every(all) | Self::Either(all) => {
                 out.push(if matches!(self, Self::Every(_)) { b'&' } else { b'|' });
-                put_count(all.len(), out);
-                for one in all {
-                    one.put(out)?;
-                }
+                put_list(all, out, |one, out| one.put(out))?;
             }
             Self::Not(one) => {
                 out.push(b'~');
@@ -590,10 +580,7 @@ impl Filter {
             Self::Within { field, among } => {
                 out.push(b'i');
                 put_text(field, out)?;
-                put_count(among.len(), out);
-                for one in among {
-                    one.put(out)?;
-                }
+                put_list(among, out, |one, out| one.put(out))?;
             }
             Self::Contains { field, text } => {
                 out.push(b's');
@@ -818,12 +805,11 @@ impl ActorRows {
         write_u64(self.position, out);
         write_u64(self.epoch, out);
         put_bytes(&self.head, out)?;
-        put_count(self.records.len(), out);
-        for (record, id, fields) in &self.records {
+        put_list(&self.records, out, |(record, id, fields), out| {
             write(record, out)?;
             write(id, out)?;
-            write_value(&Value::Record(fields.clone().into()), out)?;
-        }
+            write_value(&Value::Record(fields.clone().into()), out)
+        })?;
         Ok(())
     }
 
@@ -1152,10 +1138,7 @@ fn ordered(
 /// A cursor: the order values and the id of the last row a page held.
 fn cursor_of(key: &[Option<Value>], id: &str) -> Result<Vec<u8>, InputError> {
     let mut out = Vec::new();
-    put_count(key.len(), &mut out);
-    for value in key {
-        put_option(value.as_ref(), &mut out, write_value)?;
-    }
+    put_list(key, &mut out, |value, out| put_option(value.as_ref(), out, write_value))?;
     put_text(id, &mut out)?;
     Ok(out)
 }
@@ -1390,10 +1373,7 @@ impl MoveMachine {
             })
             .map(|(actor, _)| actor)
             .collect();
-        put_count(behind.len(), &mut out);
-        for actor in behind {
-            put_text(actor, &mut out)?;
-        }
+        put_list(behind, &mut out, |actor, out| put_text(actor, out))?;
         Ok(out)
     }
 

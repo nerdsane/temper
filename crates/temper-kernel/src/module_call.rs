@@ -27,7 +27,7 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::effects::{effect_key_text, effect_step_key};
-use crate::log::{Reader, feed, put_bytes, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, feed, put_bytes, put_count, put_list, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
 /// What one call of a module runs under: what its bundle declares, and never more than the operator's ceiling. A
@@ -261,11 +261,10 @@ impl DoorRequest {
         put_text(self.destination.as_str(), out)?;
         out.push(self.method.tag());
         put_text(&self.path, out)?;
-        put_count(self.headers.len(), out);
-        for (header, value) in &self.headers {
+        put_list(&self.headers, out, |(header, value), out| {
             put_text(header, out)?;
-            put_text(value, out)?;
-        }
+            put_text(value, out)
+        })?;
         put_text(&self.body, out)?;
         out.push(u8::from(self.key.is_some()));
         self.key.as_ref().map_or(Ok(()), |key| put_text(key.as_str(), out))
@@ -623,11 +622,10 @@ impl ModuleEnded {
 
 /// Writes what a commit row holds of its module calls.
 pub(crate) fn put_modules(asked: &[AskedModule], journal: &[ModuleEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
-    put_count(asked.len(), out);
-    for one in asked {
+    put_list(asked, out, |one, out| {
         put_text(&one.key, out)?;
-        put_text(one.record.as_str(), out)?;
-    }
+        put_text(one.record.as_str(), out)
+    })?;
     put_count(journal.len(), out);
     for entry in journal {
         put_text(&entry.key, out)?;

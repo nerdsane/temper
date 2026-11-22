@@ -36,7 +36,7 @@ use crate::commit::{
     AskedOfASet, ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot,
     WrittenRecord,
 };
-use crate::log::{Reader, feed, put_bytes, put_count, put_text, write, write_value};
+use crate::log::{Reader, feed, put_bytes, put_list, put_text, write, write_value};
 use crate::read::StoredRecord;
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
@@ -796,10 +796,7 @@ impl GrantedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'g'];
         put_bytes(&self.request.to_bytes()?, &mut out)?;
-        put_count(self.grants.len(), &mut out);
-        for grant in &self.grants {
-            put_text(grant.as_str(), &mut out)?;
-        }
+        put_list(&self.grants, &mut out, |grant, out| put_text(grant.as_str(), out))?;
         Ok(out)
     }
 

@@ -328,6 +328,17 @@ pub(crate) fn put_count(count: usize, out: &mut Vec<u8>) {
     write_u64(u64::try_from(count).unwrap_or(u64::MAX), out);
 }
 
+/// A list: its count, which is the number of items, then each item put.
+pub(crate) fn put_list<I: IntoIterator<IntoIter: ExactSizeIterator>, E>(
+    items: I,
+    out: &mut Vec<u8>,
+    mut put: impl FnMut(I::Item, &mut Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut items = items.into_iter();
+    put_count(items.len(), out);
+    items.try_for_each(|item| put(item, out))
+}
+
 /// A position of a log, if there is one to name, or any other number a row may hold or not: an effect's time to retry.
 pub(crate) fn put_position(position: Option<u64>, out: &mut Vec<u8>) {
     match position {
@@ -432,11 +443,7 @@ impl<'a> Reader<'a> {
         &mut self,
         mut read: impl FnMut(&mut Self) -> Result<T, InputError>,
     ) -> Result<Vec<T>, InputError> {
-        let mut items = Vec::new();
-        for _ in 0..self.number()? {
-            items.push(read(self)?);
-        }
-        Ok(items)
+        (0..self.number()?).map(|_| read(self)).collect()
     }
 }
 
@@ -606,10 +613,7 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
                 &outcomes.unknown,
                 &outcomes.refused,
             ] {
-                put_count(candidates.len(), out);
-                for candidate in candidates {
-                    write(candidate, out)?;
-                }
+                put_list(candidates, out, |candidate, out| write(candidate, out))?;
             }
         }
         Planned::Grant {

@@ -52,8 +52,7 @@ use crate::commit::{
 use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
 use crate::log::{
-    Reader, put_count, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
-    write_value,
+    Reader, put_list, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
 };
 use crate::platform::field_in;
 use crate::policy::{
@@ -792,10 +791,7 @@ impl ControlReply {
             Self::Grants { position, grants } => {
                 out.push(b'h');
                 write_u64(*position, &mut out);
-                put_count(grants.len(), &mut out);
-                for grant in grants {
-                    grant.write(&mut out)?;
-                }
+                put_list(grants, &mut out, |grant, out| grant.write(out))?;
             }
             Self::Refused { reason } => {
                 out.push(b'r');
@@ -848,9 +844,8 @@ impl ControlReply {
             },
             b'h' => {
                 let position = reader.number()?;
-                let many: u64 = reader.number()?;
                 let mut grants = Vec::new();
-                for _ in 0..many {
+                for _ in 0..reader.number()? {
                     grants.push(Grant::read(&mut reader)?);
                 }
                 Self::Grants { position, grants }

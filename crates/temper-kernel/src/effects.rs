@@ -30,7 +30,7 @@ use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
 use crate::log::{
-    Reader, put_bytes, put_count, put_option, put_position, put_text, read_position, read_value, write_value,
+    Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_position, read_value, write_value,
 };
 use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
@@ -174,13 +174,12 @@ fn read_attempt(reader: &mut Reader<'_>) -> Result<u32, InputError> {
 
 /// Writes what a commit row holds of its effects.
 pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &mut Vec<u8>) -> Result<(), InputError> {
-    put_count(asked.len(), out);
-    for one in asked {
+    put_list(asked, out, |one, out| {
         put_text(one.destination.as_str(), out)?;
         put_text(&one.key, out)?;
         out.push(u8::from(one.may_repeat));
-        put_text(one.record.as_str(), out)?;
-    }
+        put_text(one.record.as_str(), out)
+    })?;
     put_count(journal.len(), out);
     for entry in journal {
         match entry {
@@ -333,11 +332,10 @@ pub enum EffectAsk {
 }
 
 pub(crate) fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
-    put_count(input.len(), out);
-    for (key, value) in input {
+    put_list(input, out, |(key, value), out| {
         put_text(key, out)?;
-        write_value(value, out)?;
-    }
+        write_value(value, out)
+    })?;
     Ok(())
 }
 
@@ -634,11 +632,10 @@ impl Working {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = Vec::new();
         put_number(self.epoch, &mut out);
-        put_count(self.slots.len(), &mut out);
-        for (record, work) in &self.slots {
-            put_text(record.as_str(), &mut out)?;
-            work.put(&mut out)?;
-        }
+        put_list(&self.slots, &mut out, |(record, work), out| {
+            put_text(record.as_str(), out)?;
+            work.put(out)
+        })?;
         Ok(out)
     }
 

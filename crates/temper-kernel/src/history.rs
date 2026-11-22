@@ -18,7 +18,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use crate::commit::CommitRecord;
 use crate::dedup::window_opens;
-use crate::log::{Reader, commit_rows, put_count, put_position, put_text, read_position, read_value, write_value};
+use crate::log::{Reader, commit_rows, put_list, put_position, put_text, read_position, read_value, write_value};
 use crate::outcome::{CallEnded, FailureCode, Reflects, reflecting};
 use crate::read::AuthorizedRead;
 use crate::refusal::{TypedRefusal, put_told, read_told};
@@ -194,13 +194,12 @@ impl HistoryReply {
             } => {
                 out.push(b'p');
                 write_u64(*decided, &mut out);
-                put_count(moves.len(), &mut out);
-                for one in moves {
-                    write_u64(one.position, &mut out);
-                    put_text(one.action.as_str(), &mut out)?;
-                    write_value(&Value::Time(one.time.clone()), &mut out)?;
-                    write_value(&Value::Record(one.fields.clone().into()), &mut out)?;
-                }
+                put_list(moves, &mut out, |one, out| {
+                    write_u64(one.position, out);
+                    put_text(one.action.as_str(), out)?;
+                    write_value(&Value::Time(one.time.clone()), out)?;
+                    write_value(&Value::Record(one.fields.clone().into()), out)
+                })?;
                 put_position(next.map(|cursor| cursor.after), &mut out);
                 match reach {
                     Some(reach) => {

@@ -99,9 +99,9 @@ use crate::effects::{
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_option, put_position,
-    put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on,
-    write_optional, write_value,
+    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
+    put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write,
+    write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -620,15 +620,14 @@ impl RefusedFor {
                 out.push(b'N');
                 write_u64(*epoch, out);
                 write_u64(*position, out);
-                put_count(claims.len(), out);
-                for one in claims {
+                put_list(claims, out, |one, out| {
                     put_text(one.claim.as_str(), out)?;
                     put_text(&one.holder, out)?;
                     put_text(one.record.as_str(), out)?;
                     put_text(one.id.as_str(), out)?;
                     put_text(one.key.as_str(), out)?;
-                    put_bytes(&one.slot.0, out)?;
-                }
+                    put_bytes(&one.slot.0, out)
+                })?;
                 return Ok(());
             }
             Self::KeyHeld { key, by } => {
@@ -1131,34 +1130,26 @@ impl CommitRecord {
         self.cause.put(&mut out);
         write(&self.principal, &mut out)?;
         write(&self.commit_time, &mut out)?;
-        put_count(self.written.len(), &mut out);
-        for written in &self.written {
-            write(&written.record, &mut out)?;
-            write(&written.id, &mut out)?;
-            write_value(&Value::Record(written.fields.clone().into()), &mut out)?;
-        }
+        put_list(&self.written, &mut out, |written, out| {
+            write(&written.record, out)?;
+            write(&written.id, out)?;
+            write_value(&Value::Record(written.fields.clone().into()), out)
+        })?;
         self.key.put(&mut out)?;
         put_bytes(&self.params_digest, &mut out)?;
         put_text(&self.bundle, &mut out)?;
         write_u64(self.control_position, &mut out);
         PlatformPosition::put(&self.platform_positions, &mut out)?;
-        put_count(self.follow_ons.len(), &mut out);
-        for follow_on in &self.follow_ons {
-            write_follow_on(follow_on, &mut out)?;
-        }
-        put_count(self.follow_on_keys.len(), &mut out);
-        for key in &self.follow_on_keys {
-            key.put(&mut out)?;
-        }
+        put_list(&self.follow_ons, &mut out, |follow_on, out| {
+            write_follow_on(follow_on, out)
+        })?;
+        put_list(&self.follow_on_keys, &mut out, |key, out| key.put(out))?;
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
         put_option(self.refused.as_ref(), &mut out, |reason, out| reason.write(out))?;
         put_option(self.fired.as_ref(), &mut out, write)?;
         put_position(self.caused_by, &mut out);
-        put_count(self.claims.len(), &mut out);
-        for fact in &self.claims {
-            fact.put(&mut out)?;
-        }
+        put_list(&self.claims, &mut out, |fact, out| fact.put(out))?;
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
         put_door_journal(&self.door_journal, &mut out)?;

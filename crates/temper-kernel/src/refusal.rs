@@ -25,7 +25,7 @@ use temper_step::interpret::printed_form::printed;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::{MoveRequest, RefusedFor};
-use crate::log::{Reader, put_count, put_option, put_text};
+use crate::log::{Reader, put_count, put_list, put_option, put_text};
 use crate::policy::DecidedBy;
 
 /// What a pending decision is asked about: one move of an action, or a read of a record type.
@@ -538,10 +538,7 @@ impl LetThrough {
 }
 
 fn put_names(names: &[Name], out: &mut Vec<u8>) -> Result<(), InputError> {
-    put_count(names.len(), out);
-    for name in names {
-        put_text(name.as_str(), out)?;
-    }
+    put_list(names, out, |name, out| put_text(name.as_str(), out))?;
     Ok(())
 }
 

@@ -21,7 +21,7 @@ use temper_step::integers::{add, subtract};
 use crate::MachineError;
 use crate::commit::{CommitKey, CommitRecord, KernelCause, KernelMove, MoveReply, MoveRequest, RefusedFor};
 pub use crate::log::DEDUP_PREFIX;
-use crate::log::{feed, put_bytes, put_count, put_text, write};
+use crate::log::{feed, put_bytes, put_list, put_text, write};
 
 /// The first time inside the one window dedup and history reads share (S-LOG-10), as of this time.
 pub(crate) fn window_opens(now: &Time) -> Result<Time, MachineError> {
@@ -203,11 +203,10 @@ pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Val
     let mut fed = Vec::new();
     write(set, &mut fed)?;
     write(record, &mut fed)?;
-    put_count(ordered.len(), &mut fed);
-    for (key, value) in ordered {
-        put_text(key, &mut fed)?;
-        write(value, &mut fed)?;
-    }
+    put_list(ordered, &mut fed, |(key, value), out| {
+        put_text(key, out)?;
+        write(value, out)
+    })?;
     Ok(sha256(&fed).0.to_vec())
 }
 
