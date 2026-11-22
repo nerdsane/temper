@@ -52,9 +52,11 @@ use super::{
     CommitCause, CommitRecord, KernelCause, LogSoFar, MoveMachine, Stored, WrittenRecord, kernel_request, kernel_set,
 };
 use crate::chain::head_at;
+use crate::facts::Fact;
 use crate::log::{
     Reader, commit_row_at, commit_rows_from, put_bytes, put_count, put_text, read_value, write, write_value,
 };
+use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
 use crate::scope::RunningScope;
 use crate::{MachineError, Txn};
@@ -114,10 +116,27 @@ impl Said {
     }
 }
 
-/// The id of the kernel record each commit of the index names its latest checkpoint by.
-const CHECKPOINT_ID: &str = "index-checkpoint";
-/// What starts the id of the kernel record that says where an actor's files stood when a pass caught it up.
-const STORED_AT_ID: &str = "stored-";
+/// The kernel's own words for what an index's log holds, the facts' kinds and their fields: no app declares anything on
+/// an index's log, and its copies are under the kernel's own record.
+pub(crate) mod word {
+    pub(crate) const PLACE: &str = "index_place";
+    pub(crate) const CHECKPOINT: &str = "index_checkpoint";
+    pub(crate) const ACTOR: &str = "actor";
+    pub(crate) const EPOCH: &str = "epoch";
+    pub(crate) const TXID: &str = "txid";
+    pub(crate) const AT: &str = "at";
+    pub(crate) const OF: &str = "of";
+    pub(crate) const ID: &str = "id";
+    pub(crate) const ROW: &str = "row";
+    pub(crate) const POSITION: &str = "position";
+    pub(crate) const HEAD: &str = "head";
+    pub(crate) const MOVED_AT: &str = "moved_at";
+}
+
+/// One of the index's own words ([`word`]) as a name.
+fn word_name(word: &str) -> Result<Name, InputError> {
+    Name::parse(word)
+}
 
 /// What a node-local task asks a record's actor for its records as they stand, to feed its app's index.
 #[must_use]
@@ -201,7 +220,7 @@ pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>)
     for written in &commit.written {
         match own_entry(written) {
             Some(OwnEntry::Checkpoint(at)) => named = Some(at),
-            Some(OwnEntry::StoredAt(actor, _)) => entries.push((String::from(STORED_AT_ID), actor)),
+            Some(OwnEntry::StoredAt(actor, _)) => entries.push((String::from(word::PLACE), actor)),
             None => {
                 if let Some((record, id, _)) = copied(written) {
                     entries.push((record.as_str().to_string(), id.as_str().to_string()));
@@ -870,9 +889,9 @@ impl ActorRows {
 /// actor holds of the app's, and the fold holds it as the record it copies ([`copied`]).
 fn copy_of(record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Result<WrittenRecord, MachineError> {
     let mut held = BTreeMap::new();
-    held.insert(Name::parse("of")?, Value::Text(Text::new(record.as_str())));
-    held.insert(Name::parse("id")?, Value::Text(Text::new(id.as_str())));
-    held.insert(Name::parse("row")?, Value::Record(fields.into()));
+    held.insert(word_name(word::OF)?, Value::Text(Text::new(record.as_str())));
+    held.insert(word_name(word::ID)?, Value::Text(Text::new(id.as_str())));
+    held.insert(word_name(word::ROW)?, Value::Record(fields.into()));
     Ok(WrittenRecord {
         record: kernel_set()?,
         id: OpaqueId::parse(&crate::claims::name_at_the_door(record, id.as_str()))?,
@@ -893,7 +912,7 @@ pub(super) fn copied(written: &WrittenRecord) -> Option<(Name, OpaqueId, BTreeMa
             .map(|(_, value)| value)
     };
     let (Some(Value::Text(record)), Some(Value::Text(id)), Some(Value::Record(row))) =
-        (part("of"), part("id"), part("row"))
+        (part(word::OF), part(word::ID), part(word::ROW))
     else {
         return None;
     };
@@ -922,13 +941,13 @@ impl Source {
 
     fn as_value(&self) -> Result<Value, InputError> {
         let mut fields = BTreeMap::new();
-        fields.insert(Name::parse("actor")?, Value::Text(Text::new(&self.actor)));
-        fields.insert(Name::parse("position")?, number_value(self.position));
+        fields.insert(word_name(word::ACTOR)?, Value::Text(Text::new(&self.actor)));
+        fields.insert(word_name(word::POSITION)?, number_value(self.position));
         fields.insert(
-            Name::parse("head")?,
+            word_name(word::HEAD)?,
             Value::Text(Text::new(&crate::keys::hex_of(&self.head))),
         );
-        fields.insert(Name::parse("moved_at")?, number_value(self.moved_at));
+        fields.insert(word_name(word::MOVED_AT)?, number_value(self.moved_at));
         Ok(Value::Record(fields.into()))
     }
 
@@ -945,11 +964,11 @@ impl Source {
                 .map(|(_, value)| value)
         };
         let (Some(Value::Text(actor)), Some(Value::Int(position)), Some(Value::Text(head))) =
-            (part("actor"), part("position"), part("head"))
+            (part(word::ACTOR), part(word::POSITION), part(word::HEAD))
         else {
             return None;
         };
-        let moved_at = match part("moved_at") {
+        let moved_at = match part(word::MOVED_AT) {
             Some(Value::Int(at)) => u64::try_from(at.small()?).ok()?,
             _ => 0,
         };
@@ -973,29 +992,19 @@ fn number_in(fields: &BTreeMap<Name, Value>, name: &str) -> Option<u64> {
     u64::try_from(number.small()?).ok()
 }
 
-/// The kernel record an index's commit says where an actor's files stood when a pass caught it up by.
+/// The fact an index's commit says where an actor's files stood when a pass caught it up by.
 fn stored_at_entry(actor: &str, at: StoredAt) -> Result<WrittenRecord, MachineError> {
-    let mut fields = BTreeMap::new();
-    fields.insert(Name::parse("actor")?, Value::Text(Text::new(actor)));
-    fields.insert(Name::parse("epoch")?, number_value(at.epoch));
-    fields.insert(Name::parse("txid")?, number_value(at.txid));
-    Ok(WrittenRecord {
-        record: kernel_set()?,
-        id: OpaqueId::parse(&format!("{STORED_AT_ID}{actor}"))?,
-        fields,
-    })
+    Ok(written_fact(&Fact::IndexPlace {
+        actor: OpaqueId::parse(actor)?,
+        epoch: at.epoch,
+        txid: at.txid,
+    })?)
 }
 
-/// The kernel record each commit of an index names its latest checkpoint by: the position of a commit that holds every
-/// copy and every actor's files' place, as the index stood there.
+/// The fact each commit of an index names its latest checkpoint by: the position of a commit that holds every copy and
+/// every actor's files' place, as the index stood there.
 fn checkpoint_entry(at: u64) -> Result<WrittenRecord, MachineError> {
-    let mut fields = BTreeMap::new();
-    fields.insert(Name::parse("at")?, number_value(at));
-    Ok(WrittenRecord {
-        record: kernel_set()?,
-        id: OpaqueId::parse(CHECKPOINT_ID)?,
-        fields,
-    })
+    Ok(written_fact(&Fact::IndexCheckpoint { at })?)
 }
 
 /// What a kernel record of an index's commit says, if it is one of its own and not a copy.
@@ -1004,19 +1013,40 @@ enum OwnEntry {
     Checkpoint(u64),
 }
 
+/// What a record of an index's commit says, if it is one of the index's own facts, by its kind: a copy, and a record
+/// of a log written before the index's places and checkpoints were facts, is none (S-READ-04). So a log in that form
+/// reads as copies with no place and no checkpoint: the fold reads it whole, and the next pass asks every actor and
+/// writes a checkpoint of the new form.
 fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
-    if written.record.as_str() != KERNEL_COMMIT_ACTION {
+    if written.record == word_name(word::CHECKPOINT).ok()? {
+        return number_in(&written.fields, word::AT).map(OwnEntry::Checkpoint);
+    }
+    if written.record != word_name(word::PLACE).ok()? {
         return None;
     }
-    if written.id.as_str() == CHECKPOINT_ID {
-        return number_in(&written.fields, "at").map(OwnEntry::Checkpoint);
-    }
-    let actor = written.id.as_str().strip_prefix(STORED_AT_ID)?;
     let at = StoredAt {
-        epoch: number_in(&written.fields, "epoch")?,
-        txid: number_in(&written.fields, "txid")?,
+        epoch: number_in(&written.fields, word::EPOCH)?,
+        txid: number_in(&written.fields, word::TXID)?,
     };
-    Some(OwnEntry::StoredAt(actor.to_string(), at))
+    Some(OwnEntry::StoredAt(written.id.as_str().to_string(), at))
+}
+
+/// Whether this record of an index's commit is a place or a checkpoint as the index wrote them before they were facts: a
+/// record of the kernel's own holding only an actor, an epoch and a transaction, or only a position. Those two forms, and
+/// no other record the index does not know, are left out of the fold, so a log written before reads as its copies with
+/// no place and no checkpoint (S-READ-04).
+fn written_before_facts(written: &WrittenRecord) -> Result<bool, InputError> {
+    if written.record != word_name(KERNEL_COMMIT_ACTION)? {
+        return Ok(false);
+    }
+    let holds_only = |words: &[&str]| -> Result<bool, InputError> {
+        let wanted = words
+            .iter()
+            .map(|word| word_name(word))
+            .collect::<Result<BTreeSet<Name>, _>>()?;
+        Ok(written.fields.keys().eq(wanted.iter()))
+    };
+    Ok(holds_only(&[word::ACTOR, word::EPOCH, word::TXID])? || holds_only(&[word::AT])?)
 }
 
 /// A copy as the index's view holds it: its fields, and where it was taken from.
@@ -1101,7 +1131,15 @@ impl IndexView {
                     self.stored_at.insert(actor, at);
                     entries_written = entries_written.saturating_add(1);
                 }
-                Some(OwnEntry::Checkpoint(_)) | None => {}
+                Some(OwnEntry::Checkpoint(_)) => {}
+                None if written_before_facts(written)? => {}
+                None => {
+                    return Err(MachineError(format!(
+                        "the index's commit at {} holds a record it does not know, of {}",
+                        commit.position,
+                        written.record.as_str()
+                    )));
+                }
             }
         }
         if is_a_checkpoint {

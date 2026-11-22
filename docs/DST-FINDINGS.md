@@ -2302,3 +2302,14 @@ Each entry's row is in audit G.
   index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
   move and about 48 MB for the bench index's 4.4 MB checkpoint, under the 256 MiB cap until about 64,000 records of
   its size. Past that size, the answer is incremental checkpoints.
+- **The log's form changed with it (22 November 2026):** an index's places and checkpoints are typed facts now
+  (`Fact::IndexPlace`, `Fact::IndexCheckpoint`), and its copies keep the form they had (`copy_of`; a copy holds an
+  app's values, which checks/44-secret-type rightly refuses in a fact, so where its maker may stand is Sesh's). A
+  log written before reads as its copies with no place and no checkpoint: the fold leaves out the two old forms alone,
+  a kernel record holding only an actor, an epoch and a transaction, or only a position (`written_before_facts`), and
+  refuses any other record it does not know. That old form is covered by staging only, not by DST: neither temper-sim
+  nor the vendored harness can plant a row or a file in an actor's store, and a change of form made once is not worth
+  new harness machinery (focus-temper-v2, a Forum post). The staging proof: readyz holds for 10 minutes after the
+  ship, the bench index's first list counts 12,045 and its rows match the list taken before it (index position 3640,
+  sha256 dc98be63...), and one checkpoint of the new form follows the first pass. The one rebuild of the bench index
+  for this finding covers the change of form too.
