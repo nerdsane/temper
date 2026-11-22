@@ -1186,7 +1186,7 @@ pub fn judged(
     }
 }
 
-fn failed_seed<'a>(line: &'a str, check: &str) -> Option<&'a str> {
+pub(crate) fn failed_seed<'a>(line: &'a str, check: &str) -> Option<&'a str> {
     let rest = line.strip_prefix(&format!("{check} seed "))?;
     let (seed, rest) = rest.split_once(" trace ")?;
     let (hash, said) = rest.split_once(" FAILED: ")?;

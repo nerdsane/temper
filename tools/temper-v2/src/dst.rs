@@ -190,12 +190,21 @@ fn receipts_said(stderr: &str) -> Option<Receipts> {
     })
 }
 
-/// A seed's receipts as its verdict line says them, or nothing when it said none.
-fn receipts_text(receipts: Option<Receipts>) -> String {
+/// A seed's verdict line: `<scenario> seed <n> trace <hash>`, with ` FAILED: <assertion>` after it when it failed.
+fn verdict_line(scenario: &str, seed: u64, hash: &str, failed: Option<&str>) -> String {
+    let failed = failed.map_or_else(String::new, |text| format!(" FAILED: {text}"));
+    format!("{scenario} seed {seed} trace {hash}{failed}")
+}
+
+/// A seed's receipts as the line under its verdict says them, or nothing when it said none. They are a line of their
+/// own: the verdict line is `<scenario> seed <n> trace <hash>`, with ` FAILED: <assertion>` after it, the form every
+/// reader of it parses (.github/dst-compare.py, the plant runner's `failed_seed`, checks/49-*), and receipts between
+/// the hash and the verdict hid a seed's failure from each of them.
+fn receipts_text(scenario: &str, seed: u64, receipts: Option<Receipts>) -> Option<String> {
     let said = |count: Option<u64>| count.map_or_else(|| "-".to_string(), |count| count.to_string());
-    receipts.map_or_else(String::new, |receipts| {
+    receipts.map(|receipts| {
         format!(
-            " receipts {} under faults, {} after healing",
+            "  {scenario} seed {seed}: receipts {} under faults, {} after healing",
             said(receipts.under_faults),
             said(receipts.after_healing)
         )
@@ -712,6 +721,14 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
             ));
         }
     }
+    let failed = verdict_line("it", 3, "5ffd", Some("transition 4: first (S-X) broke: y"));
+    let printed = [Some(failed.clone()), receipts_text("it", 3, receipts_said("receipts: 5 -\n"))];
+    let read = printed.iter().flatten().find_map(|line| crate::plant::failed_seed(line, "it"));
+    if read != Some("transition 4: first (S-X) broke: y") {
+        broken.push(format!(
+            "a failed seed's lines {printed:?} must give the plant runner its assertion, and gave {read:?}"
+        ));
+    }
     let judged = BTreeMap::from([("first".to_string(), vec![]), ("second".to_string(), vec![1, 2])]);
     if judged_of(&judged_text(&judged)) != judged {
         broken.push(format!(
@@ -726,7 +743,7 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
     if listed_twice(&names(&["first", "second", "first"])).is_none_or(|name| name != "first") {
         broken.push("a list of scenarios that names one twice must be refused for it".to_string());
     }
-    (agree.len() + receipts.len() + 8, broken)
+    (agree.len() + receipts.len() + 9, broken)
 }
 
 fn listed_twice(names: &[String]) -> Option<&String> {
@@ -962,10 +979,13 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                 line.twice_on.push(*seed);
             }
             let hash = one.hash.as_deref().unwrap_or("-");
-            let receipts = receipts_text(one.receipts);
+            let receipts = receipts_text(scenario, *seed, one.receipts);
             match &one.outcome {
                 Outcome::Pass => {
-                    say(format!("{scenario} seed {seed} trace {hash}{receipts}"));
+                    say(verdict_line(scenario, *seed, hash, None));
+                    if let Some(receipts) = receipts {
+                        say(receipts);
+                    }
                     for (invariant, count) in &one.judged {
                         let seeds = line.judged.entry(invariant.clone()).or_default();
                         if *count > 0 {
@@ -979,7 +999,10 @@ fn run_scenarios(bench: &Bench, scenarios: &[String], run: &SeedRun, commit: &st
                     }
                 }
                 Outcome::Assertion(text) => {
-                    say(format!("{scenario} seed {seed} trace {hash}{receipts} FAILED: {text}"));
+                    say(verdict_line(scenario, *seed, hash, Some(text)));
+                    if let Some(receipts) = receipts {
+                        say(receipts);
+                    }
                     line.assertion.push(*seed);
                     line.why
                         .push(format!("scenario={scenario} seed={seed} assertion={text}"));
