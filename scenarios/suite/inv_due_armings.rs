@@ -8,7 +8,8 @@
 //! the position of the commit that armed it, with its due time; and every end of one it saw, with the run's wall time at
 //! the first look that saw it. Nothing is dropped when no node holds an actor any more: an actor no node holds with a
 //! due arming, which only the scanner's wake can fire, is the case it is for. At the run's end, after the quiet phase,
-//! each kept arming due by the pass's `due_by_ms` must have an end first seen by the pass's `ended_ms`
+//! each kept arming due by the pass's `due_by_ms` whose commit the bucket holds at the run's end (`armed_in_the_bucket`:
+//! a commit its node never confirmed and then lost was no arming) must have an end first seen by the pass's `ended_ms`
 //! (`invariant::NothingAsked`), or it breaks this by its actor, timer and position. A run with no such pass (a written
 //! schedule's) judges nothing here.
 //!
@@ -92,18 +93,27 @@ impl Invariant for DueArmingsEndWithNothingAsking {
             return Err(self.broken("this check's state is already in use by another look".to_owned()));
         };
         for (arming, due) in armed.iter().filter(|(_, due)| **due <= asked.due_by_ms) {
-            *judged = judged.saturating_add(1);
             let end = ended.get(arming).copied();
             if end.is_some_and(|at| at <= asked.ended_ms) {
+                *judged = judged.saturating_add(1);
                 continue;
             }
+            let in_the_bucket = armed_in_the_bucket(seen, arming, *due);
+            if in_the_bucket == Ok(false) {
+                continue;
+            }
+            *judged = judged.saturating_add(1);
             let (actor, timer, position) = arming;
             let held = seen.nodes().into_iter().any(|node| seen.held(node).contains(actor));
             let end = end.map_or_else(|| "it never ended".to_owned(), |at| format!("it ended first at {at}"));
+            let bucket = in_the_bucket.map_or_else(
+                |why| format!("its commit could not be read from the bucket ({why})"),
+                |_| "the bucket holds the commit that armed it".to_owned(),
+            );
             return Err(self.broken(format!(
                 "{actor}'s arming of {} at position {position}, due at {due}, had not ended by {}, the end of the quiet \
-                 phase's pass with nothing asking, which held each arming due by {}: {end}; at the run's end {} node \
-                 holds {actor}",
+                 phase's pass with nothing asking, which held each arming due by {}: {end}; {bucket}; at the run's end \
+                 {} node holds {actor}",
                 timer.as_str(),
                 asked.ended_ms,
                 asked.due_by_ms,
@@ -155,6 +165,36 @@ impl DueArmingsEndWithNothingAsking {
             what,
         }
     }
+}
+
+/// Whether the commit that made this arming is in its actor's history as the bucket's files rebuild it at the run's end
+/// (`Snapshot::rebuilt`): the commit at its position there arms its timer for the same due time. A node can make a
+/// commit and never confirm it, its caller told it may have run, and then restore the actor without it, so it leaves
+/// every log (v2-kernel's trace of commits seed 1, a Forum post). Its arming never was, and nothing has to end
+/// it. Only the bucket's own word drops an arming: files that rebuild to no database of the actor, a log that ends
+/// before the position, or another commit at it. An actor the snapshot did not rebuild, or whose files don't read, and
+/// a log that starts past the position (trimmed below a checkpoint) or skips it, can't say, and its arming is held.
+fn armed_in_the_bucket(seen: &Snapshot, (actor, timer, position): &Arming, due: u64) -> Result<bool, String> {
+    let Some(rows) = seen.rebuilt(actor)? else {
+        return Ok(false);
+    };
+    let log = super::audit::log_of(actor, &rows)?;
+    let Some(row) = log.get(position) else {
+        let (first, last) = (log.keys().next(), log.keys().next_back());
+        return match (first, last) {
+            (_, None) => Ok(false),
+            (_, Some(last)) if last < position => Ok(false),
+            (first, last) => Err(format!(
+                "{actor}'s log in the bucket holds positions {first:?} to {last:?}, without {position}"
+            )),
+        };
+    };
+    let commit = CommitRecord::from_row(row)
+        .map_err(|why| format!("{actor}: the commit at {position} reads as none: {why:?}"))?;
+    let Armings { arms, .. } = armings_of(std::slice::from_ref(&commit));
+    Ok(arms
+        .iter()
+        .any(|(armed, at, when)| armed == timer && at == position && *when == due))
 }
 
 /// Each arming this log holds, by its timer, the position that armed it and its due time; and each arming it ends, by
