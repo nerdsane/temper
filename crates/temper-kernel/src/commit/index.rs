@@ -54,8 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_text, read_value, write,
-    write_value,
+    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_position, put_text,
+    read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
@@ -191,6 +191,14 @@ pub struct StoredAt {
     pub txid: u64,
 }
 
+impl StoredAt {
+    /// A file's place: its holder's epoch, then its transaction, the order places sort in.
+    #[must_use]
+    pub const fn of(epoch: u64, txid: u64) -> Self {
+        Self { epoch, txid }
+    }
+}
+
 /// What a pass asks an index: which of these actors, each with where its files stand, it has not caught up with.
 pub fn behind_ask(listed: &[(String, StoredAt)]) -> Result<Vec<u8>, InputError> {
     let mut out = vec![Said::Behind.byte()];
@@ -262,12 +270,6 @@ pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> 
         put_bytes(answer, &mut out).ok()?;
     }
     Some(out)
-}
-
-/// Whether a reply to a feed says it wrote: the index moved on, so what waits on it may look again.
-#[must_use]
-pub fn fed_something(reply: &[u8]) -> bool {
-    reply.first() == Some(&b'w')
 }
 
 /*@ data { @*/
@@ -407,9 +409,9 @@ impl ListReply {
                     put_bytes(&row.head, out)?;
                     write_value(&Value::Record(row.fields.clone().into()), out)?;
                 }
-                put_optional_bytes(next.as_deref(), out)?;
-                put_optional_number(*count, out);
-                put_optional_number(*index_at, out);
+                put_optional(next.as_deref(), out, put_bytes)?;
+                put_position(*count, out);
+                put_position(*index_at, out);
             }
             Self::Refused { code, named } => {
                 out.push(Said::Refused.byte());
@@ -442,8 +444,8 @@ impl ListReply {
                     });
                 }
                 let next = read_optional_bytes(&mut reader)?;
-                let count = read_optional_number(&mut reader)?;
-                let index_at = read_optional_number(&mut reader)?;
+                let count = read_position(&mut reader)?;
+                let index_at = read_position(&mut reader)?;
                 Self::Page {
                     rows,
                     next,
@@ -466,39 +468,25 @@ fn malformed(reading: &'static str) -> InputError {
     InputError::Malformed { reading }
 }
 
-fn put_optional_bytes(bytes: Option<&[u8]>, out: &mut Vec<u8>) -> Result<(), InputError> {
-    match bytes {
-        Some(bytes) => {
-            out.push(1);
-            put_bytes(bytes, out)
-        }
-        None => {
-            out.push(0);
-            Ok(())
-        }
-    }
-}
-
 fn read_optional_bytes(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, InputError> {
     Ok(if reader.present()? { Some(reader.bytes()?) } else { None })
 }
 
-fn put_optional_number(number: Option<u64>, out: &mut Vec<u8>) {
-    match number {
-        Some(number) => {
-            out.push(1);
-            write_u64(number, out);
-        }
-        None => out.push(0),
-    }
+/// Something that may be absent, as the log writes one: a byte saying whether it is there, then it, as `put` writes it.
+fn put_optional<T: ?Sized>(
+    held: Option<&T>,
+    out: &mut Vec<u8>,
+    put: impl FnOnce(&T, &mut Vec<u8>) -> Result<(), InputError>,
+) -> Result<(), InputError> {
+    out.push(u8::from(held.is_some()));
+    held.map_or(Ok(()), |held| put(held, out))
 }
 
-fn read_optional_number(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
-    Ok(if reader.present()? {
-        Some(reader.number()?)
-    } else {
-        None
-    })
+fn read_filter(reader: &mut Reader<'_>) -> Result<Option<Filter>, InputError> {
+    reader
+        .present()?
+        .then(|| Filter::read(reader, DepthLeft::of(RECURSION)))
+        .transpose()
 }
 
 impl Literal {
@@ -715,10 +703,15 @@ fn field_value(id: &str, fields: &BTreeMap<Name, Value>, name: &str) -> Option<V
     if says(name, word::ID) {
         return Some(Value::Text(Text::new(id)));
     }
+    held(fields.iter(), name).cloned()
+}
+
+/// The value of the field of this name among these, if one has it.
+fn held<'a>(fields: impl IntoIterator<Item = (&'a Name, &'a Value)>, name: &str) -> Option<&'a Value> {
     fields
-        .iter()
+        .into_iter()
         .find(|(held, _)| held.as_str() == name)
-        .map(|(_, value)| value.clone())
+        .map(|(_, value)| value)
 }
 
 /// How a value compares with a literal of its own form, or nothing for a literal of another form.
@@ -748,14 +741,14 @@ impl ListAsked {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         write(&self.principal, out)?;
         write(&self.record, out)?;
-        put_filter(self.filter.as_ref(), out)?;
+        put_optional(self.filter.as_ref(), out, Filter::put)?;
         put_count(self.order.len(), out);
         for (field, down) in &self.order {
             put_text(field, out)?;
             out.push(u8::from(*down));
         }
         write_u64(self.top, out);
-        put_optional_bytes(self.after.as_deref(), out)?;
+        put_optional(self.after.as_deref(), out, put_bytes)?;
         out.push(u8::from(self.count));
         Ok(())
     }
@@ -799,8 +792,8 @@ impl EventsAsked {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         write(&self.principal, out)?;
         write(&self.record, out)?;
-        put_filter(self.filter.as_ref(), out)?;
-        put_optional_number(self.after, out);
+        put_optional(self.filter.as_ref(), out, Filter::put)?;
+        put_position(self.after, out);
         write_u64(self.top, out);
         Ok(())
     }
@@ -813,7 +806,7 @@ impl EventsAsked {
         let principal = reader.read()?;
         let record = reader.name()?;
         let filter = read_filter(&mut reader)?;
-        let after = read_optional_number(&mut reader)?;
+        let after = read_position(&mut reader)?;
         let top = reader.number()?;
         reader.finished()?;
         Ok(Self {
@@ -824,27 +817,6 @@ impl EventsAsked {
             top,
         })
     }
-}
-
-fn put_filter(filter: Option<&Filter>, out: &mut Vec<u8>) -> Result<(), InputError> {
-    match filter {
-        Some(filter) => {
-            out.push(1);
-            filter.put(out)
-        }
-        None => {
-            out.push(0);
-            Ok(())
-        }
-    }
-}
-
-fn read_filter(reader: &mut Reader<'_>) -> Result<Option<Filter>, InputError> {
-    Ok(if reader.present()? {
-        Some(Filter::read(reader, DepthLeft::of(RECURSION))?)
-    } else {
-        None
-    })
 }
 
 impl ActorRows {
@@ -912,13 +884,7 @@ pub(super) fn copied(written: &WrittenRecord) -> Option<(Name, OpaqueId, BTreeMa
     if written.record.as_str() != KERNEL_COMMIT_ACTION {
         return None;
     }
-    let part = |name: &str| {
-        written
-            .fields
-            .iter()
-            .find(|(held, _)| held.as_str() == name)
-            .map(|(_, value)| value)
-    };
+    let part = |name: &str| held(written.fields.iter(), name);
     let (Some(Value::Text(record)), Some(Value::Text(id)), Some(Value::Record(row))) =
         (part(word::OF), part(word::ID), part(word::ROW))
     else {
@@ -965,12 +931,7 @@ impl Source {
         let Value::Record(source) = fields.remove(&Self::field().ok()?)? else {
             return None;
         };
-        let part = |name: &str| {
-            source
-                .iter()
-                .find(|(held, _)| held.as_str() == name)
-                .map(|(_, value)| value)
-        };
+        let part = |name: &str| held(source.iter(), name);
         let (Some(Value::Text(actor)), Some(Value::Int(position)), Some(Value::Text(head))) =
             (part(word::ACTOR), part(word::POSITION), part(word::HEAD))
         else {
@@ -1032,10 +993,10 @@ fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
     if written.record != word_name(word::PLACE).ok()? {
         return None;
     }
-    let at = StoredAt {
-        epoch: number_in(&written.fields, word::EPOCH)?,
-        txid: number_in(&written.fields, word::TXID)?,
-    };
+    let at = StoredAt::of(
+        number_in(&written.fields, word::EPOCH)?,
+        number_in(&written.fields, word::TXID)?,
+    );
     Some(OwnEntry::StoredAt(written.id.as_str().to_string(), at))
 }
 
@@ -1062,6 +1023,7 @@ type HeldCopy = (BTreeMap<Name, Value>, Source);
 
 /// What the index actor's machine keeps between runs: the fold of its log from its latest checkpoint, as of the position
 /// after its last commit, and what a list, a pass and a page of changes read of it.
+#[derive(Default)]
 pub(crate) struct IndexView {
     log: LogSoFar,
     /// Each copy's fields and source by its type, then its id, as the fold holds it: what a list sorts and filters on,
@@ -1084,20 +1046,8 @@ impl IndexView {
     /// and the commits after it gives what folding every commit would.
     fn read(app: &temper_ir::kinds::App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let tail = super::commits_of_the_tail(txn)?;
-        let named = tail.last().and_then(|last| {
-            last.written.iter().find_map(|written| match own_entry(written) {
-                Some(OwnEntry::Checkpoint(at)) => Some(at),
-                Some(OwnEntry::StoredAt(..)) | None => None,
-            })
-        });
-        let mut view = Self {
-            log: LogSoFar::default(),
-            copies: BTreeMap::new(),
-            moved: BTreeMap::new(),
-            stored_at: BTreeMap::new(),
-            checkpoint: None,
-            since_checkpoint: 0,
-        };
+        let named = tail.last().and_then(|last| entries_of(last).1);
+        let mut view = Self::default();
         for (_, row) in commit_rows_from(named.unwrap_or(0), txn)? {
             view.fold_on(app, &CommitRecord::from_row(&row)?)?;
         }
@@ -1346,10 +1296,9 @@ impl MoveMachine {
             // is newer than what the pass listed, with no commit in it but what the answer holds; so its place is that
             // snapshot, if newer, and the next pass does not take it for an actor that moved.
             let listed = listed.map(|(actor, at)| {
-                let answered = rows.as_ref().map(|rows| StoredAt {
-                    epoch: rows.epoch,
-                    txid: STORE_FIRST_TXID.value().0,
-                });
+                let answered = rows
+                    .as_ref()
+                    .map(|rows| StoredAt::of(rows.epoch, STORE_FIRST_TXID.value().0));
                 (actor, answered.map_or(at, |answered| at.max(answered)))
             });
             if let Some((actor, at)) = listed
@@ -1451,11 +1400,7 @@ impl MoveMachine {
         let mut listed = Vec::new();
         for _ in 0..reader.number()? {
             let actor = reader.text()?;
-            let at = StoredAt {
-                epoch: reader.number()?,
-                txid: reader.number()?,
-            };
-            listed.push((actor, at));
+            listed.push((actor, StoredAt::of(reader.number()?, reader.number()?)));
         }
         reader.finished()?;
         let app = self.table.app().clone();
@@ -1779,11 +1724,7 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
     for _ in 0..reader.number()? {
         let listed = if from_a_pass {
             let actor = reader.text()?;
-            let at = StoredAt {
-                epoch: reader.number()?,
-                txid: reader.number()?,
-            };
-            Some((actor, at))
+            Some((actor, StoredAt::of(reader.number()?, reader.number()?)))
         } else {
             None
         };

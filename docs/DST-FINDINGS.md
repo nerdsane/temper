@@ -2377,8 +2377,7 @@ Each entry's row is in audit G.
   seed's faults held, the faults ended, then every node started again five times with a list, a read of every wait and
   the index's passes after each start, as `an_index_checkpoints_its_places_too` drives it. What the nodes said must
   name a take-up of the index under at least as many epochs as there were starts, and at least one round of its passes,
-  each round's counts holding together (behind at most listed, taken up at most behind, feeds through at most feeds
-  made) (scenarios/lists/RED.md).
+  each round's counts holding together (behind at most listed, feeds through at most feeds made) (scenarios/lists/RED.md).
 - **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026; 255). The node sat at
   100% CPU at +900 s with almost no requests while every feed to Axia's index failed, and serve.log had no line that
   could say whether its passes were taking the same actors up again and again.
@@ -2389,10 +2388,11 @@ Each entry's row is in audit G.
 - **Fixed:** `NodeSeam::tell`, which `OnANode` hands to the new `NodeIo::tell`: a typed view (S-OBSERVE-01, S-DOOR-09),
   a what and fields that are names and numbers only, which serve says in the view's own text (`what label=value…`)
   through `say`, one of its declared inputs: serve may not name temper-io's `log` (44-admission-out-of-serve), and
-  widening that list is Sesh's. `heard` tells `index: taken up under a new epoch, its passes begin again`, with
-  what was under way (from the epoch they began under, `began_under`; from this node's start; or none) and the fields
-  `tenant`, `app` and `epoch`. `catch_up` tells, for each round that listed anything, `index: a round of its passes`
-  with `tenant`, `app`, `round`, `listed`, `behind`, `taken_up`, `feeds` and `through`. The sim keeps each view's one
+  widening that list is Sesh's. `catch_up` tells, for each round that listed anything, one view,
+  `index: a round of its passes`, with `tenant`, `app`, the `epoch` a take-up began the passes under (none for the
+  passes a node's start began), `round`, `listed`, `behind` (each one asked for its rows), `feeds` and `through`. A
+  take-up is a round 1 under a new epoch, so a second view for it would say nothing the rounds do not (check 81's
+  budget, focus-temper-v2, a Forum post). The sim keeps each view's one
   line (`Sim::node_said`). Counting the take-ups and rounds a minute on staging tests the claim behind c02f57aea5's
   100% CPU. No OTLP exporter is wired yet (temper-egress's `TelemetryWriter` has no caller), so the log's view writer
   is where these reach.

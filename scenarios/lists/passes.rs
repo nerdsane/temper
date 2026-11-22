@@ -5,9 +5,9 @@
 //! passes.
 //!
 //! What it holds the run to, as the nodes told it, each a typed view (S-OBSERVE-01, S-DOOR-09) whose one line is what
-//! serve's log shows: one for each epoch the index was taken up under on its holder, one for each start at least, and
-//! one for each round of its passes, naming how many actors it listed, how many the index was behind on, how many it
-//! took up for their rows, and how many of its feeds got through. On staging a node sat at 100% CPU with no requests while its index's feeds failed, and nothing in its log
+//! serve's log shows: one for each round of the index's passes, naming the epoch a take-up began them under, how many
+//! actors it listed, how many the index was behind on and asked for their rows, and how many of its feeds got through;
+//! a take-up shows as its epoch, one epoch for each start at least. On staging a node sat at 100% CPU with no requests while its index's feeds failed, and nothing in its log
 //! could say whether its passes were taking the same actors up again and again (DST-FINDINGS 258).
 //!
 //! check = "a_node_says_its_index_passes"
@@ -23,8 +23,6 @@ use crate::suite::storm::Run;
 use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_sim::Failure;
 
-/// What a take-up of the index is, as the line of its view begins; the rest of its words say what was under way.
-const TAKEN_UP: &str = "index: taken up under a new epoch, its passes begin again";
 /// What a round of the index's passes is.
 const ROUND: &str = "index: a round of its passes";
 
@@ -37,8 +35,8 @@ pub fn a_node_says_its_index_passes(seed: u64) -> Ending {
     run.ended(judged.err())
 }
 
-/// One round of a pass as its node told it: listed, behind, taken up, feeds through, feeds made.
-type Round = (u64, u64, u64, u64, u64);
+/// One round of a pass as its node told it: listed, behind, feeds through, feeds made.
+type Round = (u64, u64, u64, u64);
 
 fn said(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let waits = installed(run)?;
@@ -48,23 +46,21 @@ fn said(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let mut parts = index.split('-');
     let (tenant, app) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let lines: Vec<&str> = run.sim.node_said().iter().map(|(_, line)| line.as_str()).collect();
-    let of_the_index = |what: &str| -> Vec<BTreeMap<&str, &str>> {
-        lines
-            .iter()
-            .filter_map(|line| told(line, what))
-            .filter(|fields| fields.get("tenant") == Some(&tenant) && fields.get("app") == Some(&app))
-            .collect()
-    };
-    let epochs: BTreeSet<u64> = of_the_index(TAKEN_UP)
+    let told_of_the_index: Vec<BTreeMap<&str, &str>> = lines
+        .iter()
+        .filter_map(|line| told(line, ROUND))
+        .filter(|fields| fields.get("tenant") == Some(&tenant) && fields.get("app") == Some(&app))
+        .collect();
+    let epochs: BTreeSet<u64> = told_of_the_index
         .iter()
         .filter_map(|fields| fields.get("epoch")?.parse().ok())
         .collect();
-    let rounds: Vec<Option<Round>> = of_the_index(ROUND).iter().map(round_of).collect();
+    let rounds: Vec<Option<Round>> = told_of_the_index.iter().map(round_of).collect();
     let unread = rounds.iter().filter(|round| round.is_none()).count();
     let wrong = rounds
         .iter()
         .flatten()
-        .filter(|(listed, behind, taken, through, made)| behind > listed || taken > behind || through > made)
+        .filter(|(listed, behind, through, made)| behind > listed || through > made)
         .count();
     if epochs.len() < STARTS || rounds.is_empty() || unread > 0 || wrong > 0 {
         return Err(failure_of(
@@ -100,7 +96,6 @@ fn round_of(fields: &BTreeMap<&str, &str>) -> Option<Round> {
     Some((
         number("listed")?,
         number("behind")?,
-        number("taken_up")?,
         number("through")?,
         number("feeds")?,
     ))

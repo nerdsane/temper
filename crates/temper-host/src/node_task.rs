@@ -119,15 +119,7 @@ pub fn files_for_the_index<R: NodeReads + ?Sized>(reads: &R, prefix: &str) -> Op
     Some(
         newest
             .into_iter()
-            .map(|(actor, file)| {
-                (
-                    actor,
-                    StoredAt {
-                        epoch: file.epoch,
-                        txid: file.txid,
-                    },
-                )
-            })
+            .map(|(actor, file)| (actor, StoredAt::of(file.epoch, file.txid)))
             .collect(),
     )
 }
@@ -360,12 +352,16 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<Stri
 /// for their records as they stand; and feeds each batch's answers with where their files stood, so the index asks
 /// again only an actor that has a newer file. What a pass has fed stays fed when its node ends; an ask or a feed that
 /// failed is left for the next pass.
-async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
+///
+/// Each round that listed any actor is told as a view (S-OBSERVE-01, DST-FINDINGS 258): how many it listed, how many of
+/// those the index was behind on and were asked for their rows, and how many feeds it made and got through, under the
+/// epoch the passes began in when a take-up began them. A take-up is a round 1 under a new epoch.
+async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Option<u64>) {
     let control = format!("{prefix}{CONTROL_ACTOR}");
     let page = usize::try_from(INDEX_PASS_PAGE.value().0).unwrap_or(usize::MAX);
     let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
     seam.after(INDEX_PASS_AFTER_START.value()).await;
-    let mut round: u64 = 0;
+    let (named, mut round) = (named_app(&prefix), 0_u64);
     loop {
         // The index names an actor as its own machine does, by what follows its app's prefix.
         let Some(listing) = seam.files_for_the_index(&prefix).await else {
@@ -377,7 +373,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
             .filter(|(actor, _)| *actor != control && *actor != index)
             .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
             .collect();
-        let mut made = Round::default();
+        let (mut behind_on, mut feeds, mut through) = (0_usize, 0_u64, 0_u64);
         for listed in listed.chunks(page.max(1)) {
             let Ok(body) = behind_ask(listed) else {
                 continue;
@@ -387,11 +383,10 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
             };
             let behind: BTreeSet<String> = behind.into_iter().collect();
             let to_ask: Vec<&(String, StoredAt)> = listed.iter().filter(|(actor, _)| behind.contains(actor)).collect();
-            made.behind = made.behind.saturating_add(to_ask.len());
+            behind_on = behind_on.saturating_add(to_ask.len());
             for asked in to_ask.chunks(batch.max(1)) {
                 let names: Vec<String> = asked.iter().map(|(actor, _)| format!("{prefix}{actor}")).collect();
                 let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
-                made.taken_up = made.taken_up.saturating_add(asks.len());
                 let answers: Vec<(String, StoredAt, Vec<u8>)> = asked
                     .iter()
                     .zip(all_of(asks).await)
@@ -399,31 +394,28 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
                     .collect();
                 if let Some(feed) = pass_feed_of(&answers) {
                     // A feed that did not get through is the next pass's to make again.
-                    made.feeds = made.feeds.saturating_add(1);
-                    if seam.ask(&index, feed).await.is_ok() {
-                        made.through = made.through.saturating_add(1);
-                    }
+                    feeds = feeds.saturating_add(1);
+                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
                 }
             }
         }
         // A pass over an index this node does not hold lists nothing (`files_for_the_index`), and tells nothing.
-        if !listed.is_empty()
-            && let Some((tenant, app)) = named_app(&prefix)
-        {
+        if let Some((tenant, app)) = named.as_ref().filter(|_| !listed.is_empty()) {
             round = round.saturating_add(1);
             let count = |many: usize| Shown::Number(u64::try_from(many).unwrap_or(u64::MAX));
+            let fields: Vec<_> = [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))]
+                .into_iter()
+                .chain(began.map(|epoch| ("epoch", Shown::Number(epoch))))
+                .chain([("round", Shown::Number(round)), ("listed", count(listed.len()))])
+                .chain([
+                    ("behind", count(behind_on)),
+                    ("feeds", Shown::Number(feeds)),
+                    ("through", Shown::Number(through)),
+                ])
+                .collect();
             seam.tell(&View {
                 what: "index: a round of its passes",
-                fields: &[
-                    ("tenant", Shown::Name(&tenant)),
-                    ("app", Shown::Name(&app)),
-                    ("round", Shown::Number(round)),
-                    ("listed", count(listed.len())),
-                    ("behind", count(made.behind)),
-                    ("taken_up", count(made.taken_up)),
-                    ("feeds", count(made.feeds)),
-                    ("through", count(made.through)),
-                ],
+                fields: &fields,
             });
         }
         seam.after(INDEX_PASS_EVERY.value()).await;
@@ -434,17 +426,6 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String) {
 fn named_app(prefix: &str) -> Option<(Name, Name)> {
     let (tenant, app) = prefix.strip_suffix('-')?.split_once('-')?;
     Some((Name::parse(tenant).ok()?, Name::parse(app).ok()?))
-}
-
-/// What one round of an index's pass came to, for its node to tell ([`catch_up`]): how many of the actors it listed the
-/// index was behind on, how many of those it asked for their rows, each ask taking its actor up, and how many feeds it
-/// made of their answers and how many of those got through.
-#[derive(Default)]
-struct Round {
-    behind: usize,
-    taken_up: usize,
-    feeds: usize,
-    through: usize,
 }
 
 /// Every one of these, each going on beside the others, and what each came to, in their order.
@@ -558,7 +539,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         };
         for prefix in prefixes {
             self.passes.entry(prefix).or_insert_with_key(|prefix| {
-                let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"));
+                let pass = catch_up(seam.clone(), prefix.clone(), format!("{prefix}{INDEX_ACTOR}"), None);
                 (None, Box::pin(pass))
             });
         }
@@ -590,30 +571,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             && actor.strip_prefix(&prefix) == Some(INDEX_ACTOR)
             && self.passes.get(&prefix).is_none_or(|(began, _)| *began != Some(epoch))
         {
-            if let Some((tenant, app)) = named_app(&prefix) {
-                let (tenant, app) = (Shown::Name(&tenant), Shown::Name(&app));
-                let (what, began) = match self.passes.get(&prefix) {
-                    Some((Some(began), _)) => (
-                        "index: taken up under a new epoch, its passes begin again, from the epoch they began under",
-                        Some(*began),
-                    ),
-                    Some((None, _)) => (
-                        "index: taken up under a new epoch, its passes begin again, from this node's start",
-                        None,
-                    ),
-                    None => (
-                        "index: taken up under a new epoch, its passes begin again, none under way",
-                        None,
-                    ),
-                };
-                let began_under = began.map(|began| ("began_under", Shown::Number(began)));
-                let fields: Vec<_> = [("tenant", tenant), ("app", app), ("epoch", Shown::Number(epoch))]
-                    .into_iter()
-                    .chain(began_under)
-                    .collect();
-                seam.tell(&View { what, fields: &fields });
-            }
-            let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned());
+            let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned(), Some(epoch));
             self.passes.insert(prefix, (Some(epoch), Box::pin(pass)));
         }
         if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
