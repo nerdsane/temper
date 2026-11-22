@@ -825,3 +825,14 @@ it; reproduced on box mnazut0vepsd14x8xxb0f by a build of 1373ff934 with only th
 trace 9bfd517fc6094ee9):
 
 scenario=commits_and_logs_hold_through_a_storm seed=50 commit=1373ff93462cc70adc19e840337cda55e8f1d98e assertion=transition 48402: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 2665027, had not ended by 3589164, the end of the quiet phase's pass with nothing asking, which held each arming due by 3310164: it ended first at 3629957; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+
+## 81-lines-and-packages: the implementation over its line budget (W-81-budget, held for Sesh)
+
+checks/81-lines-and-packages is red on main at 3c86d2ed29 (22 Nov): the implementation (what a node runs and admission,
+lines that hold a token) is 91568 against a budget below 91537. The combo of rr3, W-43 and the status wait's fix
+(decision 221) adds 30 more, 91598 at 6e6060c688, after cutting it from +46: W-43 +2 (the signing call), the status
+wait +28 (temper-host pointers.rs's waited row +15, temper-api +7, temper-kernel status.rs +4, temper-serve +4, less
+what the cuts took), rr3 +0. The budget, or what to take out to meet it, is W-81-budget, waiting on Sesh. Until then 81
+is this known red at both trees of a compare, not a new one, with the implementation's count the one number that moves.
+
+check=81-lines-and-packages commit=3c86d2ed29 lines="the implementation's 91568 is not below 91537"
