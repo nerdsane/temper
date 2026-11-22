@@ -2355,4 +2355,11 @@ Each entry's row is in audit G.
   time and one object's size (R2's single put takes at most 5 GiB). If that is the reason, the limit belongs beside the
   others as a `Limit` with `Reason::Resource` naming it, and the snapshot bytes are a cost of their own: Axia's index
   kept 688 files, 4.9 GB, for 199 records, about 18 times its database (255).
-- **Not fixed:** a change to the cap or its reason is in `vendor/temperd` and Sesh's (W-db-cap, with 255's trim).
+- **Fixed (22 November 2026, W-db-cap):** the cap is `temper_ir::limits::ACTOR_DATABASE`, the same 256 MiB, with its
+  reason as `Reason::Resource`: a snapshot is one put of the whole database, a restore reads it before the actor
+  serves, and each store read is given time for a file this large. temper-serve hands it to the vendored runtime
+  (`NodeSettings::actor_database_bytes`, a VENDORED.md row), which sets `max_db_bytes` from it. The cap counts every
+  page of the file, free ones too (SQLite's `max_page_count`), and a database never shrinks: pages a trim frees are
+  reused under it. Measured with SQLite 3.53.2 at a 2,560-page cap: a database full at 2,551 pages took, in one
+  transaction, a delete of all but its last row and a row 4 times the size, and 30 commits after it, with its page
+  count still 2,551.
