@@ -135,7 +135,7 @@ fn record_giving(app: &App, outcome: RuleOutcome) -> VerdictRecord {
             .collect(),
         log_positions: Vec::new(),
         compared_with: None,
-        holds: Vec::new(),
+        held: false,
         basis: Basis::default(),
         sheet: Vec::new(),
         published: Vec::new(),

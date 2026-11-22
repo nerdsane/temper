@@ -224,7 +224,7 @@ fn run(out: &str, program: &str, modules: &str) -> Result<String, String> {
         rules: vec![],
         log_positions: vec![],
         compared_with: None,
-        holds: Vec::new(),
+        held: false,
         basis: Basis {
             trusted_base: vec![A_STAND_IN.to_owned()],
             not_yet_proven: vec![A_STAND_IN.to_owned()],

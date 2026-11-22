@@ -27,7 +27,7 @@ use temper_ir::limits::{
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_ir::verdict_record::{HeldFor, VerdictRecord};
+use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
@@ -85,14 +85,6 @@ const JSON_TYPE: &str = "application/json";
 const LOCATION: &str = "location";
 const CONFIRMED: &str = "true";
 const NOT_YET_CONFIRMED: &str = "false";
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct GrantChanging {
-    gives: bool,
-    grant: GrantAsked,
-    key: String,
-    principal: Principal,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum HolderNamed {
     Id(OpaqueId),
@@ -261,7 +253,6 @@ enum Job {
         app: AppId,
         proposal: u64,
         bundle: String,
-        held_for: HeldFor,
         key: String,
     },
     ChangeGrant {
@@ -381,8 +372,6 @@ struct Proposing {
     check_only: bool,
     wait_ms: Option<u64>,
     refused_at: Option<String>,
-    /// What the evolution step held the bundle back for, in its own words, each by who answers it (S-EVOLVE-06).
-    held: Option<String>,
     /// The ref an app source pinned the bundle from, journaled beside the proposal (decision 190).
     source: Option<String>,
 }
@@ -465,18 +454,12 @@ enum At {
         actors: String,
     },
     Moving(Box<MoveTask>),
-    AppToAsk {
-        principal: Principal,
-        asked: Asked,
-        record: OpaqueId,
+    /// A request of the app's control actor, once the platform log names the app's actors, and what hears its answer.
+    AppToControl {
+        asked: Box<ControlRequest>,
+        then: Box<At>,
     },
-    AskedDecision,
-    AppToAnswer {
-        principal: Principal,
-        answer: (u64, String, HeldFor),
-        key: String,
-    },
-    AnsweredHold,
+    ControlAsked,
     HolderBySubject {
         caller: Box<VerifiedCaller>,
         subject: String,
@@ -484,9 +467,6 @@ enum At {
         gives: bool,
         grant: (Grantable, Option<Value>),
         key: String,
-    },
-    AppToChangeGrant {
-        change: Box<GrantChanging>,
     },
     TenantOfGrant {
         asked: Box<PlatformGranting>,
@@ -971,19 +951,12 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
         .collect()
 }
 
-/// What an answer to a hold names: the bundle's hash, which must be what the proposal would put live, and who it
-/// answers as (S-POLICY-05, S-POLICY-10).
-fn answer_of(body: &[u8]) -> Option<(String, HeldFor)> {
-    let (mut bundle, mut held_for) = (None, None);
-    for (key, value) in fields_of(body)? {
-        let text = some_text(value)?;
-        match (key.as_str(), &bundle, &held_for) {
-            ("bundle", None, _) => bundle = Some(text),
-            ("held_for", _, None) => held_for = Some(HeldFor::from_word(&text)?),
-            _ => return None,
-        }
+/// The bundle's hash an answer to a hold names, which must be what the proposal would put live (S-POLICY-05).
+fn bundle_of(body: &[u8]) -> Option<String> {
+    match fields_of(body)?.as_slice() {
+        [(key, value)] if key == "bundle" => some_text(value.clone()),
+        _ => None,
     }
-    Some((bundle?, held_for?))
 }
 
 fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
@@ -1061,6 +1034,25 @@ fn text_of(fact: &std::collections::BTreeMap<Name, Value>, word: &str) -> Option
     } else {
         None
     }
+}
+
+/// A request of the app's control actor, asked once the platform log names its actors, and what hears its answer.
+fn to_control(asked: Box<ControlRequest>, then: At) -> At {
+    At::AppToControl {
+        asked,
+        then: Box::new(then),
+    }
+}
+
+/// A grant given or taken in the app's control actor, under its caller's key.
+fn grant_change(gives: bool, grant: GrantAsked, key: String, principal: Principal) -> Box<ControlRequest> {
+    Box::new(if gives {
+        let key = control_key(&key, "give", 0);
+        ControlRequest::Give { grant, principal, key }
+    } else {
+        let key = control_key(&key, "take", 0);
+        ControlRequest::Take { grant, principal, key }
+    })
 }
 
 fn platform_reply(reply: Option<&[u8]>) -> Option<PlatformReply> {
@@ -1504,16 +1496,12 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::AnswerHold { app, proposal } => {
-                let (bundle, held_for) = answer_of(body)?;
-                Job::AnswerHold {
-                    app,
-                    proposal,
-                    bundle,
-                    held_for,
-                    key,
-                }
-            }
+            Route::AnswerHold { app, proposal } => Job::AnswerHold {
+                app,
+                proposal,
+                bundle: bundle_of(body)?,
+                key,
+            },
             Route::ChangeGrant { app, gives, tenant } => {
                 let (holder, issuer, grant) = grant_of(body)?;
                 let platform = match (tenant, &holder) {
@@ -1851,26 +1839,29 @@ impl Api {
                 Self::ask_its_log(&caller, app, at)
             }
             Job::AskDecision { app, asked, record } => {
-                let at = At::AppToAsk {
-                    principal: caller.principal.clone(),
+                let principal = caller.principal.clone();
+                let asked = Box::new(ControlRequest::AskDecision {
                     asked,
                     record,
-                };
-                Self::ask_its_log(&caller, app, at)
+                    principal,
+                });
+                Self::ask_its_log(&caller, app, to_control(asked, At::ControlAsked))
             }
             Job::AnswerHold {
                 app,
                 proposal,
                 bundle,
-                held_for,
                 key,
             } => {
-                let at = At::AppToAnswer {
-                    principal: caller.principal.clone(),
-                    answer: (proposal, bundle, held_for),
+                let principal = caller.principal.clone();
+                let key = control_key(&key, "answer", 0);
+                let asked = Box::new(ControlRequest::AnswerHold {
+                    proposal,
+                    bundle,
+                    principal,
                     key,
-                };
-                Self::ask_its_log(&caller, app, at)
+                });
+                Self::ask_its_log(&caller, app, to_control(asked, At::ControlAsked))
             }
             Job::ChangeGrant {
                 app,
@@ -2065,16 +2056,8 @@ impl Api {
                 self.heard_pointer_of_move(control_reply(reply), moving, &actors, now_ms)
             }
             At::Moving(moving) => Self::heard_of_task(ended, *moving),
-            At::AppToAsk {
-                principal,
-                asked,
-                record,
-            } => Self::heard_app_to_ask(platform_reply(reply), principal, asked, record),
-            At::AskedDecision => Self::heard_ask(control_reply(reply)),
-            At::AppToAnswer { principal, answer, key } => {
-                Self::heard_app_to_answer(platform_reply(reply), principal, answer, &key)
-            }
-            At::AnsweredHold => Self::heard_hold_answer(control_reply(reply)),
+            At::AppToControl { asked, then } => Self::heard_app_to_control(platform_reply(reply), &asked, *then),
+            At::ControlAsked => Self::heard_asked(control_reply(reply)),
             At::HolderBySubject {
                 caller,
                 subject,
@@ -2089,7 +2072,6 @@ impl Api {
                     None => done(unavailable()),
                 },
             },
-            At::AppToChangeGrant { change } => Self::heard_app_to_change_grant(platform_reply(reply), change),
             At::TenantOfGrant { asked } => self.heard_tenant_of_grant(platform_reply(reply), asked),
             At::HolderInTenant { asked, log } => self.heard_holder_in_tenant(platform_reply(reply), asked, log),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
@@ -2362,7 +2344,6 @@ impl Api {
             check_only,
             wait_ms,
             refused_at: None,
-            held: None,
             source,
         };
         let control = proposing.control.clone();
@@ -2489,14 +2470,6 @@ impl Api {
         }
         // The caller hears the whole refusal: the step that refused the bundle, or the rule it rejected by its name.
         proposing.refused_at = verdict.and_then(VerdictRecord::refusal);
-        proposing.held = verdict.filter(|verdict| !verdict.holds.is_empty()).map(|verdict| {
-            let holds: Vec<String> = verdict
-                .holds
-                .iter()
-                .map(|hold| format!("{}: {}", hold.held_for.word(), hold.why))
-                .collect();
-            holds.join("; ")
-        });
         // What the control actor decides the end on, a text its making bounds (`VerdictRecord::deciding`); the whole
         // record stays in the admission store, and the caller hears the whole refusal (`refused_at` above).
         let text = verdict.map(|verdict| verdict.deciding().text());
@@ -2537,15 +2510,12 @@ impl Api {
             }
             // Held back for an answer (S-EVOLVE-06): the caller asks again under its key once it is answered, and
             // its deploy goes on then.
-            AdmissionOutcome::Held { waits_on } => {
-                let words: Vec<&str> = waits_on.iter().map(|held_for| held_for.word()).collect();
-                let mut fields = vec![
+            AdmissionOutcome::Held => {
+                let fields = [
                     ("code", quoted("held_for_approval")),
                     ("bundle", quoted(&proposing.hash)),
                     ("proposal", proposing.position.to_string()),
-                    ("held_for", quoted(&words.join(" "))),
                 ];
-                fields.extend(proposing.held.as_deref().map(|why| ("why", quoted(why))));
                 done(answer(Status::Accepted, &fields))
             }
             AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
@@ -2628,54 +2598,24 @@ impl Api {
         Self::ask_control(&control, &ControlRequest::Pointer, at(actors))
     }
 
-    fn heard_app_to_ask(reply: Option<PlatformReply>, principal: Principal, asked: Asked, record: OpaqueId) -> Turn {
+    /// What the platform log said of the app a request is for: its control actor is asked this.
+    fn heard_app_to_control(reply: Option<PlatformReply>, asked: &ControlRequest, then: At) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
             Err(turn) => return turn,
         };
-        let ask = ControlRequest::AskDecision {
-            asked,
-            record,
-            principal,
-        };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ask, At::AskedDecision)
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), asked, then)
     }
 
-    fn heard_app_to_answer(
-        reply: Option<PlatformReply>,
-        principal: Principal,
-        (proposal, bundle, held_for): (u64, String, HeldFor),
-        key: &str,
-    ) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        let answer = ControlRequest::AnswerHold {
-            proposal,
-            bundle,
-            held_for,
-            principal,
-            key: control_key(key, "answer", 0),
-        };
-        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &answer, At::AnsweredHold)
-    }
-
-    /// An answer to a hold, journaled: its position. The proposal's own caller deploys it, asking again under its key.
-    fn heard_hold_answer(reply: Option<ControlReply>) -> Turn {
-        match reply {
-            Some(ControlReply::Committed { position }) => {
-                done(answer(Status::Done, &[("answered", position.to_string())]))
-            }
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
-        }
-    }
-
-    fn heard_ask(reply: Option<ControlReply>) -> Turn {
+    /// A decision filed, or an answer to a hold journaled (whose proposal's own caller deploys it, asking again under
+    /// its key): its id, or its position.
+    fn heard_asked(reply: Option<ControlReply>) -> Turn {
         match reply {
             Some(ControlReply::DecisionWaits { decision }) => {
                 done(answer(Status::Done, &[("decision", decision.to_string())]))
+            }
+            Some(ControlReply::Committed { position }) => {
+                done(answer(Status::Done, &[("answered", position.to_string())]))
             }
             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
             Some(_) | None => done(unavailable()),
@@ -2695,13 +2635,8 @@ impl Api {
             expiry,
             ..GrantAsked::of(holder, what)
         };
-        let change = Box::new(GrantChanging {
-            gives,
-            grant,
-            key,
-            principal: caller.principal.clone(),
-        });
-        Self::ask_its_log(caller, app, At::AppToChangeGrant { change })
+        let change = grant_change(gives, grant, key, caller.principal.clone());
+        Self::ask_its_log(caller, app, to_control(change, At::GrantChanged))
     }
 
     fn heard_tenant_of_grant(&self, reply: Option<PlatformReply>, asked: Box<PlatformGranting>) -> Turn {
@@ -2768,38 +2703,8 @@ impl Api {
             expiry,
             ..GrantAsked::of(holder, what)
         };
-        let change = Box::new(GrantChanging {
-            gives,
-            grant,
-            key,
-            principal,
-        });
-        Self::ask_log_of_app(log, app, At::AppToChangeGrant { change })
-    }
-
-    fn heard_app_to_change_grant(reply: Option<PlatformReply>, change: Box<GrantChanging>) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        Self::change_grant(*change, &format!("{actors}{CONTROL_ACTOR}"))
-    }
-
-    fn change_grant(change: GrantChanging, control: &str) -> Turn {
-        let GrantChanging {
-            gives,
-            grant,
-            key,
-            principal,
-        } = change;
-        let asked = if gives {
-            let key = control_key(&key, "give", 0);
-            ControlRequest::Give { grant, principal, key }
-        } else {
-            let key = control_key(&key, "take", 0);
-            ControlRequest::Take { grant, principal, key }
-        };
-        Self::ask_control(control, &asked, At::GrantChanged)
+        let change = grant_change(gives, grant, key, principal);
+        Self::ask_log_of_app(log, app, to_control(change, At::GrantChanged))
     }
 
     fn heard_grant_change(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
@@ -3558,7 +3463,7 @@ impl Api {
                     AdmissionOutcome::Running => ("running", None),
                     AdmissionOutcome::Admitted => ("admitted", None),
                     AdmissionOutcome::Refused { why } => ("refused", Some(why.as_str())),
-                    AdmissionOutcome::Held { .. } => ("held", None),
+                    AdmissionOutcome::Held => ("held", None),
                     AdmissionOutcome::Unknown => ("unknown", None),
                 };
                 let mut fields = vec![("admission", quoted(word))];

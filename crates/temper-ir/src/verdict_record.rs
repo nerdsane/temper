@@ -292,37 +292,6 @@ pub struct ModuleReviews {
     pub refused: Option<ReviewRefusal>,
 }
 
-/// Who answers a version an evolution step holds back (S-EVOLVE-06): the app's approver (S-POLICY-10), for a change
-/// that is not additive. Its words are those a record's line holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum HeldFor {
-    Approver,
-}
-
-impl HeldFor {
-    #[must_use]
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Approver => "approver",
-        }
-    }
-
-    #[must_use]
-    pub fn from_word(word: &str) -> Option<Self> {
-        match word {
-            "approver" => Some(Self::Approver),
-            _ => None,
-        }
-    }
-}
-
-/// What an evolution step holds a version back for: who answers it, and what of the version it answers for.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hold {
-    pub held_for: HeldFor,
-    pub why: String,
-}
-
 /// One journaled verdict on a whole bundle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerdictRecord {
@@ -335,10 +304,10 @@ pub struct VerdictRecord {
     /// The version the evolution check compared the bundle with, by its hash in hex, the one its `parent` file names:
     /// none for a first version, or for a bundle refused before that step ran (S-EVOLVE-02, S-EVOLVE-03).
     pub compared_with: Option<String>,
-    /// What the evolution step holds the bundle back for, each by who answers it (S-EVOLVE-06): a verdict that holds
-    /// one back admits it only once each is answered, which the app's control actor journals. None for a version that
-    /// goes over its parent with no approval, or for one refused.
-    pub holds: Vec<Hold>,
+    /// The evolution step holds the bundle back for the app's approver (S-EVOLVE-06, S-POLICY-10), a version that is
+    /// not additive: a verdict that holds one back admits it only once the approver answers, which the app's control
+    /// actor journals. Its line is `held-for approver`, which a node of an earlier release reads as no verdict.
+    pub held: bool,
     pub basis: Basis,
     /// The app's policy sheet (S-POLICY-08), line by line, as admission rendered it from the bundle's IR. A bundle the
     /// loader refused has none.
@@ -407,8 +376,8 @@ impl VerdictRecord {
         if let Some(parent) = &self.compared_with {
             line(&mut text, "compared-with", parent)?;
         }
-        for hold in &self.holds {
-            line(&mut text, "held-for", &format!("{} {}", hold.held_for.word(), hold.why))?;
+        if self.held {
+            line(&mut text, "held-for", "approver")?;
         }
         for read in &self.log_positions {
             let actor = read.actor.to_string();
@@ -498,14 +467,7 @@ impl VerdictRecord {
             rules: Vec::new(),
             log_positions: Vec::new(),
             compared_with: self.compared_with.clone(),
-            holds: self
-                .holds
-                .iter()
-                .map(|hold| Hold {
-                    held_for: hold.held_for,
-                    why: cut(&hold.why),
-                })
-                .collect(),
+            held: self.held,
             basis: Basis {
                 trusted_base: all(&self.basis.trusted_base),
                 not_yet_proven: all(&self.basis.not_yet_proven),
@@ -573,7 +535,7 @@ impl VerdictRecord {
             rules: Vec::new(),
             log_positions: Vec::new(),
             compared_with: None,
-            holds: Vec::new(),
+            held: false,
             basis: Basis::default(),
             sheet: Vec::new(),
             published: Vec::new(),
@@ -606,13 +568,7 @@ impl VerdictRecord {
                     Hash::of_hex(value)?;
                     record.compared_with = Some(value.to_string());
                 }
-                "held-for" => {
-                    let (held_for, why) = value.split_once(' ')?;
-                    record.holds.push(Hold {
-                        held_for: HeldFor::from_word(held_for)?,
-                        why: why.to_string(),
-                    });
-                }
+                "held-for" if value == "approver" => record.held = true,
                 "tool" => {
                     let mut parts = value.split(' ');
                     basis.pinned_tools.push(PinnedTool {

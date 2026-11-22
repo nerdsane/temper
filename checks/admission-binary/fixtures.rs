@@ -398,7 +398,7 @@ fn record(bundle: &str, versions: Versions, rules: &[(&str, RuleOutcome)]) -> Ve
             .collect(),
         log_positions: Vec::new(),
         compared_with: None,
-        holds: Vec::new(),
+        held: false,
         basis: basis(),
         sheet: Vec::new(),
         published: Vec::new(),

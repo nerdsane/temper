@@ -8,7 +8,8 @@
 //! admission journals on it holds it back for the app's approver, and the API tells its proposer it waits there,
 //! `held_for_approval`, naming its proposal. Each answer is then asked under the faults, and each is judged by what the
 //! control actor told it:
-//! - the proposer's own answer is refused `own_request`: no one approves what they asked (S-POLICY-05);
+//! - the proposer's own answer, and one by an agent acting for the proposer, are refused `own_request`: no one
+//!   approves what they asked, nor does an agent acting for the same person (S-POLICY-05);
 //! - another person's, who holds no approver grant, is refused `not_its_answerer`;
 //! - once the platform gives that person the app's approver grant, their answer naming another bundle's hash is
 //!   refused `not_that_content`, since an approval names exactly what it allows;
@@ -28,7 +29,6 @@
 //! route = "dst"
 
 use temper_api::ApiAnswer;
-use temper_ir::verdict_record::{HeldFor, Hold};
 use temper_sim::Failure;
 
 use super::apps::{self, Loaded, Place};
@@ -49,24 +49,36 @@ const PROPOSE_AND_DEPLOY: &str = "
     { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
 /// The second version's statement in place of the counter's: a person may no longer stop a counter.
 const NO_STOP: &str = r#"what: MovesOf({ record: "Counter", moves: ["start", "bump"] }), when: Always },"#;
-/// What the second version is held back for, in the evolution step's words.
-const NOT_ADDITIVE: &str = "this version is not additive: a policy statement of the old version is removed or changed";
 
 /// The run, its suite's apps installed before the seed's faults and those faults then begun.
 pub fn run_of(seed: u64) -> Result<Run, Ending> {
     Run::start_set_up_before_the_faults(seed, vec![])
 }
 
-/// Who signs a request: the issuer, the audience and the subject.
-type Signer = (Issuer, String, String);
+/// Who signs a request: the issuer, the audience, the subject and, for an agent acting for that subject, its program.
+type Signer = (Issuer, String, String, Option<String>);
 
 pub fn held(run: &mut Run) -> Result<(), Failure> {
     let Some(made) = run.made.first().cloned() else {
         return Err(failed(run, "nothing tested: the run made no tenant".to_owned()));
     };
-    let person = |at: usize| (made.issuer.clone(), AUDIENCE.to_owned(), person_of(at, &made.tenant));
+    let person = |at: usize| {
+        (
+            made.issuer.clone(),
+            AUDIENCE.to_owned(),
+            person_of(at, &made.tenant),
+            None,
+        )
+    };
     let (proposer, other) = (person(0), person(1));
-    let platform = (run.platform.clone(), "platform".to_owned(), "operator".to_owned());
+    // An agent acting for the proposer, as the storm's agents act for a person: its program named in the credential.
+    let agent = (
+        proposer.0.clone(),
+        proposer.1.clone(),
+        proposer.2.clone(),
+        Some(format!("agent-of-{}", made.tenant)),
+    );
+    let platform = (run.platform.clone(), "platform".to_owned(), "operator".to_owned(), None);
     let made_app = to_an_end(
         run,
         &proposer,
@@ -106,7 +118,6 @@ pub fn held(run: &mut Run) -> Result<(), Failure> {
     let Some(proposal) = proposed
         .as_ref()
         .filter(|answer| front::said(answer, "code").as_deref() == Some("held_for_approval"))
-        .filter(|answer| front::said(answer, "held_for").as_deref() == Some(HeldFor::Approver.word()))
         .and_then(|answer| front::number(answer, "proposal"))
     else {
         return Err(failed(
@@ -118,9 +129,15 @@ pub fn held(run: &mut Run) -> Result<(), Failure> {
         ));
     };
     let answers = format!("/apps/{id}/bundles/{proposal}/answers");
-    let answering = |bundle: &str| format!(r#"{{"bundle":"{bundle}","held_for":"approver"}}"#);
+    let answering = |bundle: &str| format!(r#"{{"bundle":"{bundle}"}}"#);
     let refused = [
         ("the proposer's own answer", &proposer, &second.hash, "own_request"),
+        (
+            "an answer by an agent acting for the proposer",
+            &agent,
+            &second.hash,
+            "own_request",
+        ),
         (
             "an answer by a person who is not the app's approver",
             &other,
@@ -208,19 +225,15 @@ fn versions() -> Result<(Loaded, Loaded), String> {
                 .then(|| text.replacen(MOVES, &format!("{MOVES}{PROPOSE_AND_DEPLOY}"), 1))
         },
         None,
-        vec![],
+        false,
     )?;
-    let held = Hold {
-        held_for: HeldFor::Approver,
-        why: NOT_ADDITIVE.to_owned(),
-    };
     let second = apps::counter_edited(
         |text| {
             text.contains(MOVES)
                 .then(|| text.replacen(MOVES, &format!("{NO_STOP}{PROPOSE_AND_DEPLOY}"), 1))
         },
         Some(&first.hash),
-        vec![held],
+        true,
     )?;
     Ok((first, second))
 }
@@ -273,7 +286,7 @@ fn to_an_end(
 /// One ask of this request, signed as `signer` at each try, after a lease of the run if it is not the first.
 fn once(
     run: &mut Run,
-    (issuer, audience, subject): &Signer,
+    (issuer, audience, subject, program): &Signer,
     (method, path, key): (&str, &str, &str),
     body: &str,
     at: usize,
@@ -282,10 +295,14 @@ fn once(
         let (every, lease_ms) = (run.swarm.nodes.clone(), run.sim.lease_ms());
         run.sim.pass(lease_ms, &every, &mut run.judge)?;
     }
-    let (issuer, audience, subject) = (issuer.clone(), audience.clone(), subject.clone());
+    let (issuer, audience, subject, program) = (issuer.clone(), audience.clone(), subject.clone(), program.clone());
     let (method, path, key, body) = (method.to_owned(), path.to_owned(), key.to_owned(), body.to_owned());
     let signed = move |now_ms: u64| {
-        let credential = issuer.signed(&Claims::of(&audience, &subject, now_ms));
+        let claims = Claims::of(&audience, &subject, now_ms);
+        let credential = issuer.signed(&match &program {
+            Some(program) => claims.by_program(program),
+            None => claims,
+        });
         if method == "GET" {
             front::get(&path, Some(&credential))
         } else {
