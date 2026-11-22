@@ -2752,6 +2752,7 @@ fn caller_tag(kind: CallerKind) -> u8 {
         CallerKind::App => b'c',
         CallerKind::Platform => b'd',
         CallerKind::Anonymous => b'e',
+        CallerKind::Hook => b'f',
     }
 }
 
@@ -3231,6 +3232,7 @@ impl<'a> Reader<'a> {
             b'c' => CallerKind::App,
             b'd' => CallerKind::Platform,
             b'e' => CallerKind::Anonymous,
+            b'f' => CallerKind::Hook,
             _ => return None,
         })
     }
