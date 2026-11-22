@@ -169,7 +169,11 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/status/mod.rs", "a_status_wait_hears_its_apps_adoption"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
-                                                ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit")},
+                                                ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
+                                                # A version held for its app's approver (task t-v2-approver-move,
+                                                # focus-temper-v2, Forum a Forum post, 22 November).
+                                                ("scenarios/lists/approver.rs",
+                                                 "a_held_version_waits_for_its_approver")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

@@ -45,6 +45,7 @@ use crate::{Ending, Entry};
 use temper_sim::Failure;
 
 mod after_reads;
+mod approver;
 mod checkpoints;
 mod converges;
 mod passes;
@@ -90,6 +91,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_pinned_ref_names_one_commit",
         run: sources::a_pinned_ref_names_one_commit,
+    },
+    Entry {
+        name: "a_held_version_waits_for_its_approver",
+        run: approver::a_held_version_waits_for_its_approver,
     },
 ];
 

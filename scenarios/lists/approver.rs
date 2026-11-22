@@ -19,10 +19,14 @@
 //! bundle, and the proposal reads back admitted. A decision its proposer asks of the app twice is filed once. Every invariant judges every step, so no pointer moves to the held
 //! version before its answer (`a_deploy_flips_from_its_parent` holds a flip only to a proposal whose row says admitted).
 //!
-//! Each request is asked under the seed's faults, under its one key, by the client's tries, and asked again a lease
-//! later while no try was told an end (a 503, or one still under way), at most `ASKS` times. The held proposal's own
-//! answer is under way, 202, so its first ask is taken whatever its status, and judged by its code. A seed that tells
-//! one no end says "nothing tested" and fails.
+//! Each request is asked under its one key, by the client's tries, and asked again a lease later while no try was told
+//! an end (a 503, or one still under way): `ASKS` times under the seed's faults, then `ASKS` times more once the run is
+//! quiet. The first answer that ends it is judged at once, faults or not; a 503 says nothing of the hold, so it waits for
+//! liveness, which is held only after the faults (t-v2-dst-liveness, Sesh and Rita, hub chat, 21 November 2026: safety
+//! is judged under the faults, liveness after them, within the quiet phase's bound). The held proposal's own answer is
+//! under way, 202, so it ends at a hold too, told apart from a running admission by its code. A request no front ends
+//! in all those asks fails as not live. Seed 0 at 075f7726: the approver's wrong-hash answer was told no end on all 8
+//! asks under the faults.
 //!
 //! check = "a_held_version_waits_for_its_approver"
 //! covers = ["S-POLICY-05"]
@@ -31,14 +35,16 @@
 use temper_api::ApiAnswer;
 use temper_sim::Failure;
 
-use super::apps::{self, Loaded, Place};
-use super::caller::{Claims, Issuer};
-use super::front;
-use super::storm::{AUDIENCE, Run, person_of};
+use super::failure_of as failed;
 use crate::Ending;
 use crate::client::To;
+use crate::suite::apps::{self, Loaded, Place};
+use crate::suite::caller::{Claims, Issuer};
+use crate::suite::front;
+use crate::suite::storm::{AUDIENCE, Run, person_of};
 
-/// How many times a request is asked under its key, a lease apart, while none was told an end.
+/// How many times a request is asked under its key, a lease apart, while none was told an end: so many under the
+/// faults, and so many again once the run is quiet.
 const ASKS: usize = 8;
 /// The counter's one statement, as its text writes it, which the first version keeps and the second changes.
 const MOVES: &str = r#"what: MovesOf({ record: "Counter", moves: ["start", "bump", "stop"] }), when: Always },"#;
@@ -50,15 +56,22 @@ const PROPOSE_AND_DEPLOY: &str = "
 /// The second version's statement in place of the counter's: a person may no longer stop a counter.
 const NO_STOP: &str = r#"what: MovesOf({ record: "Counter", moves: ["start", "bump"] }), when: Always },"#;
 
-/// The run, its suite's apps installed before the seed's faults and those faults then begun.
-pub fn run_of(seed: u64) -> Result<Run, Ending> {
-    Run::start_set_up_before_the_faults(seed, vec![])
+/// The run, its suite's apps installed before the seed's faults and those faults then begun; the version held and
+/// answered under them, each request held to an end once the run is quiet if no front ended it under them; and the
+/// invariants' last look.
+pub fn a_held_version_waits_for_its_approver(seed: u64) -> Ending {
+    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let failure = held(&mut run).err();
+    run.ended(failure)
 }
 
 /// Who signs a request: the issuer, the audience, the subject and, for an agent acting for that subject, its program.
 type Signer = (Issuer, String, String, Option<String>);
 
-pub fn held(run: &mut Run) -> Result<(), Failure> {
+fn held(run: &mut Run) -> Result<(), Failure> {
     let Some(made) = run.made.first().cloned() else {
         return Err(failed(run, "nothing tested: the run made no tenant".to_owned()));
     };
@@ -266,7 +279,7 @@ fn versions() -> Result<(Loaded, Loaded), String> {
 
 fn told(answer: Option<&ApiAnswer>) -> String {
     answer.map_or_else(
-        || "no end".to_owned(),
+        || format!("told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"),
         |answer| format!("{} {}", answer.status, String::from_utf8_lossy(&answer.body)),
     )
 }
@@ -281,27 +294,35 @@ fn refused_with(run: &Run, (what, code): (&str, &str), answer: Option<&ApiAnswer
 /// A request asked again a lease later while no try was told an end or a hold: for the held proposal, whose own answer
 /// is under way (202) as a running admission's is, and told apart from it by its code.
 fn asked(run: &mut Run, signer: &Signer, ask: (&str, &str, &str), body: &str) -> Result<Option<ApiAnswer>, Failure> {
-    for at in 0..ASKS {
-        if let Some(answer) = once(run, signer, ask, body, at)? {
-            let running = front::said(&answer, "code").as_deref() == Some("admission_running");
-            if !front::unavailable(&answer) && !running {
-                return Ok(Some(answer));
-            }
-        }
-    }
-    Ok(None)
+    until_it_ends(run, signer, ask, body, |answer| {
+        front::said(answer, "code").as_deref() != Some("admission_running")
+    })
 }
 
-/// A request asked again a lease later while no try was told an end, at most `ASKS` times: the first end it was told.
+/// A request asked again a lease later while no try was told an end: the first end it was told.
 fn to_an_end(
     run: &mut Run,
     signer: &Signer,
     ask: (&str, &str, &str),
     body: &str,
 ) -> Result<Option<ApiAnswer>, Failure> {
-    for at in 0..ASKS {
+    until_it_ends(run, signer, ask, body, |answer| !front::under_way(answer))
+}
+
+/// The first answer that is no 503 and `ends` it, asked `ASKS` times under the faults and `ASKS` more once quiet.
+fn until_it_ends(
+    run: &mut Run,
+    signer: &Signer,
+    ask: (&str, &str, &str),
+    body: &str,
+    ends: impl Fn(&ApiAnswer) -> bool,
+) -> Result<Option<ApiAnswer>, Failure> {
+    for at in 0..2 * ASKS {
+        if at == ASKS {
+            run.sim.quiet(&mut run.judge)?;
+        }
         if let Some(answer) =
-            once(run, signer, ask, body, at)?.filter(|answer| !front::unavailable(answer) && !front::under_way(answer))
+            once(run, signer, ask, body, at)?.filter(|answer| !front::unavailable(answer) && ends(answer))
         {
             return Ok(Some(answer));
         }
@@ -336,13 +357,4 @@ fn once(
         }
     };
     run.at_a_front(To::Any, None, Box::new(signed))
-}
-
-fn failed(run: &Run, message: String) -> Failure {
-    Failure {
-        seed: run.swarm.seed,
-        transition: run.sim.world().transition(),
-        message,
-        trace: run.sim.trace_hash(),
-    }
 }
