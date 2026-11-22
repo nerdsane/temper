@@ -10,10 +10,9 @@ const USAGE: &str = "usage: temper-source <git directory> <branch, tag or commit
                      temper-source <https URL of a git repository> <commit id> <the bundle's directory in it> <git \
                      credentials file> <a directory that is not there yet>: it says what it pinned, the hash it claims, \
                      and the bundle's bytes in hex";
-/// A remote repository is read over HTTPS alone (Tensorlake Git, decision 190).
-const REMOTE: &str = "https://";
-
 /// A git repository: a directory on this machine, or one reached over HTTPS and copied whole into a new directory first.
+/// Which one it is, is how it was asked for: a remote comes with its credentials file and the new directory, and git
+/// reads it over HTTPS alone (Tensorlake Git, decision 190), so a locator that names anything else is refused by git.
 struct GitDirectory {
     git: String,
     /// For a remote repository: the git credentials file (`git credential-store`'s form) that holds a read-only token
@@ -61,12 +60,7 @@ impl GitDirectory {
     /// out trees a commit shares with its parent on Tensorlake Git, and it refuses a want by object id, so a commit is
     /// had only through a branch that holds it. Git checks each object against its id as it comes. Its credentials come
     /// from the operator's file, never an argument or the environment; it follows no redirect and speaks only HTTPS.
-    fn copied(&self, url: &str, version: &str) -> Result<String, NotResolved> {
-        let Some((credentials, into)) = &self.remote else {
-            return Err(not_resolved(format!(
-                "{url} is remote, and no credentials file and new directory were given"
-            )));
-        };
+    fn copied(&self, url: &str, version: &str, (credentials, into): &(String, String)) -> Result<String, NotResolved> {
         if !names_a_pin(&format!("git {url} . {version}")) {
             return Err(not_resolved(format!(
                 "{version} is not a whole commit id, and a remote's branch or tag can move: only an id is pinned"
@@ -93,15 +87,13 @@ impl GitDirectory {
 
 impl AppSource for GitDirectory {
     fn resolve(&self, asked: &SourceRef) -> Result<Resolved, NotResolved> {
-        let remote = asked.locator.starts_with(REMOTE);
-        let copy = if remote {
-            Some(self.copied(&asked.locator, &asked.version)?)
-        } else {
-            None
+        let copy = match &self.remote {
+            Some(remote) => Some(self.copied(&asked.locator, &asked.version, remote)?),
+            None => None,
         };
         let at = copy.as_deref().unwrap_or(&asked.locator);
         let mut locator = self.line(&["-C", at, "rev-parse", "--absolute-git-dir"])?;
-        if remote {
+        if copy.is_some() {
             locator.clone_from(&asked.locator);
         }
         let promised = self.ran(&["-C", at, "config", "--get-regexp", PROMISOR])?;

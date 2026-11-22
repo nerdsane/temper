@@ -270,16 +270,22 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
         .iter()
         .filter_map(served_by)
         .max_by_key(|serving| serving.control_position);
-    // Each node that holds any of its actors, by what it serves the app under. With none holding any, what the node
-    // holding its control actor has adopted, if that was asked, both its bundle and its position, and none at position
-    // zero, where nothing is deployed; or else whatever the latest any node serves.
+    // Each node that holds any of its actors, by what it serves the app under. With none holding any, the later of what
+    // the node holding its control actor has adopted, if that was asked, both its bundle and its position, and none at
+    // position zero, where nothing is deployed, and the latest any of these nodes serves; or else that latest. Each is a
+    // reply of the control actor's that a node adopted, so neither names a position its log has not recorded (decision
+    // 221: a node a status wait is held on adopts for it, DST-FINDINGS 252).
     let held_under: Vec<Option<u64>> = nodes
         .iter()
         .filter(holds_any)
         .map(|node| served_by(node).map(|serving| serving.control_position))
         .collect();
     let named = match adopted {
-        Some(adopted) if held_under.is_empty() => Some(adopted).filter(|one| one.control_position > 0),
+        Some(adopted) if held_under.is_empty() => Some(adopted)
+            .filter(|one| one.control_position > 0)
+            .into_iter()
+            .chain(latest_served)
+            .max_by_key(|serving| serving.control_position),
         Some(_) | None => latest_served,
     };
     let bundle = named.map(|serving| serving.bundle.clone());

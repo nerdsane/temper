@@ -112,7 +112,10 @@ pub fn metadata(app: &App, id: &str) -> Option<String> {
     for action in requestable(app) {
         let record = format!("{UNDER_THE_ALIAS}{}", action.record.as_str());
         schema.push(csdl_action(action, &record)?);
-        if matches!(action.sources, Sources::Absent | Sources::Opening(_)) {
+        if matches!(
+            action.sources,
+            Sources::Absent | Sources::Imported | Sources::Opening(_)
+        ) {
             schema.push(csdl_action(action, &format!("Collection({record})"))?);
         }
     }
@@ -419,7 +422,10 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
         if let Some(sentence) = &action.sentence {
             fields.push(("description", text(&sentence.0)));
         }
-        let opening = matches!(action.sources, Sources::Absent | Sources::Opening(_));
+        let opening = matches!(
+            action.sources,
+            Sources::Absent | Sources::Imported | Sources::Opening(_)
+        );
         fields.push(("x-temper-first-move", Json::Bool(opening)));
         paths.push((
             format!("/tdata/{set}('{{id}}')/{UNDER_THE_ALIAS}{name}"),

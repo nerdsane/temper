@@ -101,7 +101,9 @@ impl Authority {
 pub(crate) fn holds_the_grants_of(who: &Principal) -> Option<&OpaqueId> {
     match who.kind() {
         CallerKind::AgentForPerson => who.person(),
-        CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => Some(who.id()),
+        CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => {
+            Some(who.id())
+        }
     }
 }
 

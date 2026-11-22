@@ -9,8 +9,8 @@ use temper_ir::kinds::action::{
 };
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier, VerifierKind,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -1069,6 +1069,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     ) -> Result<Action, Refusal> {
         let name = self.lowering.wire(index, one.name, one.span)?;
         let sources = match &one.from {
+            None if one.imported => Sources::Imported,
             None => Sources::Absent,
             Some(statuses) => {
                 let mut from = Vec::new();
@@ -2833,24 +2834,19 @@ impl<'p, 'a> Reading<'p, 'a> {
                 return self.not_literal(index, item.span, "doors");
             };
             made.push(match form {
-                "RouteDoor" => {
-                    let (record, action) =
-                        self.move_of_any_module(index, self.literal_text(index, payload, "move")?, payload.span)?;
-                    let Some(record) = record else {
-                        let named = self.literal_text(index, payload, "move")?;
-                        return self.refuse_named(index, payload.span, Reason::MissingDeclaration, named);
-                    };
-                    Door::Route(Route {
-                        name: self.literal_name(index, payload, "name")?,
-                        path: (self.literal_text(index, payload, "path")?.to_string()).into(),
-                        verifier: Verifier {
-                            kind: self.read_verifier_kind(index, payload)?,
-                            key: self.literal_name(index, payload, "key")?,
-                        },
-                        record,
-                        action,
-                    })
-                }
+                "RouteDoor" => Door::Route(Route {
+                    name: self.literal_name(index, payload, "name")?,
+                    path: (self.literal_text(index, payload, "path")?.to_string()).into(),
+                    verifier: Verifier {
+                        kind: self.read_verifier_kind(index, payload)?,
+                        key: self.literal_name(index, payload, "key")?,
+                    },
+                    event_id: match self.literal_option(index, payload, "event_id")? {
+                        Some(inner) => Some(self.read_hook_part(index, inner)?),
+                        None => None,
+                    },
+                    moves: self.read_hook_moves(index, payload)?,
+                }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
                     place: self.read_key_place(index, payload)?,
@@ -2863,14 +2859,88 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
-        let word = self.literal_text(index, payload, "verifier")?;
-        match VerifierKind::SHIPPED.into_iter().find(|kind| kind.word() == word) {
-            Some(kind) => Ok(kind),
-            None => {
-                let said = self.literal_field(index, payload, "verifier")?;
-                self.refuse_named(index, said.span, Reason::VerifierNotShipped, word)
+        let said = self.literal_field(index, payload, "verifier")?;
+        match constructor_of(said) {
+            Some(("SignedBody", Some(inner))) => {
+                let digest = match constructor_of(self.literal_field(index, inner, "digest")?) {
+                    Some(("HmacSha256", None)) => Digest::Sha256,
+                    Some(("HmacSha1", None)) => Digest::Sha1,
+                    _ => return self.not_literal(index, inner.span, "digest"),
+                };
+                let signed_time = match self.literal_option(index, inner, "signed_time")? {
+                    Some(part) => Some(self.read_hook_part(index, part)?),
+                    None => None,
+                };
+                Ok(VerifierKind::RequestSignature {
+                    digest,
+                    prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
+                    signed_time,
+                })
             }
+            Some(("SharedToken", None)) => Ok(VerifierKind::Token),
+            _ => self.not_literal(index, said.span, "verifier"),
         }
+    }
+
+    fn read_hook_part(&self, index: usize, part: &'a Expr<'a>) -> Result<Part, Refusal> {
+        match constructor_of(part) {
+            Some(("FromHeader", Some(inner))) => match text_of(inner) {
+                Some(text) => Ok(Part::Header(text.to_string().into())),
+                None => self.not_literal(index, inner.span, "part"),
+            },
+            Some(("FromBody", Some(inner))) => match text_of(inner) {
+                Some(text) => Ok(Part::Body(text.to_string().into())),
+                None => self.not_literal(index, inner.span, "part"),
+            },
+            _ => self.not_literal(index, part.span, "part"),
+        }
+    }
+
+    fn read_hook_moves(&self, index: usize, payload: &'a Expr<'a>) -> Result<Vec<HookMove>, Refusal> {
+        let moves = self.literal_field(index, payload, "moves")?;
+        let Some(items) = list_items(moves) else {
+            return self.not_literal(index, moves.span, "moves");
+        };
+        let mut made = Vec::new();
+        for item in items {
+            let named = self.literal_text(index, item, "move")?;
+            let (record, action) = self.move_of_any_module(index, named, item.span)?;
+            let Some(record) = record else {
+                return self.refuse_named(index, item.span, Reason::MissingDeclaration, named);
+            };
+            let when = self.literal_field(index, item, "when")?;
+            let Some(conditions) = list_items(when) else {
+                return self.not_literal(index, when.span, "when");
+            };
+            let mut kept = Vec::new();
+            for condition in conditions {
+                kept.push(PartIs {
+                    part: self.read_hook_part(index, self.literal_field(index, condition, "part")?)?,
+                    is: self.literal_text(index, condition, "is")?.to_string().into(),
+                });
+            }
+            let inputs = self.literal_field(index, item, "inputs")?;
+            let Some(fields) = list_items(inputs) else {
+                return self.not_literal(index, inputs.span, "inputs");
+            };
+            let mut read = SortedMap::new();
+            for field in fields {
+                let name = self.literal_name(index, field, "field")?;
+                let part = self.read_hook_part(index, self.literal_field(index, field, "part")?)?;
+                if read.insert(name, part).is_some() {
+                    let said = self.literal_text(index, field, "field")?;
+                    return self.refuse_named(index, field.span, Reason::RepeatedName, said);
+                }
+            }
+            made.push(HookMove {
+                when: kept,
+                record,
+                action,
+                id: self.read_hook_part(index, self.literal_field(index, item, "id")?)?,
+                inputs: read,
+            });
+        }
+        Ok(made)
     }
 
     fn read_text_forms(&self, index: usize, record: &Name) -> Result<Vec<Door>, Refusal> {
@@ -3277,6 +3347,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             "CallerApp" => Who::Caller(CallerKind::App),
             "CallerPlatform" => Who::Caller(CallerKind::Platform),
             "CallerAnonymous" => Who::Caller(CallerKind::Anonymous),
+            "CallerHook" => Who::Caller(CallerKind::Hook),
             "InGroup" => Who::Group(GroupRef(named()?)),
             "HasRole" => Who::Role(RoleRef(named()?)),
             "ImportedApp" => Who::ImportedApp(named()?),

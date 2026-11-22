@@ -57,7 +57,7 @@ node. The token is the operator's, in a file only git reads (logged for Sesh in 
 ## Checks
 
 - `a_pinned_ref_names_one_commit` (scenarios/lists/sources.rs, `U-SOURCE-01`): the node's part under the
-  storm's faults.
+  storm's faults, and a whole pinned ref proposed signed for an app the run made, journaled and read back the same.
 - `checks/44-serve-app-source`: the local-directory source end to end.
 - Live: a test app pushed to a Tensorlake Git repository, pinned by commit id, admitted and installed on the staging node;
   an unknown commit and a tampered bundle are refused (W-source's report in the overnight state).

@@ -172,6 +172,7 @@ pub open spec fn cases_of(action: Action) -> Seq<Option<bool>> {
         Sources::Absent => seq![Some(false)],
         Sources::Statuses(_) => seq![Some(true)],
         Sources::Opening(_) => seq![Some(true), Some(false)],
+        Sources::Imported => seq![Some(false)],
     }
 }
 
@@ -512,6 +513,11 @@ fn own_record_cases(action: &Action) -> Vec<Option<bool>> /*@ named cases @*/
         }
         Sources::Opening(_) => {
             let cases = alloc::vec![Some(true), Some(false)];
+            /*@ proof { assert(cases@ =~= cases_of(*action)); } @*/
+            cases
+        }
+        Sources::Imported => {
+            let cases = alloc::vec![Some(false)];
             /*@ proof { assert(cases@ =~= cases_of(*action)); } @*/
             cases
         }

@@ -120,9 +120,11 @@ fn formatted(template: &str, values: &[Value]) -> Result<Value, NotRead> {
 fn the_person(principal: &Principal) -> Result<Value, NotRead> {
     let person = match principal.kind() {
         CallerKind::Person => Some(principal.id()),
-        CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
-            principal.acting_for()
-        }
+        CallerKind::AgentForPerson
+        | CallerKind::App
+        | CallerKind::Platform
+        | CallerKind::Anonymous
+        | CallerKind::Hook => principal.acting_for(),
     };
     person.cloned().map(Value::User).ok_or(NotRead::Stopped)
 }

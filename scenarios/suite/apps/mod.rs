@@ -104,6 +104,51 @@ pub fn waits() -> Result<Loaded, String> {
     loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
 }
 
+/// The waits app with its text edited by `edit`, as [`edited`] makes it.
+pub fn waits_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
+    edited(("waits.qnt", WAITS, &waits()?), edit)
+}
+
+/// An app of one file, its text edited by `edit`, with the record admission journals on it: the base's own record on
+/// this bundle, storing what the one loader makes of the edited text, so a node serves it as it serves the base. For a
+/// scenario whose app needs a statement the base lacks, such as one that lets its person read its proposals.
+pub fn edited(
+    (path, text, base): (&str, &str, &Loaded),
+    edit: impl Fn(&str) -> Option<String>,
+) -> Result<Loaded, String> {
+    let text = edit(text).ok_or_else(|| format!("{path}'s text has no line the edit looks for"))?;
+    let written =
+        generate_marked_part(&text).map_err(|why| format!("the generator refused the edited {path}: {why:?}"))?;
+    let files = vec![BundleFile {
+        path: path.to_owned(),
+        text: written,
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let admitted =
+        load(&files, &ceilings).map_err(|why| format!("the one loader refused the edited {path}: {why:?}"))?;
+    let bundle =
+        String::from_utf8(bundle_of_files(&files)).map_err(|_| format!("the edited {path}'s bundle is no text"))?;
+    let hash = bundle_hash(bundle.as_bytes());
+    let mut record = VerdictRecord::read(&base.journaled.1).ok_or_else(|| format!("{path}'s verdict is no record"))?;
+    let depth = || DepthLeft::of(RECURSION);
+    let ir = value_to_ir_bytes(&admitted.ir, depth(), depth())
+        .map_err(|why| format!("the edited {path}'s IR has no bytes: {why:?}"))?;
+    record.key.bundle = hash.clone();
+    record.stored = Some(ir.as_slice().to_vec());
+    let journaled = record
+        .text()
+        .map_err(|why| format!("the edited {path}'s record has no text: {why:?}"))?;
+    Ok(Loaded {
+        app: admitted.ir,
+        hash,
+        written: bundle,
+        journaled: (record.key.file_name(), journaled),
+        artefacts: vec![],
+    })
+}
+
 /// The pager and its module's source, one bundle, through the one generator and the one loader.
 pub fn pager() -> Result<Loaded, String> {
     loaded(
@@ -328,7 +373,7 @@ pub fn caller_as(tenant: u128, kind: CallerKind, person: usize) -> Principal {
             "{}-{person}-of-t{tenant}",
             kind_word(CallerKind::Person)
         ))),
-        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
+        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform | CallerKind::Hook => None,
     };
     Principal::verified(kind, id, acts_for)
 }
@@ -352,6 +397,7 @@ const fn kind_word(kind: CallerKind) -> &'static str {
         CallerKind::App => "app",
         CallerKind::Anonymous => "anonymous",
         CallerKind::Platform => "platform",
+        CallerKind::Hook => "hook",
     }
 }
 

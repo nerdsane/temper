@@ -40,7 +40,9 @@ const DIAL_CALL: &str = "TcpStream::connect";
 const CLIENT_ITSELF: [&str; 2] = ["Client", "on_this_host"];
 const NETWORK_FOR_GUESTS: [&str; 3] = ["WasiCtxBuilder", "inherit_network", "wasmtime_wasi"];
 const NETWORK_FOR_GUESTS_PACKAGE: &str = "wasmtime-wasi";
-const CLIENT_FUNCTIONS: [&str; 3] = ["on_this_host", "over", "send"];
+/// What the client offers. `signing_with` gives back the same client, which signs each request with the operator's
+/// store keys before `send` writes it (the vault's store, S-DOOR-03): it adds headers and hands out no connection.
+const CLIENT_FUNCTIONS: [&str; 4] = ["on_this_host", "over", "send", "signing_with"];
 const BOUNDARY_NAMES: [&str; 7] = [
     "CertificateRefused",
     "NetError",
@@ -869,7 +871,7 @@ fn what_the_client_offers(tokens: &[String]) -> Vec<String> {
         let header: Vec<&String> = tokens[at..].iter().take_while(|token| *token != "{").collect();
         let names = |word: &str| header.iter().any(|token| *token == word);
         if names("for") && names("Client") {
-            broken.push("a trait on Client offers it past on_this_host, over and send".to_string());
+            broken.push("a trait on Client offers it past on_this_host, over, send and signing_with".to_string());
         }
     }
     let sends = function(tokens, "send");

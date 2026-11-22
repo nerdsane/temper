@@ -96,7 +96,6 @@ pub enum Reason {
     Power,
     ReadsATable,
     TransitionInsideOneStep,
-    VerifierNotShipped,
 
     TypeMismatch {
         expected: TypeWord,
