@@ -72,12 +72,14 @@ fn text_of(answer: &ApiAnswer) -> String {
 }
 
 /// A request made by `request` for each try, signed as this person when one is given, asked at the fronts until a node
-/// tells it an end (anything but a 503 or a proposal still under way): that answer. A caller's tries can all land while
-/// the nodes are down, so it asks again after another stretch of the run, under the same key, up to `ASKS` times; a run
-/// whose fronts tell none of them an end is not live, and that is a failure of its own.
+/// answers it: that answer, or, where `to_an_end`, the first answer that ends it (anything but a 503 or a proposal still
+/// under way). Only the journaled case asks to an end, as verdict_end.rs does: its deploy goes on through an admission
+/// under the faults, and a refusal the other cases look for is never under way, so a 503 there still fails them. A
+/// caller's tries can all land while the nodes are down, so it asks again after another stretch of the run, under the
+/// same key, up to `ASKS` times; a run whose fronts answer none of them is not live, and that is a failure of its own.
 fn asked(
     run: &mut Run,
-    person: Option<&(Issuer, String)>,
+    (person, to_an_end): (Option<&(Issuer, String)>, bool),
     request: impl Fn(Option<&str>) -> ApiRequest + Clone + 'static,
 ) -> Result<Option<ApiAnswer>, Failure> {
     for _ in 0..ASKS {
@@ -90,7 +92,7 @@ fn asked(
             request(credential.as_deref())
         });
         if let Some(answer) = run.at_a_front(To::Any, None, signed)? {
-            if !front::unavailable(&answer) && !front::under_way(&answer) {
+            if !to_an_end || (!front::unavailable(&answer) && !front::under_way(&answer)) {
                 return Ok(Some(answer));
             }
         }
@@ -98,7 +100,8 @@ fn asked(
     Ok(None)
 }
 
-/// A proposal of these bytes for this app under this key, with these headers, signed as this person when one is given.
+/// A proposal of these bytes for this app under this key, with these headers: signed as this person and asked to an end
+/// when one is given (the journaled case), and unsigned and its first answer taken otherwise.
 fn proposed(
     run: &mut Run,
     (app, person): (&str, Option<&(Issuer, String)>),
@@ -111,7 +114,7 @@ fn proposed(
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
     let (key, bytes) = (key.to_owned(), bytes.to_owned());
-    asked(run, person, move |credential| {
+    asked(run, (person, person.is_some()), move |credential| {
         let mut request = front::post(&path, &key, credential, &bytes);
         request.headers.extend(headers.iter().cloned());
         request
@@ -200,7 +203,7 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let person = (made.issuer.clone(), person_of(0, &made.tenant));
     let key = format!("pinned-{seed}-app");
     let body = r#"{"readable_name":"sourced"}"#;
-    let made_app = asked(run, Some(&person), move |credential| {
+    let made_app = asked(run, (Some(&person), true), move |credential| {
         front::post("/apps", &key, credential, body)
     })?;
     let Some(id) = made_app
@@ -242,7 +245,9 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     };
     let path = format!("/apps/{id}/bundles/{proposal}");
-    let read = asked(run, Some(&person), move |credential| front::get(&path, credential))?;
+    let read = asked(run, (Some(&person), true), move |credential| {
+        front::get(&path, credential)
+    })?;
     match read {
         Some(answer) if front::done(&answer) && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {
             Ok(())
