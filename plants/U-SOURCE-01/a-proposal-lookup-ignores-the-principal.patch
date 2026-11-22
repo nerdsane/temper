@@ -1,0 +1,18 @@
+check: a_pinned_ref_names_one_commit
+line: another person's request under the first's key was told the first's proposal
+by: v2-kernel
+why: DST-FINDINGS 277: the control actor's ProposedUnder read finds a proposal by the request's keys alone, not by its principal, so another caller sending a request under someone else's key is told that caller's proposal and ref. The journaled case has a second person, whom the version lets propose, send the deploy under the first person's key, and must tell it no proposal.
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+index 9b9e8bcd66..1c8a09c1e2 100644
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1614,7 +1614,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+             .map(|key| CommitKey::of_caller(&key))
+             .collect();
+         let own = self.log.commits.iter().filter(|commit| {
+-            commit.action.as_str() == PROPOSE && commit.principal == *principal && keys.contains(&commit.key)
++            commit.action.as_str() == PROPOSE && keys.contains(&commit.key)
+         });
+         own.map(|commit| commit.position).max().map_or(
+             ControlReply::Refused {

@@ -304,6 +304,25 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ));
         }
     }
+    // Another person of the tenant, whom the version lets propose, sends a request under the same key: the proposal
+    // that key made is the first person's, so this one hears decision 190's answer, never another's proposal (277).
+    let other = (made.issuer.clone(), person_of(1, &made.tenant));
+    let borrowed = proposed(
+        run,
+        (&id, Some(&other)),
+        (&format!("pinned-{seed}-journaled"), &fixture.written),
+        &whole,
+    )?;
+    match borrowed {
+        Some(answer) if front::number(&answer, "proposal").is_none() && front::said(&answer, "source").is_none() => {}
+        borrowed => {
+            let said = borrowed.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+            return Err(failure_of(
+                run,
+                format!("another person's request under the first's key was told the first's proposal: {said}"),
+            ));
+        }
+    }
     // Another request of the same bundle, under its own key, finds it deployed and journaled nothing of its own, so its
     // answer names no proposal and no ref (decision 190): only a request's own retry hears its first try's (277).
     let again = proposed(
