@@ -1,5 +1,7 @@
 use core::future::Future;
 
+use temper_ir::kinds::door::VerifierKind;
+use temper_ir::values::Name;
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_kernel::asks::Asks;
@@ -12,6 +14,17 @@ use temper_kernel::status::NodeReport;
 
 use crate::refusal::unavailable;
 use crate::{Admitting, Api, ApiAnswer, ApiRequest, Asking, NodeAsk, NodeHeard, Turn};
+
+/// What the node is asked of one delivery: whether, under the app's own vault key at this handle and version, it
+/// carries the signature (or the token) its route's verifier names. The key's value never leaves the node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookCheck {
+    pub kind: VerifierKind,
+    pub handle: Name,
+    pub body: Vec<u8>,
+    pub carried: Vec<u8>,
+    pub signed_time: Option<Vec<u8>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AskEnded {
@@ -69,6 +82,12 @@ pub trait ShellsNode {
     /// then (decision 200, and decision 210, that the window counts from the ask, so no answer is more than 10 s
     /// stale however long it took).
     fn mono_ms(&self) -> u64;
+    /// Whether a delivery to an inbound route carries what the app's own vault key under the check's handle, at this
+    /// version, signs, or the key itself for a shared token (S-DOOR-05), the app named by its control actor. The key is
+    /// read as a call's is, at exactly that version with no fallback (S-DOOR-03), and never leaves the node: `false` is
+    /// a delivery that does not verify, or a key that holds no value that opens; `None` is a vault that could not be read
+    /// now, or a node that keeps none.
+    fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>>;
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {

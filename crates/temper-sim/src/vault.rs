@@ -12,9 +12,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use temper_egress::client::Client;
-use temper_egress::vault::Vault;
+use temper_egress::secret::inbound::{self, Delivery};
+use temper_egress::vault::{Vault, VaultFailed};
 use temper_host::VaultDraws;
-use temper_kernel::keys::{KeyTable, RootKey};
+use temper_ir::kinds::door::VerifierKind;
+use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};
 
@@ -85,6 +87,31 @@ impl NodeVault {
     pub fn fetching(&self, object: String) -> OnTheStore<Option<Option<Vec<u8>>>> {
         let vault = Arc::clone(&self.0);
         Box::pin(async move { vault.file(&object).await.ok() })
+    }
+
+    /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell checks one
+    /// (`temper_egress::secret::inbound::verifies`) over the value its vault reads: `None` is a store that could not be
+    /// read now. The delivery is its verifier's kind, then its body, what it carries and its signed time.
+    pub fn verifying(
+        &self,
+        (key, version): (VaultKey, u64),
+        (kind, body, carried, signed_time): (VerifierKind, Vec<u8>, Vec<u8>, Option<Vec<u8>>),
+    ) -> Pin<Box<dyn Future<Output = Option<bool>>>> {
+        let vault = Arc::clone(&self.0);
+        Box::pin(async move {
+            let delivery = Delivery {
+                body: &body,
+                carried: &carried,
+                signed_time: signed_time.as_deref(),
+            };
+            match vault.read(&key, version).await {
+                Ok(kept) => Some(inbound::verifies(&kept, &kind, &delivery)),
+                Err(VaultFailed::Store(_)) => None,
+                Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => {
+                    Some(false)
+                }
+            }
+        })
     }
 }
 

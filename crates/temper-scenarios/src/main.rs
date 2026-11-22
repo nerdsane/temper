@@ -18,6 +18,8 @@ mod client;
 mod draws;
 #[path = "../../../scenarios/files/mod.rs"]
 mod files;
+#[path = "../../../scenarios/hooks/mod.rs"]
+mod hooks;
 #[path = "../../../scenarios/hotpath/mod.rs"]
 mod hotpath;
 #[path = "../../../scenarios/lists/mod.rs"]
@@ -67,6 +69,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(timers::SCENARIOS)
         .chain(migrate::SCENARIOS)
         .chain(taken_up::SCENARIOS)
+        .chain(hooks::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

@@ -390,6 +390,17 @@ pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
     Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
 );
 
+/// How far a delivery's signed time may be from the node's clock, either way, and still be taken (S-DOOR-05's
+/// freshness window): a captured delivery replayed later than this is refused, while a provider's own retries, which
+/// sign each attempt afresh, are not.
+pub const HOOK_FRESHNESS: Limit<Milliseconds> = Limit::new(
+    "time between a hook delivery's signed time and its arrival",
+    Milliseconds(300_000),
+    Reason::Spec(
+        "S-DOOR-05: a signed time older than five minutes is a replay, the window GitHub and Stripe's own checks use",
+    ),
+);
+
 /// How long a node's shell holds a wait on a status that nothing has moved before it reads that status again
 /// (S-CLUSTER-07, S-WORK-04). A wait that nothing moves for this long is answered again with what it waited on, and the
 /// caller waits again: what it costs is one read of the platform logs this often, not one each time it is asked.

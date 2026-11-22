@@ -75,6 +75,7 @@ use crate::refusal::{
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
+pub use crate::shell::HookCheck;
 use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURCE, SOURCE_HEADER, names_a_pin};
 pub use crate::status::{NodeAsk, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use crate::status::{StatusAsked, StatusAt};
