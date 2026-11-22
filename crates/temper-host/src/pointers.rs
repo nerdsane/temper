@@ -57,11 +57,12 @@ const WAITED_ON: &str = "waited:";
 /// The row a status wait held on this node puts on its board for an app it reads (decision 221, DST-FINDINGS 252): the
 /// node's next turn takes it off, and asks the app's control actor for its pointer once, and adopts what the reply
 /// names if it is past what the node has adopted, which moves what the wait reads (`temper_api::StatusMoved::Adopted`).
-/// It keeps nothing past that ask, so no ask is made again for it, whatever the reply. The app is the prefix the status
-/// read found in its tenant's log, which names its actors and the rows this board keeps for it. Its value says nothing.
+/// It keeps nothing past that ask, so no ask is made again for it, whatever the reply. The app is named by its key
+/// prefix, as the status read found it in its tenant's log, which starts its actors' names and the rows this board keeps
+/// for it. Its value says nothing.
 #[must_use]
-pub fn wanted_by_a_wait(app: &str) -> Row {
-    (format!("{WAITED_ON}{app}").into_bytes(), Vec::new())
+pub fn wanted_by_a_wait(prefix: &str) -> Row {
+    (format!("{WAITED_ON}{prefix}").into_bytes(), Vec::new())
 }
 
 /// The key of this row, from the handle minted for the move that asks: its app's prefix, or for a start that waits its
