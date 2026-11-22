@@ -27,7 +27,7 @@ use temper_step::interpret::reads_and_writes::is_own_child_id;
 use temper_step::interpret::reads_and_writes::{follow_on_exprs, is_lookup, is_parent_of, is_the_parent_id};
 use temper_step::interpret::{connective_parts, on_record};
 
-use crate::obligation::{aggregate_form, counts_records};
+use crate::obligation::{aggregate_form, counts_records, subexpressions};
 
 pub mod raising;
 
@@ -177,7 +177,7 @@ fn refuse<T>(kind: Kind, within: &Name, problem: Problem) -> Result<T, LoaderRef
     })
 }
 
-fn refuse_if(when: bool, kind: Kind, within: &Name, problem: Problem) -> Result<(), LoaderRefusal> {
+fn refuse_if((kind, within): (Kind, &Name), when: bool, problem: Problem) -> Result<(), LoaderRefusal> {
     if when { refuse(kind, within, problem) } else { Ok(()) }
 }
 
@@ -235,11 +235,11 @@ fn action_in_actor<'a>(
 }
 
 fn must_declare(found: bool, kind: Kind, within: &Name, name: &Name) -> Result<(), LoaderRefusal> {
-    refuse_if(!found, kind, within, Problem::Undeclared(name.clone()))
+    refuse_if((kind, within), !found, Problem::Undeclared(name.clone()))
 }
 
 fn must_have_sentence(blank: bool, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
-    refuse_if(blank, kind, within, Problem::NoSentence)
+    refuse_if((kind, within), blank, Problem::NoSentence)
 }
 
 fn check_type(app: &App, ty: &Type, kind: Kind, within: &Name) -> Result<(), LoaderRefusal> {
@@ -628,25 +628,12 @@ impl<'a> FormatText<'a> {
     }
 
     fn holds_text(&self, action: Option<(&Name, &Name)>, expr: &Expr) -> bool {
-        let mut pending = alloc::vec![expr];
-        while let Some(current) = pending.pop() {
-            if matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. }) {
-                return true;
-            }
-            if let Expr::Field { record, field, .. } = current
-                && self.fields.contains(&(record, field))
-            {
-                return true;
-            }
-            if let Expr::Input(key) = current
-                && let Some((record, name)) = action
-                && self.inputs.contains(&(record, name, key))
-            {
-                return true;
-            }
-            pending.extend(current.parts());
-        }
-        false
+        subexpressions(expr).any(|current| match current {
+            Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } => true,
+            Expr::Field { record, field, .. } => self.fields.contains(&(record, field)),
+            Expr::Input(key) => action.is_some_and(|(record, name)| self.inputs.contains(&(record, name, key))),
+            _ => false,
+        })
     }
 }
 
@@ -654,10 +641,10 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     no_repeats(kind, app.records.iter().map(|record| &record.name))?;
     for record in &app.records {
+        let at = (kind, &record.name);
         refuse_if(
+            at,
             record.name == *OUTSIDE_CHANGE_RECORD,
-            kind,
-            &record.name,
             Problem::RecordTakesKernelName(record.name.clone()),
         )?;
         no_repeats(kind, record.fields.iter().map(|field| &field.name))?;
@@ -675,9 +662,8 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
         no_repeats(kind, record.alternate_ids.iter().map(|alternate| &alternate.name))?;
         for alternate in &record.alternate_ids {
             refuse_if(
+                at,
                 alternate.fields.is_empty(),
-                kind,
-                &record.name,
                 Problem::EmptyAlternateId(alternate.name.clone()),
             )?;
             for field in &alternate.fields {
@@ -700,28 +686,26 @@ fn owned_by_a_user(record: &Record, owner: &Name, kind: Kind) -> Result<(), Load
         return refuse(kind, &record.name, Problem::Undeclared(owner.clone()));
     };
     refuse_if(
+        (kind, &record.name),
         owner_field.ty != Type::User,
-        kind,
-        &record.name,
         Problem::PersonalOwnerNotAUser(owner.clone()),
     )
 }
 
 fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
+    let at = (kind, &record.name);
     refuse_if(
+        at,
         STAMP_NAMES.contains(&field.name.as_str()),
-        kind,
-        &record.name,
         Problem::FieldTakesStampName(field.name.clone()),
     )?;
     check_type(app, &field.ty, kind, &record.name)?;
     if let Some(owner) = &field.personal_to {
         owned_by_a_user(record, owner, kind)?;
         refuse_if(
+            at,
             !field.ty.includes_erased_value(),
-            kind,
-            &record.name,
             Problem::PersonalFieldCannotBeErased(field.name.clone()),
         )?;
     }
@@ -731,12 +715,7 @@ fn check_field_marks(app: &App, record: &Record, field: &Field) -> Result<(), Lo
         };
         let both_lists =
             matches!(&field.ty, Type::List(_)) && matches!(&owners_field.ty, Type::List(item) if **item == Type::User);
-        refuse_if(
-            !both_lists,
-            kind,
-            &record.name,
-            Problem::ElementOwnersNotListsOfUsers(owners.clone()),
-        )?;
+        refuse_if(at, !both_lists, Problem::ElementOwnersNotListsOfUsers(owners.clone()))?;
     }
     if let Some(third_party) = &field.third_party {
         check_destroyed_by(
@@ -778,9 +757,8 @@ fn check_destroyed_by(
     let kind = Kind::Record;
     let Some(action) = destroyed_by else {
         return refuse_if(
+            (kind, &record.name),
             !destroyed_otherwise,
-            kind,
-            &record.name,
             Problem::NothingDestroysItsKey(field.name.clone()),
         );
     };
@@ -793,9 +771,8 @@ fn check_status(record: &Record) -> Result<(), LoaderRefusal> {
         return refuse(kind, &record.name, Problem::Undeclared(record.status.clone()));
     };
     refuse_if(
+        (kind, &record.name),
         !status.ty.is_payload_free_sum(),
-        kind,
-        &record.name,
         Problem::StatusNotPayloadFree(record.status.clone()),
     )?;
     for (named, sentence) in &record.status_sentences {
@@ -831,9 +808,8 @@ fn check_blob_size(app: &App, record: &Name, field: &Name) -> Result<(), LoaderR
         return refuse(kind, record, Problem::Undeclared(field.clone()));
     };
     refuse_if(
+        (kind, record),
         blob.ty != Type::Blob,
-        kind,
-        record,
         Problem::SizeBudgetOnNonBlob(field.clone()),
     )
 }
@@ -969,14 +945,7 @@ fn names_a_path(follow_on: &FollowOn, action: &Name) -> bool {
 }
 
 fn reads_the_sender(expr: &Expr) -> bool {
-    let mut pending = alloc::vec![expr];
-    while let Some(current) = pending.pop() {
-        if *current == Expr::Sender {
-            return true;
-        }
-        pending.extend(current.parts());
-    }
-    false
+    subexpressions(expr).any(|current| *current == Expr::Sender)
 }
 
 fn sender_types<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'a Name> {
@@ -988,15 +957,15 @@ fn sender_types<'a>(app: &'a App, action: &'a Action) -> impl Iterator<Item = &'
 
 fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
-    for (at, follow_on) in action.follow_ons.iter().enumerate() {
-        let next = action.follow_ons.get(at.saturating_add(1));
+    let at = (kind, &action.name);
+    for (index, follow_on) in action.follow_ons.iter().enumerate() {
+        let next = action.follow_ons.get(index.saturating_add(1));
         let statuses = match follow_on {
             FollowOn::WhenLeft { statuses } => statuses,
             FollowOn::WhenHolds { of, variant } => {
                 refuse_if(
+                    at,
                     !next.is_some_and(|next| is_a_message_if_any(next, of, variant)),
-                    kind,
-                    &action.name,
                     Problem::HoldsBeforeNoMessage,
                 )?;
                 continue;
@@ -1012,9 +981,8 @@ fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusa
             | FollowOn::Make { .. } => continue,
         };
         refuse_if(
+            at,
             next.is_none_or(|next| matches!(next, FollowOn::WhenLeft { .. } | FollowOn::WhenHolds { .. })),
-            kind,
-            &action.name,
             Problem::StatusesBeforeNoFollowOn,
         )?;
         let one_set = !statuses.is_empty()
@@ -1022,7 +990,7 @@ fn check_conditions(action: &Action, record: &Record) -> Result<(), LoaderRefusa
                 .iter()
                 .zip(statuses.iter().skip(1))
                 .all(|(one, next)| one < next);
-        refuse_if(!one_set, kind, &action.name, Problem::StatusesNotOneSet)?;
+        refuse_if(at, !one_set, Problem::StatusesNotOneSet)?;
         for status in statuses {
             let declared = record.statuses().is_some_and(|all| all.contains_key(status));
             must_declare(declared, kind, &action.name, status)?;
@@ -1057,7 +1025,7 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
         Sources::Absent | Sources::Imported => return Ok(()),
         Sources::Statuses(from) | Sources::Opening(from) => from,
     };
-    refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
+    refuse_if((kind, &action.name), from.is_empty(), Problem::NoSourceStatus)?;
     no_repeats(kind, from.iter())?;
     for status in from {
         let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
@@ -1079,35 +1047,37 @@ fn check_import_times(action: &Action) -> Result<(), LoaderRefusal> {
     let keys = &action.input.keys;
     for time in import_times() {
         let declared = keys.iter().any(|key| key.name == time && key.ty == Type::Time);
-        refuse_if(!declared, Kind::Action, &action.name, Problem::ImportWithoutTime(time))?;
+        refuse_if(
+            (Kind::Action, &action.name),
+            !declared,
+            Problem::ImportWithoutTime(time),
+        )?;
     }
     Ok(())
 }
 
 fn check_input_schema(app: &App, action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
+    let at = (kind, &action.name);
     no_repeats(kind, action.input.keys.iter().map(|key| &key.name))?;
     for key in &action.input.keys {
         check_type(app, &key.ty, kind, &action.name)?;
         match &key.source {
             InputSource::Caller => {
                 refuse_if(
+                    at,
                     key.ty.holds_server_only_value(),
-                    kind,
-                    &action.name,
                     Problem::CallerKeyHoldsServerValue(key.name.clone()),
                 )?;
                 refuse_if(
+                    at,
                     record.field(&key.name).is_some_and(|field| field.server_derived),
-                    kind,
-                    &action.name,
                     Problem::CallerKeyNamesServerField(key.name.clone()),
                 )?;
             }
             InputSource::Server(source) => refuse_if(
+                at,
                 !source.gives(&key.ty),
-                kind,
-                &action.name,
                 Problem::ServerSourceNotOfItsType(key.name.clone()),
             )?,
         }
@@ -1117,6 +1087,7 @@ fn check_input_schema(app: &App, action: &Action, record: &Record) -> Result<(),
 
 fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
+    let at = (kind, &action.name);
     let mut set_here: Vec<(&Target, &Name)> = Vec::new();
     for effect in &action.effects {
         match effect {
@@ -1125,12 +1096,7 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
                 let Some(declared) = written.field(field) else {
                     return refuse(kind, &action.name, Problem::Undeclared(field.clone()));
                 };
-                refuse_if(
-                    set_here.contains(&(on, field)),
-                    kind,
-                    &action.name,
-                    Problem::Repeated(field.clone()),
-                )?;
+                refuse_if(at, set_here.contains(&(on, field)), Problem::Repeated(field.clone()))?;
                 set_here.push((on, field));
                 check_field_value(app, action, declared, value)?;
                 site.check(value)?;
@@ -1153,7 +1119,7 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
             let is_set = set_here
                 .iter()
                 .any(|(on, name)| matches!(on, Target::This) && *name == &field.name);
-            refuse_if(!is_set, kind, &action.name, Problem::FieldLeftUnset(field.name.clone()))?;
+            refuse_if(at, !is_set, Problem::FieldLeftUnset(field.name.clone()))?;
         }
     }
     Ok(())
@@ -1165,9 +1131,8 @@ fn check_target<'a>(app: &'a App, action: &Action, on: &Target, site: &Site<'_>)
         Target::This => &action.record,
         Target::Child { record, id } => {
             refuse_if(
+                (kind, &action.name),
                 !app.same_group(&action.record, record),
-                kind,
-                &action.name,
                 Problem::OutsideItsActor(record.clone()),
             )?;
             site.check(id)?;
@@ -1188,28 +1153,22 @@ fn check_spawn(
     fields: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
+    let at = (kind, &action.name);
     let Some(record) = app.record(spawned) else {
         return refuse(kind, &action.name, Problem::Undeclared(spawned.clone()));
     };
+    refuse_if(at, record.parent.is_none(), Problem::SpawnsNonChild(spawned.clone()))?;
     refuse_if(
-        record.parent.is_none(),
-        kind,
-        &action.name,
-        Problem::SpawnsNonChild(spawned.clone()),
-    )?;
-    refuse_if(
+        at,
         !app.same_group(&action.record, spawned),
-        kind,
-        &action.name,
         Problem::OutsideItsActor(spawned.clone()),
     )?;
     // A child's id is its parent's and a part (S-COMMIT-04), so a record spawns only its own type's children, under its
     // own id: `child_id(v.id, part)`, which names it as their parent and their actor as its.
     let own = is_own_child_id(id);
     refuse_if(
+        at,
         !own || record.parent.as_ref() != Some(&action.record),
-        kind,
-        &action.name,
         Problem::SpawnsNonChild(spawned.clone()),
     )?;
     for (name, value) in fields {
@@ -1220,9 +1179,8 @@ fn check_spawn(
     }
     for field in record.fields.iter().filter(|field| field.initial.is_none()) {
         refuse_if(
+            at,
             !fields.contains_key(&field.name),
-            kind,
-            &action.name,
             Problem::FieldLeftUnset(field.name.clone()),
         )?;
     }
@@ -1233,34 +1191,29 @@ fn check_field_value(app: &App, action: &Action, field: &Field, value: &Expr) ->
     if !field.server_derived {
         return Ok(());
     }
-    let mut pending = alloc::vec![value];
-    while let Some(current) = pending.pop() {
-        let mut from_caller = false;
-        if let Expr::Input(key) = current {
-            let declared = action.input.key(key);
-            from_caller = declared.is_some_and(|found| matches!(found.source, InputSource::Caller));
-        }
-        if let Expr::Field {
+    let from_caller = subexpressions(value).any(|current| match current {
+        Expr::Input(key) => action
+            .input
+            .key(key)
+            .is_some_and(|found| matches!(found.source, InputSource::Caller)),
+        Expr::Field {
             record, field: read, ..
-        } = current
-        {
+        } => {
             let derived = app.record(record).and_then(|found| found.field(read));
-            from_caller = !derived.is_some_and(|read_field| read_field.server_derived);
+            !derived.is_some_and(|read_field| read_field.server_derived)
         }
-        if from_caller {
-            return refuse(
-                Kind::Action,
-                &action.name,
-                Problem::ServerFieldFromCaller(field.name.clone()),
-            );
-        }
-        pending.extend(current.parts());
-    }
-    Ok(())
+        _ => false,
+    });
+    refuse_if(
+        (Kind::Action, &action.name),
+        from_caller,
+        Problem::ServerFieldFromCaller(field.name.clone()),
+    )
 }
 
 fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site<'_>) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
+    let at = (kind, &action.name);
     match follow_on {
         FollowOn::Intent {
             action: target,
@@ -1270,9 +1223,8 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             let on = on_record(action, on);
             action_in_actor(app, kind, &action.name, (&action.record, on), target)?;
             refuse_if(
+                at,
                 !app.same_group(&action.record, on),
-                kind,
-                &action.name,
                 Problem::OutsideItsActor(target.clone()),
             )?;
             check_action_input(app, action, (on, target), input)?;
@@ -1291,9 +1243,8 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             if reads_the_sender(to) {
                 let other = sender_types(app, action).find(|sender| *sender != record);
                 refuse_if(
+                    at,
                     other.is_some(),
-                    kind,
-                    &action.name,
                     Problem::AnswersItsSenderAsAnotherType(target.clone()),
                 )?;
             }
@@ -1304,15 +1255,13 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
                 return refuse(kind, &action.name, Problem::Undeclared(timer.clone()));
             };
             refuse_if(
+                at,
                 is_on_a_status(app, timer),
-                kind,
-                &action.name,
                 Problem::ArmsATimerOnAStatus(timer.clone()),
             )?;
             refuse_if(
+                at,
                 !app.same_group(&action.record, &declared.record),
-                kind,
-                &action.name,
                 Problem::OutsideItsActor(timer.clone()),
             )?;
             check_action_input(app, action, (&declared.record, &declared.fires), input)?;
@@ -1320,9 +1269,8 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
         FollowOn::CancelTimer { timer } => {
             must_declare(app.timer(timer).is_some(), kind, &action.name, timer)?;
             refuse_if(
+                at,
                 is_on_a_status(app, timer),
-                kind,
-                &action.name,
                 Problem::ArmsATimerOnAStatus(timer.clone()),
             )?;
         }
@@ -1349,32 +1297,20 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             let Some(made) = app.record(record) else {
                 return refuse(kind, &action.name, Problem::Undeclared(record.clone()));
             };
-            refuse_if(
-                made.parent.is_some(),
-                kind,
-                &action.name,
-                Problem::MakesNoRootRecord(record.clone()),
-            )?;
+            refuse_if(at, made.parent.is_some(), Problem::MakesNoRootRecord(record.clone()))?;
             if let Some(id) = id {
+                refuse_if(at, !is_the_own_id(id), Problem::MadeIdNotOwnOrMinted(record.clone()))?;
                 refuse_if(
-                    !is_the_own_id(id),
-                    kind,
-                    &action.name,
-                    Problem::MadeIdNotOwnOrMinted(record.clone()),
-                )?;
-                refuse_if(
+                    at,
                     *record == action.record,
-                    kind,
-                    &action.name,
                     Problem::MakesItselfUnderItsOwnId(record.clone()),
                 )?;
             }
             let first = action_of(app, kind, &action.name, record, target)?;
+            // A follow-on has no V1 times to carry, so it makes a record only by a plain initial action.
             refuse_if(
-                // A follow-on has no V1 times to carry, so it makes a record only by a plain initial action.
+                at,
                 !matches!(first.sources, Sources::Absent),
-                kind,
-                &action.name,
                 Problem::MakesByNoInitialAction(target.clone()),
             )?;
             check_action_input(app, action, (record, target), input)?;
@@ -1443,6 +1379,7 @@ fn check_action_input(
     input: &SortedMap<Name, Expr>,
 ) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
+    let at = (kind, &action.name);
     let Some(declared) = app.action(record, target) else {
         return refuse(kind, &action.name, Problem::Undeclared(target.clone()));
     };
@@ -1451,19 +1388,17 @@ fn check_action_input(
             return refuse(kind, &action.name, Problem::Undeclared(key.clone()));
         };
         refuse_if(
+            at,
             matches!(found.source, InputSource::Server(_)),
-            kind,
-            &action.name,
             Problem::FollowOnGivesServerKey(key.clone()),
         )?;
     }
     for key in &declared.input.keys {
         refuse_if(
+            at,
             matches!(key.source, InputSource::Caller)
                 && !input.contains_key(&key.name)
                 && key.ty.left_out_value().is_none(),
-            kind,
-            &action.name,
             Problem::FollowOnLeavesKeyOut(key.name.clone()),
         )?;
     }
@@ -1542,10 +1477,9 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
             }
         };
         refuse_if(
+            (kind, &rule.name),
             !rule.leads_to_outline.is_empty()
                 && !matches!(rule.form, RuleForm::Liveness { .. } | RuleForm::RecordLiveness { .. }),
-            kind,
-            &rule.name,
             Problem::OutlineOutsideLiveness,
         )?;
         for expr in rule_expressions(rule) {
@@ -1565,17 +1499,8 @@ fn check_rules(app: &App) -> Result<(), LoaderRefusal> {
 }
 
 fn check_counts(expr: &Expr, rule: &Name) -> Result<(), LoaderRefusal> {
-    let mut pending = alloc::vec![expr];
-    while let Some(current) = pending.pop() {
-        refuse_if(
-            counts_records(current) && aggregate_form(current).is_none(),
-            Kind::Rule,
-            rule,
-            Problem::CountOutsideTheAggregateForms,
-        )?;
-        pending.extend(current.parts());
-    }
-    Ok(())
+    let outside = subexpressions(expr).any(|current| counts_records(current) && aggregate_form(current).is_none());
+    refuse_if((Kind::Rule, rule), outside, Problem::CountOutsideTheAggregateForms)
 }
 
 fn check_timers(app: &App) -> Result<(), LoaderRefusal> {
@@ -1594,24 +1519,18 @@ fn check_timer(app: &App, timer: &Timer) -> Result<(), LoaderRefusal> {
         status_timer_is_placed(app, timer, status)?;
     }
     let fires = action_in_actor(app, kind, &timer.name, (&timer.record, &timer.record), &timer.fires)?;
+    let site = Site {
+        this: Some(&timer.record),
+        tables: Tables::GroupOf(&timer.record),
+        context: true,
+        ..Site::new(app, kind, &timer.name)
+    };
     match &timer.when {
-        TimerWhen::Wait { after } => Site {
-            this: Some(&timer.record),
-            tables: Tables::GroupOf(&timer.record),
-            context: true,
-            ..Site::new(app, kind, &timer.name)
-        }
-        .check(after),
+        TimerWhen::Wait { after } => site.check(after),
         TimerWhen::Cron { .. } => Ok(()),
         TimerWhen::WhileIn { status, after } => {
             check_status_timer(app, timer, fires, status)?;
-            Site {
-                this: Some(&timer.record),
-                tables: Tables::GroupOf(&timer.record),
-                context: true,
-                ..Site::new(app, kind, &timer.name)
-            }
-            .check(after)
+            site.check(after)
         }
     }
 }
@@ -1622,9 +1541,8 @@ fn status_timer_is_placed(app: &App, timer: &Timer, status: &Name) -> Result<(),
         return refuse(kind, &timer.name, Problem::Undeclared(timer.record.clone()));
     };
     refuse_if(
+        (kind, &timer.name),
         record.parent.is_some(),
-        kind,
-        &timer.name,
         Problem::StatusTimerOnAChild(timer.record.clone()),
     )?;
     let declared = record.statuses().is_some_and(|statuses| statuses.contains_key(status));
@@ -1633,28 +1551,22 @@ fn status_timer_is_placed(app: &App, timer: &Timer, status: &Name) -> Result<(),
 
 fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -> Result<(), LoaderRefusal> {
     let kind = Kind::Timer;
+    let at = (kind, &timer.name);
     status_timer_is_placed(app, timer, status)?;
     refuse_if(
+        at,
         fires.record != timer.record,
-        kind,
-        &timer.name,
         Problem::ActionOfAnotherRecord(fires.name.clone()),
     )?;
     let starts_there = match &fires.sources {
         Sources::Statuses(from) | Sources::Opening(from) => from.contains(status),
         Sources::Absent | Sources::Imported => false,
     };
-    refuse_if(
-        !starts_there,
-        kind,
-        &timer.name,
-        Problem::FiresFromAnotherStatus(fires.name.clone()),
-    )?;
+    refuse_if(at, !starts_there, Problem::FiresFromAnotherStatus(fires.name.clone()))?;
     for key in &fires.input.keys {
         refuse_if(
+            at,
             matches!(key.source, InputSource::Caller) && key.ty.left_out_value().is_none(),
-            kind,
-            &timer.name,
             Problem::FollowOnLeavesKeyOut(key.name.clone()),
         )?;
     }
@@ -1707,9 +1619,8 @@ fn check_app_message(app: &App, action: &Action, message: &AppMessage) -> Result
     }
     for key in &published.keys {
         refuse_if(
+            (kind, &action.name),
             !message.input.contains_key(&key.name) && key.ty.left_out_value().is_none(),
-            kind,
-            &action.name,
             Problem::FollowOnLeavesKeyOut(key.name.clone()),
         )?;
     }
@@ -1784,25 +1695,24 @@ fn check_door_mark(app: &App, mark: &DoorMark) -> Result<(), LoaderRefusal> {
                 return refuse(kind, record, Problem::Undeclared(field.clone()));
             };
             refuse_if(
+                (kind, record),
                 !matches!(declared.ty, Type::Int | Type::Time | Type::Milliseconds),
-                kind,
-                record,
                 Problem::TextFormOnNoNumber(field.clone()),
             )
         }
         DoorMark::ShortLivedReply { of, mark } => {
+            let at = (kind, of);
             let is_destination = matches!(app.door(of), Some(Door::Destination(_)));
             let is_module = app.module_contracts.iter().any(|contract| contract.name == *of);
             must_declare(is_destination || is_module, kind, of, of)?;
             if let Some(action) = &mark.destroyed_by {
                 let named = app.actions.iter().filter(|one| one.name == *action).count();
                 must_declare(named > 0, kind, of, action)?;
-                refuse_if(named > 1, kind, of, Problem::Repeated(action.clone()))?;
+                refuse_if(at, named > 1, Problem::Repeated(action.clone()))?;
             }
             refuse_if(
+                at,
                 mark.destroyed_by.is_none() && mark.expires_after.is_none(),
-                kind,
-                of,
                 Problem::NothingDestroysItsKey(of.clone()),
             )
         }
@@ -1824,29 +1734,19 @@ fn check_route_paths(app: &App) -> Result<(), LoaderRefusal> {
 
 fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
+    let at = (kind, &route.name);
     refuse_if(
+        at,
         claims_reserved_prefix(&route.path),
-        kind,
-        &route.name,
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
-    refuse_if(
-        !is_plain_path(&route.path),
-        kind,
-        &route.name,
-        Problem::RoutePathNotPlain,
-    )?;
-    refuse_if(route.moves.is_empty(), kind, &route.name, Problem::RouteMovesNothing)?;
-    for (at, later) in route.moves.iter().enumerate() {
-        let shadowed = route.moves[..at]
+    refuse_if(at, !is_plain_path(&route.path), Problem::RoutePathNotPlain)?;
+    refuse_if(at, route.moves.is_empty(), Problem::RouteMovesNothing)?;
+    for (index, later) in route.moves.iter().enumerate() {
+        let shadowed = route.moves[..index]
             .iter()
             .any(|earlier| earlier.when.iter().all(|condition| later.when.contains(condition)));
-        refuse_if(
-            shadowed,
-            kind,
-            &route.name,
-            Problem::RouteMoveNeverRuns(later.action.clone()),
-        )?;
+        refuse_if(at, shadowed, Problem::RouteMoveNeverRuns(later.action.clone()))?;
     }
     for one in &route.moves {
         must_declare(app.record(&one.record).is_some(), kind, &route.name, &one.record)?;
@@ -1896,24 +1796,23 @@ fn check_key_handle(app: &App, handle: &KeyHandle) -> Result<(), LoaderRefusal> 
 fn check_destination(destination: &Destination, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
     let name = &destination.name;
-    refuse_if(destination.deadline == Milliseconds(0), kind, name, Problem::NoDeadline)?;
+    let at = (kind, name);
+    refuse_if(at, destination.deadline == Milliseconds(0), Problem::NoDeadline)?;
     refuse_if(
+        at,
         destination.deadline > ceilings.destination_deadline,
-        kind,
-        name,
         Problem::DeadlineOverCeiling,
     )?;
     refuse_if(
+        at,
         destination.keeps_keys_for.is_some() && !destination.honours_keys,
-        kind,
-        name,
         Problem::KeepsKeysItDoesNotHonour,
     )?;
     let query_is_plain = destination
         .status_query
         .as_ref()
         .is_none_or(|query| is_plain_path(&query.path));
-    refuse_if(!query_is_plain, kind, name, Problem::PathPrefixNotFixed)?;
+    refuse_if(at, !query_is_plain, Problem::PathPrefixNotFixed)?;
     match &destination.reach {
         Reach::ConnectionService { .. } => Ok(()),
         Reach::Endpoint(endpoint) => check_endpoint(name, endpoint),
@@ -1928,18 +1827,14 @@ fn is_plain_path(path: &str) -> bool {
 
 fn check_endpoint(name: &Name, endpoint: &Endpoint) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
+    let at = (kind, name);
     let host_is_fixed = !endpoint.host.is_empty()
         && endpoint
             .host
             .chars()
             .all(|part| part.is_ascii_alphanumeric() || part == '.' || part == '-');
-    refuse_if(!host_is_fixed, kind, name, Problem::HostNotFixed)?;
-    refuse_if(
-        !is_plain_path(&endpoint.path_prefix),
-        kind,
-        name,
-        Problem::PathPrefixNotFixed,
-    )
+    refuse_if(at, !host_is_fixed, Problem::HostNotFixed)?;
+    refuse_if(at, !is_plain_path(&endpoint.path_prefix), Problem::PathPrefixNotFixed)
 }
 
 fn check_module_contracts(app: &App) -> Result<(), LoaderRefusal> {
@@ -1978,9 +1873,8 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
                     }))
                 );
                 refuse_if(
+                    (kind, &contract.name),
                     is_streamed,
-                    kind,
-                    &contract.name,
                     Problem::StreamedInCallingContract(name.clone()),
                 )?;
             }
@@ -1998,9 +1892,8 @@ fn check_converters(app: &App) -> Result<(), LoaderRefusal> {
     for converter in &app.converters {
         check_converter(app, converter)?;
         refuse_if(
+            (Kind::Converter, &converter.record),
             !seen.insert((&converter.record, &converter.from_version)),
-            Kind::Converter,
-            &converter.record,
             Problem::Repeated(converter.record.clone()),
         )?;
     }
@@ -2024,9 +1917,8 @@ fn check_converter(app: &App, converter: &Converter) -> Result<(), LoaderRefusal
     for (field, value) in &converter.fields {
         must_declare(record.field(field).is_some(), kind, &converter.record, field)?;
         refuse_if(
+            (kind, &converter.record),
             timed && *field == record.status,
-            kind,
-            &converter.record,
             Problem::ConvertsATimedStatus(field.clone()),
         )?;
         site.check(value)?;
@@ -2048,17 +1940,15 @@ fn check_statement(app: &App, statement: &Statement) -> Result<(), LoaderRefusal
     let kind = Kind::Policy;
     if let What::ReadsOfApp(part) = &statement.what {
         refuse_if(
+            (kind, &part.name()),
             statement.condition.is_some(),
-            kind,
-            &part.name(),
             Problem::ConditionOnAppPart,
         )?;
     }
     if let What::ChangesOfApp(change) = &statement.what {
         refuse_if(
+            (kind, &change.name()),
             statement.condition.is_some(),
-            kind,
-            &change.name(),
             Problem::ConditionOnAppPart,
         )?;
     }
@@ -2104,9 +1994,8 @@ fn check_agent_kind_reads(expr: &Expr, leaning: Leaning, kind: Kind, within: &Na
         }
         match one {
             Expr::AgentKindIs(read) => refuse_if(
+                (kind, within),
                 leaning != Leaning::LetsThrough,
-                kind,
-                within,
                 Problem::AgentKindReadStops(read.clone()),
             )?,
             Expr::If {
@@ -2311,19 +2200,18 @@ fn declared_names(app: &App) -> Vec<(Kind, &Name)> {
 
 fn check_no_kernel_name(app: &App) -> Result<(), LoaderRefusal> {
     for (kind, name) in declared_names(app) {
+        let at = (kind, name);
         refuse_if(
+            at,
             NO_APP_DECLARES.contains(&name.as_str()),
-            kind,
-            name,
             Problem::DeclaresKernelName(name.clone()),
         )?;
         refuse_if(
+            at,
             PLATFORM_HOOKS
                 .iter()
                 .chain(PLATFORM_TYPES.iter())
                 .any(|word| name.as_str().eq_ignore_ascii_case(word)),
-            kind,
-            name,
             Problem::NamesPlatform(name.clone()),
         )?;
     }
@@ -2339,24 +2227,20 @@ fn check_no_kernel_value_in_spec(app: &App) -> Result<(), LoaderRefusal> {
                 .initial
                 .as_ref()
                 .is_some_and(|initial| initial.holds_kernel_value());
-            refuse_if(holds_one, kind, &record.name, problem())?;
+            refuse_if((kind, &record.name), holds_one, problem())?;
         }
     }
     for action in &app.actions {
         for key in &action.input.keys {
             let holds_one =
                 matches!(&key.source, InputSource::Server(ServerSource::Spec(value)) if value.holds_kernel_value());
-            refuse_if(holds_one, kind, &action.name, problem())?;
+            refuse_if((kind, &action.name), holds_one, problem())?;
         }
     }
     for (within, expr) in every_expression(app) {
-        let mut pending = alloc::vec![expr];
-        while let Some(current) = pending.pop() {
-            if let Expr::Literal(value) = current {
-                refuse_if(value.holds_kernel_value(), kind, within, problem())?;
-            }
-            pending.extend(current.parts());
-        }
+        let holds_one =
+            subexpressions(expr).any(|current| matches!(current, Expr::Literal(value) if value.holds_kernel_value()));
+        refuse_if((kind, within), holds_one, problem())?;
     }
     Ok(())
 }

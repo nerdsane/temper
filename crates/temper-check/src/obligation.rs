@@ -84,13 +84,16 @@ fn is_one_stored_value(expr: &Expr) -> bool {
     matches!(expr, Expr::Field { .. })
 }
 
-fn reads_a_table(expr: &Expr) -> bool {
+/// Every expression under this one, itself included: depth first, the last part pushed visited first.
+pub(crate) fn subexpressions(expr: &Expr) -> impl Iterator<Item = &Expr> {
     let mut pending = alloc::vec![expr];
-    while let Some(current) = pending.pop() {
-        if matches!(current, Expr::Table(_) | Expr::NextTable(_)) {
-            return true;
-        }
+    core::iter::from_fn(move || {
+        let current = pending.pop()?;
         pending.extend(current.parts());
-    }
-    false
+        Some(current)
+    })
+}
+
+fn reads_a_table(expr: &Expr) -> bool {
+    subexpressions(expr).any(|current| matches!(current, Expr::Table(_) | Expr::NextTable(_)))
 }

@@ -2,6 +2,7 @@ use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::obligation::subexpressions;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, Target};
 use temper_ir::kinds::expr::Expr;
@@ -214,15 +215,9 @@ pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
 }
 
 fn inputs_read(expr: &Expr) -> BTreeSet<&Name> {
-    let mut found = BTreeSet::new();
-    let mut waiting = vec![expr];
-    while let Some(one) = waiting.pop() {
-        if let Expr::Input(key) = one {
-            found.insert(key);
-        }
-        waiting.extend(one.parts());
-    }
-    found
+    subexpressions(expr)
+        .filter_map(|one| if let Expr::Input(key) = one { Some(key) } else { None })
+        .collect()
 }
 
 pub fn personal_inputs<'a>(app: &'a App, action: &'a Action) -> BTreeSet<&'a Name> {
