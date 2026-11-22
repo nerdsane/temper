@@ -2409,3 +2409,33 @@ Each entry's row is in audit G.
   on the store, while a make told no end was not asked again; the scenario now asks each such make again under its key
   once the faults stop (S-DOOR-03, as in 244), and seed 9 passes. Whether that make was applied and told 503 was not
   traced.
+
+## 261. The pinned-ref scenario judged an unavailable answer as a wrong one, so a seed whose node was still starting failed
+
+- **Scenario:** `a_pinned_ref_names_one_commit` (`scenarios/lists/sources.rs`, U-SOURCE-01, decision 190): refs judged
+  before anything is asked of an app (each refused `claimed_hash_differs` or `malformed_source`), a whole ref beside
+  its own claim, and the journaled case, whose signed deploy of a ref is read back by its proposal's position.
+- **Found at:** seed 180 on a clean tree (v2-dst-claims, for v2-source): "a pinned ref naming a commit's id cut short
+  was answered 503, not refused malformed_source: `{"code":"unavailable","failed":"runtime","words":"the runtime could
+  not answer"}`". The combo's 60-dst at fa69ec7370 (box c9aafmvxacrhi4uk56n53, 22 November 2026) also showed seed 5 of
+  the journaled case told 503 or nothing on all 20 asks.
+- **Cause, seed 180:** the front's `temper_api::http::not_ready` (`scenarios/suite/front.rs`, the held request whose
+  node's start had not ended, S-CLUSTER-03): its node was starting again after a crash, so `Api::begin`, which refuses
+  `malformed_source` in `read_of` before any job, ask or actor, never ran. The API's other runtime-failed answers
+  (`failed(code)` of a history, read or write outcome) come after actors a request refused in `read_of` never reaches,
+  so no check that needs no runtime runs after one that does: honest unavailability, not a boundary-order bug.
+- **Cause, seed 5:** the faults. Each 40-step stretch between asks drew 12 to 57 partitions and 1 to 7 crash-restarts
+  with lost nodes, store timeouts and a slow network, and every ask was told 503 or nothing; with the faults ended
+  (`Sim::faults_end`, a scratch run), the first ask deployed and the proposal read back admitted with its ref.
+- **Wrong:** the scenario, not the kernel. Each refusal case took its first answer under the faults, a 503 included,
+  and the journaled case was held to an end under them, where t-v2-dst-liveness (Sesh and Rita, hub chat, 21 November
+  2026) judges safety under the faults and liveness after them, within the quiet phase's bound. The journaled case's
+  read-back was also refused `not_allowed` on every seed: the waits app permits no `ChangesOfApp(AppReadProposals)`,
+  which a served version's policy alone grants (27cc54d17d).
+- **Fixed:** this push. Every case asks until an answer ends it, neither a 503 nor a proposal still under way: `ASKS`
+  times under the faults, then `ASKS` times more once the run is quiet, and a run whose fronts end none of those fails
+  as not live. The first answer that ends a request is judged at once, faults or not. The journaled case's version adds
+  its person's `AppReadProposals` (`apps::edited`). At 38449b64c0 seeds 0-5 and 180 pass.
+- **Plant:** `plants/U-SOURCE-01/a-pinned-ref-proposal-is-never-served.patch`: a proposal naming a whole pinned ref is
+  answered 503 every time. Seeds 0, 1 and 4 fail at 38449b64c0, the whole ref told no end at any front under the faults
+  and once quiet.
