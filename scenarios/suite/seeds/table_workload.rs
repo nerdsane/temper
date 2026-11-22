@@ -146,7 +146,7 @@ impl TableAsks {
             let fits = |action: &&Action| {
                 action.record == of
                     && match &action.sources {
-                        Sources::Absent => false,
+                        Sources::Absent | Sources::Imported => false,
                         Sources::Statuses(from) | Sources::Opening(from) => {
                             status.as_ref().is_some_and(|status| from.contains(status))
                         }
@@ -163,7 +163,12 @@ impl TableAsks {
                 .app
                 .actions
                 .iter()
-                .filter(|action| matches!(action.sources, Sources::Absent | Sources::Opening(_)))
+                .filter(|action| {
+                    matches!(
+                        action.sources,
+                        Sources::Absent | Sources::Imported | Sources::Opening(_)
+                    )
+                })
                 .filter(|action| {
                     self.app
                         .record(&action.record)
@@ -190,7 +195,10 @@ impl TableAsks {
         if let Some(parent) = parent {
             return self.child_place(&action.record, &parent, rng);
         }
-        let first_move = matches!(action.sources, Sources::Absent | Sources::Opening(_));
+        let first_move = matches!(
+            action.sources,
+            Sources::Absent | Sources::Imported | Sources::Opening(_)
+        );
         let is_new = if first_move {
             rng.choose(WRONG_RECORD_ONE_IN) != 0
         } else {

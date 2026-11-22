@@ -136,7 +136,7 @@ module contacts {
   ]
   pure val doors: List[DoorDecl] = [
     KeyDoor({ name: "crm_key", place: InHeader("x-crm-key") }),
-    RouteDoor({ name: "crm_hook", path: "/hooks/crm", verifier: "hmac", key: "crm_key", move: "pause" }),
+    RouteDoor({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
     DestinationDoor({
       name: "crm", deadline: seconds(5), honours_keys: false, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: false,

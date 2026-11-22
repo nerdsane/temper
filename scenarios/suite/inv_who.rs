@@ -1012,7 +1012,7 @@ fn a_callers_kind(principal: &Principal) -> Result<(), String> {
     let fits = match principal.kind() {
         CallerKind::Person => acting_for.is_none_or(|person| person == id),
         CallerKind::AgentForPerson => acting_for.is_some_and(|person| person != id),
-        CallerKind::Platform | CallerKind::Anonymous => acting_for.is_none(),
+        CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => acting_for.is_none(),
         CallerKind::App => false,
     };
     if fits {

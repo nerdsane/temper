@@ -2,11 +2,11 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target, import_times};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
-    Route,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES,
+    RESERVED_ROUTE_PREFIXES, Reach, Route,
 };
 use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
@@ -87,6 +87,10 @@ pub enum Problem {
     RuleReadsFormatText,
     CountOutsideTheAggregateForms,
     OpeningWithNoBlankValue(Name),
+    /// An import action whose input does not declare this one of its record's times as a Time (S-EVOLVE-05).
+    ImportWithoutTime(Name),
+    /// A second import action of this record type, which has one already (S-EVOLVE-05).
+    TwoImportActions(Name),
     FollowOnGivesServerKey(Name),
     FollowOnLeavesKeyOut(Name),
     ServerFieldFromCaller(Name),
@@ -102,6 +106,15 @@ pub enum Problem {
     PathPrefixNotFixed,
     RoutePathNotPlain,
     TwoRoutesOnOnePath(Name),
+    /// A route lists no move, so every delivery it took would move nothing.
+    RouteMovesNothing,
+    /// This move of a route can never run: an earlier move's conditions are all among its own, so whatever lets this
+    /// one through takes the earlier one first.
+    RouteMoveNeverRuns(Name),
+    /// A route's key handle sits anywhere but a header, which is all its verifier reads.
+    RouteKeyNotInAHeader(Name),
+    /// A route's input names a key the action takes from the kernel, not its caller.
+    RouteSetsAServerKey(Name),
     WrongKindOfDoor(Name),
     PersonalValueByAnUndeclaredDoor {
         action: Name,
@@ -833,6 +846,12 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
             return refuse(kind, &action.name, Problem::Repeated(action.name.clone()));
         }
     }
+    let mut imported = BTreeSet::new();
+    for action in &app.actions {
+        if matches!(action.sources, Sources::Imported) && !imported.insert(&action.record) {
+            return refuse(kind, &action.name, Problem::TwoImportActions(action.record.clone()));
+        }
+    }
     no_repeats(
         kind,
         app.actions
@@ -852,8 +871,9 @@ fn check_actions(app: &App) -> Result<(), LoaderRefusal> {
         }
         check_sources(action, record)?;
         check_input_schema(app, action, record)?;
+        check_import_times(action)?;
         let this = match &action.sources {
-            Sources::Absent => None,
+            Sources::Absent | Sources::Imported => None,
             Sources::Statuses(_) | Sources::Opening(_) => Some(&action.record),
         };
         let site = Site {
@@ -1034,7 +1054,7 @@ fn is_a_message_if_any(follow_on: &FollowOn, of: &Expr, variant: &Name) -> bool 
 fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> {
     let kind = Kind::Action;
     let from = match &action.sources {
-        Sources::Absent => return Ok(()),
+        Sources::Absent | Sources::Imported => return Ok(()),
         Sources::Statuses(from) | Sources::Opening(from) => from,
     };
     refuse_if(from.is_empty(), kind, &action.name, Problem::NoSourceStatus)?;
@@ -1047,6 +1067,19 @@ fn check_sources(action: &Action, record: &Record) -> Result<(), LoaderRefusal> 
         && let Some(field) = record.fields.iter().find(|field| field.initial.is_none())
     {
         return refuse(kind, &action.name, Problem::OpeningWithNoBlankValue(field.name.clone()));
+    }
+    Ok(())
+}
+
+/// An import action carries its record's times as inputs, each a Time (S-EVOLVE-05).
+fn check_import_times(action: &Action) -> Result<(), LoaderRefusal> {
+    if !matches!(action.sources, Sources::Imported) {
+        return Ok(());
+    }
+    let keys = &action.input.keys;
+    for time in import_times() {
+        let declared = keys.iter().any(|key| key.name == time && key.ty == Type::Time);
+        refuse_if(!declared, Kind::Action, &action.name, Problem::ImportWithoutTime(time))?;
     }
     Ok(())
 }
@@ -1115,7 +1148,7 @@ fn check_effects(app: &App, action: &Action, record: &Record, site: &Site<'_>) -
             }
         }
     }
-    if matches!(action.sources, Sources::Absent) {
+    if matches!(action.sources, Sources::Absent | Sources::Imported) {
         for field in record.fields.iter().filter(|field| field.initial.is_none()) {
             let is_set = set_here
                 .iter()
@@ -1338,6 +1371,7 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             }
             let first = action_of(app, kind, &action.name, record, target)?;
             refuse_if(
+                // A follow-on has no V1 times to carry, so it makes a record only by a plain initial action.
                 !matches!(first.sources, Sources::Absent),
                 kind,
                 &action.name,
@@ -1608,7 +1642,7 @@ fn check_status_timer(app: &App, timer: &Timer, fires: &Action, status: &Name) -
     )?;
     let starts_there = match &fires.sources {
         Sources::Statuses(from) | Sources::Opening(from) => from.contains(status),
-        Sources::Absent => false,
+        Sources::Absent | Sources::Imported => false,
     };
     refuse_if(
         !starts_there,
@@ -1796,22 +1830,50 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         &route.name,
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
-    must_declare(app.record(&route.record).is_some(), kind, &route.name, &route.record)?;
-    must_declare(
-        app.action(&route.record, &route.action).is_some(),
-        kind,
-        &route.name,
-        &route.action,
-    )?;
     refuse_if(
         !is_plain_path(&route.path),
         kind,
         &route.name,
         Problem::RoutePathNotPlain,
     )?;
+    refuse_if(route.moves.is_empty(), kind, &route.name, Problem::RouteMovesNothing)?;
+    for (at, later) in route.moves.iter().enumerate() {
+        let shadowed = route.moves[..at]
+            .iter()
+            .any(|earlier| earlier.when.iter().all(|condition| later.when.contains(condition)));
+        refuse_if(
+            shadowed,
+            kind,
+            &route.name,
+            Problem::RouteMoveNeverRuns(later.action.clone()),
+        )?;
+    }
+    for one in &route.moves {
+        must_declare(app.record(&one.record).is_some(), kind, &route.name, &one.record)?;
+        let Some(action) = app.action(&one.record, &one.action) else {
+            return refuse(kind, &route.name, Problem::Undeclared(one.action.clone()));
+        };
+        for field in one.inputs.keys() {
+            match action.input.keys.iter().find(|key| key.name == *field) {
+                None => return refuse(kind, &route.name, Problem::Undeclared(field.clone())),
+                Some(key) if key.source != InputSource::Caller => {
+                    return refuse(kind, &route.name, Problem::RouteSetsAServerKey(field.clone()));
+                }
+                Some(_) => {}
+            }
+        }
+    }
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
-        Some(Door::KeyHandle(_)) => Ok(()),
+        Some(Door::KeyHandle(KeyHandle {
+            place: KeyPlace::Header(_),
+            ..
+        })) => Ok(()),
+        Some(Door::KeyHandle(_)) => refuse(
+            kind,
+            &route.name,
+            Problem::RouteKeyNotInAHeader(route.verifier.key.clone()),
+        ),
         Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
         }

@@ -88,6 +88,7 @@ fn kind_word(kind: CallerKind) -> &'static str {
         CallerKind::App => "app",
         CallerKind::Platform => "platform",
         CallerKind::Anonymous => "anonymous",
+        CallerKind::Hook => "hook",
     }
 }
 

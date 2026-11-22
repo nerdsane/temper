@@ -1213,8 +1213,12 @@ fn sum_values<'v>(
 /// Does this action send this key's value to a first move, so that a fresh id is one to try?
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     let is_first_move = |(record, target): &(&Name, &Name)| {
-        app.action(record, target)
-            .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
+        app.action(record, target).is_some_and(|target| {
+            matches!(
+                target.sources,
+                Sources::Absent | Sources::Imported | Sources::Opening(_)
+            )
+        })
     };
     actions_it_sends_to_input(action, key).iter().any(is_first_move)
 }
@@ -1614,7 +1618,7 @@ impl AppOnTheStep {
             _ => true,
         };
         match &action.sources {
-            Sources::Absent => found.is_some(),
+            Sources::Absent | Sources::Imported => found.is_some(),
             Sources::Statuses(from) => found.is_none_or(|fields| !among(from, fields)),
             Sources::Opening(from) => found.is_some_and(|fields| !among(from, fields)),
         }
@@ -2752,6 +2756,7 @@ fn caller_tag(kind: CallerKind) -> u8 {
         CallerKind::App => b'c',
         CallerKind::Platform => b'd',
         CallerKind::Anonymous => b'e',
+        CallerKind::Hook => b'f',
     }
 }
 
@@ -3231,6 +3236,7 @@ impl<'a> Reader<'a> {
             b'c' => CallerKind::App,
             b'd' => CallerKind::Platform,
             b'e' => CallerKind::Anonymous,
+            b'f' => CallerKind::Hook,
             _ => return None,
         })
     }

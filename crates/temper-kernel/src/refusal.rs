@@ -498,6 +498,7 @@ const fn kind_tag(kind: CallerKind) -> u8 {
         CallerKind::App => b'a',
         CallerKind::Platform => b'f',
         CallerKind::Anonymous => b'n',
+        CallerKind::Hook => b'h',
     }
 }
 
@@ -508,6 +509,7 @@ const fn kind_of_tag(tag: u8) -> Result<CallerKind, InputError> {
         b'a' => Ok(CallerKind::App),
         b'f' => Ok(CallerKind::Platform),
         b'n' => Ok(CallerKind::Anonymous),
+        b'h' => Ok(CallerKind::Hook),
         _ => Err(malformed("a caller's kind")),
     }
 }
@@ -519,6 +521,7 @@ const fn kind_words(kind: CallerKind) -> &'static str {
         CallerKind::App => "an app",
         CallerKind::Platform => "the platform",
         CallerKind::Anonymous => "an anonymous caller",
+        CallerKind::Hook => "one of the app's inbound routes",
     }
 }
 
@@ -901,7 +904,7 @@ pub(crate) fn of_move(
     let declared = app.action(&asked.set, action);
     let statuses = || match declared.map(|one| &one.sources) {
         Some(Sources::Statuses(statuses) | Sources::Opening(statuses)) => statuses.clone(),
-        Some(Sources::Absent) | None => Vec::new(),
+        Some(Sources::Absent | Sources::Imported) | None => Vec::new(),
     };
     let on_policy = |who| {
         let move_of_it = Asked::Move { action: action.clone() };

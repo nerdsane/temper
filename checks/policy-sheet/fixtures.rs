@@ -371,7 +371,7 @@ fn the_sections_say_what_the_app_declares(found: &mut Findings) -> Result<(), St
     // Every secret handle, inbound route and power the app holds as the app principal.
     found.check(has_row(&lines, &["crm_key", "header x-crm-key"]), "the secret handle has no row");
     found.check(
-        has_row(&lines, &["crm_hook", "/hooks/crm", "hmac", "crm_key", "pause"]),
+        has_row(&lines, &["crm_hook", "/hooks/crm", "hmac sha256 after \"sha256=\"", "crm_key", "Contact.pause"]),
         "the inbound route has no row",
     );
     found.check(
@@ -490,7 +490,7 @@ fn nothing_declared_is_left_out(path: &str, found: &mut Findings) -> Result<(), 
     }
     for action in &app.actions {
         let from: Vec<String> = match &action.sources {
-            Sources::Absent => vec!["absent".to_owned()],
+            Sources::Absent | Sources::Imported => vec!["absent".to_owned()],
             Sources::Statuses(list) => list.iter().map(|one| one.as_str().to_owned()).collect(),
             Sources::Opening(list) => {
                 let mut all = vec!["absent".to_owned()];

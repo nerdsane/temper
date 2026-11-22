@@ -24,6 +24,9 @@ pub enum CallerKind {
     App,
     Platform,
     Anonymous,
+    /// An app's inbound route, a provider's webhook its verifier accepted (S-DOOR-05, S-AUTH-07). Its id is the
+    /// route's name. Only the hooks door makes one, and no credential verifies as one.
+    Hook,
 }
 
 /// Who a move runs as, from a verified credential. The fields stay private, so that a reader can't
@@ -208,7 +211,7 @@ impl Principal {
     pub closed spec fn the_person(&self) -> Option<OpaqueId> {
         match self.kind {
             CallerKind::Person => Some(self.id),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => self.acting_for,
+            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => self.acting_for,
         }
     }
     ~*/
@@ -223,9 +226,11 @@ impl Principal {
     ~*/ {
         match self.kind {
             CallerKind::Person => Some(&self.id),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous => {
-                self.acting_for.as_ref()
-            }
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook => self.acting_for.as_ref(),
         }
     }
 }
