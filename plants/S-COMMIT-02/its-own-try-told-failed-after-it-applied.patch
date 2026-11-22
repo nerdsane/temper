@@ -1,4 +1,4 @@
-check: commits_and_logs_hold_through_a_storm
+check: a_storm_holds_every_invariant
 why: S-COMMIT-02: the kernel tells a write its own try applied at an odd position that it failed on the store, so the very try told Failed { code: Store } committed (DST-FINDINGS 229: the audit excuses only a later call's run).
 line: and the bucket holds its move applied at
 by: v2-baseline
