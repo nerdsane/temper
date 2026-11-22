@@ -189,6 +189,74 @@ impl Red {
     }
 }
 
+/// The rule of red, at the push (focus, t-v2-red-rule-at-push): a scenario outside the suite claims only by its own
+/// red, a `RED.md` line or a plant (docs/VERIFICATION.md, "Red before green"), and a `RED.md` line counts only while
+/// the scenario's file is byte for byte what it was at the red's commit (`red_before`). A scenario whose every `RED.md`
+/// line names a commit where its file was other than it is now, or held no such file, and that no plant at the tip
+/// stands against, has a row that stays unmet whatever its seeds say, which until now nothing said. Each is a broken
+/// rule here, naming the file, the reds' commits and the tip, so the change that moved the file records the red again
+/// at a commit where the file is what it is now, or adds a plant that turns it red. A scenario none of whose IDs is
+/// SPEC's by dst (`promises/routes.txt`) claims nothing whatever its red, so it is not named. What the rest of the rule
+/// needs, the files it reaches the same up to its green and the plant caught, takes the ledger's results, so only the
+/// ledger judges that half.
+fn reds_that_count_for_nothing(root: &Path, tree: &Tree, decls: &[Decl]) -> Vec<String> {
+    let mut reds: HashMap<String, Vec<Red>> = HashMap::new();
+    for red in red_lines(root, tree).iter().filter_map(|line| parse_red(line)) {
+        reds.entry(red.scenario.clone())
+            .or_default()
+            .push(red.with_full_commit(root));
+    }
+    let tip = git_opt(root, &["rev-parse", "--short=10", "HEAD"]).unwrap_or_else(|| "HEAD".to_string());
+    let planted: BTreeSet<String> = plant::load(root, tree)
+        .into_iter()
+        .filter(|p| p.invariant.is_none())
+        .map(|p| p.check)
+        .collect();
+    let route_of = routes_in(root, tree);
+    let by_dst = |decl: &&Decl| decl.ids.iter().any(|id| route_of.get(id).is_some_and(|r| r == "dst"));
+    let claiming: BTreeSet<&str> = decls.iter().filter(by_dst).map(|decl| decl.check.as_str()).collect();
+    let mut judged = BTreeSet::new();
+    let mut broken = Vec::new();
+    for decl in decls
+        .iter()
+        .filter(|decl| decl.route == "dst" && !decl.file.starts_with(SUITE))
+    {
+        let Some(of_it) = reds.get(&decl.check) else {
+            continue;
+        };
+        if !judged.insert(decl.check.clone())
+            || planted.contains(&decl.check)
+            || !claiming.contains(decl.check.as_str())
+        {
+            continue;
+        }
+        let now = tree.read(root, &decl.file);
+        // A read at a commit comes through `git`, which trims what it prints, and the work tree's does not, so both
+        // are compared trimmed: a file that ends in a newline is otherwise never what it was at any commit.
+        let as_it_is = |red: &Red| {
+            let then = Tree::At(red.commit.clone()).read(root, &decl.file);
+            then.is_some() && then.as_deref().map(str::trim) == now.as_deref().map(str::trim)
+        };
+        if of_it.iter().any(as_it_is) {
+            continue;
+        }
+        let commits: Vec<&str> = of_it
+            .iter()
+            .map(|red| &red.commit[..red.commit.len().min(10)])
+            .collect();
+        broken.push(format!(
+            "{}: no red of {} counts: the file at the tip, {tip}, is not what it was at any red's commit ({}), so its \
+             row stays unmet; record its red again at a commit whose {} is the tip's, or add a plant that turns it \
+             red",
+            decl.file,
+            decl.check,
+            commits.join(", "),
+            decl.file
+        ));
+    }
+    broken
+}
+
 fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     let files = tree.grep(root, "scenario=", &[":(glob)**/RED.md"]);
     let texts = files.iter().filter_map(|f| tree.read(root, f));
@@ -450,6 +518,7 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("a RED.md line needs scenario=, seed= and commit=: {line}"));
         }
     }
+    broken.extend(reds_that_count_for_nothing(&root, &tree, &decls));
 
     for dir in ["crates", "tools", "scenarios"] {
         for path in source_files(&root.join(dir), &root) {
@@ -1111,6 +1180,39 @@ impl RedCases {
         self.verdict_of(commit, "49-reads", verdict);
     }
 
+    /// What the push rule (`reds_that_count_for_nothing`) names at the tip, of the scenario `it` in its own file and
+    /// `another` beside it, each covering an ID routed by dst: whether it names each, as `wanted` says it must.
+    fn expect_named(&mut self, what: &str, wanted: (bool, bool)) -> Result<()> {
+        self.at_tip()?;
+        let decl = |file: &str, check: &str| Decl {
+            file: file.to_string(),
+            check: check.to_string(),
+            route: "dst".to_string(),
+            ids: vec!["S-X-01".to_string()],
+            invariant: None,
+            owner: None,
+        };
+        let decls = [decl(OWN_FILE, "it"), decl(OTHER_SCENARIO, "another")];
+        let broken = reds_that_count_for_nothing(&self.history.root, &Tree::Work, &decls);
+        let names = |check: &str| {
+            broken
+                .iter()
+                .any(|line| line.contains(&format!("no red of {check} counts")))
+        };
+        for (check, named, wanted) in [("it", names("it"), wanted.0), ("another", names("another"), wanted.1)] {
+            if named != wanted {
+                let verdict = if wanted {
+                    "must be named, and was not"
+                } else {
+                    "must not be named, and was"
+                };
+                self.broken
+                    .push(format!("the push rule: when {what}, {check} {verdict}"));
+            }
+        }
+        Ok(())
+    }
+
     fn verdict_of(&mut self, commit: &str, check: &str, verdict: &str) {
         let lines = self.history.plants.entry(commit.to_string()).or_default();
         lines.extend(PlantLine::parse(&format!("S-X-01/a-bug {check} {verdict} 0 0")));
@@ -1731,6 +1833,37 @@ fn red_cases() -> Result<RedCases> {
     cases.expect(
         "no RED.md line, and its plant was caught before its file changed",
         false,
+    )?;
+
+    // The push rule (`reds_that_count_for_nothing`): a scenario whose every RED.md line names a commit where its file
+    // was other than at the tip is named, and only that one; a file that ends in a newline, unchanged since its red, is
+    // not (a read at a commit comes trimmed and the work tree's does not); a plant at the tip against it keeps it
+    // unnamed until the plant goes.
+    cases.back_to(&said_red)?;
+    let other_red = "scenarios/area/other/RED.md";
+    let another = cases.commit(&[
+        (OTHER_SCENARIO, "fn another() {}\n"),
+        ("promises/routes.txt", "S-X-01 dst\n"),
+    ])?;
+    let line = format!("scenario=another seed=1 commit={another} assertion=it failed\n");
+    cases.commit(&[(other_red, &line)])?;
+    cases.expect_named(
+        "each file, ending in a newline, is what it was at its red",
+        (false, false),
+    )?;
+    cases.passes(&[(OWN_FILE, EDITED)])?;
+    cases.expect_named("its file changed after its red", (true, false))?;
+    let plant = "check: it\nline: it failed\n\ndiff --git a/x b/x\n";
+    cases.commit(&[("plants/S-X-01/a-bug.patch", plant)])?;
+    cases.expect_named(
+        "its file changed after its red, and a plant at the tip stands against it",
+        (false, false),
+    )?;
+    git(&cases.history.root, &["rm", "--quiet", "plants/S-X-01/a-bug.patch"])?;
+    cases.commit(&[])?;
+    cases.expect_named(
+        "its file changed after its red, and its plant was deleted",
+        (true, false),
     )?;
 
     cases.history.seeds_needed = 200;
