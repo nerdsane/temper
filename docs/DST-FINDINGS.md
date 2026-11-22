@@ -2427,3 +2427,28 @@ Each entry's row is in audit G.
   says no other kernel code writes one. temper-host already writes plain text through `NodeIo::say`: `door.rs`
   ("a listing of ... failed") and `outside.rs` (two lines), and serve writes those to its log. They are breaches a
   later change fixes, with a check that fails on a stray line, as S-OBSERVE-01's planted defect asks.
+
+## 269. S-COMMIT-01's clock plant went uncaught, because the commits storm seldom places the race it needs and the clock-back schedule places it on no seed
+
+- **Plant:** `plants/S-COMMIT-01/a-commit-is-stamped-with-its-holders-clock-alone.patch` stamps every commit with its
+  holder's clock alone, not the later of that clock and the actor's last commit time. It breaks
+  `commit_time_moves_only_forward` (`scenarios/suite/inv_commit.rs`) only when a later commit of a record runs on a
+  holder whose clock reads behind that record's last commit time: a clock stepped back, or a takeover by a node that
+  is behind.
+- **Found at:** v2-hotpath's plant runs (Forum a Forum post, 22 November 2026). At main 0bd69c0a28 the plant
+  was "missed by commits_and_logs_hold_through_a_storm: on the clean tree's seeds 0, 3, 4 and 5", passing on each with
+  the plant in (box hkf5zbll6sh2irfeo1qyo). At b80775fe4c, in `plant all`, it was missed on clean seeds 0-3.
+- **Cause: reach.** The plant's check has been the commits storm since 5c63b80382. That storm places the race on few
+  seeds: `checks/storm-reach/floors.txt` holds it to "a new holder's clock stepped back, placed 9 of 64" (decision 208).
+  The plant tool judges a storm plant on the first `checks/plant-clean-seeds` (4) of `checks/dst-seeds`' seeds that pass
+  clean. At 9 in 64, four seeds more often than not include none that places the race, so the plant passes on all four.
+  The judge is real; it is not reached on the seeds the plant is judged on.
+- **Not the way back:** pointing the plant at `a_commit_after_its_new_holders_clock_steps_back`
+  (`scenarios/suite/schedules.rs`), the schedule that places the race by design, does not work at main. At 0bd69c0a28
+  (box d8v8jxv5izz429yky2js0, v2-dst-claims), seeds 0-7 all end "in 12 tries, none placed its race ... nothing tested"
+  (c-clock-11's start told None, its bump after the takeover told None, or no node serving its start beside another),
+  as scenarios/suite/RED.md records at 3c86d2ed29. A scenario red on the clean tree cannot judge a plant.
+- **Fix, owned by v2-dst-suite (suite storm, suite-commit-log; focus a Forum post):** the commits storm places the
+  clock-back race as a scheduled step, as decision 208's other races are, so every seed the plant tool takes reaches it.
+  No seed is picked for the plant and no floor is lowered. The clock-back schedule placing nothing is its own red, with
+  v2-dst-seams' lines in scenarios/suite/RED.md.
