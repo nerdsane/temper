@@ -62,6 +62,8 @@ struct Desk {
     to_list: Vec<(u64, String)>,
     /// What each listing found, by ticket, until the work reads it.
     listed: BTreeMap<u64, Option<Vec<(String, StoredAt)>>>,
+    /// What this node's work has said for whoever runs the node, in order, since it was last asked.
+    said: Vec<String>,
 }
 
 /// An ask waiting to become its step.
@@ -138,8 +140,10 @@ impl NodeIo for DeskIo {
         work
     }
 
-    /// A run has no one there.
-    fn say(&self, _said: &str) {}
+    /// What a node says for whoever runs it, kept for the run to read, as serve writes it to its log.
+    fn say(&self, said: &str) {
+        self.desk().said.push(said.to_owned());
+    }
 }
 
 impl OutsideIo for DeskIo {
@@ -315,6 +319,7 @@ impl NodesWork {
             began: vec![],
             to_list: vec![],
             listed: BTreeMap::new(),
+            said: vec![],
         }));
         let io = DeskIo {
             node,
@@ -425,6 +430,13 @@ impl NodesWork {
         self.on
             .get_mut(&node)
             .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().kept))
+    }
+
+    /// What this node's work has said for whoever runs it since it was last asked, in order.
+    pub(crate) fn said(&mut self, node: u64) -> Vec<String> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().said))
     }
 
     /// This ask has become this call.

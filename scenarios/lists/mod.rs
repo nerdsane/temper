@@ -47,6 +47,7 @@ use temper_sim::Failure;
 mod after_reads;
 mod checkpoints;
 mod converges;
+mod passes;
 mod restarts;
 mod sources;
 mod starting;
@@ -81,6 +82,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_index_keeps_no_log_before_its_checkpoint",
         run: trims::an_index_keeps_no_log_before_its_checkpoint,
+    },
+    Entry {
+        name: "a_node_says_its_index_passes",
+        run: passes::a_node_says_its_index_passes,
     },
     Entry {
         name: "a_pinned_ref_names_one_commit",
