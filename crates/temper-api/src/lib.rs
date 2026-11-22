@@ -38,7 +38,9 @@ use temper_kernel::chain::{CommitRange, HeadNamed, Link, links_from_reply};
 use temper_kernel::claims::{ClaimedMove, TaskStep, actor_at_the_door, created_id};
 use temper_kernel::commit::index::{EventsAsked, INDEX_ACTOR, ListAsked, ListReply, ListedRow};
 use temper_kernel::commit::{Conditional, MoveReply, MoveRequest, PlatformPosition, RefusedFor};
-use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest, GrantAsked};
+use temper_kernel::control::{
+    AdmissionOutcome, CONTROL_ACTOR, ControlRefusal, ControlReply, ControlRequest, GrantAsked,
+};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::history::{
     HistoryCursor, HistoryOutcome, HistoryPage, HistoryRequest, history_outcome, refused_page_told,
@@ -433,6 +435,10 @@ enum At {
     },
     PointerOfProposal {
         proposing: Box<Proposing>,
+    },
+    OwnProposal {
+        proposing: Box<Proposing>,
+        deploy: u64,
     },
     Proposed {
         proposing: Box<Proposing>,
@@ -2043,6 +2049,7 @@ impl Api {
             ),
             At::MayPropose { proposing } => Self::heard_may_propose(control_reply(reply), proposing),
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
+            At::OwnProposal { proposing, deploy } => Self::heard_own_proposal(control_reply(reply), deploy, proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
@@ -2376,13 +2383,44 @@ impl Api {
             return done(unavailable());
         };
         if position > 0 && bundle == proposing.hash && !proposing.check_only {
-            return Self::ask_the_answer(position, proposing);
+            return Self::ask_own_proposal(position, proposing);
         }
         proposing.parent = bundle;
         if proposing.check_only {
             return Self::to_the_gate(proposing);
         }
         Self::propose(proposing)
+    }
+
+    /// The pointer already names this request's bundle, at this deploy: an earlier try of this request deployed it, its
+    /// answer lost, or another request did. The control actor is asked which proposal this caller made under this
+    /// request's keys, so a retry hears its first try's proposal and ref, and one that made none hears decision 190's
+    /// answer (DST-FINDINGS 277).
+    fn ask_own_proposal(deploy: u64, proposing: Box<Proposing>) -> Turn {
+        let keys = (0..PROPOSALS_OF_ONE_REQUEST.value().0)
+            .map(|attempt| control_key(&proposing.key, "propose", attempt))
+            .collect();
+        let asked = ControlRequest::ProposedUnder {
+            principal: proposing.principal.clone(),
+            keys,
+        };
+        let control = proposing.control.clone();
+        Self::ask_control(&control, &asked, At::OwnProposal { proposing, deploy })
+    }
+
+    /// Which proposal this request made of the bundle the pointer names: an unknown answer is no answer, since taking it
+    /// for none would tell a retry its own deploy was another's.
+    fn heard_own_proposal(reply: Option<ControlReply>, deploy: u64, mut proposing: Box<Proposing>) -> Turn {
+        match reply {
+            Some(ControlReply::Proposed { position }) => {
+                proposing.position = position;
+                Self::ask_the_answer(deploy, proposing)
+            }
+            Some(ControlReply::Refused {
+                reason: ControlRefusal::NoSuchProposal,
+            }) => Self::ask_the_answer(deploy, proposing),
+            Some(_) | None => done(unavailable()),
+        }
     }
 
     fn propose(proposing: Box<Proposing>) -> Turn {

@@ -572,6 +572,7 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::MayRead { .. }
         | ControlRequest::MayPropose { .. }
         | ControlRequest::ProposalOf { .. }
+        | ControlRequest::ProposedUnder { .. }
         | ControlRequest::AskDecision { .. } => None,
     }
 }

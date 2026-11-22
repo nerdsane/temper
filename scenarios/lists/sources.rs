@@ -206,10 +206,12 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
 }
 
 /// The waits app's statement that its person reads waits, and what the journaled case adds after it: its person may read
-/// the app's proposals, which nothing permits in the waits app itself (S-POLICY-02).
+/// the app's proposals, and propose again once the app serves a bundle, which nothing permits in the waits app itself
+/// (S-POLICY-02, S-POLICY-09).
 const READS_WAITS: &str = r#"what: ReadsOf({ record: "Wait", fields: AllFields }), when: Always },"#;
 const READS_PROPOSALS: &str = "
-    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
+    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },
+    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppPropose), when: Always },";
 
 /// A whole pinned ref beside its own claim, proposed signed by the person of an app the run made, its bundle's record
 /// in the app's place: the deploy's answer names the ref, and so does the proposal read back by its position, which the
@@ -270,14 +272,36 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let path = format!("/apps/{id}/bundles/{proposal}");
     let read = asked(run, Some(&person), move |credential| front::get(&path, credential))?;
     match read {
-        Some(answer) if front::done(&answer) && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {
-            Ok(())
-        }
+        Some(answer) if front::done(&answer) && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {}
         read => {
             let said = read.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
-            Err(failure_of(
+            return Err(failure_of(
                 run,
                 format!("proposal {proposal} read back did not name its ref {pinned}: {said}"),
+            ));
+        }
+    }
+    // Another request of the same bundle, under its own key, finds it deployed and journaled nothing of its own, so its
+    // answer names no proposal and no ref (decision 190): only a request's own retry hears its first try's (277).
+    let again = proposed(
+        run,
+        (&id, Some(&person)),
+        (&format!("pinned-{seed}-again"), &fixture.written),
+        &whole,
+    )?;
+    match again {
+        Some(answer)
+            if front::done(&answer)
+                && front::number(&answer, "proposal").is_none()
+                && front::said(&answer, "source").is_none() =>
+        {
+            Ok(())
+        }
+        again => {
+            let said = again.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+            Err(failure_of(
+                run,
+                format!("another request of a deployed bundle was not told decision 190's answer: {said}"),
             ))
         }
     }

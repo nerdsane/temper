@@ -38,6 +38,7 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
+use temper_ir::limits::PROPOSALS_OF_ONE_REQUEST;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_step::TransitionTable;
@@ -206,6 +207,15 @@ pub enum ControlRequest {
         proposal: u64,
         principal: Principal,
     },
+    /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for each of its
+    /// proposals (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
+    /// made, and one that finds a bundle another request deployed hears that it made none (decision 190, DST-FINDINGS
+    /// 277). Only a commit under one of the caller's own keys, by the same principal, answers, so no caller learns of
+    /// another's proposal through it. It writes nothing.
+    ProposedUnder {
+        principal: Principal,
+        keys: Vec<String>,
+    },
     /// Decide this change of the app, which the tenant's platform log makes (C1): its rename, its delete or a vault key's
     /// write. A permitted one is journaled here, and the platform carries it to that log naming this position. Holding an
     /// app (S-EVOLVE-15) is not built, so it is no change this takes yet.
@@ -248,6 +258,7 @@ impl ControlRequest {
                 | Self::MayRead { .. }
                 | Self::MayPropose { .. }
                 | Self::ProposalOf { .. }
+                | Self::ProposedUnder { .. }
         )
     }
 
@@ -290,7 +301,8 @@ impl ControlRequest {
             | Self::AnswerOf { .. }
             | Self::MayRead { .. }
             | Self::MayPropose { .. }
-            | Self::ProposalOf { .. } => None,
+            | Self::ProposalOf { .. }
+            | Self::ProposedUnder { .. } => None,
         }
     }
 
@@ -403,6 +415,17 @@ impl ControlRequest {
                 write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
+            Self::ProposedUnder { principal, keys } => {
+                out.push(b'y');
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+                let count = u64::try_from(keys.len()).map_err(|_| InputError::Malformed {
+                    reading: "a request's keys",
+                })?;
+                write_u64(count, &mut out);
+                for key in keys {
+                    put_text(key, &mut out)?;
+                }
+            }
             Self::Change {
                 change,
                 principal,
@@ -499,6 +522,19 @@ impl ControlRequest {
                 proposal: reader.number()?,
                 principal: principal(&mut reader)?,
             },
+            b'y' => {
+                let principal = principal(&mut reader)?;
+                // A request has one key for each proposal it may make, so more than that is no request's.
+                let count = reader.number()?;
+                if count > PROPOSALS_OF_ONE_REQUEST.value().0 {
+                    return Err(malformed("a request's keys"));
+                }
+                let mut keys = Vec::new();
+                for _ in 0..count {
+                    keys.push(reader.text()?);
+                }
+                Self::ProposedUnder { principal, keys }
+            }
             b'z' => Self::Change {
                 change: AppChange::of_tag(reader.byte()?).ok_or_else(|| malformed("a change of the app"))?,
                 principal: principal(&mut reader)?,
@@ -1679,6 +1715,25 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         })
     }
 
+    /// The latest proposal this principal journaled under one of these keys of its own
+    /// ([`ControlRequest::ProposedUnder`]), or that it journaled none.
+    fn proposed_under(&self, principal: &Principal, keys: &[String]) -> ControlReply {
+        let keys: Vec<CommitKey> = keys
+            .iter()
+            .filter_map(|key| CallerKey::parse(key))
+            .map(|key| CommitKey::of_caller(&key))
+            .collect();
+        let own = self.log.commits.iter().filter(|commit| {
+            commit.action.as_str() == PROPOSE && commit.principal == *principal && keys.contains(&commit.key)
+        });
+        own.map(|commit| commit.position).max().map_or(
+            ControlReply::Refused {
+                reason: ControlRefusal::NoSuchProposal,
+            },
+            |position| ControlReply::Proposed { position },
+        )
+    }
+
     fn known_key(&self, asked: &MoveRequest) -> Result<Option<ControlReply>, MachineError> {
         let refused = |reason| Ok(Some(ControlReply::Refused { reason }));
         let Some(typed_key) = CallerKey::parse(&asked.key) else {
@@ -2114,7 +2169,8 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             | ControlRequest::AnswerOf { .. }
             | ControlRequest::MayRead { .. }
             | ControlRequest::MayPropose { .. }
-            | ControlRequest::ProposalOf { .. } => Err(MachineError(String::from(
+            | ControlRequest::ProposalOf { .. }
+            | ControlRequest::ProposedUnder { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
         }
@@ -2130,6 +2186,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                     Err(reason) => ControlReply::Refused { reason },
                 },
             ),
+            ControlRequest::ProposedUnder { principal, keys } => Ok(self.proposed_under(principal, keys)),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
             ControlRequest::Adopted => Ok(adopted_here(txn)),
