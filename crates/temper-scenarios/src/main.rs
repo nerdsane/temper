@@ -7,7 +7,8 @@
 //! kept of its steps (`temper_sim::KeptSteps`): `--digests <name> --seed <n>` its trace hash every 1,024 transitions and
 //! at its end, `at <transition> <hash>`; `--faults <name> --seed <n>` each fault the seed drew, `fault <transition>
 //! <step>`; and `--steps <name> --seed <n> <from> <to>` each step of those transitions, `step <transition> <hash before
-//! it> <step>`.
+//! it> <step>`. A scenario may run more than one simulation; each one's lines come under `run <n> seed <seed>`, in the
+//! order they ended.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;

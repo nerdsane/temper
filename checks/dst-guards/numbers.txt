@@ -24,7 +24,6 @@ crates/temper-sim/src/lib.rs CALLS_OUT 6 | base
 crates/temper-sim/src/lib.rs CLAIM_STEPS 40 | base
 crates/temper-sim/src/lib.rs CREEPS 4 | base
 crates/temper-sim/src/lib.rs DELAYED_MS 200 | base
-crates/temper-sim/src/lib.rs DIGEST_EVERY 1_024 | new: how many transitions apart a run kept for replay keeps its trace hash (t-v2-dst-replay); it changes no run, only how finely two runs that part are told apart
 crates/temper-sim/src/lib.rs DRIVE_STEPS 20_000 | base
 crates/temper-sim/src/lib.rs FAULT_ODDS 10_000 | base
 crates/temper-sim/src/lib.rs LOST_SYNCS_LEASES 2 | base
@@ -34,6 +33,7 @@ crates/temper-sim/src/lib.rs ORDINARY sha256:34523d4dd8024b41 | base
 crates/temper-sim/src/lib.rs PRESSING_ADVANCE 800 | base
 crates/temper-sim/src/lib.rs PRESSING_MOVES_PER_LEASE 20 | base
 crates/temper-sim/src/lib.rs QUIET_LEASES 2 | base
+crates/temper-sim/src/lib.rs RUNS_KEPT AtomicUsize::new(0) | new: a counter of the runs that kept steps since their lines were last taken, starting at none (t-v2-dst-replay); it numbers the `run <n> seed <seed>` lines and changes no run
 crates/temper-sim/src/lib.rs STALLED_ADVANCE 3_000 | base
 crates/temper-sim/src/lib.rs STALLED_RESUME 60 | base
 crates/temper-sim/src/lib.rs STALL_LEAST_MS 100 | new: HandlerStalled, a kind new under decision 183, holds a handler's thread at least this long

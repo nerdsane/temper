@@ -4,10 +4,10 @@ invariant: grants_reach_in_time
 by: plantwriter-7d
 
 diff --git a/crates/temper-host/src/grants.rs b/crates/temper-host/src/grants.rs
-index 61cc1ecce..45d278c38 100644
+index 82abc344d3..07dbccff4a 100644
 --- a/crates/temper-host/src/grants.rs
 +++ b/crates/temper-host/src/grants.rs
-@@ -142,7 +142,7 @@ impl GrantsHere {
+@@ -146,7 +146,7 @@ impl GrantsHere {
      /// which it may decide a caller's request under what it adopted.
      fn in_window(&self, mono_ms: u64) -> bool {
          let heard = locked(&self.kept).get(&self.app).and_then(|place| place.heard_ms);
@@ -15,4 +15,4 @@ index 61cc1ecce..45d278c38 100644
 +        heard.is_some_and(|heard| mono_ms.saturating_sub(heard) <= GRANTS_ASK_AGAIN.value().0.saturating_mul(4))
      }
  
-     /// What this life has adopted, if it has adopted anything.
+     /// Whether this life sent the ask of the answer it adopted no more than [`GRANTS_ASK_AHEAD`] before this reading of
