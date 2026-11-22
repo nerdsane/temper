@@ -45,7 +45,7 @@ use core::cmp::Ordering;
 use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
-use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
+use temper_ir::limits::{Amount, DepthLeft, INDEX_CHECKPOINT_AFTER, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 
 use super::{
@@ -54,7 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    Reader, commit_row_at, commit_rows_from, put_bytes, put_count, put_text, read_value, write, write_value,
+    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_text, read_value, write,
+    write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
@@ -1159,13 +1160,15 @@ impl IndexView {
     }
 
     /// Whether the next commit is to be a checkpoint: none has been written, or the entries written since the last, copies
-    /// and places alike, are as many as it would hold, a copy for each record and a place for each actor, so a start
-    /// folds at most about twice what the index holds. A place costs a fold as a copy does, so a rule that counted copies
-    /// alone would let places that no move came with pile up past every checkpoint (DST-FINDINGS 249).
+    /// and places alike, are `INDEX_CHECKPOINT_AFTER` times what it would hold, a copy for each record and a place for
+    /// each actor, so a start folds at most about 1 + 10 times what the index holds. A place costs a fold as a copy does,
+    /// so a rule that counted copies alone would let places that no move came with pile up past every checkpoint
+    /// (DST-FINDINGS 249).
     fn checkpoint_due(&self) -> bool {
         let copies: usize = self.copies.values().map(BTreeMap::len).sum();
-        let holds = copies.saturating_add(self.stored_at.len());
-        self.checkpoint.is_none() || self.since_checkpoint >= u64::try_from(holds).unwrap_or(u64::MAX)
+        let holds = u64::try_from(copies.saturating_add(self.stored_at.len())).unwrap_or(u64::MAX);
+        let due_at = holds.saturating_mul(INDEX_CHECKPOINT_AFTER.value().get());
+        self.checkpoint.is_none() || self.since_checkpoint >= due_at
     }
 
     /// One copy as the fold holds it, its source taken out of its fields, for the door.
@@ -1418,7 +1421,16 @@ impl MoveMachine {
         let key = request.commit_key(cause)?;
         let mut stored = Stored::at(key, commit_time, next_due);
         stored.written = written.into_values().collect();
+        // Every commit takes out what is left of the index's log before its latest checkpoint, this one's if it is one, in
+        // its own transaction, so a crash keeps both or neither: a take-up folds from the latest checkpoint and reads
+        // nothing before it, and a log that kept them grew by the whole index at each checkpoint until its database
+        // reached the runtime's cap on one actor's, where every feed failed (DST-FINDINGS 255). Every commit, not only a
+        // checkpoint, so a log already at that cap is trimmed by its next commit, whatever it is. The commits before the
+        // one this follows go first, so the commit has their room; that one goes once a checkpoint has read its head.
+        let from = named.unwrap_or(0);
+        taken_out_before(from.min(position.saturating_sub(1)), txn)?;
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        taken_out_before(from, txn)?;
         let row = commit_row_at(position, txn)?
             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
         let commit = CommitRecord::from_row(&row)?;
@@ -1733,6 +1745,23 @@ fn copied_out(
 ) -> Result<WrittenRecord, MachineError> {
     fields.insert(Source::field()?, source.as_value()?);
     copy_of(record, id, fields)
+}
+
+/// Every commit of this log before this position taken out, one at a time from its first, so no more than one row is read
+/// at once however long the log has grown. With nothing before the position, as at most commits, it costs one ask of
+/// the store for the log's first row, never a scan. What it leaves is the log from this position on: with the index's latest
+/// checkpoint there and the commits after it at most `INDEX_CHECKPOINT_AFTER` times the entries it holds
+/// (`checkpoint_due`), the log holds at most about 1 + 10 times what the index does, a copy for each record and a place
+/// for each actor.
+fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+    let end = log_key(position);
+    loop {
+        let first = txn.list(LOG_PREFIX, b"", 1)?.into_iter().next();
+        let Some((key, _)) = first.filter(|(key, _)| *key < end) else {
+            return Ok(());
+        };
+        txn.delete(&key)?;
+    }
 }
 
 /// What a feed holds: each actor's answer, read as its rows if it is any, and, from a pass, that actor and where its files

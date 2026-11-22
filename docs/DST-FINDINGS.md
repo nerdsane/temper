@@ -2296,13 +2296,21 @@ Each entry's row is in audit G.
   a commit before it, and each checkpoint writes every copy and every place again. The log grows by a whole index at
   each checkpoint, and since 249 a checkpoint comes once the entries after the last are as many as it holds.
 - **Where:** `crates/temper-kernel/src/commit/index.rs`, `run_feed` and `checkpoint_due`.
-- **Not fixed yet:** a fix that takes out the log before a checkpoint in the checkpoint's own transaction makes this
-  red green on seeds 0 to 3, and with it every index log fails the suite's `a_log_has_no_gap` (the commit after 0
-  others is at position 3), which holds every actor's log to S-LOG-10: an entry leaves a log only after its 30-day
-  window. So the fix waits on Sesh, with this ask (focus-temper-v2, a Forum post): "S-LOG-10's 30-day window
-  applies to logs a reader can ask for. A kernel-run view's log (the index) may drop entries before its latest committed
-  checkpoint, because S-READ-05 reads the records' own logs, never the view's." With a yes, `a_log_has_no_gap` lets a
-  view's log start at its latest checkpoint, in the same push.
+- **Fixed (22 November 2026, Sesh and Rita's yes on W-SPEC-LOG-10):** every commit of an index takes out, in its own
+  transaction, what is left of its log before its latest checkpoint, this commit's if it is one (`run_feed`,
+  `taken_out_before`), so a crash keeps both or neither. Every commit, not only a checkpoint, so a log already at the
+  cap, as Axia's is, is trimmed by its next commit whatever it is: the commits before the one it follows go first, so
+  it has their room. A checkpoint is due once the commits since the last write `INDEX_CHECKPOINT_AFTER` (10, in
+  `temper-ir`'s limits with its reason) times what the index holds. S-LOG-10 now says its window holds for every log a
+  reader can ask for, and a kernel-run view's log may drop its entries and older snapshots in the store before its
+  latest committed checkpoint; S-READ-05 never reads a view's log. The suite's `a_log_has_no_gap` lets an index's log
+  start past 0 only at a checkpoint, the one its last commit names. The checkpoint scenarios start 24 times, so a
+  second checkpoint comes at the new trigger, and hold it to 10 times and 1 + 10 times what the index holds. A log
+  already past the cap is staging's case only: no scenario can plant one (below).
+- **Left:** the store keeps every snapshot file an actor ever wrote, since temperd's storage never deletes an object
+  (`vendor/temperd/crates/storage`), and a database never shrinks once its pages are freed, so each snapshot of
+  Axia's index stays at its 268 MB high-water mark. Dropping the files before an actor's newest snapshot is a
+  storage change of its own.
 - **The checkpoint's size:** at the trigger since 249 a checkpoint writes as many entries as were written since the
   last, about 2 rows per move against Rita's target of about 1 (decision 5 of 20 November). A trigger at k times the
   index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
