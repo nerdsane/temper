@@ -14,8 +14,8 @@ use crate::kinds::action::{
 };
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier, VerifierKind,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
 use crate::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -997,11 +997,11 @@ impl Canonical for Verifier {
 }
 
 impl Canonical for Route {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.path, self.verifier, self.record, self.action) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.path, self.verifier, self.event_id, self.moves) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.event_id.is_value((levels - 2) as nat) && self.moves.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.record.same_as(&other.record) && self.action.same_as(&other.action) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.event_id.same_as(&other.event_id) && self.moves.same_as(&other.moves) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1009,8 +1009,8 @@ impl Canonical for Route {
             &self.name,
             &self.path,
             &self.verifier,
-            &self.record,
-            &self.action,
+            &self.event_id,
+            &self.moves,
             out,
             below.child(),
         )
@@ -1018,18 +1018,227 @@ impl Canonical for Route {
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         let below = spent(depth.deeper())?;
-        let ((got_name, got_path, got_verifier, got_record, got_action), next) =
-            read5::<Name, Text, Verifier, Name, Name>(input, at, below.child())?;
+        let ((got_name, got_path, got_verifier, got_event_id, got_moves), next) =
+            read5::<Name, Text, Verifier, Option<Part>, Vec<HookMove>>(input, at, below.child())?;
         Ok((
             Route {
                 name: got_name,
                 path: got_path,
                 verifier: got_verifier,
-                record: got_record,
-                action: got_action,
+                event_id: got_event_id,
+                moves: got_moves,
             },
             next,
         ))
+    }
+}
+
+impl Canonical for HookMove {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.when, self.record, self.action, self.id, self.inputs) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.when.is_value((levels - 2) as nat) && self.record.is_value((levels - 2) as nat) && self.action.is_value((levels - 2) as nat) && self.id.is_value((levels - 2) as nat) && self.inputs.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.when.same_as(&other.when) && self.record.same_as(&other.record) && self.action.same_as(&other.action) && self.id.same_as(&other.id) && self.inputs.same_as(&other.inputs) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        write5(
+            &self.when,
+            &self.record,
+            &self.action,
+            &self.id,
+            &self.inputs,
+            out,
+            below.child(),
+        )
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let below = spent(depth.deeper())?;
+        let ((got_when, got_record, got_action, got_id, got_inputs), next) =
+            read5::<Vec<PartIs>, Name, Name, Part, SortedMap<Name, Part>>(input, at, below.child())?;
+        Ok((
+            HookMove {
+                when: got_when,
+                record: got_record,
+                action: got_action,
+                id: got_id,
+                inputs: got_inputs,
+            },
+            next,
+        ))
+    }
+}
+
+impl Parts2 for PartIs {
+    type A = Part;
+    type B = Text;
+    //@ open spec fn a(&self) -> Part { self.part }
+    //@ open spec fn b(&self) -> Text { self.is }
+
+    fn parts(&self) -> (&Part, &Text) {
+        (&self.part, &self.is)
+    }
+
+    fn of(a: Part, b: Text) -> Self {
+        Self { part: a, is: b }
+    }
+}
+
+impl Canonical for PartIs {
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.part, self.is) }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 1 && self.part.is_value((levels - 2) as nat) && self.is.is_value((levels - 2) as nat)
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.part.same_as(&other.part) && self.is.same_as(&other.is) }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        write_parts2(self, out, spent(depth.deeper())?.child())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        read_parts2(input, at, spent(depth.deeper())?.child())
+    }
+}
+
+impl Canonical for Part {
+    //@ open spec fn encoded(&self) -> Seq<u8> {
+    //@     match *self {
+    //@         Part::Header(p0) => seq![0u8] + fields1(p0),
+    //@         Part::Body(p0) => seq![1u8] + fields1(p0),
+    //@     }
+    //@ }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 0 && match *self {
+    //@         Part::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@         Part::Body(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
+    //@     }
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     match (*self, *other) {
+    //@         (Part::Header(p0), Part::Header(p0_b)) => p0.same_as(&p0_b),
+    //@         (Part::Body(p0), Part::Body(p0_b)) => p0.same_as(&p0_b),
+    //@         _ => false,
+    //@     }
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        match self {
+            Part::Header(p0) => {
+                out.push(b'\x00');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+            Part::Body(p0) => {
+                out.push(b'\x01');
+                //@ proof { lemma_fields1(*p0); }
+                p0.encode(out, below.child())?;
+            }
+        }
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_both, lemma_holds_at_tag;
+        let below = spent(depth.deeper())?;
+        let (tag, n0) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        match tag {
+            b'\x00' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is Header
+                //@         implies holds_at(input@, n0 as int, value->Header_0.encoded())
+                //@             && fields1(value->Header_0) == value->Header_0.encoded() by {
+                //@         lemma_fields1(value->Header_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = Text::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((Part::Header(got_p0), next))
+            }
+            b'\x01' => {
+                //@ proof {
+                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is Body
+                //@         implies holds_at(input@, n0 as int, value->Body_0.encoded())
+                //@             && fields1(value->Body_0) == value->Body_0.encoded() by {
+                //@         lemma_fields1(value->Body_0);
+                //@     }
+                //@ }
+                let (got_p0, next) = Text::decode(input, n0, below.child())?;
+                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((Part::Body(got_p0), next))
+            }
+            _ => Err(InputError::Malformed {
+                reading: "a part of a delivery",
+            }),
+        }
+    }
+}
+
+impl Canonical for VerifierKind {
+    //@ open spec fn encoded(&self) -> Seq<u8> {
+    //@     match *self {
+    //@         VerifierKind::RequestSignature { digest, prefix, signed_time } => seq![0u8] + fields3(digest, prefix, signed_time),
+    //@         VerifierKind::Token => seq![1u8],
+    //@     }
+    //@ }
+    //@ open spec fn is_value(&self, levels: nat) -> bool {
+    //@     levels > 0 && match *self {
+    //@         VerifierKind::RequestSignature { digest, prefix, signed_time } => levels > 1 && digest.is_value((levels - 2) as nat) && prefix.is_value((levels - 2) as nat) && signed_time.is_value((levels - 2) as nat),
+    //@         VerifierKind::Token => true,
+    //@     }
+    //@ }
+    //@ open spec fn same_as(&self, other: &Self) -> bool {
+    //@     match (*self, *other) {
+    //@         (VerifierKind::RequestSignature { digest, prefix, signed_time }, VerifierKind::RequestSignature { digest: digest_b, prefix: prefix_b, signed_time: signed_time_b }) => digest.same_as(&digest_b) && prefix.same_as(&prefix_b) && signed_time.same_as(&signed_time_b),
+    //@         (VerifierKind::Token, VerifierKind::Token) => true,
+    //@         _ => false,
+    //@     }
+    //@ }
+
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
+        let below = spent(depth.deeper())?;
+        match self {
+            VerifierKind::RequestSignature {
+                digest,
+                prefix,
+                signed_time,
+            } => {
+                out.push(b'\x00');
+                write3(digest, prefix, signed_time, out, below.child())?;
+            }
+            VerifierKind::Token => {
+                out.push(b'\x01');
+            }
+        }
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_both, lemma_holds_at_tag;
+        let below = spent(depth.deeper())?;
+        let (tag, n0) = read_byte(input, at)?;
+        //@ proof { lemma_byte_form(input@, at as int); }
+        match tag {
+            b'\x00' => {
+                let ((got_digest, got_prefix, got_signed_time), next) =
+                    read3::<Digest, Text, Option<Part>>(input, n0, below.child())?;
+                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
+                Ok((
+                    VerifierKind::RequestSignature {
+                        digest: got_digest,
+                        prefix: got_prefix,
+                        signed_time: got_signed_time,
+                    },
+                    next,
+                ))
+            }
+            b'\x01' => Ok((VerifierKind::Token, n0)),
+            _ => Err(InputError::Malformed { reading: "a verifier" }),
+        }
     }
 }
 
@@ -3786,7 +3995,7 @@ impl FromTag for Stamp {
 }
 
 impl Tag for CallerKind {
-    //@ open spec fn tag_of(self) -> u8 { match self { CallerKind::Person => 0u8, CallerKind::AgentForPerson => 1u8, CallerKind::App => 2u8, CallerKind::Platform => 3u8, CallerKind::Anonymous => 4u8 } }
+    //@ open spec fn tag_of(self) -> u8 { match self { CallerKind::Person => 0u8, CallerKind::AgentForPerson => 1u8, CallerKind::App => 2u8, CallerKind::Platform => 3u8, CallerKind::Anonymous => 4u8, CallerKind::Hook => 5u8 } }
 
     fn tag(self) -> u8 {
         match self {
@@ -3795,6 +4004,7 @@ impl Tag for CallerKind {
             Self::App => b'\x02',
             Self::Platform => b'\x03',
             Self::Anonymous => b'\x04',
+            Self::Hook => b'\x05',
         }
     }
 }
@@ -3809,6 +4019,7 @@ impl FromTag for CallerKind {
             Self::App,
             Self::Platform,
             Self::Anonymous,
+            Self::Hook,
         ];
         variants.as_slice().get(usize::from(tag)).copied()
     }
@@ -3885,21 +4096,22 @@ impl FromTag for Scheme {
     }
 }
 
-impl Tag for VerifierKind {
-    //@ open spec fn tag_of(self) -> u8 { match self { VerifierKind::RequestSignature => 0u8 } }
+impl Tag for Digest {
+    //@ open spec fn tag_of(self) -> u8 { match self { Digest::Sha256 => 0u8, Digest::Sha1 => 1u8 } }
 
     fn tag(self) -> u8 {
         match self {
-            Self::RequestSignature => b'\x00',
+            Self::Sha256 => b'\x00',
+            Self::Sha1 => b'\x01',
         }
     }
 }
 
-impl FromTag for VerifierKind {
-    const READING: &'static str = "a verifier";
+impl FromTag for Digest {
+    const READING: &'static str = "a digest";
 
     fn of_tag(tag: u8) -> Option<Self> {
-        let variants = [Self::RequestSignature];
+        let variants = [Self::Sha256, Self::Sha1];
         variants.as_slice().get(usize::from(tag)).copied()
     }
 }

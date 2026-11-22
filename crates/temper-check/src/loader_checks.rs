@@ -5,8 +5,8 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target, import_times};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach,
-    Route,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES,
+    Reach, Route,
 };
 use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
@@ -106,6 +106,12 @@ pub enum Problem {
     PathPrefixNotFixed,
     RoutePathNotPlain,
     TwoRoutesOnOnePath(Name),
+    /// A route lists no move, so every delivery it took would move nothing.
+    RouteMovesNothing,
+    /// A route's key handle sits anywhere but a header, which is all its verifier reads.
+    RouteKeyNotInAHeader(Name),
+    /// A route's input names a key the action takes from the kernel, not its caller.
+    RouteSetsAServerKey(Name),
     WrongKindOfDoor(Name),
     PersonalValueByAnUndeclaredDoor {
         action: Name,
@@ -1821,22 +1827,35 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         &route.name,
         Problem::ClaimsReservedRoute(route.name.clone()),
     )?;
-    must_declare(app.record(&route.record).is_some(), kind, &route.name, &route.record)?;
-    must_declare(
-        app.action(&route.record, &route.action).is_some(),
-        kind,
-        &route.name,
-        &route.action,
-    )?;
     refuse_if(
         !is_plain_path(&route.path),
         kind,
         &route.name,
         Problem::RoutePathNotPlain,
     )?;
+    refuse_if(route.moves.is_empty(), kind, &route.name, Problem::RouteMovesNothing)?;
+    for one in &route.moves {
+        must_declare(app.record(&one.record).is_some(), kind, &route.name, &one.record)?;
+        let Some(action) = app.action(&one.record, &one.action) else {
+            return refuse(kind, &route.name, Problem::Undeclared(one.action.clone()));
+        };
+        for field in one.inputs.keys() {
+            match action.input.keys.iter().find(|key| key.name == *field) {
+                None => return refuse(kind, &route.name, Problem::Undeclared(field.clone())),
+                Some(key) if key.source != InputSource::Caller => {
+                    return refuse(kind, &route.name, Problem::RouteSetsAServerKey(field.clone()));
+                }
+                Some(_) => {}
+            }
+        }
+    }
     match app.door(&route.verifier.key) {
         None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
-        Some(Door::KeyHandle(_)) => Ok(()),
+        Some(Door::KeyHandle(KeyHandle {
+            place: KeyPlace::Header(_),
+            ..
+        })) => Ok(()),
+        Some(Door::KeyHandle(_)) => refuse(kind, &route.name, Problem::RouteKeyNotInAHeader(route.verifier.key.clone())),
         Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
         }

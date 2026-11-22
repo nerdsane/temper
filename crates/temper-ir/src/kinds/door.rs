@@ -5,6 +5,7 @@
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
 use crate::kinds::record::ShortLived;
+use crate::sorted::SortedMap;
 use crate::limits::Milliseconds;
 use crate::values::{Name, Text};
 //@ use vstd::prelude::*;
@@ -45,13 +46,21 @@ pub enum DoorMark {
 //@ } // verus!
 
 impl VerifierKind {
-    /// Every verifier the kernel ships.
-    pub const SHIPPED: [Self; 1] = [Self::RequestSignature];
+    /// What a spec and the sheet call this one.
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::RequestSignature { .. } => "hmac",
+            Self::Token => "token",
+        }
+    }
+}
 
+impl Digest {
     /// What a spec and the sheet call this one.
     pub const fn word(self) -> &'static str {
         match self {
-            Self::RequestSignature => "hmac",
+            Self::Sha256 => "sha256",
+            Self::Sha1 => "sha1",
         }
     }
 }
@@ -85,18 +94,51 @@ impl KeyPlace {
 
 /*~ data { ~*/
 
-/// An inbound route, which runs one declared action for a caller its verifier accepts.
+/// An inbound route: a provider's webhook at `/apps/<app>/hooks/<name>`, which its verifier checks, and which runs
+/// the first of its moves whose conditions all hold over the delivery, or none (S-DOOR-05).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
     pub path: Text,
     pub verifier: Verifier,
-    /// The record type whose action it runs (S-IR-05).
-    pub record: Name,
-    pub action: Name,
+    /// What names one delivery, which the move's key holds, so a redelivery is the same move (S-COMMIT-03). None is
+    /// the digest of the body the verifier checked.
+    pub event_id: Option<Part>,
+    /// In order: the first whose conditions all hold runs, and a delivery none matches moves nothing.
+    pub moves: Vec<HookMove>,
 }
 
-/// What checks a route's caller: a verifier the kernel ships, and the key handle it checks with.
+/// One move a route can run, on the record its id names, with inputs read from the delivery (S-IR-05).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HookMove {
+    /// Each part must be present and equal its text, all of them, for this move to be the one.
+    pub when: Vec<PartIs>,
+    /// The record type whose action it runs.
+    pub record: Name,
+    pub action: Name,
+    /// The record it moves, or for an initial action, the one it makes.
+    pub id: Part,
+    /// Each input field, read from this part of the delivery.
+    pub inputs: SortedMap<Name, Part>,
+}
+
+/// A condition on a delivery: this part is present and is this text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PartIs {
+    pub part: Part,
+    pub is: Text,
+}
+
+/// Where in a delivery a value sits: a header by its name, or a value in the JSON body by its pointer (RFC 6901). A
+/// value the body holds as a number or a bool reads as its JSON text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Part {
+    Header(Text),
+    Body(Text),
+}
+
+/// What checks a route's caller: a verifier the kernel ships, and the key handle it checks with, whose place is the
+/// header it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
     pub kind: VerifierKind,
@@ -104,11 +146,25 @@ pub struct Verifier {
 }
 
 /// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
-/// declared and then run by nothing (S-IR-02).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// declared and then run by nothing (S-IR-02). Each is a scheme the route fills in, never a provider's.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifierKind {
-    /// A signature of the request, under the route's key handle, which a spec calls `hmac`.
-    RequestSignature,
+    /// A spec's `hmac`: the header holds `prefix` then the hex of an HMAC of the raw body under the route's key. A
+    /// signed time, where the scheme has one, must be within the freshness limit of the door's clock.
+    RequestSignature {
+        digest: Digest,
+        prefix: Text,
+        signed_time: Option<Part>,
+    },
+    /// A spec's `token`: the header's whole value is the route's key, for providers that sign nothing.
+    Token,
+}
+
+/// The hash an HMAC is over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Digest {
+    Sha256,
+    Sha1,
 }
 
 /// A secret by its handle, and where it goes.

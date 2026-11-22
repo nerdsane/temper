@@ -1,4 +1,4 @@
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 17 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 18 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -352,9 +352,21 @@ module temper {
     name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
     status_query: Opt[str], at_most_once: bool, reach: Reach,
   }
-  /// A route's verifier is a word of the kernel's closed set, which is `hmac`, and no name its app declares.
+  /// Where a value sits in a webhook's delivery: a header by its name, or a value of its JSON body by its pointer.
+  type HookPart = FromHeader(str) | FromBody(str)
+  type HookDigest = HmacSha256 | HmacSha1
+  /// A route's verifier is of the kernel's closed set: `SignedBody` is an HMAC of the raw body in the key's header,
+  /// after `prefix`, with the signed time where the scheme has one; `SharedToken` is the header's whole value.
+  type VerifierDecl =
+    | SignedBody({ digest: HookDigest, prefix: str, signed_time: Opt[HookPart] })
+    | SharedToken
+  type HookIs = { part: HookPart, is: str }
+  type HookInput = { field: str, part: HookPart }
+  /// `move` names a move of any record module, as a statement does. The first move whose `when` all hold runs.
+  type HookMove = { when: List[HookIs], move: str, id: HookPart, inputs: List[HookInput] }
+  /// `key` names a `KeyDoor` in a header. `event_id` names one delivery, or the body's digest does when it is `None`.
   type DoorDecl =
-    | RouteDoor({ name: str, path: str, verifier: str, key: str, move: str })
+    | RouteDoor({ name: str, path: str, verifier: VerifierDecl, key: str, event_id: Opt[HookPart], moves: List[HookMove] })
     | KeyDoor({ name: str, place: KeyPlace })
     | DestinationDoor(DestinationDecl)
 
@@ -381,6 +393,7 @@ module temper {
     | CallerApp
     | CallerPlatform
     | CallerAnonymous
+    | CallerHook
     | InGroup(str)
     | HasRole(str)
     | ImportedApp(str)
