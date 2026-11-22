@@ -171,15 +171,26 @@ impl DueArmingsEndWithNothingAsking {
 /// (`Snapshot::rebuilt`): the commit at its position there arms its timer for the same due time. A node can make a
 /// commit and never confirm it, its caller told it may have run, and then restore the actor without it, so it leaves
 /// every log (v2-kernel's trace of commits seed 1, a Forum post). Its arming never was, and nothing has to end
-/// it. An actor the snapshot did not rebuild, or whose files don't read, can't say, and its arming is held.
+/// it. Only the bucket's own word drops an arming: files that rebuild to no database of the actor, a log that ends
+/// before the position, or another commit at it. An actor the snapshot did not rebuild, or whose files don't read, and
+/// a log that starts past the position (trimmed below a checkpoint) or skips it, can't say, and its arming is held.
 fn armed_in_the_bucket(seen: &Snapshot, (actor, timer, position): &Arming, due: u64) -> Result<bool, String> {
     let Some(rows) = seen.rebuilt(actor)? else {
         return Ok(false);
     };
     let log = super::audit::log_of(actor, &rows)?;
-    let Some(commit) = log.get(position).and_then(|row| CommitRecord::from_row(row).ok()) else {
-        return Ok(false);
+    let Some(row) = log.get(position) else {
+        let (first, last) = (log.keys().next(), log.keys().next_back());
+        return match (first, last) {
+            (_, None) => Ok(false),
+            (_, Some(last)) if last < position => Ok(false),
+            (first, last) => Err(format!(
+                "{actor}'s log in the bucket holds positions {first:?} to {last:?}, without {position}"
+            )),
+        };
     };
+    let commit =
+        CommitRecord::from_row(row).map_err(|why| format!("{actor}: the commit at {position} reads as none: {why:?}"))?;
     let Armings { arms, .. } = armings_of(std::slice::from_ref(&commit));
     Ok(arms
         .iter()
