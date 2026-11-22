@@ -726,6 +726,28 @@ of the read's request and reply (scratch afb2939e1, never to land). Letting the 
 takes would pass what the judge failed before, so it waits for Sesh. At b41c850d7 no seed of 0-63 draws it; one that
 does stays red with this cause.
 
+## 84-release-integrity: hosted workflows and the line image's base (W-84-hosted and W-line-image, held for Sesh)
+
+checks/84-release-integrity is red on main, at 84932a2032 (the base of the whole-set compare of de00471496, 22 Nov),
+with four lines: its HOSTED rule refuses every file under `.github/workflows/` whether or not it
+can publish, so ci.yml and deploy.yml are each red; deploy/deploy.sh's `gh run download` reads as publishing outside a
+commit where every check passed; and tools/line-image/Dockerfile's FROM names no digest. The rule's change (refuse a
+hosted file only when it can publish) is W-84-hosted, and the digest-pinned base is W-line-image, both waiting on Sesh.
+Until then 84 is this known red at both trees of a compare, not a new one.
+
+check=84-release-integrity commit=84932a2032 lines="names an image by no digest: FROM tensorlake/cas/ubuntu-minimal; .github/workflows/ci.yml is run by a hosted machine; .github/workflows/deploy.yml is run by a hosted machine; deploy/deploy.sh publishes outside a commit where every check passed"
+
+## 85-suite-verdicts-are-admissions: three held verdicts are not what admission journals (v2-dst-seams's)
+
+checks/85-suite-verdicts-are-admissions is red at e2795435e1 (v2-baseline-ruleb with main 78a9cbbe17 merged, which
+changes nothing under scenarios/suite/apps or crates/temper-admission), on a box from temper-v2-tools-b420c2058de6ecbb
+with module_compile built from the tree, 22 Nov: pager.verdict, keyed.verdict and teller.verdict each say "its sheet
+lines differ" from what admission journals on their .qnt now, while pager.artefact and keyed.artefact still match byte
+for byte and the other five apps' verdicts match. They are the three 0bdfe60ca2 re-recorded. v2-dst-seams owns it
+(a Forum post); until it is fixed it is a known red at both trees of a compare, not a new one.
+
+check=85-suite-verdicts-are-admissions commit=e2795435e1 lines="scenarios/suite/apps/pager.verdict: its sheet lines differ; scenarios/suite/apps/keyed.verdict: its sheet lines differ; scenarios/suite/apps/teller.verdict: its sheet lines differ"
+
 ## Check 72's clean run and C-11's plant (audit row 1's class)
 
 checks/72-trace-check-against-the-model runs `dst a_storm_holds_every_invariant --seeds 4`, seeds 0-3 of the storm of
