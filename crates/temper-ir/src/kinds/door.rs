@@ -4,9 +4,11 @@
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
 
+use alloc::vec::Vec;
+
 use crate::kinds::record::ShortLived;
-use crate::sorted::SortedMap;
 use crate::limits::Milliseconds;
+use crate::sorted::SortedMap;
 use crate::values::{Name, Text};
 //@ use vstd::prelude::*;
 
