@@ -4226,13 +4226,20 @@ impl ActorMachine for MoveMachine {
     /// refusal. What tried to leave something goes to the actor, which claims as ever. So does what the step lets through
     /// to the policy door when no host has handed this machine one: only the actor can ask it. A first move that names
     /// the claims it needs tried to leave a record too, and stopped only to name them: their ids hold the epoch and the
-    /// position of the actor that will commit it, which no door has, so it goes to the actor as well.
+    /// position of the actor that will commit it, which no door has, so it goes to the actor as well. An app's index is
+    /// never told on nothing: it is a view of its app's records, caught up from their logs by passes that begin only once
+    /// a node takes it up, so an index with no files has caught up with nothing, and an empty list from it would say an
+    /// app with records holds none. Whatever is asked of it goes to the actor, whose take-up begins the pass
+    /// (DST-FINDINGS 250).
     fn told_on_nothing(
         &mut self,
-        _running: Option<&RunningScope>,
+        running: Option<&RunningScope>,
         request: &[u8],
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
+        if index::is_index_actor(running) {
+            return Ok(None);
+        }
         let mut nothing = NothingStored { now_ms, wrote: false };
         let reply = self.handle(request, &mut nothing)?;
         let refused_for = match MoveReply::from_bytes(&reply) {

@@ -2245,3 +2245,26 @@ Each entry's row is in audit G.
 - **Not changed:** a loaded record actor still holds three SQLite connections of 256 KiB page cache each
   (`vendor/temperd/crates/storage/src/db.rs`), about 0.75 MB, until it idles out after 300 s; a first pass over an index
   with no places, a backfill, takes up to the node's cap of actors (7,936 here) at once.
+
+## 250. A list of an app whose index had no files was answered empty at the door, and no node took the index up
+
+- **Scenario:** `a_list_after_reads_lists_what_is_stored` (`scenarios/lists/after_reads.rs`): eight settled waits, every
+  node restarted, every wait read once before any list, then a list past that start's first index pass and one period
+  must hold all eight (scenarios/lists/RED.md).
+- **Found at:** making DST-FINDINGS 249's red real (v2-index2, 21 November 2026): with the reads before the first list,
+  no node ever held the index, and every list answered `{"rows":[],"several_actors":true}` with eight waits stored.
+  With the list first, the index was taken up and caught up.
+- **Wrong:** a door decides what is asked of an actor with no files on no rows, and answers what leaves nothing with no
+  claim (`temper_host::door::at_the_door`, `told_on_nothing`; SPEC S-CLUSTER-02's default for a read on an unloaded
+  actor). An index list writes nothing, so on an index with no files the door answered it with an empty page. But an
+  index is a view of its app's records, caught up from their logs by passes that a node begins only when it takes the
+  index up (`temper_host::node_task`, `heard` of the index's epoch). An index with no files has caught up with nothing,
+  and its empty page told the caller that an app with records holds none, at every list, for as long as no move fed it.
+  The order in the scenario only decides whether the door has read its app's pointer yet: before it has, what is asked
+  goes to the actor, which is why a list straight after a start took the index up.
+- **Where:** `crates/temper-kernel/src/commit.rs`, `CommitMachine::told_on_nothing`.
+- **Fixed:** this push. An app's index is never told on nothing: whatever is asked of it goes to the actor, and its
+  take-up begins the pass. S-CLUSTER-02's default speaks of a record's read and a move on an unloaded actor; the index is
+  a view (S-READ-04), so no record is made by it and the SPEC is unchanged.
+- **Not changed:** why the setup's own moves never fed the index in this scenario (it held no files before the restart
+  in every order tried) is not traced; the pass is what catches the index up, and it now begins.

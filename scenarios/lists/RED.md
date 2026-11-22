@@ -71,3 +71,10 @@ checkpoint, five starts with a read of each wait wrote 64 entries of places afte
 held 16, and no checkpoint came. Seeds 0 to 3 all failed on this assertion at ced659e2 (DST-FINDINGS 249).
 
 scenario=an_index_checkpoints_its_places_too seed=0 commit=ced659e2fa529e06b5b9106d5272f3009dc9d140 assertion=transition 36542: after 5 starts the commits after the index's checkpoint at 0, all but the last, write 64 entries, and a checkpoint now would hold 16: the next take-up of the index folds more than a checkpoint would (10 commits in its log)
+
+21 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before an index was never told on nothing at the
+door, a list after every wait was read following a restart answered an empty page, right after the reads and past the
+start's first pass and one period, and no node took the index up. Seeds 0 to 3 all failed on this assertion at
+fcae991c (DST-FINDINGS 250).
+
+scenario=a_list_after_reads_lists_what_is_stored seed=0 commit=fcae991c5b3133d30a435879905890e218f65aed assertion=transition 18864: after a restart and a read of each of the 8 settled waits, a list past the start's first index pass and one period leaves out 8 of them (lr-0-0, lr-0-1, lr-0-2, lr-0-3, lr-0-4, lr-0-5, lr-0-6, lr-0-7): it answered {"rows":[],"several_actors":true}, and the list right after the reads {"rows":[],"several_actors":true}
