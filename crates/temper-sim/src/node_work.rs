@@ -382,6 +382,14 @@ impl NodesWork {
         );
     }
 
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch, as its start here ended
+    /// well.
+    pub(crate) fn took_up(&mut self, node: u64, actor: &str, epoch: u64) {
+        if let Some(on) = self.on.get_mut(&node) {
+            on.work.took_up(actor, epoch);
+        }
+    }
+
     /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
     /// confirmed.
     pub(crate) fn heard(&mut self, node: u64, actor: &str, epoch: u64) {

@@ -2293,6 +2293,40 @@ Each entry's row is in audit G.
 - **Not changed:** why the setup's own moves never fed the index in this scenario (it held no files before the restart
   in every order tried) is not traced; the pass is what catches the index up, and it now begins.
 
+## 252. A node that took an app's index up with no commit of it passed over the app only five minutes later
+
+- **Scenario:** `a_pass_after_a_restart_asks_only_what_moved` (`scenarios/lists/restarts.rs`), its late phase, seeds 1,
+  3, 6, 7, 8, 10 and 11 at cc82ae29: one wait more opened and settled, every node stopped at once as the settle is
+  answered (so its feed went with its node), started again, single reads of that wait only until each node's first
+  pass had listed, then one list that takes the index up. 70 s after that list the list still held the wait at its
+  open (position 0, `Waiting`) while its single read was settled at 1 (scenarios/lists/RED.md). Seeds 0, 2, 4 and 5
+  passed there: a pass begun at the start listed after the take-up by its timing. Seed 9 fails before the late phase
+  ("the run's clock stood still after start 0"), at main too.
+- **Found at:** finding 3's pointer change (W-hotpath) and v2-dst-sim's streams patch, whose schedules failed
+  `lists_match_single_reads` 6, 15 and 33, `a_list_catches_up_with_no_move_left` 2 and `grants_kept_current_while_asked`
+  2 against main. A trace (prints, not committed) found no pass on the index's holder that listed any actor on the
+  failing runs, against 4 to 8 on main's; v2-index2 suggested a red where the take-up writes nothing.
+- **Wrong:** S-READ-04 has the index caught up from the logs by a node that holds it. A node began an app's passes
+  from its board (`OutsideWork::serves`), on every node that serves the app, and again from a commit of the index under
+  an epoch they had not begun under (`OutsideWork::heard`). A pass lists nothing where the index is not held, and
+  waits `INDEX_PASS_EVERY` (300 s) after. So a node whose passes began while the index was held elsewhere or nowhere,
+  and that then took the index up for a list or a read, which commits nothing to it, passed only at the next 300 s: a
+  feed lost with its node stayed lost for up to five minutes on the node that held the index.
+- **Where:** `temper_host::node_task::OutsideWork`, and what a node's program tells it: serve's run off its handlers
+  and the simulator's `outside_work`.
+- **Fixed:** `OutsideWork::took_up`: a start of an actor here that ended well says this node holds it under that
+  epoch, and for an app's index it begins the app's passes unless they began under that epoch, as an index commit did
+  (`heard` now calls it). serve's node tells it each start that ended well from its start hearing (`TakenUp`, which
+  wakes the work's next turn); the simulator tells it each `StartEnded` that ended well, before that step's commits.
+  Both tell only once the work runs off the handlers, as a commit is told. Green on seeds 0-8, 10 and 11, caught up
+  10-22 s after the take-up.
+- **Measured:** the sim's outside work takes turns only while the run moves: in the red's first form, which waited
+  with nothing in flight, the passes begun at the start had not listed 83 s after it, listed only after the take-up,
+  and caught it up (so main passed). The red keeps the run busy with single reads of the wait, which ask no index.
+- **Not changed:** a pass still lists nothing where the index is not held and waits `INDEX_PASS_EVERY` after that;
+  with this, a take-up begins a pass of its own, so that wait no longer leaves a holder without one. A take-up under the
+  epoch the passes began under (the index unloaded and loaded again in one holding) does not begin them again.
+
 ## 255. An index kept its whole log, so on staging its database reached the runtime's cap and every feed to it failed
 
 - **Scenario:** `an_index_keeps_no_log_before_its_checkpoint` (`scenarios/lists/trims.rs`): eight settled waits, every

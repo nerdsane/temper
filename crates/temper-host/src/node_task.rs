@@ -560,14 +560,12 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         self
     }
 
-    /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
-    /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
-    /// found as it ran gets its work here first, if it has any.
-    ///
-    /// A commit of an app's index says this node holds that index under that epoch: unless the app's passes here began
-    /// under that epoch, they begin again now ([`catch_up`]), so a node that took the index up from its checkpoint
-    /// passes soon after, and not only at the next `INDEX_PASS_EVERY` of passes that found it held elsewhere.
-    pub fn heard(&mut self, actor: &str, epoch: u64) {
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch: a start of it here under
+    /// that epoch ended well, or a commit of it here is confirmed ([`Self::heard`]). For an app's index, unless the app's
+    /// passes here began under that epoch, they begin again now ([`catch_up`]), so a node that takes the index up passes
+    /// soon after, whether or not anything commits to the index after its take-up (a list's take-up writes nothing), and
+    /// not only at the next `INDEX_PASS_EVERY` of passes that began while the index was held elsewhere.
+    pub fn took_up(&mut self, actor: &str, epoch: u64) {
         if let Some(seam) = self.passing_over.as_ref()
             && is_index_actor(seam.running(actor).as_ref())
             && let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix())
@@ -576,6 +574,14 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned(), Some(epoch));
             self.passes.insert(prefix, (Some(epoch), Box::pin(pass)));
         }
+    }
+
+    /// This node holds this actor, by the name the runtime holds it under, under this epoch, and a commit of it is
+    /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
+    /// found as it ran gets its work here first, if it has any. The commit says this node holds the actor under that
+    /// epoch, as its take-up does ([`Self::took_up`]).
+    pub fn heard(&mut self, actor: &str, epoch: u64) {
+        self.took_up(actor, epoch);
         if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
             && let Some(work) = self.finding.as_mut().and_then(|finding| finding.work_of(actor))
         {

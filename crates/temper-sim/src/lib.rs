@@ -2250,6 +2250,8 @@ pub struct Sim<M: MakesMachine> {
     /// What each node's outside work has said for whoever runs the node, by node, in the order it said it: what serve
     /// writes to its log.
     node_said: Vec<(u64, String)>,
+    /// The actors each node has heard its start of ended well under an epoch, and has yet to tell its work of.
+    taken_up_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
     /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
     kinds_on: Vec<FaultKind>,
@@ -2609,6 +2611,7 @@ impl<M: MakesMachine> Sim<M> {
             kernel_commit: None,
             confirmed_heard: vec![],
             node_said: vec![],
+            taken_up_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
             pointers: BTreeMap::new(),
@@ -5503,6 +5506,12 @@ impl<M: MakesMachine> Sim<M> {
                     self.outside_work.begin((node, self.cluster.boots(node)), &reach);
                 }
             }
+            // What a step took up comes before what it committed, as a start ends before any commit under its epoch.
+            for (node, actor, epoch) in std::mem::take(&mut self.taken_up_heard) {
+                if self.cluster.booted(node) {
+                    self.outside_work.took_up(node, &actor, epoch);
+                }
+            }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
                     self.outside_work.heard(node, &actor, epoch);
@@ -5656,6 +5665,20 @@ impl<M: MakesMachine> Sim<M> {
                     node: *node,
                     actor: scenario_name(&activation.actor),
                 });
+            }
+            // A start that ended well, as serve's node tells its work off any handler (`TakenUp`): told only once that
+            // work has begun, as a commit is.
+            if let (
+                node,
+                Output::Engine(EngineOutput::StartEnded {
+                    activation,
+                    ended: Ok(_),
+                }),
+            ) = output
+                && self.runs_off_handlers(*node)
+            {
+                self.taken_up_heard
+                    .push((*node, activation.actor.clone(), activation.epoch));
             }
         }
         self.runs.after_step(&outputs, &self.cluster);
