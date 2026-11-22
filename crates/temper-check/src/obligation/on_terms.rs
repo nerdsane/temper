@@ -338,6 +338,41 @@ impl OnTerms {
         self.of_truth(holds)
     }
 
+    fn quantify<Body>(&mut self, quantifier: Quantifier, joined_by: Op, over: &TermId, mut body: Body) -> Step<TermId>
+    where
+        Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
+    {
+        let item = self.fresh(self.held);
+        let answer = self.or_stop(|side| body(side, &item))?;
+        let holds = self.truth(answer)?;
+        let member = self.apply("member", vec![item, *over])?;
+        let joined = self.op(joined_by, vec![member, holds])?;
+        self.quantified(quantifier, item, joined)
+    }
+
+    fn derived<Body>(&mut self, way: Way, over: &TermId, mut body: Body) -> Step<TermId>
+    where
+        Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
+    {
+        let item = self.fresh(self.held);
+        let body = self.or_stop(|side| body(side, &item))?;
+        let definition = Definition {
+            way,
+            item,
+            total: None,
+            body,
+        };
+        self.defined(definition, *over, None)
+    }
+
+    fn built(&mut self, empty: &str, add: &str, items: Vec<TermId>) -> Step<TermId> {
+        let mut whole = self.apply(empty, Vec::new())?;
+        for item in items {
+            whole = self.apply(add, vec![whole, item])?;
+        }
+        Ok(whole)
+    }
+
     fn defined(&mut self, definition: Definition, over: TermId, start: Option<TermId>) -> Step<TermId> {
         let reads: Vec<TermId> = self
             .terms
@@ -350,10 +385,10 @@ impl OnTerms {
         let mut args = vec![over];
         args.extend(start);
         args.extend(reads);
-        let mut params = Vec::new();
-        for arg in &args {
-            params.push(self.terms.sort_of(*arg).map_err(stopped_by)?);
-        }
+        let params = (&args)
+            .into_iter()
+            .map(|arg| self.terms.sort_of(*arg).map_err(stopped_by))
+            .collect::<Result<Vec<_>, _>>()?;
         self.made = self.made.saturating_add(1);
         let name = format!("run_{}", self.made);
         let symbol = self
@@ -516,58 +551,32 @@ impl ValueSide for OnTerms {
         self.op(Op::Ite, vec![condition, then, otherwise])
     }
 
-    fn for_all<Body>(&mut self, over: &TermId, mut body: Body) -> Step<TermId>
+    fn for_all<Body>(&mut self, over: &TermId, body: Body) -> Step<TermId>
     where
         Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
     {
-        let item = self.fresh(self.held);
-        let answer = self.or_stop(|side| body(side, &item))?;
-        let holds = self.truth(answer)?;
-        let member = self.apply("member", vec![item, *over])?;
-        let implied = self.op(Op::Implies, vec![member, holds])?;
-        self.quantified(Quantifier::Forall, item, implied)
+        self.quantify(Quantifier::Forall, Op::Implies, over, body)
     }
 
-    fn exists<Body>(&mut self, over: &TermId, mut body: Body) -> Step<TermId>
+    fn exists<Body>(&mut self, over: &TermId, body: Body) -> Step<TermId>
     where
         Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
     {
-        let item = self.fresh(self.held);
-        let answer = self.or_stop(|side| body(side, &item))?;
-        let holds = self.truth(answer)?;
-        let member = self.apply("member", vec![item, *over])?;
-        let both = self.op(Op::And, vec![member, holds])?;
-        self.quantified(Quantifier::Exists, item, both)
+        self.quantify(Quantifier::Exists, Op::And, over, body)
     }
 
-    fn filter<Body>(&mut self, over: &TermId, mut body: Body) -> Step<TermId>
+    fn filter<Body>(&mut self, over: &TermId, body: Body) -> Step<TermId>
     where
         Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
     {
-        let item = self.fresh(self.held);
-        let body = self.or_stop(|side| body(side, &item))?;
-        let definition = Definition {
-            way: Way::Filter,
-            item,
-            total: None,
-            body,
-        };
-        self.defined(definition, *over, None)
+        self.derived(Way::Filter, over, body)
     }
 
-    fn transform<Body>(&mut self, over: &TermId, mut body: Body) -> Step<TermId>
+    fn transform<Body>(&mut self, over: &TermId, body: Body) -> Step<TermId>
     where
         Body: FnMut(&mut Self, &TermId) -> Step<TermId>,
     {
-        let item = self.fresh(self.held);
-        let body = self.or_stop(|side| body(side, &item))?;
-        let definition = Definition {
-            way: Way::Transform,
-            item,
-            total: None,
-            body,
-        };
-        self.defined(definition, *over, None)
+        self.derived(Way::Transform, over, body)
     }
 
     fn fold<Body>(&mut self, over: &TermId, start: TermId, mut body: Body) -> Step<TermId>
@@ -651,11 +660,7 @@ impl ValueSide for OnTerms {
     }
 
     fn make_set(&mut self, items: Vec<TermId>) -> Step<TermId> {
-        let mut set = self.apply("empty_set", Vec::new())?;
-        for item in items {
-            set = self.apply("set_with", vec![set, item])?;
-        }
-        Ok(set)
+        self.built("empty_set", "set_with", items)
     }
 
     fn size(&mut self, set: &TermId) -> Step<TermId> {
@@ -686,11 +691,7 @@ impl ValueSide for OnTerms {
     }
 
     fn make_list(&mut self, items: Vec<TermId>) -> Step<TermId> {
-        let mut list = self.apply("empty_list", Vec::new())?;
-        for item in items {
-            list = self.apply("append", vec![list, item])?;
-        }
-        Ok(list)
+        self.built("empty_list", "append", items)
     }
 
     fn length(&mut self, list: &TermId) -> Step<TermId> {

@@ -5,10 +5,9 @@ use temper_ir::kinds::action::Action;
 use temper_ir::values::{Name, Value};
 use temper_step::interpret::{Decided, Planned, Tables, planned_on_a_condition};
 use temper_step::terms::TermId;
-use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable, step};
+use temper_step::{ActorRecords, Move, StepOutcome, TransitionTable};
 
 use crate::evaluator::{Evaluator, NotRead};
-use crate::explorer::report::Defect;
 use crate::obligation::on_terms::{OverTerms, move_over_terms};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,11 +21,10 @@ pub enum Disagreement {
 type Read = Option<(Tables<Value>, Vec<Planned<Value>>)>;
 
 fn read_all(reader: &mut Evaluator<'_>, input: &BTreeMap<Name, TermId>) -> Result<BTreeMap<Name, Value>, NotRead> {
-    let mut read = BTreeMap::new();
-    for (key, term) in input {
-        read.insert(key.clone(), reader.read(*term)?);
-    }
-    Ok(read)
+    input
+        .iter()
+        .map(|(key, term)| Ok((key.clone(), reader.read(*term)?)))
+        .collect()
 }
 
 fn read_optional(reader: &mut Evaluator<'_>, term: Option<&TermId>) -> Result<Option<Value>, NotRead> {
@@ -36,10 +34,10 @@ fn read_optional(reader: &mut Evaluator<'_>, term: Option<&TermId>) -> Result<Op
 fn read_follow_on(reader: &mut Evaluator<'_>, planned: &Planned<TermId>) -> Result<Planned<Value>, NotRead> {
     Ok(match planned {
         Planned::Intent { action, on, input } => {
-            let on = match on {
-                Some((record, id)) => Some((record.clone(), reader.read(*id)?)),
-                None => None,
-            };
+            let on = on
+                .as_ref()
+                .map(|(record, id)| Ok((record.clone(), reader.read(*id)?)))
+                .transpose()?;
             Planned::Intent {
                 action: action.clone(),
                 on,
@@ -192,10 +190,11 @@ fn read_on_values(
     let Ok(Decided::Applied(moved)) = &over_terms.decided else {
         return Err(NotRead::Stopped);
     };
-    let mut next = BTreeMap::new();
-    for (record, table) in &moved.next {
-        next.insert(record.clone(), reader.read(*table)?);
-    }
+    let next = moved
+        .next
+        .iter()
+        .map(|(record, table)| Ok((record.clone(), reader.read(*table)?)))
+        .collect::<Result<_, NotRead>>()?;
     let mut follow_ons = Vec::new();
     let on_a_condition = planned_on_a_condition(action);
     if on_a_condition.len() != moved.follow_ons.len() {
@@ -293,32 +292,4 @@ fn compare_handed(
             Ok(())
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Replayed {
-    Applied { next: BTreeMap<Name, Value> },
-    Refused,
-}
-
-pub fn replay_moves(table: &TransitionTable, moves: &[Move]) -> Result<Vec<Replayed>, Defect> {
-    let mut state = ActorRecords::new();
-    let mut replayed = Vec::new();
-    for one in moves {
-        match step(table, &state, one) {
-            StepOutcome::Applied(moved) => {
-                let fields = table
-                    .app()
-                    .action(&one.set, &one.action)
-                    .and_then(|action| moved.next_records().record(&action.record, &one.record));
-                let fields = fields.ok_or(Defect::DoesNotReplay {
-                    move_number: u64::try_from(replayed.len()).unwrap_or(u64::MAX),
-                })?;
-                replayed.push(Replayed::Applied { next: fields.clone() });
-                state = moved.next_records().clone();
-            }
-            StepOutcome::Refused(_) => replayed.push(Replayed::Refused),
-        }
-    }
-    Ok(replayed)
 }

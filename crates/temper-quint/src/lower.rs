@@ -342,7 +342,9 @@ impl<'p, 'a> Lowering<'p, 'a> {
                 }
                 plain(self.lower_record(module, spread.as_deref(), values, span, env, below.child())?)
             }
-            ExprKind::List(items) => plain(self.lower_list(module, items, span, env, below.child())?),
+            ExprKind::List(items) => {
+                plain(self.lower_many(module, ManyOp::MakeList, items, span, env, below.child())?)
+            }
             ExprKind::If { branches, otherwise } => {
                 let mut result = self.lower_value(module, otherwise, env, below.child())?;
                 for branch in branches.iter().rev() {
@@ -659,30 +661,16 @@ impl<'p, 'a> Lowering<'p, 'a> {
         depth: DepthLeft,
     ) -> Result<Lowered, Refusal> {
         let below = self.below(module, span, depth.deeper())?;
-        let mut lowered = Vec::new();
-        for item in items {
-            lowered.push(self.lower_value(module, item, env, below.child())?);
-        }
+        let lowered = items
+            .iter()
+            .map(|item| self.lower_value(module, item, env, below.child()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let shape = match op {
+            ManyOp::MakeList => Shape::Items(Box::new(shared(lowered.iter()))),
+            _ => Shape::Plain,
+        };
         let parts: Vec<&Lowered> = lowered.iter().collect();
-        self.many_node(module, span, op, &parts, Shape::Plain)
-    }
-
-    fn lower_list(
-        &mut self,
-        module: usize,
-        items: &'a [Expr<'a>],
-        span: Span,
-        env: &Env<'a>,
-        depth: DepthLeft,
-    ) -> Result<Lowered, Refusal> {
-        let below = self.below(module, span, depth.deeper())?;
-        let mut lowered = Vec::new();
-        for item in items {
-            lowered.push(self.lower_value(module, item, env, below.child())?);
-        }
-        let shape = shared(lowered.iter());
-        let parts: Vec<&Lowered> = lowered.iter().collect();
-        self.many_node(module, span, ManyOp::MakeList, &parts, Shape::Items(Box::new(shape)))
+        self.many_node(module, span, op, &parts, shape)
     }
 
     fn lower_record(
@@ -951,12 +939,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Held<'a>>, Refusal> {
-        let below = self.below(module, Span { start: 0, end: 0 }, depth.deeper())?;
-        let mut given = Vec::new();
-        for argument in arguments {
-            given.push(self.lower(module, argument, env, below.child())?);
-        }
-        Ok(given)
+        self.lower_each(module, arguments, env, depth, Self::lower)
     }
 
     fn lower_values(
@@ -966,12 +949,22 @@ impl<'p, 'a> Lowering<'p, 'a> {
         env: &Env<'a>,
         depth: DepthLeft,
     ) -> Result<Vec<Lowered>, Refusal> {
+        self.lower_each(module, arguments, env, depth, Self::lower_value)
+    }
+
+    fn lower_each<T>(
+        &mut self,
+        module: usize,
+        arguments: &[&'a Expr<'a>],
+        env: &Env<'a>,
+        depth: DepthLeft,
+        lower: fn(&mut Self, usize, &'a Expr<'a>, &Env<'a>, DepthLeft) -> Result<T, Refusal>,
+    ) -> Result<Vec<T>, Refusal> {
         let below = self.below(module, Span { start: 0, end: 0 }, depth.deeper())?;
-        let mut given = Vec::new();
-        for argument in arguments {
-            given.push(self.lower_value(module, argument, env, below.child())?);
-        }
-        Ok(given)
+        arguments
+            .iter()
+            .map(|argument| lower(self, module, argument, env, below.child()))
+            .collect()
     }
 
     fn lower_builtin(
@@ -1525,10 +1518,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let Some(values) = crate::forms::list_items(values) else {
             return self.refuse_named(module, span, Reason::NotLiteral, "format");
         };
-        let mut lowered = Vec::new();
-        for value in values {
-            lowered.push(self.lower_value(module, as_text_of(value), env, below.child())?);
-        }
+        let lowered = (values)
+            .into_iter()
+            .map(|value| self.lower_value(module, as_text_of(value), env, below.child()))
+            .collect::<Result<Vec<_>, _>>()?;
         let parts: Vec<&Lowered> = lowered.iter().collect();
         let made = Ir::Format {
             template: template.to_string().into(),

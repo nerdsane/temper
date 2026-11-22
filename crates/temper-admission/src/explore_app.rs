@@ -3241,6 +3241,10 @@ impl<'a> Reader<'a> {
         })
     }
 
+    fn counted<T>(&mut self, mut one: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
+        (0..self.next_count()?).map(|_| one(self)).collect()
+    }
+
     fn value(&mut self, depth: DepthLeft) -> Option<Value> {
         let below = depth.deeper().ok()?;
         Some(match self.byte()? {
@@ -3254,34 +3258,17 @@ impl<'a> Reader<'a> {
                 size: Bytes(self.number()?),
             }),
             b'g' => {
-                let mut fields = BTreeMap::new();
-                for _ in 0..self.next_count()? {
-                    let name = self.name()?;
-                    fields.insert(name, self.value(below.child())?);
-                }
-                Value::Record(fields.into())
+                let fields = self.counted(|read| Some((read.name()?, read.value(below.child())?)))?;
+                Value::Record(fields.into_iter().collect::<BTreeMap<_, _>>().into())
             }
-            b'h' => {
-                let mut items = Vec::new();
-                for _ in 0..self.next_count()? {
-                    items.push(self.value(below.child())?);
-                }
-                Value::List(items)
-            }
+            b'h' => Value::List(self.counted(|read| read.value(below.child()))?),
             b'i' => {
-                let mut items = std::collections::BTreeSet::new();
-                for _ in 0..self.next_count()? {
-                    items.insert(self.value(below.child())?);
-                }
-                Value::Set(items.into())
+                let items = self.counted(|read| read.value(below.child()))?;
+                Value::Set(items.into_iter().collect::<std::collections::BTreeSet<_>>().into())
             }
             b'j' => {
-                let mut entries = BTreeMap::new();
-                for _ in 0..self.next_count()? {
-                    let key = self.value(below.child())?;
-                    entries.insert(key, self.value(below.child())?);
-                }
-                Value::Map(entries.into())
+                let entries = self.counted(|read| Some((read.value(below.child())?, read.value(below.child())?)))?;
+                Value::Map(entries.into_iter().collect::<BTreeMap<_, _>>().into())
             }
             b'k' => {
                 let variant = self.name()?;
@@ -3377,10 +3364,7 @@ impl<'a> Reader<'a> {
         let set = self.name()?;
         let record = self.id()?;
         let cause = self.cause()?;
-        let mut paths = Vec::new();
-        for _ in 0..self.next_count()? {
-            paths.push(self.name()?);
-        }
+        let paths = self.counted(Reader::name)?;
         Some(AnswerRow {
             maker,
             set,
@@ -3413,11 +3397,7 @@ fn read_lanes(reader: &mut Reader<'_>) -> Option<Lanes> {
             from: reader.actor()?,
             to: reader.actor()?,
         };
-        let mut rows = Vec::new();
-        for _ in 0..reader.next_count()? {
-            rows.push(reader.queued()?);
-        }
-        lanes.insert(lane, rows);
+        lanes.insert(lane, reader.counted(Reader::queued)?);
     }
     Some(lanes)
 }
@@ -3439,11 +3419,7 @@ fn read_timers(reader: &mut Reader<'_>) -> Option<Timers> {
 }
 
 fn read_answers(reader: &mut Reader<'_>) -> Option<Vec<AnswerRow>> {
-    let mut answers = Vec::new();
-    for _ in 0..reader.next_count()? {
-        answers.push(reader.answer()?);
-    }
-    Some(answers)
+    reader.counted(Reader::answer)
 }
 
 fn read_state(reader: &mut Reader<'_>) -> Option<AppState> {
