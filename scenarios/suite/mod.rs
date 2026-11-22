@@ -10,6 +10,7 @@ mod callers_across;
 pub mod front;
 mod grants_cut_off;
 mod grants_wait;
+mod held_version;
 mod inv_acts_in;
 mod inv_commit;
 mod inv_deploy;
@@ -74,6 +75,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_refused_admission_names_its_refusal",
         run: a_refused_admission_names_its_refusal,
+    },
+    Entry {
+        name: "a_held_version_waits_for_its_approver",
+        run: a_held_version_waits_for_its_approver,
     },
     Entry {
         name: "the_log_models_traces_replay_on_the_cluster",
@@ -147,6 +152,14 @@ fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
 fn a_refused_admission_names_its_refusal(seed: u64) -> Ending {
     match verdict_end::run_of(seed) {
         Ok(run) => then_quiet(run, verdict_end::refused),
+        Err(ending) => ending,
+    }
+}
+
+/// A version held for its approver under the seed's faults (held_version.rs), and then its quiet phase.
+fn a_held_version_waits_for_its_approver(seed: u64) -> Ending {
+    match held_version::run_of(seed) {
+        Ok(run) => then_quiet(run, held_version::held),
         Err(ending) => ending,
     }
 }

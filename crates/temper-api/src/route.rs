@@ -14,6 +14,8 @@ const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
+/// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
+const ANSWERS: &str = "answers";
 const VAULT: &str = "vault";
 const GRANTS: &str = "grants";
 const TAKE: &str = "take";
@@ -54,6 +56,11 @@ pub enum Route {
     },
     AskDecision {
         app: AppId,
+    },
+    /// An answer to a hold on the proposal at this position (S-EVOLVE-06, S-POLICY-10).
+    AnswerHold {
+        app: AppId,
+        proposal: u64,
     },
     WriteVaultKey {
         app: AppId,
@@ -137,6 +144,7 @@ impl Route {
         match self {
             Self::ProposeBundle { app }
             | Self::AskDecision { app }
+            | Self::AnswerHold { app, .. }
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
@@ -326,6 +334,10 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
+        [APPS, id, BUNDLES, proposal, ANSWERS] => Some(Route::AnswerHold {
+            app: app_named(id)?,
+            proposal: proposal.parse().ok()?,
+        }),
         [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,
             handle: decoded(handle)?,

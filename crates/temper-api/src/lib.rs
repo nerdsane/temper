@@ -27,7 +27,7 @@ use temper_ir::limits::{
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::verdict_record::{HeldFor, VerdictRecord};
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
@@ -257,6 +257,13 @@ enum Job {
         asked: Asked,
         record: OpaqueId,
     },
+    AnswerHold {
+        app: AppId,
+        proposal: u64,
+        bundle: String,
+        held_for: HeldFor,
+        key: String,
+    },
     ChangeGrant {
         app: AppId,
         gives: bool,
@@ -374,6 +381,8 @@ struct Proposing {
     check_only: bool,
     wait_ms: Option<u64>,
     refused_at: Option<String>,
+    /// What the evolution step held the bundle back for, in its own words, each by who answers it (S-EVOLVE-06).
+    held: Option<String>,
     /// The ref an app source pinned the bundle from, journaled beside the proposal (decision 190).
     source: Option<String>,
 }
@@ -462,6 +471,12 @@ enum At {
         record: OpaqueId,
     },
     AskedDecision,
+    AppToAnswer {
+        principal: Principal,
+        answer: (u64, String, HeldFor),
+        key: String,
+    },
+    AnsweredHold,
     HolderBySubject {
         caller: Box<VerifiedCaller>,
         subject: String,
@@ -956,6 +971,21 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
         .collect()
 }
 
+/// What an answer to a hold names: the bundle's hash, which must be what the proposal would put live, and who it
+/// answers as (S-POLICY-05, S-POLICY-10).
+fn answer_of(body: &[u8]) -> Option<(String, HeldFor)> {
+    let (mut bundle, mut held_for) = (None, None);
+    for (key, value) in fields_of(body)? {
+        let text = some_text(value)?;
+        match (key.as_str(), &bundle, &held_for) {
+            ("bundle", None, _) => bundle = Some(text),
+            ("held_for", _, None) => held_for = Some(HeldFor::from_word(&text)?),
+            _ => return None,
+        }
+    }
+    Some((bundle?, held_for?))
+}
+
 fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
     let (mut asked, mut record) = (None, None);
     for (key, value) in fields_of(body)? {
@@ -1399,6 +1429,7 @@ impl Api {
             | Route::BindIssuer { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
+            | Route::AnswerHold { .. }
             | Route::WriteVaultKey { .. }
             | Route::ChangeGrant { .. }
             | Route::Move { .. }
@@ -1472,6 +1503,16 @@ impl Api {
             Route::AskDecision { app } => {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
+            }
+            Route::AnswerHold { app, proposal } => {
+                let (bundle, held_for) = answer_of(body)?;
+                Job::AnswerHold {
+                    app,
+                    proposal,
+                    bundle,
+                    held_for,
+                    key,
+                }
             }
             Route::ChangeGrant { app, gives, tenant } => {
                 let (holder, issuer, grant) = grant_of(body)?;
@@ -1817,6 +1858,20 @@ impl Api {
                 };
                 Self::ask_its_log(&caller, app, at)
             }
+            Job::AnswerHold {
+                app,
+                proposal,
+                bundle,
+                held_for,
+                key,
+            } => {
+                let at = At::AppToAnswer {
+                    principal: caller.principal.clone(),
+                    answer: (proposal, bundle, held_for),
+                    key,
+                };
+                Self::ask_its_log(&caller, app, at)
+            }
             Job::ChangeGrant {
                 app,
                 gives,
@@ -2016,6 +2071,10 @@ impl Api {
                 record,
             } => Self::heard_app_to_ask(platform_reply(reply), principal, asked, record),
             At::AskedDecision => Self::heard_ask(control_reply(reply)),
+            At::AppToAnswer { principal, answer, key } => {
+                Self::heard_app_to_answer(platform_reply(reply), principal, answer, &key)
+            }
+            At::AnsweredHold => Self::heard_hold_answer(control_reply(reply)),
             At::HolderBySubject {
                 caller,
                 subject,
@@ -2303,6 +2362,7 @@ impl Api {
             check_only,
             wait_ms,
             refused_at: None,
+            held: None,
             source,
         };
         let control = proposing.control.clone();
@@ -2429,6 +2489,14 @@ impl Api {
         }
         // The caller hears the whole refusal: the step that refused the bundle, or the rule it rejected by its name.
         proposing.refused_at = verdict.and_then(VerdictRecord::refusal);
+        proposing.held = verdict.filter(|verdict| !verdict.holds.is_empty()).map(|verdict| {
+            let holds: Vec<String> = verdict
+                .holds
+                .iter()
+                .map(|hold| format!("{}: {}", hold.held_for.word(), hold.why))
+                .collect();
+            holds.join("; ")
+        });
         // What the control actor decides the end on, a text its making bounds (`VerdictRecord::deciding`); the whole
         // record stays in the admission store, and the caller hears the whole refusal (`refused_at` above).
         let text = verdict.map(|verdict| verdict.deciding().text());
@@ -2466,6 +2534,19 @@ impl Api {
             AdmissionOutcome::Refused { why } => {
                 let why = proposing.refused_at.as_deref().unwrap_or(&why);
                 done(refused_for(Status::Refused, "refused_by_admission", why))
+            }
+            // Held back for an answer (S-EVOLVE-06): the caller asks again under its key once it is answered, and
+            // its deploy goes on then.
+            AdmissionOutcome::Held { waits_on } => {
+                let words: Vec<&str> = waits_on.iter().map(|held_for| held_for.word()).collect();
+                let mut fields = vec![
+                    ("code", quoted("held_for_approval")),
+                    ("bundle", quoted(&proposing.hash)),
+                    ("proposal", proposing.position.to_string()),
+                    ("held_for", quoted(&words.join(" "))),
+                ];
+                fields.extend(proposing.held.as_deref().map(|why| ("why", quoted(why))));
+                done(answer(Status::Accepted, &fields))
             }
             AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
                 let Some(tries) = proposing.tries.spend() else {
@@ -2558,6 +2639,37 @@ impl Api {
             principal,
         };
         Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &ask, At::AskedDecision)
+    }
+
+    fn heard_app_to_answer(
+        reply: Option<PlatformReply>,
+        principal: Principal,
+        (proposal, bundle, held_for): (u64, String, HeldFor),
+        key: &str,
+    ) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
+            Err(turn) => return turn,
+        };
+        let answer = ControlRequest::AnswerHold {
+            proposal,
+            bundle,
+            held_for,
+            principal,
+            key: control_key(key, "answer", 0),
+        };
+        Self::ask_control(&format!("{actors}{CONTROL_ACTOR}"), &answer, At::AnsweredHold)
+    }
+
+    /// An answer to a hold, journaled: its position. The proposal's own caller deploys it, asking again under its key.
+    fn heard_hold_answer(reply: Option<ControlReply>) -> Turn {
+        match reply {
+            Some(ControlReply::Committed { position }) => {
+                done(answer(Status::Done, &[("answered", position.to_string())]))
+            }
+            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+            Some(_) | None => done(unavailable()),
+        }
     }
 
     fn heard_ask(reply: Option<ControlReply>) -> Turn {
@@ -3446,6 +3558,7 @@ impl Api {
                     AdmissionOutcome::Running => ("running", None),
                     AdmissionOutcome::Admitted => ("admitted", None),
                     AdmissionOutcome::Refused { why } => ("refused", Some(why.as_str())),
+                    AdmissionOutcome::Held { .. } => ("held", None),
                     AdmissionOutcome::Unknown => ("unknown", None),
                 };
                 let mut fields = vec![("admission", quoted(word))];

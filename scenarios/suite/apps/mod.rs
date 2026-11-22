@@ -23,7 +23,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
-use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_ir::verdict_record::{Hold, THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::MoveRequest;
@@ -244,6 +244,50 @@ fn loaded(
         written: bundle,
         journaled: (record.key.file_name(), verdict.to_owned()),
         artefacts,
+    })
+}
+
+/// A version of the counter, its text edited by `edit`, with the record admission journals on it, as a version over
+/// `parent` and held back for `holds` (S-EVOLVE-06), when given: the counter's own record on this bundle, storing what
+/// the one loader makes of this text, so a node serves it as it serves any version admission admitted. For a scenario
+/// whose versions the storm's apps hold none of, since no policy of theirs lets a second be proposed.
+pub fn counter_edited(
+    edit: impl Fn(&str) -> Option<String>,
+    parent: Option<&str>,
+    holds: Vec<Hold>,
+) -> Result<Loaded, String> {
+    let counter = counter()?;
+    let text = edit(COUNTER).ok_or("the counter's text has no line the edit looks for")?;
+    let written =
+        generate_marked_part(&text).map_err(|why| format!("the generator refused the edited counter: {why:?}"))?;
+    let files = vec![BundleFile {
+        path: "counter.qnt".to_owned(),
+        text: written,
+    }];
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let admitted =
+        load(&files, &ceilings).map_err(|why| format!("the one loader refused the edited counter: {why:?}"))?;
+    let bundle = String::from_utf8(bundle_of_files(&files)).map_err(|_| "the edited counter's bundle is no text")?;
+    let hash = bundle_hash(bundle.as_bytes());
+    let mut record = VerdictRecord::read(&counter.journaled.1).ok_or("the counter's verdict is no record")?;
+    let depth = || DepthLeft::of(RECURSION);
+    let ir = value_to_ir_bytes(&admitted.ir, depth(), depth())
+        .map_err(|why| format!("the edited counter's IR has no bytes: {why:?}"))?;
+    record.key.bundle = hash.clone();
+    record.stored = Some(ir.as_slice().to_vec());
+    record.compared_with = parent.map(str::to_owned);
+    record.holds = holds;
+    let text = record
+        .text()
+        .map_err(|why| format!("the edited counter's record has no text: {why:?}"))?;
+    Ok(Loaded {
+        app: admitted.ir,
+        hash,
+        written: bundle,
+        journaled: (record.key.file_name(), text),
+        artefacts: vec![],
     })
 }
 

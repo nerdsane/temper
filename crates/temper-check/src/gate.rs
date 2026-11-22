@@ -16,8 +16,8 @@ use temper_ir::kinds::timer::TimerWhen;
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
 use temper_ir::values::Name;
 use temper_ir::verdict_record::{
-    Basis, COMPARED_WITH, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict, StoredReview,
-    THIS_RELEASE, VerdictKey, VerdictRecord,
+    Basis, COMPARED_WITH, HeldFor, Hold, ModuleReviews, PinnedTool, ReviewAnswer, ReviewRefusal, RuleVerdict,
+    StoredReview, THIS_RELEASE, VerdictKey, VerdictRecord,
 };
 
 use temper_step::interpret::{
@@ -204,6 +204,8 @@ pub struct Judged {
     pub compiled: Vec<(String, Vec<u8>)>,
     pub trusted: Vec<String>,
     pub compared_with: Option<String>,
+    /// What the evolution step holds the version back for, each answered by who it names (S-EVOLVE-06).
+    pub holds: Vec<Hold>,
 }
 
 impl Judged {
@@ -232,6 +234,7 @@ impl Judged {
             compiled: Vec::new(),
             trusted: Vec::new(),
             compared_with: None,
+            holds: Vec::new(),
         }
     }
 }
@@ -287,6 +290,7 @@ fn judge_loaded(
             rules,
             bounds,
             compared_with,
+            holds,
             ..
         } = judged;
         let module_step = judge_modules(app, sources, steps);
@@ -294,6 +298,7 @@ fn judge_loaded(
             rules,
             bounds,
             compared_with,
+            holds,
             ..module_step
         }
     };
@@ -340,7 +345,9 @@ const OVER_CONVERTERS: &str = "the version this replaces declares converters, an
 
 const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet: the loader writes its from_version as the hash's bytes and the kernel compares it with the hash's text (DST-FINDINGS 196), so the records it would take strand: leave it out until the two agree";
 
-const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's approver (S-EVOLVE-06), and no move gives an approver's answer on a change yet (S-POLICY-06), so only an additive version goes over a deployed one: keep what the old version has and add beside it";
+const NOT_ADDITIVE: &str = "a change that is not additive waits for the app's approver (S-EVOLVE-06), so once nothing else refuses it, this version is held for the approver's answer on its proposal and its hash (S-POLICY-10): or keep what the old version has and add beside it, which goes over a deployed one with no approval";
+
+const HELD_FOR_THE_APPROVER: &str = "held for the app's approver (S-EVOLVE-06): it goes over the stored records as an additive version would, and the evolution step refused nothing else of it, so its proposal is admitted once the app's approver answers it by its id and its bundle's hash (S-POLICY-10)";
 
 const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps each type's fields, with their marks and initial values, its status field and its unique keys, every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a stored record that could move under that one still can; not checked: whether a stored record that could not move under that one, though its status has an outgoing move, ever can, which is that version's own and needs the prover over it; no stored record was counted or read, so none is listed; read at no log position";
 
@@ -616,22 +623,36 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
         said.push(format!("split it: {}; {ONE_CONCERN}", groups.join(" ")));
     }
     let taken = not_additive(parent.app, app);
-    if !taken.is_empty() {
-        said.push(format!(
-            "this version is not additive: {}: {NOT_ADDITIVE}",
-            taken.join(", ")
-        ));
-    }
-    match compared {
-        Ok(_) if said.is_empty() => {
+    let not_additive =
+        (!taken.is_empty()).then(|| format!("this version is not additive: {}: {NOT_ADDITIVE}", taken.join(", ")));
+    match (compared, not_additive) {
+        (Ok(_), Some(why)) if said.is_empty() => {
+            bounds.push(format!(
+                "{COMPARED_WITH}{}: {HELD_FOR_THE_APPROVER}",
+                hex_of(parent.hash)
+            ));
+            Judged {
+                compared_with: Some(hex_of(parent.hash)),
+                holds: alloc::vec![Hold {
+                    held_for: HeldFor::Approver,
+                    why,
+                }],
+                ..Judged::past_the_rules(rules, bounds)
+            }
+        }
+        (Ok(_), None) if said.is_empty() => {
             bounds.push(format!("{COMPARED_WITH}{}: {KEPT_AND_REACHED}", hex_of(parent.hash)));
             Judged {
                 compared_with: Some(hex_of(parent.hash)),
                 ..Judged::past_the_rules(rules, bounds)
             }
         }
-        Ok(_) | Err(_) => Judged {
-            refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
+        (_, not_additive) => Judged {
+            refused_at: Some(format!(
+                "{COMPARED_WITH}{}: {}",
+                hex_of(parent.hash),
+                said.into_iter().chain(not_additive).collect::<Vec<_>>().join("; ")
+            )),
             compared_with: Some(hex_of(parent.hash)),
             steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
             ..Judged::past_the_rules(rules, bounds)
@@ -912,6 +933,7 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         compiled,
         trusted,
         compared_with: None,
+        holds: Vec::new(),
     }
 }
 
@@ -1022,6 +1044,7 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         rules: judged.rules,
         log_positions: Vec::new(),
         compared_with: judged.compared_with,
+        holds: judged.holds,
         basis: Basis {
             pinned_tools,
             trusted_base,

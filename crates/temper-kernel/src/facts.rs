@@ -23,12 +23,14 @@ use temper_ir::kinds::policy::AppChange;
 use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::verdict_record::HeldFor;
 
 use crate::commit::index::word as index_word;
+use crate::control::words_of;
 use crate::control::{
-    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
-    HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
-    PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
+    ADMITTED, ANSWERED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP,
+    HELD_FOR, HOLDER, HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION,
+    PERSON, POINTER, PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
 };
 use crate::keys::bytes_of_hex;
 use crate::outside::OutsideChange;
@@ -546,10 +548,19 @@ pub(crate) enum Fact {
         holder_epoch: u64,
         source: Option<PinnedSource>,
     },
-    /// The end of the admission of the proposal at this position, which admitted its bundle unless it says why not.
+    /// The end of the admission of the proposal at this position: refused, and why, or what its version is held back for
+    /// (S-EVOLVE-06), which admitted its bundle if it is nothing.
     AdmissionEnded {
         proposal: u64,
-        refused: Option<RefusedWhy>,
+        ended: Result<Vec<HeldFor>, RefusedWhy>,
+    },
+    /// An answer to a hold on the proposal at this position, and what is left waiting, which admits its bundle if it is
+    /// nothing (S-EVOLVE-06).
+    HoldAnswered {
+        proposal: u64,
+        bundle: BundleHash,
+        answered: HeldFor,
+        left: Vec<HeldFor>,
     },
     Pointer {
         bundle: BundleHash,
@@ -690,14 +701,36 @@ impl Fact {
                 }
                 (PROPOSAL, id_of_position(*at)?, fields)
             }
-            Self::AdmissionEnded { proposal, refused } => (
+            Self::AdmissionEnded { proposal, ended } => (
                 PROPOSAL,
                 id_of_position(*proposal)?,
-                match refused {
-                    Some(why) => fields_of([(REFUSED_WHY, Value::Text(why.text().into()))])?,
-                    None => fields_of([(ADMITTED, Value::Bool(true))])?,
+                match ended {
+                    Err(why) => fields_of([(REFUSED_WHY, Value::Text(why.text().into()))])?,
+                    Ok(waits_on) if waits_on.is_empty() => fields_of([(ADMITTED, Value::Bool(true))])?,
+                    Ok(waits_on) => fields_of([(HELD_FOR, Value::Text(words_of(waits_on).into()))])?,
                 },
             ),
+            Self::HoldAnswered {
+                proposal,
+                bundle,
+                answered,
+                left,
+            } => {
+                let still = if left.is_empty() {
+                    (ADMITTED, Value::Bool(true))
+                } else {
+                    (HELD_FOR, Value::Text(words_of(left).into()))
+                };
+                (
+                    PROPOSAL,
+                    id_of_position(*proposal)?,
+                    fields_of([
+                        (BUNDLE, Value::Text(bundle.hex().into())),
+                        (ANSWERED, Value::Text(answered.word().into())),
+                        still,
+                    ])?,
+                )
+            }
             Self::Pointer { bundle, parent } => (
                 POINTER,
                 OpaqueId::parse(POINTER)?,
