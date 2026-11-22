@@ -809,7 +809,8 @@ impl<'a> Standing<'a> {
                 | CallerKind::AgentForPerson
                 | CallerKind::App
                 | CallerKind::Platform
-                | CallerKind::Anonymous,
+                | CallerKind::Anonymous
+                | CallerKind::Hook,
                 _,
             ) => Self::Other,
         }

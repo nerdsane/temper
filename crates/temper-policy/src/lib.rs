@@ -212,7 +212,10 @@ impl<'a> Asked<'a> {
         match (&self.principal.agent_kind, self.principal.kind) {
             (Some(kind), _) => principal.add_parent(types.agent_kind(kind)),
             (None, CallerKind::AgentForPerson) => principal.add_parent(types.no_agent_kind()),
-            (None, CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous) => {}
+            (
+                None,
+                CallerKind::Person | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook,
+            ) => {}
         }
         let entities = Entities::from_entities(
             [principal],
@@ -255,11 +258,19 @@ fn person_of(types: &Types, principal: &RequestPrincipal, acting_for: &ActingFor
     match (principal.kind, acting_for) {
         (CallerKind::Person, _) => types.user(&principal.id),
         (
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous,
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook,
             ActingFor::Person(person),
         ) => types.user(person),
         (
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous,
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook,
             ActingFor::NoPerson,
         ) => types.no_person(),
     }

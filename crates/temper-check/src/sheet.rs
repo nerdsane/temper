@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, KeyPlace, Reach, Scheme, VerifierKind};
+use temper_ir::kinds::door::{Destination, Door, HookMove, KeyPlace, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -181,7 +181,8 @@ pub struct RouteShown {
     pub path: String,
     pub verifier: VerifierKind,
     pub key: Name,
-    pub action: Name,
+    /// Each move it can run, in order, as `Record.action` with its conditions.
+    pub moves: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,7 +268,7 @@ fn hex_of(bytes: &[u8]) -> String {
 fn from_states(sources: &Sources) -> Vec<FromState> {
     let statuses = |list: &[Name]| list.iter().cloned().map(FromState::Status).collect::<Vec<_>>();
     match sources {
-        Sources::Absent => vec![FromState::Absent],
+        Sources::Absent | Sources::Imported => vec![FromState::Absent],
         Sources::Statuses(list) => statuses(list),
         Sources::Opening(list) => {
             let mut all = vec![FromState::Absent];
@@ -528,6 +529,7 @@ fn who_words(who: &Who) -> String {
         Who::Caller(CallerKind::App) => "any app, this one included".to_string(),
         Who::Caller(CallerKind::Platform) => "the platform".to_string(),
         Who::Caller(CallerKind::Anonymous) => "anyone with no credential".to_string(),
+        Who::Caller(CallerKind::Hook) => "this app's inbound routes, for the moves each declares".to_string(),
         Who::AgentOfKind(kind) => format!("an agent of kind {}", kind.as_str()),
         Who::Group(GroupRef(group)) => format!("group {}", group.as_str()),
         Who::Role(RoleRef(role)) => format!("role {}", role.as_str()),
@@ -704,13 +706,50 @@ fn routes_shown(app: &App) -> Vec<RouteShown> {
         Door::Route(route) => Some(RouteShown {
             name: route.name.clone(),
             path: route.path.to_string(),
-            verifier: route.verifier.kind,
+            verifier: route.verifier.kind.clone(),
             key: route.verifier.key.clone(),
-            action: route.action.clone(),
+            moves: route.moves.iter().map(hook_move_words).collect(),
         }),
         Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
     };
     app.doors.iter().filter_map(route).collect()
+}
+
+fn part_words(part: &Part) -> String {
+    match part {
+        Part::Header(header) => format!("header {header}"),
+        Part::Body(pointer) => format!("body {pointer}"),
+    }
+}
+
+fn hook_move_words(one: &HookMove) -> String {
+    let mut words = format!("{}.{}", one.record.as_str(), one.action.as_str());
+    let when: Vec<String> = one
+        .when
+        .iter()
+        .map(|is| format!("{} is {:?}", part_words(&is.part), is.is.as_str()))
+        .collect();
+    if !when.is_empty() {
+        words.push_str(&format!(" when {}", when.join(" and ")));
+    }
+    words
+}
+
+fn verifier_words(kind: &VerifierKind) -> String {
+    match kind {
+        VerifierKind::RequestSignature {
+            digest,
+            prefix,
+            signed_time,
+        } => {
+            let mut words = format!("{} {} after {:?}", kind.word(), digest.word(), prefix.as_str());
+            if let Some(time) = signed_time {
+                words.push_str(&format!(", signed time in {}", part_words(time)));
+            }
+            words
+        }
+        VerifierKind::Token => kind.word().to_string(),
+    }
 }
 
 fn grantable_words(what: &Grantable) -> String {
@@ -1191,14 +1230,14 @@ impl PolicySheet {
             vec![
                 route.name.as_str().to_string(),
                 cell(&route.path),
-                route.verifier.word().to_string(),
+                cell(&verifier_words(&route.verifier)),
                 route.key.as_str().to_string(),
-                route.action.as_str().to_string(),
+                cell(&route.moves.join("; then ")),
             ]
         });
         table(
             out,
-            &["route", "path", "verifier", "key handle", "action"],
+            &["route", "path", "verifier", "key handle", "moves, first that holds"],
             routes.collect(),
         );
         heading(out, "Powers the app holds as the app principal");

@@ -373,7 +373,7 @@ pub fn caller_as(tenant: u128, kind: CallerKind, person: usize) -> Principal {
             "{}-{person}-of-t{tenant}",
             kind_word(CallerKind::Person)
         ))),
-        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform => None,
+        CallerKind::App | CallerKind::Anonymous | CallerKind::Platform | CallerKind::Hook => None,
     };
     Principal::verified(kind, id, acts_for)
 }
@@ -397,6 +397,7 @@ const fn kind_word(kind: CallerKind) -> &'static str {
         CallerKind::App => "app",
         CallerKind::Anonymous => "anonymous",
         CallerKind::Platform => "platform",
+        CallerKind::Hook => "hook",
     }
 }
 

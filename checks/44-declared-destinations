@@ -195,7 +195,10 @@ use temper_egress::client::{Client, Method, World};
 use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
 use temper_io::net::{Network, Pending, Stream};
 use temper_sim::outside::{FarConnection, FarSide, Outside};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, Verifier, VerifierKind};
+use temper_ir::kinds::door::{
+    Destination, Door, Endpoint, HookMove, KeyHandle, KeyPlace, Part, Reach, Route, Scheme, Verifier, VerifierKind,
+};
+use temper_ir::sorted::SortedMap;
 use temper_ir::limits::Milliseconds;
 use temper_ir::values::Name;
 use temper_kernel::deploy::destination_naming_own_api;
@@ -344,11 +347,17 @@ fn doors() -> Vec<Door> {
             name: name("inbound"),
             path: "/in".into(),
             verifier: Verifier {
-                kind: VerifierKind::RequestSignature,
+                kind: VerifierKind::Token,
                 key: name("secret"),
             },
-            record: name("Inbox"),
-            action: name("take"),
+            event_id: None,
+            moves: vec![HookMove {
+                when: Vec::new(),
+                record: name("Inbox"),
+                action: name("take"),
+                id: Part::Body("/id".into()),
+                inputs: SortedMap::new(),
+            }],
         }),
         Door::KeyHandle(KeyHandle {
             name: name("secret"),

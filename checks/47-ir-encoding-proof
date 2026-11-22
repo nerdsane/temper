@@ -126,8 +126,8 @@ const LIBRARY_FILE: &str = "crates/temper-quint/src/library.rs";
 /// Where the number `IR_VERSION` holds is written.
 const LIMITS_FILE: &str = "crates/temper-ir/src/limits.rs";
 /// The version the theorems below state the forms of, with a row of its own in `LIBRARY_BY_VERSION`.
-const STATED_VERSION: u64 = 17;
-const LIBRARY_BY_VERSION: [(u64, &str); 17] = [
+const STATED_VERSION: u64 = 18;
+const LIBRARY_BY_VERSION: [(u64, &str); 18] = [
     (1, "0e63731888669f6d151c2703478cc07c42baace3746a83b93b3941339db958bc"),
     (2, "361caee90841ae370c858c9a0980d54bbe1b7fbf12106ffdc439fb0edafba048"),
     (3, "fed582d84d1974e3be7a656f1030cc2e041b97bd51b1518498423998c491e064"),
@@ -145,6 +145,7 @@ const LIBRARY_BY_VERSION: [(u64, &str); 17] = [
     (15, "7b0634598562eef47842331748e1b6ae2fd526a1f08d3ac1d639cd2ef0906b5d"),
     (16, "ca8dd49368af5c5e429acea3d04c01aa9156086e758c6073b1d942994042200f"),
     (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
+    (18, "12ecd0c6dded51ee67b5e3ebeee27b7279fec2aaf3d26a3d2a6785b9fbab605f"),
 ];
 /// What a signature's line starts with.
 const SIGNATURES: [&str; 6] = ["fn ", "pub fn ", "pub(crate) fn ", "const fn ", "pub const fn ", ") -> "];
@@ -1178,12 +1179,48 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Route()
         ensures
-            forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, record: record, action: action } => name.encoded() + path.encoded() + verifier.encoded() + record.encoded() + action.encoded() },
-            forall|one: Route, levels: nat| #[trigger] one.is_value(levels) == match one { Route { name: name, path: path, verifier: verifier, record: record, action: action } => levels > 1 && name.is_value((levels - 2) as nat) && path.is_value((levels - 2) as nat) && verifier.is_value((levels - 2) as nat) && record.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) },
-            forall|one: Route, other: Route| #[trigger] one.same_as(&other) == match (one, other) { (Route { name: name, path: path, verifier: verifier, record: record, action: action }, Route { name: name_b, path: path_b, verifier: verifier_b, record: record_b, action: action_b }) => name.same_as(&name_b) && path.same_as(&path_b) && verifier.same_as(&verifier_b) && record.same_as(&record_b) && action.same_as(&action_b) },
+            forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, event_id: event_id, moves: moves } => name.encoded() + path.encoded() + verifier.encoded() + event_id.encoded() + moves.encoded() },
+            forall|one: Route, levels: nat| #[trigger] one.is_value(levels) == match one { Route { name: name, path: path, verifier: verifier, event_id: event_id, moves: moves } => levels > 1 && name.is_value((levels - 2) as nat) && path.is_value((levels - 2) as nat) && verifier.is_value((levels - 2) as nat) && event_id.is_value((levels - 2) as nat) && moves.is_value((levels - 2) as nat) },
+            forall|one: Route, other: Route| #[trigger] one.same_as(&other) == match (one, other) { (Route { name: name, path: path, verifier: verifier, event_id: event_id, moves: moves }, Route { name: name_b, path: path_b, verifier: verifier_b, event_id: event_id_b, moves: moves_b }) => name.same_as(&name_b) && path.same_as(&path_b) && verifier.same_as(&verifier_b) && event_id.same_as(&event_id_b) && moves.same_as(&moves_b) },
     {
-        assert forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, record: record, action: action } => name.encoded() + path.encoded() + verifier.encoded() + record.encoded() + action.encoded() } by {
-            lemma_fields5(one.name, one.path, one.verifier, one.record, one.action);
+        assert forall|one: Route| #[trigger] one.encoded() == match one { Route { name: name, path: path, verifier: verifier, event_id: event_id, moves: moves } => name.encoded() + path.encoded() + verifier.encoded() + event_id.encoded() + moves.encoded() } by {
+            lemma_fields5(one.name, one.path, one.verifier, one.event_id, one.moves);
+        }
+    }
+
+    proof fn pins_of_HookMove()
+        ensures
+            forall|one: HookMove| #[trigger] one.encoded() == match one { HookMove { when: when, record: record, action: action, id: id, inputs: inputs } => when.encoded() + record.encoded() + action.encoded() + id.encoded() + inputs.encoded() },
+            forall|one: HookMove, levels: nat| #[trigger] one.is_value(levels) == match one { HookMove { when: when, record: record, action: action, id: id, inputs: inputs } => levels > 1 && when.is_value((levels - 2) as nat) && record.is_value((levels - 2) as nat) && action.is_value((levels - 2) as nat) && id.is_value((levels - 2) as nat) && inputs.is_value((levels - 2) as nat) },
+            forall|one: HookMove, other: HookMove| #[trigger] one.same_as(&other) == match (one, other) { (HookMove { when: when, record: record, action: action, id: id, inputs: inputs }, HookMove { when: when_b, record: record_b, action: action_b, id: id_b, inputs: inputs_b }) => when.same_as(&when_b) && record.same_as(&record_b) && action.same_as(&action_b) && id.same_as(&id_b) && inputs.same_as(&inputs_b) },
+    {
+        assert forall|one: HookMove| #[trigger] one.encoded() == match one { HookMove { when: when, record: record, action: action, id: id, inputs: inputs } => when.encoded() + record.encoded() + action.encoded() + id.encoded() + inputs.encoded() } by {
+            lemma_fields5(one.when, one.record, one.action, one.id, one.inputs);
+        }
+    }
+
+    proof fn pins_of_PartIs()
+        ensures
+            forall|one: PartIs| #[trigger] one.encoded() == match one { PartIs { part: part, is: is } => part.encoded() + is.encoded() },
+            forall|one: PartIs, levels: nat| #[trigger] one.is_value(levels) == match one { PartIs { part: part, is: is } => levels > 1 && part.is_value((levels - 2) as nat) && is.is_value((levels - 2) as nat) },
+            forall|one: PartIs, other: PartIs| #[trigger] one.same_as(&other) == match (one, other) { (PartIs { part: part, is: is }, PartIs { part: part_b, is: is_b }) => part.same_as(&part_b) && is.same_as(&is_b) },
+    {
+        assert forall|one: PartIs| #[trigger] one.encoded() == match one { PartIs { part: part, is: is } => part.encoded() + is.encoded() } by {
+            lemma_fields2(one.part, one.is);
+        }
+    }
+
+    proof fn pins_of_Part()
+        ensures
+            forall|one: Part| #[trigger] one.encoded() == match one { Part::Header(p0) => seq![0u8] + (p0.encoded()), Part::Body(p0) => seq![1u8] + (p0.encoded()) },
+            forall|one: Part, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Part::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Part::Body(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
+            forall|one: Part, other: Part| #[trigger] one.same_as(&other) == match (one, other) { (Part::Header(p0), Part::Header(p0_b)) => p0.same_as(&p0_b), (Part::Body(p0), Part::Body(p0_b)) => p0.same_as(&p0_b), _ => false },
+    {
+        assert forall|one: Part| #[trigger] one.encoded() == match one { Part::Header(p0) => seq![0u8] + (p0.encoded()), Part::Body(p0) => seq![1u8] + (p0.encoded()) } by {
+            match one {
+                Part::Header(p0) => { lemma_fields1(p0); }
+                Part::Body(p0) => { lemma_fields1(p0); }
+            }
         }
     }
 
@@ -1382,15 +1419,16 @@ pub mod encoding_theorems {
 
     proof fn pins_of_Sources()
         ensures
-            forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()) },
-            forall|one: Sources, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Sources::Absent => true, Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat) }),
-            forall|one: Sources, other: Sources| #[trigger] one.same_as(&other) == match (one, other) { (Sources::Absent, Sources::Absent) => true, (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b), (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b), _ => false },
+            forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()), Sources::Imported => seq![3u8] },
+            forall|one: Sources, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { Sources::Absent => true, Sources::Statuses(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Opening(p0) => levels > 0 && p0.is_value((levels - 1) as nat), Sources::Imported => true }),
+            forall|one: Sources, other: Sources| #[trigger] one.same_as(&other) == match (one, other) { (Sources::Absent, Sources::Absent) => true, (Sources::Statuses(p0), Sources::Statuses(p0_b)) => p0.same_as(&p0_b), (Sources::Opening(p0), Sources::Opening(p0_b)) => p0.same_as(&p0_b), (Sources::Imported, Sources::Imported) => true, _ => false },
     {
-        assert forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()) } by {
+        assert forall|one: Sources| #[trigger] one.encoded() == match one { Sources::Absent => seq![0u8], Sources::Statuses(p0) => seq![1u8] + (p0.encoded()), Sources::Opening(p0) => seq![2u8] + (p0.encoded()), Sources::Imported => seq![3u8] } by {
             match one {
                 Sources::Absent => {  }
                 Sources::Statuses(p0) => { lemma_fields1(p0); }
                 Sources::Opening(p0) => { lemma_fields1(p0); }
+                Sources::Imported => {  }
             }
         }
     }
@@ -1807,17 +1845,18 @@ pub mod encoding_theorems {
 
     proof fn pins_of_CallerKind()
         ensures
-            forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8] },
+            forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8], CallerKind::Hook => seq![5u8] },
             forall|one: CallerKind, levels: nat| #[trigger] one.is_value(levels),
             forall|one: CallerKind, other: CallerKind| #[trigger] one.same_as(&other) == (one == other),
     {
-        assert forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8] } by {
+        assert forall|one: CallerKind| #[trigger] one.encoded() == match one { CallerKind::Person => seq![0u8], CallerKind::AgentForPerson => seq![1u8], CallerKind::App => seq![2u8], CallerKind::Platform => seq![3u8], CallerKind::Anonymous => seq![4u8], CallerKind::Hook => seq![5u8] } by {
             match one {
                 CallerKind::Person => {}
                 CallerKind::AgentForPerson => {}
                 CallerKind::App => {}
                 CallerKind::Platform => {}
                 CallerKind::Anonymous => {}
+                CallerKind::Hook => {}
             }
         }
     }
@@ -1870,13 +1909,28 @@ pub mod encoding_theorems {
 
     proof fn pins_of_VerifierKind()
         ensures
-            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] },
-            forall|one: VerifierKind, levels: nat| #[trigger] one.is_value(levels),
-            forall|one: VerifierKind, other: VerifierKind| #[trigger] one.same_as(&other) == (one == other),
+            forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature { digest, prefix, signed_time } => seq![0u8] + (digest.encoded() + prefix.encoded() + signed_time.encoded()), VerifierKind::Token => seq![1u8] },
+            forall|one: VerifierKind, levels: nat| #[trigger] one.is_value(levels) == (levels > 0 && match one { VerifierKind::RequestSignature { digest, prefix, signed_time } => levels > 1 && digest.is_value((levels - 2) as nat) && prefix.is_value((levels - 2) as nat) && signed_time.is_value((levels - 2) as nat), VerifierKind::Token => true }),
+            forall|one: VerifierKind, other: VerifierKind| #[trigger] one.same_as(&other) == match (one, other) { (VerifierKind::RequestSignature { digest, prefix, signed_time }, VerifierKind::RequestSignature { digest: digest_b, prefix: prefix_b, signed_time: signed_time_b }) => digest.same_as(&digest_b) && prefix.same_as(&prefix_b) && signed_time.same_as(&signed_time_b), (VerifierKind::Token, VerifierKind::Token) => true, _ => false },
     {
-        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature => seq![0u8] } by {
+        assert forall|one: VerifierKind| #[trigger] one.encoded() == match one { VerifierKind::RequestSignature { digest, prefix, signed_time } => seq![0u8] + (digest.encoded() + prefix.encoded() + signed_time.encoded()), VerifierKind::Token => seq![1u8] } by {
             match one {
-                VerifierKind::RequestSignature => {}
+                VerifierKind::RequestSignature { digest, prefix, signed_time } => { lemma_fields3(digest, prefix, signed_time); }
+                VerifierKind::Token => {  }
+            }
+        }
+    }
+
+    proof fn pins_of_Digest()
+        ensures
+            forall|one: Digest| #[trigger] one.encoded() == match one { Digest::Sha256 => seq![0u8], Digest::Sha1 => seq![1u8] },
+            forall|one: Digest, levels: nat| #[trigger] one.is_value(levels),
+            forall|one: Digest, other: Digest| #[trigger] one.same_as(&other) == (one == other),
+    {
+        assert forall|one: Digest| #[trigger] one.encoded() == match one { Digest::Sha256 => seq![0u8], Digest::Sha1 => seq![1u8] } by {
+            match one {
+                Digest::Sha256 => {}
+                Digest::Sha1 => {}
             }
         }
     }

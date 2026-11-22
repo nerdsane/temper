@@ -328,6 +328,7 @@ fn would_pass(pass: &WouldLetThrough) -> String {
             Who::Caller(CallerKind::App) => ("caller", quoted("app")),
             Who::Caller(CallerKind::Platform) => ("caller", quoted("platform")),
             Who::Caller(CallerKind::Anonymous) => ("caller", quoted("anonymous")),
+            Who::Caller(CallerKind::Hook) => ("caller", quoted("hook")),
             Who::AgentOfKind(kind) => ("agent_of_kind", named(kind)),
             Who::Group(group) => ("group", named(&group.0)),
             Who::Role(role) => ("role", named(&role.0)),

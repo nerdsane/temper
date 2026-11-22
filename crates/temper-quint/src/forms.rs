@@ -76,6 +76,9 @@ pub struct MoveForm<'a> {
     pub name: &'a str,
     pub from: Option<&'a [Expr<'a>]>,
     pub opening: bool,
+    /// Declared `Imported`: a first move, so `from` is `None`, that brings its record in from another system
+    /// (S-EVOLVE-05).
+    pub imported: bool,
     pub span: temper_quint_parser::Span,
 }
 
@@ -86,16 +89,18 @@ pub fn moves_of<'a>(module: &Indexed<'a>) -> Option<Vec<MoveForm<'a>>> {
     let mut found = Vec::new();
     for item in list_items(moves)? {
         let name = text_of(field_of(item, "name")?)?;
-        let (from, opening) = match constructor_of(field_of(item, "from")?)? {
-            ("FirstMove", None) => (None, false),
-            ("Statuses", Some(list)) => (Some(list_items(list)?), false),
-            ("Opening", Some(list)) => (Some(list_items(list)?), true),
+        let (from, opening, imported) = match constructor_of(field_of(item, "from")?)? {
+            ("FirstMove", None) => (None, false, false),
+            ("Imported", None) => (None, false, true),
+            ("Statuses", Some(list)) => (Some(list_items(list)?), false, false),
+            ("Opening", Some(list)) => (Some(list_items(list)?), true, false),
             _ => return None,
         };
         found.push(MoveForm {
             name,
             from,
             opening,
+            imported,
             span: item.span,
         });
     }

@@ -154,7 +154,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
         &["Year", "Month", "Day", "Hour", "Minute", "Second", "Weekday"],
     ),
     ("Context", &["Now", "Principal", "ActingFor"]),
-    ("Sources", &["Absent", "Statuses", "Opening"]),
+    ("Sources", &["Absent", "Statuses", "Opening", "Imported"]),
     ("Effect", &["Set", "Spawn"]),
     ("Target", &["This", "Child"]),
     (
@@ -193,7 +193,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
     ("ModuleForm", &["Pure", "Calling"]),
     (
         "CallerKind",
-        &["Person", "AgentForPerson", "App", "Platform", "Anonymous"],
+        &["Person", "AgentForPerson", "App", "Platform", "Anonymous", "Hook"],
     ),
     (
         "Cause",

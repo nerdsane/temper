@@ -28,6 +28,7 @@ pub struct Types {
     app: cedar::EntityType,
     platform: cedar::EntityType,
     anonymous: cedar::EntityType,
+    hook: cedar::EntityType,
     agent_kind: cedar::EntityType,
     no_agent_kind: cedar::EntityType,
     user: cedar::EntityType,
@@ -55,6 +56,7 @@ impl Types {
             app: of("Platform::App")?,
             platform: of("Platform::Platform")?,
             anonymous: of("Platform::Anonymous")?,
+            hook: of("Platform::Hook")?,
             agent_kind: of("Platform::AgentKind")?,
             no_agent_kind: of("Platform::NoAgentKind")?,
             user: of("Platform::User")?,
@@ -81,6 +83,7 @@ impl Types {
             CallerKind::App => &self.app,
             CallerKind::Platform => &self.platform,
             CallerKind::Anonymous => &self.anonymous,
+            CallerKind::Hook => &self.hook,
         }
     }
 
