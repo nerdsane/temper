@@ -606,14 +606,12 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
                         None,
                     ),
                 };
-                let fields = [("tenant", tenant), ("app", app), ("epoch", Shown::Number(epoch))];
-                match began {
-                    Some(began) => seam.tell(&View {
-                        what,
-                        fields: &[fields[0], fields[1], fields[2], ("began_under", Shown::Number(began))],
-                    }),
-                    None => seam.tell(&View { what, fields: &fields }),
-                }
+                let began_under = began.map(|began| ("began_under", Shown::Number(began)));
+                let fields: Vec<_> = [("tenant", tenant), ("app", app), ("epoch", Shown::Number(epoch))]
+                    .into_iter()
+                    .chain(began_under)
+                    .collect();
+                seam.tell(&View { what, fields: &fields });
             }
             let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned());
             self.passes.insert(prefix, (Some(epoch), Box::pin(pass)));

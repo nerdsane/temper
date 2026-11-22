@@ -111,10 +111,10 @@ use temper_ir::kinds::action::Action;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::values::{OpaqueId, Time, Value};
 use temper_kernel::Row;
+use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::commit::{
     CommitKey, CommitRecord, MoveReply, MoveRequest, RefusedFor, WrittenRecord, fire_key, move_of,
 };
-use temper_kernel::commit::index::is_index_actor;
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{RunningScope, mint_running};
 use temper_sim::Event;
