@@ -22,8 +22,10 @@
 //! asked the install path under the faults until 21 November, and ended with some of it never gone through, so the end
 //! look judged a person's vault write applied whose caller had not yet asked again under its key (DST-FINDINGS 244).
 //!
-//! That the ref is journaled with the proposal and read back with it needs a proposal for an app the run installed, and
-//! these name one no tenant made; it is checked live (docs/app-source.md).
+//! Last, the run's first tenant's person makes an app of their own, an operator's run of admission leaves the waits'
+//! record in its place in the storm's store (as verdict_end.rs does), and the person proposes the waits' bundle, signed,
+//! with a whole pinned ref beside its own claim. The ref is journaled with the proposal: the deploy's answer names it,
+//! and so does the proposal read back by its position, the same text, whichever node answers each.
 //!
 //! check = "a_pinned_ref_names_one_commit"
 //! covers = ["U-SOURCE-01"]
@@ -32,10 +34,11 @@
 use super::failure_of;
 use crate::Ending;
 use crate::client::To;
-use crate::suite::apps;
+use crate::suite::apps::{self, Place};
+use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
-use crate::suite::storm::Run;
-use temper_api::ApiAnswer;
+use crate::suite::storm::{AUDIENCE, Run, person_of};
+use temper_api::{ApiAnswer, ApiRequest};
 use temper_sim::Failure;
 
 /// The header a proposal names the ref its bundle was pinned from in: kind, locator, the bundle's directory and the
@@ -60,7 +63,7 @@ pub fn a_pinned_ref_names_one_commit(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let judged = refs_judged(&mut run, seed);
+    let judged = refs_judged(&mut run, seed).and_then(|()| journaled(&mut run, seed));
     run.ended(judged.err())
 }
 
@@ -68,28 +71,51 @@ fn text_of(answer: &ApiAnswer) -> String {
     String::from_utf8_lossy(&answer.body).into_owned()
 }
 
-/// A proposal of these bytes under this key, with these headers, asked at the fronts until a node answers: its answer.
-/// A caller's tries can all land while the nodes are down, so it asks again after another stretch of the run, under the
-/// same key, up to `ASKS` times; a run whose fronts answer none of them is not live, and that is a failure of its own.
-fn proposed(run: &mut Run, key: &str, bytes: &str, headers: &[(&str, &str)]) -> Result<Option<ApiAnswer>, Failure> {
-    let path = format!("/apps/{APP}/bundles");
+/// A request made by `request` for each try, signed as this person when one is given, asked at the fronts until a node
+/// tells it an end (anything but a 503 or a proposal still under way): that answer. A caller's tries can all land while
+/// the nodes are down, so it asks again after another stretch of the run, under the same key, up to `ASKS` times; a run
+/// whose fronts tell none of them an end is not live, and that is a failure of its own.
+fn asked(
+    run: &mut Run,
+    person: Option<&(Issuer, String)>,
+    request: impl Fn(Option<&str>) -> ApiRequest + Clone + 'static,
+) -> Result<Option<ApiAnswer>, Failure> {
+    for _ in 0..ASKS {
+        run.steps(BETWEEN)?;
+        let (person, request) = (person.cloned(), request.clone());
+        let signed = Box::new(move |now_ms: u64| {
+            let credential = person
+                .as_ref()
+                .map(|(issuer, subject)| issuer.signed(&Claims::of(AUDIENCE, subject, now_ms)));
+            request(credential.as_deref())
+        });
+        if let Some(answer) = run.at_a_front(To::Any, None, signed)? {
+            if !front::unavailable(&answer) && !front::under_way(&answer) {
+                return Ok(Some(answer));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A proposal of these bytes for this app under this key, with these headers, signed as this person when one is given.
+fn proposed(
+    run: &mut Run,
+    (app, person): (&str, Option<&(Issuer, String)>),
+    (key, bytes): (&str, &str),
+    headers: &[(&str, &str)],
+) -> Result<Option<ApiAnswer>, Failure> {
+    let path = format!("/apps/{app}/bundles");
     let headers: Vec<(String, String)> = headers
         .iter()
         .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    for _ in 0..ASKS {
-        run.steps(BETWEEN)?;
-        let (path, key, bytes, headers) = (path.clone(), key.to_owned(), bytes.to_owned(), headers.clone());
-        let request = Box::new(move |_: u64| {
-            let mut request = front::post(&path, &key, None, &bytes);
-            request.headers.extend(headers.iter().cloned());
-            request
-        });
-        if let Some(answer) = run.at_a_front(To::Any, None, request)? {
-            return Ok(Some(answer));
-        }
-    }
-    Ok(None)
+    let (key, bytes) = (key.to_owned(), bytes.to_owned());
+    asked(run, person, move |credential| {
+        let mut request = front::post(&path, &key, credential, &bytes);
+        request.headers.extend(headers.iter().cloned());
+        request
+    })
 }
 
 /// A pinned ref a proposal is refused for: what it is, the headers it is sent with, and the code it is refused with.
@@ -126,7 +152,7 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ),
     ];
     for (at, (what, headers, code)) in refused.iter().enumerate() {
-        match proposed(run, &key(&at.to_string()), bytes, headers)? {
+        match proposed(run, (APP, None), (&key(&at.to_string()), bytes), headers)? {
             Some(answer) if !front::done(&answer) && front::said(&answer, "code").as_deref() == Some(*code) => {}
             Some(answer) => {
                 let said = format!(
@@ -148,7 +174,7 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
         (SOURCE_HEADER, pinned.as_str()),
         (CLAIMED_HEADER, fixture.hash.as_str()),
     ];
-    match proposed(run, &key("whole"), bytes, &whole)? {
+    match proposed(run, (APP, None), (&key("whole"), bytes), &whole)? {
         Some(answer) if front::said(&answer, "code").is_some_and(|code| code.ends_with("_source")) => {
             let said = format!(
                 "a whole pinned ref beside its own claim was refused for its ref: {}",
@@ -161,5 +187,72 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
             run,
             format!("a whole pinned ref beside its own claim was not answered at any front, asked {ASKS} times"),
         )),
+    }
+}
+
+/// A whole pinned ref beside its own claim, proposed signed by the person of an app the run made, its bundle's record
+/// in the app's place: the deploy's answer names the ref, and so does the proposal read back by its position.
+fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
+    let fixture = apps::waits().map_err(|why| failure_of(run, why))?;
+    let Some(made) = run.made.first().cloned() else {
+        return Err(failure_of(run, "nothing tested: the run made no tenant".to_owned()));
+    };
+    let person = (made.issuer.clone(), person_of(0, &made.tenant));
+    let key = format!("pinned-{seed}-app");
+    let body = r#"{"readable_name":"sourced"}"#;
+    let made_app = asked(run, Some(&person), move |credential| {
+        front::post("/apps", &key, credential, body)
+    })?;
+    let Some(id) = made_app
+        .as_ref()
+        .filter(|answer| front::done(answer))
+        .and_then(|answer| front::said(answer, "app"))
+    else {
+        let said = made_app.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+        return Err(failure_of(run, format!("the person's app was not made: {said}")));
+    };
+    let (Ok(tenant), Ok(app)) = (u128::from_str_radix(&made.tenant, 16), u128::from_str_radix(&id, 16)) else {
+        return Err(failure_of(
+            run,
+            format!("a made tenant's or app's id is no hex: {}, {id}", made.tenant),
+        ));
+    };
+    // The operator's run of admission on the bundle left its record in the app's place in the storm's store.
+    apps::admit(&run.front.store, &Place { tenant, app }.actor(""), &fixture);
+    let pinned = format!("git {LOCATOR} app {COMMIT}");
+    let whole = [
+        (SOURCE_HEADER, pinned.as_str()),
+        (CLAIMED_HEADER, fixture.hash.as_str()),
+    ];
+    let deployed = proposed(
+        run,
+        (&id, Some(&person)),
+        (&format!("pinned-{seed}-journaled"), &fixture.written),
+        &whole,
+    )?;
+    let Some(proposal) = deployed
+        .as_ref()
+        .filter(|answer| front::done(answer) && front::said(answer, "source").as_deref() == Some(pinned.as_str()))
+        .and_then(|answer| front::number(answer, "proposal"))
+    else {
+        let said = deployed.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+        return Err(failure_of(
+            run,
+            format!("a whole pinned ref's deploy was not told its proposal and its ref {pinned}: {said}"),
+        ));
+    };
+    let path = format!("/apps/{id}/bundles/{proposal}");
+    let read = asked(run, Some(&person), move |credential| front::get(&path, credential))?;
+    match read {
+        Some(answer) if front::done(&answer) && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {
+            Ok(())
+        }
+        read => {
+            let said = read.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+            Err(failure_of(
+                run,
+                format!("proposal {proposal} read back did not name its ref {pinned}: {said}"),
+            ))
+        }
     }
 }
