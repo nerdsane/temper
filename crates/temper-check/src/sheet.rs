@@ -724,7 +724,11 @@ fn part_words(part: &Part) -> String {
 
 fn hook_move_words(one: &HookMove) -> String {
     let mut words = format!("{}.{}", one.record.as_str(), one.action.as_str());
-    let when: Vec<String> = one.when.iter().map(|is| format!("{} is {:?}", part_words(&is.part), is.is.as_str())).collect();
+    let when: Vec<String> = one
+        .when
+        .iter()
+        .map(|is| format!("{} is {:?}", part_words(&is.part), is.is.as_str()))
+        .collect();
     if !when.is_empty() {
         words.push_str(&format!(" when {}", when.join(" and ")));
     }

@@ -226,9 +226,11 @@ impl Principal {
     ~*/ {
         match self.kind {
             CallerKind::Person => Some(&self.id),
-            CallerKind::AgentForPerson | CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => {
-                self.acting_for.as_ref()
-            }
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook => self.acting_for.as_ref(),
         }
     }
 }

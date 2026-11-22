@@ -5,8 +5,8 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target, import_times};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES,
-    Reach, Route,
+    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES,
+    RESERVED_ROUTE_PREFIXES, Reach, Route,
 };
 use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
@@ -1841,7 +1841,12 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         let shadowed = route.moves[..at]
             .iter()
             .any(|earlier| earlier.when.iter().all(|condition| later.when.contains(condition)));
-        refuse_if(shadowed, kind, &route.name, Problem::RouteMoveNeverRuns(later.action.clone()))?;
+        refuse_if(
+            shadowed,
+            kind,
+            &route.name,
+            Problem::RouteMoveNeverRuns(later.action.clone()),
+        )?;
     }
     for one in &route.moves {
         must_declare(app.record(&one.record).is_some(), kind, &route.name, &one.record)?;
@@ -1864,7 +1869,11 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
             place: KeyPlace::Header(_),
             ..
         })) => Ok(()),
-        Some(Door::KeyHandle(_)) => refuse(kind, &route.name, Problem::RouteKeyNotInAHeader(route.verifier.key.clone())),
+        Some(Door::KeyHandle(_)) => refuse(
+            kind,
+            &route.name,
+            Problem::RouteKeyNotInAHeader(route.verifier.key.clone()),
+        ),
         Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
             refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
         }

@@ -1213,8 +1213,12 @@ fn sum_values<'v>(
 /// Does this action send this key's value to a first move, so that a fresh id is one to try?
 fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
     let is_first_move = |(record, target): &(&Name, &Name)| {
-        app.action(record, target)
-            .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Imported | Sources::Opening(_)))
+        app.action(record, target).is_some_and(|target| {
+            matches!(
+                target.sources,
+                Sources::Absent | Sources::Imported | Sources::Opening(_)
+            )
+        })
     };
     actions_it_sends_to_input(action, key).iter().any(is_first_move)
 }

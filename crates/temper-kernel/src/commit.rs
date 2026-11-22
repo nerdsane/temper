@@ -2405,7 +2405,10 @@ impl MoveMachine {
         // of a caller's can have, so a minted id names no record but its make's (decisions 174 and 191 (p)). Whether the
         // log wrote that record is asked of what it wrote, as `may_hold` asks, so no record leaves the fold here but
         // through the door (S-READ-01).
-        let first_move = matches!(declared.sources, Sources::Absent | Sources::Imported | Sources::Opening(_));
+        let first_move = matches!(
+            declared.sources,
+            Sources::Absent | Sources::Imported | Sources::Opening(_)
+        );
         if cause == Cause::Request
             && first_move
             && is_minted_form(&request.record)
