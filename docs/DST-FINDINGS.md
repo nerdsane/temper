@@ -2387,8 +2387,9 @@ Each entry's row is in audit G.
   word to whoever runs the node. The sim's `DeskIo::say` (`crates/temper-sim/src/node_work.rs`) dropped what a node
   said, so no scenario could read it.
 - **Fixed:** `NodeSeam::tell`, which `OnANode` hands to the new `NodeIo::tell`: a typed view (S-OBSERVE-01, S-DOOR-09),
-  a what and fields that are names and numbers only, which serve writes with temper-io's `LogWriter`, the log's one
-  view writer, as the listener does. `heard` tells `index: taken up under a new epoch, its passes begin again`, with
+  a what and fields that are names and numbers only, which serve says in the view's own text (`what label=value…`)
+  through `say`, one of its declared inputs: serve may not name temper-io's `log` (44-admission-out-of-serve), and
+  widening that list is Sesh's. `heard` tells `index: taken up under a new epoch, its passes begin again`, with
   what was under way (from the epoch they began under, `began_under`; from this node's start; or none) and the fields
   `tenant`, `app` and `epoch`. `catch_up` tells, for each round that listed anything, `index: a round of its passes`
   with `tenant`, `app`, `round`, `listed`, `behind`, `taken_up`, `feeds` and `through`. The sim keeps each view's one
