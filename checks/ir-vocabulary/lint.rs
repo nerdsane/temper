@@ -193,7 +193,7 @@ const CLOSED_ENUMS: [(&str, &[&str]); 24] = [
     ("ModuleForm", &["Pure", "Calling"]),
     (
         "CallerKind",
-        &["Person", "AgentForPerson", "App", "Platform", "Anonymous"],
+        &["Person", "AgentForPerson", "App", "Platform", "Anonymous", "Hook"],
     ),
     (
         "Cause",
