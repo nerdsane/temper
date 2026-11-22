@@ -722,8 +722,14 @@ pub fn invariant_cases() -> (usize, Vec<String>) {
         }
     }
     let failed = verdict_line("it", 3, "5ffd", Some("transition 4: first (S-X) broke: y"));
-    let printed = [Some(failed.clone()), receipts_text("it", 3, receipts_said("receipts: 5 -\n"))];
-    let read = printed.iter().flatten().find_map(|line| crate::plant::failed_seed(line, "it"));
+    let printed = [
+        Some(failed.clone()),
+        receipts_text("it", 3, receipts_said("receipts: 5 -\n")),
+    ];
+    let read = printed
+        .iter()
+        .flatten()
+        .find_map(|line| crate::plant::failed_seed(line, "it"));
     if read != Some("transition 4: first (S-X) broke: y") {
         broken.push(format!(
             "a failed seed's lines {printed:?} must give the plant runner its assertion, and gave {read:?}"
