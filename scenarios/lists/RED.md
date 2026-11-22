@@ -120,7 +120,9 @@ At dstc-combo c3f2de2070 (on main 8acec83d45) v2-dst-claims ran each of these th
 checks/dst-seeds' seeds on the clean tree (box 8m9cqv9bauiahzuobwec7, 22 Nov), and `temper-v2 dst <scenario> --seed
 <n>` at that commit printed the lines below, the first three red seeds of each. lists_match_single_reads fails seeds
 54, 76, 81, 86, 100 and 138, each with the list never catching up with the single reads after the faults end: the class
-6f351c5805 (finding 238) fixed for seeds 0-7, DST-FINDINGS 262, owner v2-index2. a_pinned_ref_names_one_commit fails
+6f351c5805 (finding 238) fixed for seeds 0-7, DST-FINDINGS 262, owner v2-index2. Its file changed in the merge of main
+0bd69c0a28, so its lines were recorded again at that merge, ed139a40e7 (box pdpaul1od0otn8xtlqksu, 22 Nov), where it
+fails seeds 54, 76, 100, 121, 126, 136, 138 and 186 of the 200, by the same assertion. a_pinned_ref_names_one_commit fails
 seed 180 only, where a pinned ref naming a commit's id cut short is answered 503 by the runtime instead of being refused
 malformed_source: DST-FINDINGS 261, owner v2-source. a_wait_answers_the_move_it_waits_for fails seeds 52 and 115, where
 a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. A plant of a scenario that is red on the clean tree
@@ -130,11 +132,11 @@ plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
 plant waiting: U-SOURCE-01/a-branch-reads-as-a-pin (a_pinned_ref_names_one_commit).
 plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
 
-scenario=lists_match_single_reads seed=54 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 147364: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-75", ""), ("lw-54-76", ""), ("lw-54-77", ""), ("lw-54-78", "")] behind after round 23
+scenario=lists_match_single_reads seed=54 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
 
-scenario=lists_match_single_reads seed=76 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 592738: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-38", ""), ("lw-76-39", ""), ("lw-76-40", ""), ("lw-76-41", ""), ("lw-76-50", ""), ("lw-76-58", ""), ("lw-76-59", ""), ("lw-76-61", "")] behind after round 23
+scenario=lists_match_single_reads seed=76 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 603003: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-59", ""), ("lw-76-60", ""), ("lw-76-61", "")] behind after round 23
 
-scenario=lists_match_single_reads seed=81 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 221748: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-81-39", ""), ("lw-81-40", ""), ("lw-81-41", ""), ("lw-81-42", "")] behind after round 23
+scenario=lists_match_single_reads seed=100 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 252204: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-100-35", ""), ("lw-100-55", ""), ("lw-100-57", ""), ("lw-100-63", ""), ("lw-100-64", ""), ("lw-100-66", "")] behind after round 23
 
 scenario=a_pinned_ref_names_one_commit seed=180 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-source assertion=transition 15138: a pinned ref naming a commit's id cut short was answered 503, not refused malformed_source: {"code":"unavailable","failed":"runtime","words":"the runtime could not answer"}
 
