@@ -76,13 +76,21 @@ fn text_of(answer: &ApiAnswer) -> String {
 /// under way). Only the journaled case asks to an end, as verdict_end.rs does: its deploy goes on through an admission
 /// under the faults, and a refusal the other cases look for is never under way, so a 503 there still fails them. A
 /// caller's tries can all land while the nodes are down, so it asks again after another stretch of the run, under the
-/// same key, up to `ASKS` times; a run whose fronts answer none of them is not live, and that is a failure of its own.
+/// same key, up to `ASKS` times. Asked to an end, it is held to one only after the faults (t-v2-dst-liveness, Sesh and
+/// Rita, hub chat, 21 November 2026: safety is judged under the faults, liveness after them, within the quiet phase's
+/// bound): a request told no end in its `ASKS` asks under them is asked `ASKS` times more once the run is quiet, and a
+/// run whose fronts end none of those is not live, a failure of its own (seed 5 at 27cc54d1: every ask under the faults
+/// told 503 or nothing, and the first once quiet deployed).
 fn asked(
     run: &mut Run,
     (person, to_an_end): (Option<&(Issuer, String)>, bool),
     request: impl Fn(Option<&str>) -> ApiRequest + Clone + 'static,
 ) -> Result<Option<ApiAnswer>, Failure> {
-    for _ in 0..ASKS {
+    let asks = if to_an_end { 2 * ASKS } else { ASKS };
+    for at in 0..asks {
+        if at == ASKS {
+            run.sim.quiet(&mut run.judge)?;
+        }
         run.steps(BETWEEN)?;
         let (person, request) = (person.cloned(), request.clone());
         let signed = Box::new(move |now_ms: u64| {
