@@ -836,29 +836,34 @@ scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54
 scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 
-## A due timer of an actor no ask loads is not delivered with nothing asking (S-WORK-03, due_armings_end_with_nothing_asking)
+## The nothing-asking pass held armings no confirmed commit made (the judge's, DST-FINDINGS 251)
 
-SPEC's host facts: a timer is delivered at least once while set, even on an unloaded actor, with nothing else
-happening. The quiet phase's pass with nothing asking (quiet.rs `nothing_asking`) runs, after the faults stop, as long as
-the longest timer and the time an unasked fire takes (two scanner wakes, its expiry and renew, a lease, the widest
-clock skew and an ask's bounds), and asks nothing. On these seeds a `Wait` record's `lapsing` timer, armed by its first
-commit, was due during the storm, long before the pass (117 s on the commits storm's seed 1, unfired at 4618 s), and no
-fire or give-up naming it came while nothing asked; it fired only once the quiet phase's later asks loaded its actor,
-40-45 s after the pass. Not a bound: the first is 75 minutes overdue, against temperd's wake backoff of at most 120 s.
-With the same change on 7e9a17432, before its rebase, 26 seeds of the six storms' 0-15 held a due arming to the pass,
-and 23 ended each one in it. From `temper-scenarios --run` at that commit as `temper-v2 dst` runs it (`env -i`, an empty directory), seeds 0-15 of the
-every-invariant, commits and follow-ons storms on box 3n9me1g87a69k7lq7ap00 (opt-level 0):
+The S-WORK-03 judge's reds this section held (commits storm seeds 1 and 50, follow-ons seeds 1 and 2, at e37dcf96d and
+1373ff934) were the judge's. Each arming it held to the quiet phase's pass with nothing asking came from a commit its
+node made and never confirmed, its caller told it may have run; the node then restored the actor without it, so it left
+every log, and nothing had to end it (v2-kernel's trace, a Forum post). The judge now holds an arming only if the
+bucket holds the commit that made it at the run's end (inv_due_armings.rs `armed_in_the_bucket`). There, follow-ons
+seeds 1 and 2 and commits seed 50 pass, and v2-dst-claims' plant a-wake-of-an-unloaded-actor-is-dropped still breaks the
+judge on follow-ons seeds 4 and 5. Commits seed 1 then fails first on finding 6's class (`a_log_has_no_gap`, held for
+Sesh), as it does on main d030e1037 (box mnazut0vepsd14x8xxb0f, the same transition on both):
 
-scenario=commits_and_logs_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 58735: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0's arming of lapsing at position 0, due at 117669, had not ended by 4618601, the end of the quiet phase's pass with nothing asking, which held each arming due by 4339601: it ended first at 4663230; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0
-scenario=follow_ons_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 38181: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2's arming of lapsing at position 0, due at 168227, had not ended by 3283995, the end of the quiet phase's pass with nothing asking, which held each arming due by 3004995: it ended first at 3321453; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2
-scenario=follow_ons_hold_through_a_storm seed=2 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 18902: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 1037375, had not ended by 2595292, the end of the quiet phase's pass with nothing asking, which held each arming due by 2306292: it ended first at 2633264; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=d030e10378862a4373ce77057a7bee167a201f1f assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48
 
-At 1373ff934, e37dcf96d merged with main, CI's commits storm seed 50 is the same class (green at 4c2f8d711, which
-had no such pass): Wait-r1's lapsing, due at 2665 s, unfired at 3589 s, fired 40 s after the pass (v2-dst-seams found
-it; reproduced on box mnazut0vepsd14x8xxb0f by a build of 1373ff934 with only the receipts line added on stderr,
-trace 9bfd517fc6094ee9):
+Every-invariant seed 2 broke the judge the same way at main (a Forum post, seeds 0-15 traced the same twice), a Wait record's arming of `lapsing` at position 0 that no confirmed commit made; with the fix it passes, and seeds 0-63 of
+the four storms of mine show no new red against main (box zc84ej9ok2pz96u9yjzer):
 
-scenario=commits_and_logs_hold_through_a_storm seed=50 commit=1373ff93462cc70adc19e840337cda55e8f1d98e assertion=transition 48402: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 2665027, had not ended by 3589164, the end of the quiet phase's pass with nothing asking, which held each arming due by 3310164: it ended first at 3629957; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+scenario=a_storm_holds_every_invariant seed=2 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=transition 35481: due_armings_end_with_nothing_asking (S-WORK-03) broke at the run's end: t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0's arming of lapsing at position 0, due at 2121841, had not ended by 2904016, the end of the quiet phase's pass with nothing asking, which held each arming due by 2615016: it ended first at 2979994; at the run's end a node holds t6f575
+
+## Two reach floors main misses over its seed set (checks/62-storm-reach, seen at main 78a9cbbe17)
+
+checks/62-storm-reach at ae8b3d71f4 held 145 of its 147 floors. The two it did not hold are main's: each storm's seeds
+0-63 at main 78a9cbbe17, read by main's reader with those floors alone, give the same count on the same seeds (box
+zc84ej9ok2pz96u9yjzer, v2-dst-suite, 22 Nov). A floor is over the seed set, not one seed: each line names seed 0, the
+set's first, and the count over seeds 0-63. The cause of each is not traced. Owner of both: v2-dst-sim (the races and
+the schedule's streams), until the lead says otherwise.
+
+scenario=commits_and_logs_hold_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: commits_and_logs_hold_through_a_storm reach:a new holder's clock stepped back, placed: reached on 1 of 64 finished seeds (floor 9 of 64): BELOW its floor; 1 in all, on seeds 53 (owner v2-dst-sim)
+scenario=outside_work_holds_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: outside_work_holds_through_a_storm faulted:the_key_goes_where_bound: reached on 4 of 64 finished seeds (floor 5 of 64): BELOW its floor; 5 in all, on seeds 16, 42, 54, 56 (owner v2-dst-sim)
 
 ## Seeds red at main 3c86d2ed29 with no line before (60-dst, v2-baseline's landing gate, 22 Nov)
 
@@ -926,11 +931,12 @@ scenario=a_life_begun_where_its_last_life_began seed=1 commit=3c86d2ed29c14b7fe7
 
 scenario=a_life_begun_where_its_last_life_began seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13401: in 12 tries, none placed its race; the last: the life begun again wasn't placed: no node but 2 is up: nothing tested
 
-scenario=a_storm_holds_every_invariant seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-wake assertion=transition 35481: due_armings_end_with_nothing_asking (S-WORK-03) broke at the run's end: t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0's arming of lapsing at position 0, due at 2121841, had not ended by 2904016, the end of the quiet phase's pass with nothing asking, which held each arming due by 2615016: it ended first at 2979994; at the run's end a node holds t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0
 
 scenario=commits_and_logs_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-kernel assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 log(s) unread in all)
 
-scenario=tenants_and_sign_in_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 35856: the keyed ask of t6f575988fc751ff919085bfa62d6c733-ad8f0428b39a12dcd4eb033d86628c3f5-Entry-r0 the storm left with no answer was not answered within 313000 ms, the faults stopped
+Of the three storm seeds, every-invariant seed 2 and the tenants storm's seed 2 pass at 7bab6a179a, with DST-FINDINGS
+251's fix (the section on the nothing-asking pass above) and the S-TENANT-07 reach, so their lines went with that
+push; the commits storm's seed 2 stays red there, on the same trace as main.
 
 ## A plant main's every-invariant storm misses (S-COMMIT-02, seen 22 Nov)
 

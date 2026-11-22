@@ -278,7 +278,7 @@ fn another_writes(
 }
 
 /// An actor's log as these rows hold it, by position, each commit as its row's bytes.
-fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>, String> {
+pub(super) fn log_of(actor: &str, rows: &[Row]) -> Result<BTreeMap<u64, Vec<u8>>, String> {
     let mut log = BTreeMap::new();
     for (key, row) in rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
         let commit = CommitRecord::from_row(row)
