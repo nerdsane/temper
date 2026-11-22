@@ -201,6 +201,25 @@ impl<M: MakesMachine> Sim<M> {
         self.outbound_cut = Some(((from, to), until_ms));
     }
 
+    /// A written schedule holds this node's turns at its apps' pointers from now for one ask's whole wait on the run's
+    /// clock (`ASK_HEARD_WITHIN_MS`), as serve's one thread that keeps them is held while a turn's ask of an app's control
+    /// actor waits out its time unheard (`keep_the_pointers`, each ask waited out before the next work): a turn already
+    /// under way ends as it would, and no next one begins, so what the node is told to adopt meanwhile waits, while its
+    /// handlers run on and every other node turns as ever. It is that long, as a turn waits out one ask at a time. A
+    /// fault the schedule places, as a cut is: the seed's own faults go on all the while, and the faults' end
+    /// (`Sim::quiet`) waits it out.
+    pub fn hold_pointer_turns(&mut self, node: u64) {
+        let until_ms = self.cluster.elapsed_ms().saturating_add(super::ASK_HEARD_WITHIN_MS);
+        self.trace.absorb(&("pointer turns held", node, until_ms));
+        self.turns_held = Some((node, until_ms));
+    }
+
+    /// Whether a written schedule holds this node's turns at its apps' pointers now.
+    pub(super) fn turns_held_on(&self, node: u64) -> bool {
+        self.turns_held
+            .is_some_and(|(held, until_ms)| held == node && self.cluster.elapsed_ms() < until_ms)
+    }
+
     /// The nodes a written schedule's cut keeps one from opening a connection to the other now, if one does, and when on
     /// the run's clock it ends.
     pub(super) fn cut_now(&self) -> Option<((u64, u64), u64)> {
@@ -405,10 +424,12 @@ impl<M: MakesMachine> Sim<M> {
         });
         // A written schedule's cut lasts until its time on the run's clock, as a partition does.
         let placed = self.outbound_cut.map(|(_, until_ms)| until_ms);
+        let held = self.turns_held.map(|(_, until_ms)| until_ms);
         cut.chain(self.full.values().copied())
             .chain(self.listings_failing.values().copied())
             .chain(waits)
             .chain(placed)
+            .chain(held)
             .max()
             .unwrap_or(0)
     }

@@ -51,6 +51,20 @@ fn key_of(row: NodeRow, under: &str) -> Vec<u8> {
     format!("{}{under}", kind_of(row)).into_bytes()
 }
 
+/// How a row a status wait puts on its node's board starts its key: no handler names one, as no machine reads it.
+const WAITED_ON: &str = "waited:";
+
+/// The row a status wait held on this node puts on its board for an app it reads (decision 221, DST-FINDINGS 252): the
+/// node's next turn takes it off, and asks the app's control actor for its pointer once, and adopts what the reply
+/// names if it is past what the node has adopted, which moves what the wait reads (`temper_api::StatusMoved::Adopted`).
+/// It keeps nothing past that ask, so no ask is made again for it, whatever the reply. The app is named by its key
+/// prefix, as the status read found it in its tenant's log, which starts its actors' names and the rows this board keeps
+/// for it. Its value says nothing.
+#[must_use]
+pub fn wanted_by_a_wait(prefix: &str) -> Row {
+    (format!("{WAITED_ON}{prefix}").into_bytes(), Vec::new())
+}
+
 /// The key of this row, from the handle minted for the move that asks: its app's prefix, or for a start that waits its
 /// actor's own name. A machine names only a row's kind, so this is the one place a key takes an app, and that app is
 /// the move's own. A platform log has no pointer, so it has no rows.
@@ -81,7 +95,12 @@ impl BoardApp {
 
     /// The app a row of this kind is kept for, read back from the key the host wrote.
     pub(crate) fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
-        let under = key.strip_prefix(kind_of(row).as_bytes())?;
+        Self::under(key, kind_of(row))
+    }
+
+    /// The app a row whose key starts with this kind is kept for.
+    fn under(key: &[u8], kind: &str) -> Option<Self> {
+        let under = key.strip_prefix(kind.as_bytes())?;
         core::str::from_utf8(under).ok().map(|prefix| Self(prefix.to_owned()))
     }
 
@@ -129,6 +148,8 @@ enum NodeSignal {
     Counts { app: BoardApp },
     /// This deploy of this app has converters.
     Pass { app: BoardApp, deploy: u64 },
+    /// A status wait held here reads this app (`wanted_by_a_wait`).
+    Waited { app: BoardApp },
 }
 
 /// What this row asks of the node, if it asks anything. Its app is what the host wrote into its key from a handle.
@@ -140,6 +161,9 @@ fn node_signal(key: &[u8], value: &[u8]) -> Option<NodeSignal> {
     }
     if let Some(app) = app_after(NodeRow::Counts) {
         return Some(NodeSignal::Counts { app });
+    }
+    if let Some(app) = BoardApp::under(key, WAITED_ON) {
+        return Some(NodeSignal::Waited { app });
     }
     app_after(NodeRow::Pass).map(|app| NodeSignal::Pass { app, deploy: position })
 }
@@ -271,6 +295,8 @@ struct OnNode {
     /// When its asking for the pointer began, while it is out.
     asking_since_ms: Option<u64>,
     ask_again_ms: u64,
+    /// A status wait asked for the pointer since the last ask began, which the next ask answers.
+    waited: bool,
     older: BTreeMap<String, Older>,
     /// The row was told to move on the last turn, so what is open has yet to be read, once it has.
     drain_unread: bool,
@@ -312,6 +338,7 @@ impl Pointers {
                     on.wants = on.wants.max(Some(position));
                 }
                 Some(NodeSignal::Counts { app }) => self.settle_older_life(&app, facts, &mut work),
+                Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
                 Some(NodeSignal::Pass { app, deploy }) => {
                     let on = self.apps.entry(app).or_default();
                     if on.pass_of.is_none_or(|last| last < deploy) {
@@ -439,12 +466,14 @@ impl OnNode {
         let asked_lately = self
             .asking_since_ms
             .is_some_and(|since| now_ms < since.saturating_add(POINTER_ASK_LASTS.value().0));
-        if !behind || asked_lately || now_ms < self.ask_again_ms {
+        // A wait's ask waits for one already out, which may have begun before what the wait read was committed.
+        if !(behind || self.waited) || asked_lately || now_ms < self.ask_again_ms {
             return;
         }
         let Ok(body) = ControlRequest::Pointer.to_bytes() else {
             return;
         };
+        self.waited = false;
         self.asking_since_ms = Some(now_ms);
         work.push(NodeWork::Ask {
             asked: Asked::Pointer {

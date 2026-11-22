@@ -23,13 +23,15 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::views::{Shown, View};
-use temper_kernel::commit::index::{INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, pass_feed_of, rows_ask};
-use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::commit::index::{
+    INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, is_index_actor, pass_feed_of, rows_ask,
+};
+use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
-use temper_kernel::scope::{AppScope, ScopeHandle};
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -87,6 +89,9 @@ pub trait NodeSeam: Send + Sync {
     fn load_app(&self, found: &FoundApp) -> Option<Self>
     where
         Self: Sized;
+    /// The scope the runtime holds this actor under, as the node's one door reads that name (`mint_running`, which only
+    /// the door's callers make), or `None` for a name in no scope.
+    fn running(&self, actor: &str) -> Option<RunningScope>;
     /// The app this actor is of, as the node's one door reads the name the runtime holds it under (`mint_running`, which
     /// only the door's callers make), or `None` for a name of no app's actor.
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>>;
@@ -241,8 +246,6 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
 /// One app's work on a node: every name of it starts with its prefix.
 struct AppsWork<S> {
     prefix: String,
-    /// Its control actor, whose commits are its log's: no record's effect rides them.
-    control: String,
     work: NodeWork<S>,
     /// Its index's feed from the commits this node confirms (S-READ-04).
     index: IndexFeed<S>,
@@ -251,7 +254,6 @@ struct AppsWork<S> {
 impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
     fn of(prefix: String, seam: S) -> Self {
         Self {
-            control: format!("{prefix}{CONTROL_ACTOR}"),
             index: IndexFeed::new(seam.clone(), format!("{prefix}{INDEX_ACTOR}")),
             work: NodeWork::new(seam),
             prefix,
@@ -567,8 +569,8 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// passes soon after, and not only at the next `INDEX_PASS_EVERY` of passes that found it held elsewhere.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
         if let Some(seam) = self.passing_over.as_ref()
+            && is_index_actor(seam.running(actor).as_ref())
             && let Some(prefix) = seam.app_of(actor).map(|app| app.app_key_prefix())
-            && actor.strip_prefix(&prefix) == Some(INDEX_ACTOR)
             && self.passes.get(&prefix).is_none_or(|(began, _)| *began != Some(epoch))
         {
             let pass = catch_up(seam.clone(), prefix.clone(), actor.to_owned(), Some(epoch));
@@ -580,9 +582,13 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
             self.apps.push(work);
         }
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
-        if let Some(app) = its_app.filter(|app| actor != app.control && actor != app.index.index) {
-            app.work.heard(actor, epoch);
-            app.index.heard(actor);
+        // Which of its app's actors this is, the kernel says from the scope the runtime holds it under.
+        if let Some(app) = its_app {
+            let running = app.work.seam.running(actor);
+            if !is_control_actor(running.as_ref()) && !is_index_actor(running.as_ref()) {
+                app.work.heard(actor, epoch);
+                app.index.heard(actor);
+            }
         }
     }
 

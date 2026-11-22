@@ -333,18 +333,21 @@ impl PinnedSource {
             return None;
         };
         let a_kind = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-        let part = |text: &str, allowed: &dyn Fn(u8) -> bool| {
-            if text.is_empty() || !text.bytes().all(allowed) {
-                return None;
-            }
-            OpaqueId::parse(text).ok()
-        };
+        let graphic = |byte: u8| byte.is_ascii_graphic();
         Some(Self {
-            kind: part(kind, &a_kind)?,
-            locator: part(locator, &|byte: u8| byte.is_ascii_graphic())?,
-            path: part(path, &|byte: u8| byte.is_ascii_graphic())?,
+            kind: Self::part(kind, a_kind)?,
+            locator: Self::part(locator, graphic)?,
+            path: Self::part(path, graphic)?,
             commit: CommitId::parse(commit)?,
         })
+    }
+
+    /// One part of the ref: some text, every byte of it allowed, within an id's rule.
+    fn part(text: &str, allowed: impl Fn(u8) -> bool) -> Option<OpaqueId> {
+        if text.is_empty() || !text.bytes().all(allowed) {
+            return None;
+        }
+        OpaqueId::parse(text).ok()
     }
 
     pub(crate) fn text(&self) -> String {

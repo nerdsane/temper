@@ -958,6 +958,17 @@ every seed tried, so no seed asks the plant's case, a follow-on whose commit nam
 iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
 the plant set (focus-temper-v2, a Forum post).
 
+## 61-no-unrun-code: no verdict on a box, and past a box's hour (v2-dst-claims)
+
+checks/61-no-unrun-code can give no verdict on a Tensorlake box: the 14 serve and vault checks it runs say "docker is
+not here", so what only they reach reads as unrun, and a script that did not pass makes that exit 2. It also overruns a
+3600 s box: at the combo 8fd1abdc5c (box 5396ck18hrp2hy965qhzl, 22 Nov, 16 cores) it had run its 90 scenario runs and
+93 of its 98 scripts when the box's hour ended, and its coverage build and llvm-cov never began. Its own header gives
+86 minutes on one 4-core slot. Until it runs where docker is, in time, it is measured nowhere a landing waits on. Owner:
+v2-dst-claims, who owns the checks' reach (focus-temper-v2, a Forum post).
+
+check=61-no-unrun-code commit=8fd1abdc5c lines="no verdict: docker is not here for 14 of its scripts, and it ran past the box's 3600 s"
+
 ## Main's storm seed 1: a log never read again (the commits storm and disk corruption's class; v2-dst-suite's)
 
 22 November 2026, v2-index2, Tensorlake build sandbox, at main 3c86d2ed29, for v2-land's gate (owner: v2-dst-suite, this
@@ -976,3 +987,27 @@ finding; owners as at 3c86d2ed29: seed 1 v2-dst-suite, seed 2 v2-kernel.
 scenario=commits_and_logs_hold_through_a_storm seed=1 commit=90bbed400b8ed68136aead26bb76d8747a672d6c assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48
 
 scenario=commits_and_logs_hold_through_a_storm seed=2 commit=90bbed400b8ed68136aead26bb76d8747a672d6c owner=v2-kernel assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 lo
+
+## 43-one-way-out: a target's authority widened for the signer (main's since 8633b4a2a3; v2-kernel's, with check (a))
+
+checks/43-one-way-out is red on main at 0bd69c0a28: 8633b4a2a3 gave the egress client `signing_with` for the vault's
+store and widened `Target::authority` to `pub(crate)` so `sign.rs` could read it, where checks/one-way-out/held.rs holds
+the target module with it `pub(super)`. W-43's fix (4f392af4fa, e98c478b0d: the signer takes the host and path as text,
+and the client passes them) changes `StoreKeys::headers`, which no check reaches, since none passes serve
+`--vault-store-keys` (coverage at cf08ce56e3, run 45047933000: 0). So it is out of the combo and lands with check (a),
+a signed SeaweedFS store in 44-vault-runs, red first, beside sign.rs's If-None-Match, %-encoding and region items
+(focus-temper-v2, Forum a Forum post, 22 Nov). The combo keeps only the check's listing of `signing_with`, so 43
+is red at its head for the authority alone. Owner: v2-kernel.
+
+check=43-one-way-out commit=0bd69c0a28 lines="mod target is not what checks/one-way-out/held.rs holds"
+
+## temper-source's remote copy: no check reaches it (main's; v2-kernel's)
+
+`GitDirectory::copied` (crates/temper-source/src/bin/temper-source.rs:63), the bare HTTPS clone the source program
+makes of a remote repository with the operator's credentials file before it resolves a pinned ref there, runs in no
+check: llvm-cov counted it 0 in the coverage of the combo's nine at cf08ce56e3 (proof6, run 45047933000), where
+`resolve` beside it counted 5. checks/44-serve-app-source, the one check that runs temper-source, names local
+directories only, so `remote` is never set. Its refusals (a ref that is not a whole commit id, no redirect, HTTPS only,
+each object checked) are unproven until a check serves a pinned ref from a remote over HTTPS. It is main's, as the
+code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, Forum
+a Forum post, 22 Nov).

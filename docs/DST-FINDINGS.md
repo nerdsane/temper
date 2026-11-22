@@ -2428,6 +2428,78 @@ Each entry's row is in audit G.
   ("a listing of ... failed") and `outside.rs` (two lines), and serve writes those to its log. They are breaches a
   later change fixes, with a check that fails on a stray line, as S-OBSERVE-01's planted defect asks.
 
+## 252. A status wait on a node that held nothing of its app heard only that node's adoptions, so it ran to its hold's end
+
+- **Scenario:** `a_status_wait_hears_its_apps_adoption` (`scenarios/status/mod.rs`, decision 221, task
+  t-v2-dst-liveness): a tenant's person makes an app and deploys its first bundle, and the platform reads its status at
+  a node that holds none of its actors and, while that read says it is not adopted through the deploy, waits there on
+  its change (`?after=`), as the install path's caller does. Three tries under the seed's faults, each status read held
+  to S-CLUSTER-07's ceiling; then, with the faults stopped, tries until one's first read finds the app unadopted, whose
+  wait must be answered adopted through the deploy within half of `STATUS_WAIT_HELD`. With no fault the control actor's
+  node adopts within one pointer turn, before any read elsewhere can see it unadopted, so each tail try holds that
+  node's pointer turns for one ask's wait (`Sim::hold_pointer_turns`), as serve's one pointer thread is held behind
+  another app's unanswered ask; the waited marks reach the board through `Sim::put_on_the_board`.
+- **Found at:** `a_storm_holds_every_invariant` seed 117 at 0bdfe60c, the quiet phase's 109 s bound: a status wait
+  answered only once its 60 s hold ran out, though the status it read had moved within the second.
+- **Wrong:** S-WORK-04 holds a status read `?after=` its version until the status changes. A held wait is woken by a
+  start or commit on its own node, or by an adoption its own node's pointers make. Only the control actor's node has the
+  app on its board as wanted (`run_control`), so only it adopts a deploy at once; a node that holds nothing of the app
+  never turns toward its pointer, and a wait held there heard nothing until its hold ended. With the fix built but its
+  waited mark not taken by the turn (a scratch edit, never pushed), seeds 0-7 of the scenario fail, each wait answered
+  after 63-126 s on the run's clock.
+- **Where:** `crates/temper-host/src/pointers.rs` (what turns a node toward an app's pointer),
+  `crates/temper-serve/src/bin/temper-serve.rs` and `crates/temper-api/src/shell.rs` (`hold_until`),
+  `crates/temper-kernel/src/status.rs` (`reading_of`).
+- **Fixed:** this push. A held status wait puts a `waited:<app>` row on its node's board as its hold begins, only once
+  the route has checked that its caller may read that app's status (the platform acting in the tenant, or the tenant's
+  `MayRead`), so no other caller can cause one (decision 221's (b)). The node's next pointer turn takes the row like
+  every other signal row, and asks the app's control actor for its pointer once, as a node that is behind does; nothing
+  of the mark outlives that one ask, so the app is served there only as long as an adopted app idles (decision 221's
+  (a)). The adoption wakes the wait, as the node's own adoptions did: no poll and no new message kind. A status read
+  names, for an app no node in its report holds, the later of the control's pointer (what the control actor's node
+  adopted) and this node's own served position, and that is never past what the control actor recorded, since a node
+  adopts only a pointer the control actor gave it (decision 221's (c), held by the scenario's ceiling). With the fix,
+  seeds 0-15 pass, each wait answered after 2.1-8.5 s; the storm's seed 117 passes.
+- **Not changed:** a wait begun before its deploy commits is still woken only by its own node's moves: its mark asked
+  once, before the deploy, and the node asks again only when behind. The client's flow is covered: deploy answered,
+  then read, then wait. `STATUS_WAIT_HELD` and the quiet phase's 109 s bound are unchanged. A node's timers can be taken
+  late by the run's schedule even with no fault on, so its lease can lapse under a tail try (seed 4); a try whose wait
+  was asked at another node too, or whose node's life ended under it, is counted as not reached. A first build of the
+  scenario failed seed 9's `made_keys_in_the_table` at the run's end, an app made under the faults with no data key
+  on the store, while a make told no end was not asked again; the scenario now asks each such make again under its key
+  once the faults stop (S-DOOR-03, as in 244), and seed 9 passes. Whether that make was applied and told 503 was not
+  traced.
+
+## 261. The pinned-ref scenario judged an unavailable answer as a wrong one, so a seed whose node was still starting failed
+
+- **Scenario:** `a_pinned_ref_names_one_commit` (`scenarios/lists/sources.rs`, U-SOURCE-01, decision 190): refs judged
+  before anything is asked of an app (each refused `claimed_hash_differs` or `malformed_source`), a whole ref beside
+  its own claim, and the journaled case, whose signed deploy of a ref is read back by its proposal's position.
+- **Found at:** seed 180 on a clean tree (v2-dst-claims, for v2-source): "a pinned ref naming a commit's id cut short
+  was answered 503, not refused malformed_source: `{"code":"unavailable","failed":"runtime","words":"the runtime could
+  not answer"}`". The combo's 60-dst at fa69ec7370 (box c9aafmvxacrhi4uk56n53, 22 November 2026) also showed seed 5 of
+  the journaled case told 503 or nothing on all 20 asks.
+- **Cause, seed 180:** the front's `temper_api::http::not_ready` (`scenarios/suite/front.rs`, the held request whose
+  node's start had not ended, S-CLUSTER-03): its node was starting again after a crash, so `Api::begin`, which refuses
+  `malformed_source` in `read_of` before any job, ask or actor, never ran. The API's other runtime-failed answers
+  (`failed(code)` of a history, read or write outcome) come after actors a request refused in `read_of` never reaches,
+  so no check that needs no runtime runs after one that does: honest unavailability, not a boundary-order bug.
+- **Cause, seed 5:** the faults. Each 40-step stretch between asks drew 12 to 57 partitions and 1 to 7 crash-restarts
+  with lost nodes, store timeouts and a slow network, and every ask was told 503 or nothing; with the faults ended
+  (`Sim::faults_end`, a scratch run), the first ask deployed and the proposal read back admitted with its ref.
+- **Wrong:** the scenario, not the kernel. Each refusal case took its first answer under the faults, a 503 included,
+  and the journaled case was held to an end under them, where t-v2-dst-liveness (Sesh and Rita, hub chat, 21 November
+  2026) judges safety under the faults and liveness after them, within the quiet phase's bound. The journaled case's
+  read-back was also refused `not_allowed` on every seed: the waits app permits no `ChangesOfApp(AppReadProposals)`,
+  which a served version's policy alone grants (27cc54d17d).
+- **Fixed:** this push. Every case asks until an answer ends it, neither a 503 nor a proposal still under way: `ASKS`
+  times under the faults, then `ASKS` times more once the run is quiet, and a run whose fronts end none of those fails
+  as not live. The first answer that ends a request is judged at once, faults or not. The journaled case's version adds
+  its person's `AppReadProposals` (`apps::edited`). At 38449b64c0 seeds 0-5 and 180 pass.
+- **Plant:** `plants/U-SOURCE-01/a-pinned-ref-proposal-is-never-served.patch`: a proposal naming a whole pinned ref is
+  answered 503 every time. Seeds 0, 1 and 4 fail at 38449b64c0, the whole ref told no end at any front under the faults
+  and once quiet.
+
 ## 269. S-COMMIT-01's clock plant went uncaught, because the commits storm seldom places the race it needs and the clock-back schedule places it on no seed
 
 - **Plant:** `plants/S-COMMIT-01/a-commit-is-stamped-with-its-holders-clock-alone.patch` stamps every commit with its
@@ -2450,5 +2522,7 @@ Each entry's row is in audit G.
   as scenarios/suite/RED.md records at 3c86d2ed29. A scenario red on the clean tree cannot judge a plant.
 - **Fix, owned by v2-dst-suite (suite storm, suite-commit-log; focus a Forum post):** the commits storm places the
   clock-back race as a scheduled step, as decision 208's other races are, so every seed the plant tool takes reaches it.
-  No seed is picked for the plant and no floor is lowered. The clock-back schedule placing nothing is its own red, with
-  v2-dst-seams' lines in scenarios/suite/RED.md.
+  No floor is lowered. Until it lands, the plant form this entry lands with (f843e91a0c, focus-temper-v2
+  a Forum post) lets the plant name seeds that reach its case, judged beside the clean seeds, once a reach run at
+  main says which seeds place the race. The clock-back schedule placing nothing is its own red, with v2-dst-seams' lines
+  in scenarios/suite/RED.md.

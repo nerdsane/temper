@@ -202,10 +202,14 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         }
     }
 
+    fn running(&self, actor: &str) -> Option<RunningScope> {
+        self.io.running(actor).ok()
+    }
+
     fn app_of(&self, actor: &str) -> Option<ScopeHandle<AppScope>> {
-        match self.io.running(actor) {
-            Ok(RunningScope::Actor(running)) => Some(running.app()),
-            Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+        match self.running(actor)? {
+            RunningScope::Actor(running) => Some(running.app()),
+            RunningScope::PlatformLog(_) => None,
         }
     }
 
