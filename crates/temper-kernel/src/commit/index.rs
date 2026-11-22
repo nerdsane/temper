@@ -138,6 +138,13 @@ fn word_name(word: &str) -> Result<Name, InputError> {
     Name::parse(word)
 }
 
+/// Whether this text says one of the kernel's own words: a list's word for a row's id ([`word::ID`]), or what the
+/// kernel calls an app's index actor ([`INDEX_ACTOR`]). No app declares either, so nothing here keys on a name an app
+/// chose.
+fn says(text: &str, word: &str) -> bool {
+    text == word
+}
+
 /// What a node-local task asks a record's actor for its records as they stand, to feed its app's index.
 #[must_use]
 pub fn rows_ask() -> Vec<u8> {
@@ -704,7 +711,7 @@ impl Filter {
 
 /// The value a row holds under a name a list may say: its id, or one of its fields, its stamps among them.
 fn field_value(id: &str, fields: &BTreeMap<Name, Value>, name: &str) -> Option<Value> {
-    if name == "id" {
+    if says(name, word::ID) {
         return Some(Value::Text(Text::new(id)));
     }
     fields
@@ -1232,7 +1239,7 @@ fn read_cursor(bytes: &[u8]) -> Result<(Vec<Option<Value>>, String), InputError>
 
 /// Whether a list may name this field of this record: its id, its stamps, its status, or a field it marks indexed.
 fn is_indexed(record: &Record, name: &str) -> Result<(), (&'static str, String)> {
-    if name == "id" || STAMP_NAMES.contains(&name) {
+    if says(name, word::ID) || STAMP_NAMES.contains(&name) {
         return Ok(());
     }
     let field = Name::parse(name)
@@ -1784,5 +1791,5 @@ fn reads_are_uniform(record: &Record, app: &temper_ir::kinds::App) -> bool {
 /// Whether this run is its app's index actor's, by the name the runtime holds it under.
 #[must_use]
 pub fn is_index_actor(running: Option<&RunningScope>) -> bool {
-    matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == INDEX_ACTOR)
+    matches!(running, Some(RunningScope::Actor(actor)) if says(actor.scope().actor().as_str(), INDEX_ACTOR))
 }
