@@ -2322,3 +2322,27 @@ Each entry's row is in audit G.
   before-list's by id; and the bench index's commit 3665 is its first new-form checkpoint, right after old-form 3664, so
   an old-form log is read and carried on in place. The bench index was not rebuilt (focus-temper-v2,
   a Forum post).
+
+## 257. The runtime caps an actor's database at 256 MiB, and no reason is written next to the cap
+
+- **Scenario:** none: the cap is a setting, not a behavior a seed reaches; this records it under No Arbitrary
+  Blockers, as focus-temper-v2 asked (a Forum post). Seen on staging, where Axia's index reached it (255).
+- **Where:** `vendor/temperd/crates/storage/src/lib.rs:55`, `Config::default`'s `max_db_bytes: 256 << 20`, whose only
+  words are "A transaction that would grow the database past this fails". `crates/storage/src/db.rs:1065` turns it
+  into SQLite's `max_page_count`, so the write that would pass it fails "database or disk is full". temperd's
+  `Storage::max_actor_bytes` (`crates/temperd/src/system.rs:159`) sets it per node; temper-serve does not, so the
+  vendored default holds on every node. Nothing in `crates/temper-ir/src/limits.rs` names it.
+- **What it also sets:** the deadline of every read from the bucket. `request_ms` (`crates/storage/src/core.rs:119`)
+  gives a get the time to move a file of `max_db_bytes` at `SLOWEST_BYTES_PER_MS` (4 KiB a millisecond), about 65.5 s
+  on top of the base, whatever the file's size, and temperd-postgres's `DEFAULT_LARGEST_FILE` (`crates/postgres/src/
+  lib.rs:32`) copies the same 256 MiB for the same reason. A snapshot file (`<txid>.snapshot`) is one put
+  (`Operation::put_checked`, `core.rs` `upload`) of the whole database, so the cap is also the largest single object
+  an actor uploads.
+- **Wrong:** no reason is written for 256 MiB, so nobody can say whether a larger app, or an index such as Axia's, may
+  have more, and what that would cost.
+- **Inference, not written anywhere:** the constraint behind the cap is likely the restore. A restore reads the newest
+  snapshot whole before the actor serves, and every read waits for a file this large, so the cap bounds one restore's
+  time and one object's size (R2's single put takes at most 5 GiB). If that is the reason, the limit belongs beside the
+  others as a `Limit` with `Reason::Resource` naming it, and the snapshot bytes are a cost of their own: Axia's index
+  kept 688 files, 4.9 GB, for 199 records, about 18 times its database (255).
+- **Not fixed:** a change to the cap or its reason is in `vendor/temperd` and Sesh's (W-db-cap, with 255's trim).
