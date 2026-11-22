@@ -1250,6 +1250,14 @@ pub const OVERDUE_FROM: Limit<Milliseconds> = Limit::new(
     Reason::Spec("B-10: only what an outage left overdue goes at the stated rate, far inside the lateness budget"),
 );
 
+/// How many transitions apart a simulated run's kept trace digests are (`temper-scenarios --digests`): two runs of one
+/// seed that part first differ within that many, and `--steps` then prints those steps one by one.
+pub const TRACE_DIGEST_EVERY: Limit<Count> = Limit::new(
+    "transitions between two of a run's kept trace digests",
+    Count(1_024),
+    Reason::Resource("a digest list someone reads: a few thousand lines for a run of millions of transitions"),
+);
+
 /// How often the elected scanner lists what is due and wakes the actors that hold it, which is what an unloaded actor's
 /// timer waits for.
 pub const WAKE_SCAN_EVERY: Limit<Milliseconds> = Limit::new(
