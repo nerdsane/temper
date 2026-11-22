@@ -270,14 +270,12 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
 /// How large one actor's database may grow on its node (S-LOG-10's store): a transaction that would grow it past this
 /// fails its handler, "database or disk is full". The runtime turns it into SQLite's page cap, which counts every page
 /// of the file, free ones too, and a database never shrinks, so pages freed by a trim are reused under it rather than
-/// given back (DST-FINDINGS 257, 255).
+/// given back (DST-FINDINGS 257, 255). Each store read is given time for a file this large at 4 KiB a millisecond,
+/// about 65 s.
 pub const ACTOR_DATABASE: Limit<Bytes> = Limit::new(
     "one actor's database on its node",
     Bytes(268_435_456),
-    Reason::Resource(
-        "a snapshot is one put of the whole database and a restore reads it before the actor serves; each store read is \
-         given time for a file this large at 4 KiB a millisecond, about 65 s",
-    ),
+    Reason::Resource("a snapshot puts the whole database and a restore reads it before the actor serves, in 65 s"),
 );
 
 /// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
