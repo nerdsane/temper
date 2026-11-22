@@ -186,10 +186,14 @@ fn source_of(copy: &WrittenRecord) -> Option<(String, u64)> {
     Some((actor.as_str().to_owned(), u64::try_from(position.small()?).ok()?))
 }
 
-/// The actor an index's own entry says where its files stood (temper-kernel commit/index.rs `stored_at_entry`): a
-/// kernel record whose id is `stored-` and the actor's name, which its `actor` field holds.
+/// The kernel's word for the fact an index's commit says where an actor's files stood by (temper-kernel
+/// commit/index.rs `word::PLACE`, facts.rs `Fact::IndexPlace`).
+const INDEX_PLACE: &str = "index_place";
+
+/// The actor an index's own entry says where its files stood (temper-kernel commit/index.rs `stored_at_entry`): an
+/// `index_place` fact whose id is the actor's name, which its `actor` field holds.
 fn stored_at_of(entry: &WrittenRecord) -> Option<String> {
-    if entry.record.as_str() != KERNEL_COMMIT_ACTION || !entry.id.as_str().starts_with("stored-") {
+    if entry.record.as_str() != INDEX_PLACE {
         return None;
     }
     let Value::Text(actor) = entry.fields.get(&Name::parse("actor").ok()?)? else {
