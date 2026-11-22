@@ -2397,7 +2397,8 @@ impl Api {
     /// request's keys, so a retry hears its first try's proposal and ref, and one that made none hears decision 190's
     /// answer (DST-FINDINGS 277).
     fn ask_own_proposal(deploy: u64, proposing: Box<Proposing>) -> Turn {
-        let keys = (0..PROPOSALS_OF_ONE_REQUEST.value().0)
+        // Its first proposal's key and one for each it made again after an admission ended unknown (`heard_admission`).
+        let keys = (0..=PROPOSALS_OF_ONE_REQUEST.value().0)
             .map(|attempt| control_key(&proposing.key, "propose", attempt))
             .collect();
         let asked = ControlRequest::ProposedUnder {

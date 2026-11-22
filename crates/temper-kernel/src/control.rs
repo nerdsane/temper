@@ -207,8 +207,8 @@ pub enum ControlRequest {
         proposal: u64,
         principal: Principal,
     },
-    /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for each of its
-    /// proposals (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
+    /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for its first
+    /// proposal and each it made again after an admission ended unknown (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
     /// made, and one that finds a bundle another request deployed hears that it made none (decision 190, DST-FINDINGS
     /// 277). Only a commit under one of the caller's own keys, by the same principal, answers, so no caller learns of
     /// another's proposal through it. It writes nothing.
@@ -524,9 +524,10 @@ impl ControlRequest {
             },
             b'y' => {
                 let principal = principal(&mut reader)?;
-                // A request has one key for each proposal it may make, so more than that is no request's.
+                // A request has one key for its first proposal and one for each it may make again after an admission
+                // ended unknown, so more than that is no request's.
                 let count = reader.number()?;
-                if count > PROPOSALS_OF_ONE_REQUEST.value().0 {
+                if count > PROPOSALS_OF_ONE_REQUEST.value().0.saturating_add(1) {
                     return Err(malformed("a request's keys"));
                 }
                 let mut keys = Vec::new();
