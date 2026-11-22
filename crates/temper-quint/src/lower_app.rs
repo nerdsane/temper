@@ -9,8 +9,8 @@ use temper_ir::kinds::action::{
 };
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier, VerifierKind,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -3347,6 +3347,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             "CallerApp" => Who::Caller(CallerKind::App),
             "CallerPlatform" => Who::Caller(CallerKind::Platform),
             "CallerAnonymous" => Who::Caller(CallerKind::Anonymous),
+            "CallerHook" => Who::Caller(CallerKind::Hook),
             "InGroup" => Who::Group(GroupRef(named()?)),
             "HasRole" => Who::Role(RoleRef(named()?)),
             "ImportedApp" => Who::ImportedApp(named()?),
