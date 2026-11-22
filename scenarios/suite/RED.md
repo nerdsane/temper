@@ -859,3 +859,14 @@ it; reproduced on box mnazut0vepsd14x8xxb0f by a build of 1373ff934 with only th
 trace 9bfd517fc6094ee9):
 
 scenario=commits_and_logs_hold_through_a_storm seed=50 commit=1373ff93462cc70adc19e840337cda55e8f1d98e assertion=transition 48402: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 2665027, had not ended by 3589164, the end of the quiet phase's pass with nothing asking, which held each arming due by 3310164: it ended first at 3629957; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+
+## Main's storm seeds 1 and 2: a log never read again (the commits storm and disk corruption's class; v2-dst-suite's)
+
+22 November 2026, v2-index2, Tensorlake build sandbox, at main 3c86d2ed29, for v2-land's gate (owner: v2-dst-suite, this
+file's). Seeds 1 and 2 of `commits_and_logs_hold_through_a_storm` break `a_log_has_no_gap` at the run's end, a log read
+back what its node never wrote and was never read again, the class of seeds 30, 48 and 50 above (DST-FINDINGS 6), and
+the same at v2-land's head on 7314531e30, at the same transitions.
+
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 49] with a value this process never wrote there (1 log(s) unread in all)
+
+scenario=commits_and_logs_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 log(s) unread in all)
