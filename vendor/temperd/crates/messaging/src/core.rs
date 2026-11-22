@@ -936,15 +936,16 @@ impl Messaging {
             sender: self.process,
             sequence,
         };
-        let id = self.new_arrival(
-            Origin::Here(sequence),
+        let id = self.new_arrival(Arrival {
+            origin: Origin::Here(sequence),
             wire,
-            actor.clone(),
+            actor: actor.clone(),
             body,
             limit_ms,
             may_wait,
             wake,
-        );
+            stage: ArrivalStage::Held,
+        });
         let lacks = self
             .arrivals
             .get(&id)
@@ -1645,34 +1646,14 @@ impl Messaging {
 
     // ---- The receiving node ----
 
-    fn new_arrival(
-        &mut self,
-        origin: Origin,
-        wire: WireId,
-        actor: String,
-        body: Vec<u8>,
-        limit_ms: Option<u64>,
-        may_wait: bool,
-        wake: bool,
-    ) -> MessageId {
+    /// Holds a new arrival (its stage `Held`) and gives it the next message ID.
+    fn new_arrival(&mut self, arrival: Arrival) -> MessageId {
         self.next_message = self
             .next_message
             .checked_add(1)
             .expect("message id exhausted");
         let id = self.next_message;
-        self.arrivals.insert(
-            id,
-            Arrival {
-                origin,
-                wire,
-                actor,
-                body,
-                limit_ms,
-                may_wait,
-                wake,
-                stage: ArrivalStage::Held,
-            },
-        );
+        self.arrivals.insert(id, arrival);
         self.held += 1;
         self.counts.highest_arrivals_held = self.counts.highest_arrivals_held.max(self.held);
         id
@@ -1727,15 +1708,16 @@ impl Messaging {
         };
         let actor = envelope.actor;
         let writing = self.giving.contains_key(&actor);
-        let id = self.new_arrival(
-            Origin::Stream(stream),
+        let id = self.new_arrival(Arrival {
+            origin: Origin::Stream(stream),
             wire,
-            actor.clone(),
+            actor: actor.clone(),
             body,
-            envelope.limit_ms,
-            envelope.may_wait_for_room,
+            limit_ms: envelope.limit_ms,
+            may_wait: envelope.may_wait_for_room,
             wake,
-        );
+            stage: ArrivalStage::Held,
+        });
         if writing {
             self.hold_behind_write(now, &actor, id);
         } else if local.holds {
