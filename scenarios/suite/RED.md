@@ -1020,3 +1020,14 @@ a signed SeaweedFS store in 44-vault-runs, red first, beside sign.rs's If-None-M
 is red at its head for the authority alone. Owner: v2-kernel.
 
 check=43-one-way-out commit=0bd69c0a28 lines="mod target is not what checks/one-way-out/held.rs holds"
+
+## temper-source's remote copy: no check reaches it (main's; v2-kernel's)
+
+`GitDirectory::copied` (crates/temper-source/src/bin/temper-source.rs:63), the bare HTTPS clone the source program
+makes of a remote repository with the operator's credentials file before it resolves a pinned ref there, runs in no
+check: llvm-cov counted it 0 in the coverage of the combo's nine at cf08ce56e3 (proof6, run 45047933000), where
+`resolve` beside it counted 5. checks/44-serve-app-source, the one check that runs temper-source, names local
+directories only, so `remote` is never set. Its refusals (a ref that is not a whole commit id, no redirect, HTTPS only,
+each object checked) are unproven until a check serves a pinned ref from a remote over HTTPS. It is main's, as the
+code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, Forum
+a Forum post, 22 Nov).
