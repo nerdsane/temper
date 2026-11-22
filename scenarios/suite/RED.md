@@ -819,3 +819,14 @@ Every-invariant seed 2 broke the judge the same way at main (a Forum post, seeds
 the four storms of mine show no new red against main (box zc84ej9ok2pz96u9yjzer):
 
 scenario=a_storm_holds_every_invariant seed=2 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=transition 35481: due_armings_end_with_nothing_asking (S-WORK-03) broke at the run's end: t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0's arming of lapsing at position 0, due at 2121841, had not ended by 2904016, the end of the quiet phase's pass with nothing asking, which held each arming due by 2615016: it ended first at 2979994; at the run's end a node holds t6f575
+
+## Two reach floors main misses over its seed set (checks/62-storm-reach, seen at main 78a9cbbe17)
+
+checks/62-storm-reach at ae8b3d71f4 held 145 of its 147 floors. The two it did not hold are main's: each storm's seeds
+0-63 at main 78a9cbbe17, read by main's reader with those floors alone, give the same count on the same seeds (box
+zc84ej9ok2pz96u9yjzer, v2-dst-suite, 22 Nov). A floor is over the seed set, not one seed: each line names seed 0, the
+set's first, and the count over seeds 0-63. The cause of each is not traced. Owner of both: v2-dst-sim (the races and
+the schedule's streams), until the lead says otherwise.
+
+scenario=commits_and_logs_hold_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: commits_and_logs_hold_through_a_storm reach:a new holder's clock stepped back, placed: reached on 1 of 64 finished seeds (floor 9 of 64): BELOW its floor; 1 in all, on seeds 53 (owner v2-dst-sim)
+scenario=outside_work_holds_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: outside_work_holds_through_a_storm faulted:the_key_goes_where_bound: reached on 4 of 64 finished seeds (floor 5 of 64): BELOW its floor; 5 in all, on seeds 16, 42, 54, 56 (owner v2-dst-sim)
