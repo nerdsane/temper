@@ -4,19 +4,14 @@ why: S-IR-04: the loader drops its refusal of a make whose id is not the maker's
 by: plantwriter
 
 diff --git a/crates/temper-check/src/loader_checks.rs b/crates/temper-check/src/loader_checks.rs
-index d9f5a7312..4d14cd91b 100644
+index 8d07a1ad69..82809edd6d 100644
 --- a/crates/temper-check/src/loader_checks.rs
 +++ b/crates/temper-check/src/loader_checks.rs
-@@ -1312,12 +1312,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
-                 Problem::MakesNoRootRecord(record.clone()),
-             )?;
+@@ -1299,7 +1299,6 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
+             };
+             refuse_if(at, made.parent.is_some(), Problem::MakesNoRootRecord(record.clone()))?;
              if let Some(id) = id {
--                refuse_if(
--                    !is_the_own_id(id),
--                    kind,
--                    &action.name,
--                    Problem::MadeIdNotOwnOrMinted(record.clone()),
--                )?;
+-                refuse_if(at, !is_the_own_id(id), Problem::MadeIdNotOwnOrMinted(record.clone()))?;
                  refuse_if(
+                     at,
                      *record == action.record,
-                     kind,

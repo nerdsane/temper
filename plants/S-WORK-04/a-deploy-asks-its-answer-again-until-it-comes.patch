@@ -4,44 +4,10 @@ by: plantwriter
 why: S-WORK-04's planted defect, a wait as a short repeating timer that asks again (v1's converge poll), on the deploy's answer that S-EVOLVE-03's reading (decision 191 (o)) says is asked once: a deploy's request that hears Waiting asks its app's control actor again 250 ms later, and again until the barrier answers, so one request asks AnswerOf many times.
 
 diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
-index 0f5973a4b6..7fb18585f7 100644
+index 72a179f23c..df3b9017fd 100644
 --- a/crates/temper-api/src/lib.rs
 +++ b/crates/temper-api/src/lib.rs
-@@ -2325,7 +2325,7 @@ impl Api {
-             return done(unavailable());
-         };
-         if position > 0 && bundle == proposing.hash && !proposing.check_only {
--            return Self::ask_the_answer(position, proposing);
-+            return Self::ask_the_answer(position, proposing, 0);
-         }
-         proposing.parent = bundle;
-         if proposing.check_only {
-@@ -2470,21 +2470,21 @@ impl Api {
- 
-     fn heard_deploy(reply: Option<ControlReply>, proposing: Box<Proposing>) -> Turn {
-         match reply {
--            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing),
-+            Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing, 0),
-             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
-             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-             Some(_) | None => done(unavailable()),
-         }
-     }
- 
--    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>) -> Turn {
-+    fn ask_the_answer(deploy: u64, proposing: Box<Proposing>, after_ms: u64) -> Turn {
-         let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
-             return done(unavailable());
-         };
-         Turn::Ask(Asking {
-             actor: proposing.control.clone(),
-             body,
--            wait_ms: 0,
-+            wait_ms: after_ms,
-             at: Box::new(At::DeployAnswer { proposing }),
-         })
-     }
-@@ -2494,12 +2494,7 @@ impl Api {
+@@ -2471,12 +2471,10 @@ impl Api {
              Some(ControlReply::Answered { position, bundle }) => {
                  done(Self::bundle_answer(&bundle, (position, &proposing), CONFIRMED, head))
              }
@@ -51,7 +17,10 @@ index 0f5973a4b6..7fb18585f7 100644
 -                NOT_YET_CONFIRMED,
 -                head,
 -            )),
-+            Some(ControlReply::Waiting { position }) => Self::ask_the_answer(position, proposing, 250),
-             Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-             Some(_) | None => done(unavailable()),
++            Some(ControlReply::Waiting { position }) => match Self::ask_the_answer(position, proposing) {
++                Turn::Ask(again) => Turn::Ask(Asking { wait_ms: 250, ..again }),
++                other => other,
++            },
+             other => unheard(other),
          }
+     }
