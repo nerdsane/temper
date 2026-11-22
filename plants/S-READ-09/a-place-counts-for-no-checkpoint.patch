@@ -1,0 +1,17 @@
+check: an_index_checkpoints_its_places_too
+line: a checkpoint now would hold
+by: v2-dst-claims
+why: S-READ-09, an index's work grows with what moved: the rule for the next checkpoint counts only the copies written since the last, not the places, so restarts that write a place for every wait and no copy never bring a checkpoint, and each take-up folds every place written since (DST-FINDINGS 249).
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index c0000b2714..15f604e475 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -1087,7 +1087,6 @@ impl IndexView {
+             match own_entry(written) {
+                 Some(OwnEntry::StoredAt(actor, at)) => {
+                     self.stored_at.insert(actor, at);
+-                    entries_written = entries_written.saturating_add(1);
+                 }
+                 Some(OwnEntry::Checkpoint(_)) => {}
+                 None if written_before_facts(written)? => {}

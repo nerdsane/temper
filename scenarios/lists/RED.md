@@ -106,13 +106,15 @@ At main 3534a1342c the plant tool's clean run of a_pass_after_a_restart_asks_onl
 seeds fails seeds 107, 110 and 114 (box jx22944lidtwyptd6wqhb, 22 Nov, v2-dst-claims), each on the class c989007c26
 fixed for seeds 0-7: after start 1, with no move since the last, a pass takes up all five waits again, their epochs
 moving on by two or three. `temper-v2 dst a_pass_after_a_restart_asks_only_what_moved --seed <n>` at that commit
-printed these lines. Owner: v2-index2 (focus-temper-v2, a Forum post).
+printed these lines. Owner: v2-index2 (focus-temper-v2, a Forum post). The scenario's covers line moved to S-READ-09
+at a752c5226f, so its lines were recorded again there (box pdpaul1od0otn8xtlqksu, 22 Nov), where it fails the same three
+seeds of the 200 by the same assertions; they are red at main 0bd69c0a28 too, recorded on the same box.
 
-scenario=a_pass_after_a_restart_asks_only_what_moved seed=107 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 20106: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-107-0 (epoch Some(2) to Some(4)), rw-107-1 (epoch Some(2) to Some(4)), rw-107-2 (epoch Some(2) to Some(4)), rw-107-3 (epoch Some(2) to Some(4)), rw-107-4 (epoch Some(2) to Some(4))
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=107 commit=a752c5226ff766b3a2ae64038827cd4203dd54ba owner=v2-index2 assertion=transition 20106: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-107-0 (epoch Some(2) to Some(4)), rw-107-1 (epoch Some(2) to Some(4)), rw-107-2 (epoch Some(2) to Some(4)), rw-107-3 (epoch Some(2) to Some(4)), rw-107-4 (epoch Some(2) to Some(4))
 
-scenario=a_pass_after_a_restart_asks_only_what_moved seed=110 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 26093: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-110-0 (epoch Some(2) to Some(5)), rw-110-1 (epoch Some(3) to Some(5)), rw-110-2 (epoch Some(3) to Some(5)), rw-110-3 (epoch Some(3) to Some(5)), rw-110-4 (epoch Some(2) to Some(4))
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=110 commit=a752c5226ff766b3a2ae64038827cd4203dd54ba owner=v2-index2 assertion=transition 26093: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-110-0 (epoch Some(2) to Some(5)), rw-110-1 (epoch Some(3) to Some(5)), rw-110-2 (epoch Some(3) to Some(5)), rw-110-3 (epoch Some(3) to Some(5)), rw-110-4 (epoch Some(2) to Some(4))
 
-scenario=a_pass_after_a_restart_asks_only_what_moved seed=114 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 20485: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-114-0 (epoch Some(2) to Some(4)), rw-114-1 (epoch Some(2) to Some(4)), rw-114-2 (epoch Some(2) to Some(4)), rw-114-3 (epoch Some(2) to Some(4)), rw-114-4 (epoch Some(2) to Some(4))
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=114 commit=a752c5226ff766b3a2ae64038827cd4203dd54ba owner=v2-index2 assertion=transition 20485: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-114-0 (epoch Some(2) to Some(4)), rw-114-1 (epoch Some(2) to Some(4)), rw-114-2 (epoch Some(2) to Some(4)), rw-114-3 (epoch Some(2) to Some(4)), rw-114-4 (epoch Some(2) to Some(4))
 
 ## Three lists scenarios fail on a clean tree past the seeds they were fixed on (S-READ-02, U-SOURCE-01, S-WORK-04)
 
