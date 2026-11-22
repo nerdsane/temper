@@ -754,10 +754,13 @@ impl<'a> Translation<'a> {
                     );
                     return Ok(());
                 }
-                self.stating = match parts.conclusion {
-                    Some(conclusion) => Some((*name, self.term(conclusion, DepthLeft::of(RECURSION))?)),
-                    None => None,
-                };
+                self.stating = parts
+                    .conclusion
+                    .map(|conclusion| {
+                        self.term(conclusion, DepthLeft::of(RECURSION))
+                            .map(|term| (*name, term))
+                    })
+                    .transpose()?;
                 let written = self.written_in_kept_rules(name, &parts)?;
                 self.stating = None;
                 if written {

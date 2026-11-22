@@ -199,6 +199,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         self.lowering.text_of(module)
     }
 
+    fn listed(&self, index: usize, key: &str) -> Result<&'a [Expr<'a>], Refusal> {
+        let Some(list) = self.program().module(index).and_then(|module| value_of(module, key)) else {
+            return Ok(&[]);
+        };
+        list_items(list).map_or_else(|| self.not_literal(index, list.span, key), Ok)
+    }
+
     fn not_literal<T>(&self, module: usize, span: Span, named: &str) -> Result<T, Refusal> {
         self.refuse_named(module, span, Reason::NotLiteral, named)
     }
@@ -639,10 +646,11 @@ impl<'p, 'a> Reading<'p, 'a> {
                     .collect();
                 let mut made = BTreeMap::new();
                 for variant in variants {
-                    let payload = match &variant.payload {
-                        Some(payload) => Some(self.ir_type(behind, payload, &held, below.child())?),
-                        None => None,
-                    };
+                    let payload = variant
+                        .payload
+                        .as_ref()
+                        .map(|payload| self.ir_type(behind, payload, &held, below.child()))
+                        .transpose()?;
                     made.insert(
                         self.lowering.wire(behind, variant.label.text, variant.label.span)?,
                         payload,
@@ -833,10 +841,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                 self.marked_field(index, record, field, span)?.third_party = Some(third_party);
             }
             "ShortLived" => {
-                let expires_after = match self.literal_option(index, payload, "expires_after")? {
-                    Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
-                    None => None,
-                };
+                let expires_after = self
+                    .literal_option(index, payload, "expires_after")?
+                    .map(|inner| self.literal_millis(index, inner).map(Milliseconds))
+                    .transpose()?;
                 let short_lived = ShortLived {
                     destroyed_by: self.optional_move(index, payload, "destroyed_by")?,
                     expires_after,
@@ -1926,10 +1934,14 @@ impl<'p, 'a> Reading<'p, 'a> {
                     env,
                     below.child(),
                 )?;
-                let foreign_id = match self.literal_option(module, payload, "foreign_id")? {
-                    Some(inner) => Some(self.lowering.lower_value(module, inner, env, below.child())?.expr),
-                    None => None,
-                };
+                let foreign_id = self
+                    .literal_option(module, payload, "foreign_id")?
+                    .map(|inner| {
+                        self.lowering
+                            .lower_value(module, inner, env, below.child())
+                            .map(|lowered| lowered.expr)
+                    })
+                    .transpose()?;
                 let paths = self.read_paths(module, self.literal_field(module, payload, "paths")?)?;
                 FollowOn::ToOtherApp(AppMessage {
                     alias,
@@ -2628,12 +2640,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(record) = self.lowering.records.get(&index).cloned() else {
             return Ok(Vec::new());
         };
-        let Some(timers) = value_of(module, "timers") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(timers) else {
-            return self.not_literal(index, timers.span, "timers");
-        };
+        let items = self.listed(index, "timers")?;
         let mut made = Vec::new();
         for item in items {
             let name_text = self.literal_text(index, item, "name")?;
@@ -2672,18 +2679,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_status_timers(&mut self, index: usize) -> Result<Vec<Timer>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
         let Some(record) = self.lowering.records.get(&index).cloned() else {
             return Ok(Vec::new());
         };
-        let Some(timers) = value_of(module, "status_timers") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(timers) else {
-            return self.not_literal(index, timers.span, "status_timers");
-        };
+        let items = self.listed(index, "status_timers")?;
         let mut made = Vec::new();
         for item in items {
             let name_text = self.literal_text(index, item, "name")?;
@@ -2757,12 +2756,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok(Vec::new());
         };
-        let Some(imports) = value_of(module, "imports") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(imports) else {
-            return self.not_literal(index, imports.span, "imports");
-        };
+        let items = self.listed(index, "imports")?;
         let mut made = Vec::new();
         for item in items {
             let published = self.literal_field(index, item, "published")?;
@@ -2819,15 +2813,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_doors(&mut self, index: usize) -> Result<Vec<Door>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
-        let Some(doors) = value_of(module, "doors") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(doors) else {
-            return self.not_literal(index, doors.span, "doors");
-        };
+        let items = self.listed(index, "doors")?;
         let mut made = Vec::new();
         for item in items {
             let Some((form, Some(payload))) = constructor_of(item) else {
@@ -2841,10 +2827,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                         kind: self.read_verifier_kind(index, payload)?,
                         key: self.literal_name(index, payload, "key")?,
                     },
-                    event_id: match self.literal_option(index, payload, "event_id")? {
-                        Some(inner) => Some(self.read_hook_part(index, inner)?),
-                        None => None,
-                    },
+                    event_id: self
+                        .literal_option(index, payload, "event_id")?
+                        .map(|inner| self.read_hook_part(index, inner))
+                        .transpose()?,
                     moves: self.read_hook_moves(index, payload)?,
                 }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
@@ -2867,10 +2853,10 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(("HmacSha1", None)) => Digest::Sha1,
                     _ => return self.not_literal(index, inner.span, "digest"),
                 };
-                let signed_time = match self.literal_option(index, inner, "signed_time")? {
-                    Some(part) => Some(self.read_hook_part(index, part)?),
-                    None => None,
-                };
+                let signed_time = self
+                    .literal_option(index, inner, "signed_time")?
+                    .map(|part| self.read_hook_part(index, part))
+                    .transpose()?;
                 Ok(VerifierKind::RequestSignature {
                     digest,
                     prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
@@ -2968,21 +2954,13 @@ impl<'p, 'a> Reading<'p, 'a> {
         doors: &[Door],
         contracts: &[ModuleContract],
     ) -> Result<Vec<Door>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
-        let Some(replies) = value_of(module, "short_lived_replies") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(replies) else {
-            return self.not_literal(index, replies.span, "short_lived_replies");
-        };
+        let items = self.listed(index, "short_lived_replies")?;
         let mut made = Vec::new();
         for item in items {
-            let expires_after = match self.literal_option(index, item, "expires_after")? {
-                Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
-                None => None,
-            };
+            let expires_after = self
+                .literal_option(index, item, "expires_after")?
+                .map(|inner| self.literal_millis(index, inner).map(Milliseconds))
+                .transpose()?;
             let mark = ShortLived {
                 destroyed_by: self.optional_move(index, item, "destroyed_by")?,
                 expires_after,
@@ -3032,10 +3010,10 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_destination(&self, index: usize, payload: &'a Expr<'a>) -> Result<Destination, Refusal> {
-        let keeps_keys_for = match self.literal_option(index, payload, "keeps_keys_for")? {
-            Some(inner) => Some(Milliseconds(self.literal_millis(index, inner)?)),
-            None => None,
-        };
+        let keeps_keys_for = self
+            .literal_option(index, payload, "keeps_keys_for")?
+            .map(|inner| self.literal_millis(index, inner).map(Milliseconds))
+            .transpose()?;
         let status_query = match self.literal_option(index, payload, "status_query")? {
             Some(inner) => match text_of(inner) {
                 Some(path) => Some(StatusQuery {
@@ -3100,12 +3078,7 @@ impl<'p, 'a> Reading<'p, 'a> {
         let Some(module) = self.program().module(index) else {
             return Ok((Vec::new(), Vec::new()));
         };
-        let Some(modules) = value_of(module, "modules") else {
-            return Ok((Vec::new(), Vec::new()));
-        };
-        let Some(items) = list_items(modules) else {
-            return self.not_literal(index, modules.span, "modules");
-        };
+        let items = self.listed(index, "modules")?;
         let (mut made, mut hashes) = (Vec::new(), Vec::new());
         for item in items {
             let source_hash = self.literal_hash(index, item, "source_hash")?;
@@ -3195,15 +3168,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_converters(&mut self, index: usize) -> Result<Vec<Converter>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
-        let Some(converters) = value_of(module, "converters") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(converters) else {
-            return self.not_literal(index, converters.span, "converters");
-        };
+        let items = self.listed(index, "converters")?;
         let mut made = Vec::new();
         for item in items {
             let record = self.literal_name(index, item, "record")?;
@@ -3445,15 +3410,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_limits(&self, index: usize) -> Result<Vec<BundleLimit>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
-        let Some(limits) = value_of(module, "limits") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(limits) else {
-            return self.not_literal(index, limits.span, "limits");
-        };
+        let items = self.listed(index, "limits")?;
         let mut made = Vec::new();
         for item in items {
             let Some((form, Some(payload))) = constructor_of(item) else {
@@ -3506,15 +3463,7 @@ impl<'p, 'a> Reading<'p, 'a> {
     }
 
     fn read_templates(&self, index: usize) -> Result<Vec<TemplateUse>, Refusal> {
-        let Some(module) = self.program().module(index) else {
-            return Ok(Vec::new());
-        };
-        let Some(templates) = value_of(module, "templates") else {
-            return Ok(Vec::new());
-        };
-        let Some(items) = list_items(templates) else {
-            return self.not_literal(index, templates.span, "templates");
-        };
+        let items = self.listed(index, "templates")?;
         let mut made = Vec::new();
         for item in items {
             made.push(TemplateUse {

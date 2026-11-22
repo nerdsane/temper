@@ -165,10 +165,10 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
         }
         Value::Sum { variant, payload } => Value::Sum {
             variant: variant.clone(),
-            payload: match payload {
-                Some(payload) => Some(Box::new(renamed_value(payload, renaming, below.child())?)),
-                None => None,
-            },
+            payload: payload
+                .as_deref()
+                .map(|payload| renamed_value(payload, renaming, below.child()).map(Box::new))
+                .transpose()?,
         },
         Value::Bool(_)
         | Value::Int(_)

@@ -629,10 +629,10 @@ impl<'p, 'a> Checker<'p, 'a> {
                 (types, self.annotation(module, result, &mut held, below.child())?)
             }
             Signature::Plain { parameters, annotation } => {
-                let annotated = match annotation {
-                    Some(annotation) => Some(self.annotation(module, annotation, &mut held, below.child())?),
-                    None => None,
-                };
+                let annotated = annotation
+                    .as_ref()
+                    .map(|annotation| self.annotation(module, annotation, &mut held, below.child()))
+                    .transpose()?;
                 let mut types = Vec::new();
                 let (given, result) = match (&annotated, parameters.is_empty()) {
                     (Some(Ty::Oper(given, result)), false) => (given.clone(), (**result).clone()),

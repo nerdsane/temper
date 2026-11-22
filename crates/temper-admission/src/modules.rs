@@ -409,10 +409,10 @@ fn shape_of(
             for (variant, payload) in variants.iter() {
                 let within = nested(variant.as_str());
                 let within: Vec<&str> = within.iter().map(String::as_str).collect();
-                let payload = match payload {
-                    Some(payload) => Some(shape_of(payload, &within, answer, declared, below.child())?),
-                    None => None,
-                };
+                let payload = payload
+                    .as_ref()
+                    .map(|payload| shape_of(payload, &within, answer, declared, below.child()))
+                    .transpose()?;
                 cases.push((variant.as_str().to_string(), payload));
             }
             let name = declared_name(path);
