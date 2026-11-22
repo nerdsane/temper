@@ -2076,7 +2076,7 @@ impl NodeHolds {
 }
 
 /// Is this the actor of its app the runtime holds under the control actor's name?
-pub(crate) fn is_control_actor(running: Option<&RunningScope>) -> bool {
+pub fn is_control_actor(running: Option<&RunningScope>) -> bool {
     matches!(running, Some(RunningScope::Actor(actor)) if actor.scope().actor().as_str() == CONTROL_ACTOR)
 }
 
