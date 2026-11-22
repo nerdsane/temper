@@ -189,6 +189,74 @@ impl Red {
     }
 }
 
+/// The rule of red, at the push (focus, t-v2-red-rule-at-push): a scenario outside the suite claims only by its own
+/// red, a `RED.md` line or a plant (docs/VERIFICATION.md, "Red before green"), and a `RED.md` line counts only while
+/// the scenario's file is byte for byte what it was at the red's commit (`red_before`). A scenario whose every `RED.md`
+/// line names a commit where its file was other than it is now, or held no such file, and that no plant at the tip
+/// stands against, has a row that stays unmet whatever its seeds say, which until now nothing said. Each is a broken
+/// rule here, naming the file, the reds' commits and the tip, so the change that moved the file records the red again
+/// at a commit where the file is what it is now, or adds a plant that turns it red. A scenario none of whose IDs is
+/// SPEC's by dst (`promises/routes.txt`) claims nothing whatever its red, so it is not named. What the rest of the rule
+/// needs, the files it reaches the same up to its green and the plant caught, takes the ledger's results, so only the
+/// ledger judges that half.
+fn reds_that_count_for_nothing(root: &Path, tree: &Tree, decls: &[Decl]) -> Vec<String> {
+    let mut reds: HashMap<String, Vec<Red>> = HashMap::new();
+    for red in red_lines(root, tree).iter().filter_map(|line| parse_red(line)) {
+        reds.entry(red.scenario.clone())
+            .or_default()
+            .push(red.with_full_commit(root));
+    }
+    let tip = git_opt(root, &["rev-parse", "--short=10", "HEAD"]).unwrap_or_else(|| "HEAD".to_string());
+    let planted: BTreeSet<String> = plant::load(root, tree)
+        .into_iter()
+        .filter(|p| p.invariant.is_none())
+        .map(|p| p.check)
+        .collect();
+    let route_of = routes_in(root, tree);
+    let by_dst = |decl: &&Decl| decl.ids.iter().any(|id| route_of.get(id).is_some_and(|r| r == "dst"));
+    let claiming: BTreeSet<&str> = decls.iter().filter(by_dst).map(|decl| decl.check.as_str()).collect();
+    let mut judged = BTreeSet::new();
+    let mut broken = Vec::new();
+    for decl in decls
+        .iter()
+        .filter(|decl| decl.route == "dst" && !decl.file.starts_with(SUITE))
+    {
+        let Some(of_it) = reds.get(&decl.check) else {
+            continue;
+        };
+        if !judged.insert(decl.check.clone())
+            || planted.contains(&decl.check)
+            || !claiming.contains(decl.check.as_str())
+        {
+            continue;
+        }
+        let now = tree.read(root, &decl.file);
+        // A read at a commit comes through `git`, which trims what it prints, and the work tree's does not, so both
+        // are compared trimmed: a file that ends in a newline is otherwise never what it was at any commit.
+        let as_it_is = |red: &Red| {
+            let then = Tree::At(red.commit.clone()).read(root, &decl.file);
+            then.is_some() && then.as_deref().map(str::trim) == now.as_deref().map(str::trim)
+        };
+        if of_it.iter().any(as_it_is) {
+            continue;
+        }
+        let commits: Vec<&str> = of_it
+            .iter()
+            .map(|red| &red.commit[..red.commit.len().min(10)])
+            .collect();
+        broken.push(format!(
+            "{}: no red of {} counts: the file at the tip, {tip}, is not what it was at any red's commit ({}), so its \
+             row stays unmet; record its red again at a commit whose {} is the tip's, or add a plant that turns it \
+             red",
+            decl.file,
+            decl.check,
+            commits.join(", "),
+            decl.file
+        ));
+    }
+    broken
+}
+
 fn red_lines(root: &Path, tree: &Tree) -> Vec<String> {
     let files = tree.grep(root, "scenario=", &[":(glob)**/RED.md"]);
     let texts = files.iter().filter_map(|f| tree.read(root, f));
@@ -450,6 +518,7 @@ pub fn check_cmd() -> Result<bool> {
             broken.push(format!("a RED.md line needs scenario=, seed= and commit=: {line}"));
         }
     }
+    broken.extend(reds_that_count_for_nothing(&root, &tree, &decls));
 
     for dir in ["crates", "tools", "scenarios"] {
         for path in source_files(&root.join(dir), &root) {
@@ -982,6 +1051,7 @@ impl RedCases {
                 seeds_needed: 1,
                 twice_first: None,
                 stale: RefCell::new(HashMap::new()),
+                tip_plants: RefCell::new(None),
             },
             made: 0,
             ran: 0,
@@ -1107,8 +1177,45 @@ impl RedCases {
     }
 
     fn verdict(&mut self, commit: &str, verdict: &str) {
+        self.verdict_of(commit, "49-reads", verdict);
+    }
+
+    /// What the push rule (`reds_that_count_for_nothing`) names at the tip, of the scenario `it` in its own file and
+    /// `another` beside it, each covering an ID routed by dst: whether it names each, as `wanted` says it must.
+    fn expect_named(&mut self, what: &str, wanted: (bool, bool)) -> Result<()> {
+        self.at_tip()?;
+        let decl = |file: &str, check: &str| Decl {
+            file: file.to_string(),
+            check: check.to_string(),
+            route: "dst".to_string(),
+            ids: vec!["S-X-01".to_string()],
+            invariant: None,
+            owner: None,
+        };
+        let decls = [decl(OWN_FILE, "it"), decl(OTHER_SCENARIO, "another")];
+        let broken = reds_that_count_for_nothing(&self.history.root, &Tree::Work, &decls);
+        let names = |check: &str| {
+            broken
+                .iter()
+                .any(|line| line.contains(&format!("no red of {check} counts")))
+        };
+        for (check, named, wanted) in [("it", names("it"), wanted.0), ("another", names("another"), wanted.1)] {
+            if named != wanted {
+                let verdict = if wanted {
+                    "must be named, and was not"
+                } else {
+                    "must not be named, and was"
+                };
+                self.broken
+                    .push(format!("the push rule: when {what}, {check} {verdict}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn verdict_of(&mut self, commit: &str, check: &str, verdict: &str) {
         let lines = self.history.plants.entry(commit.to_string()).or_default();
-        lines.extend(PlantLine::parse(&format!("S-X-01/a-bug 49-reads {verdict} 0 0")));
+        lines.extend(PlantLine::parse(&format!("S-X-01/a-bug {check} {verdict} 0 0")));
     }
 
     fn expect_answer(&mut self, what: &str, (counts, stale): (bool, bool), wanted: (bool, bool)) {
@@ -1170,6 +1277,7 @@ impl RedCases {
             invariant: None,
             line: line.map(str::to_string),
             by: None,
+            seeds: None,
         };
         let found = self.history.plant(&plant);
         self.expect_answer(what, (found.caught(), found.stale), (caught, stale));
@@ -1710,6 +1818,54 @@ fn red_cases() -> Result<RedCases> {
     cases.builds()?;
     cases.expect("an edit's new red is no ancestor of its green", false)?;
 
+    // The rule's second form (`History::plant_red`): with no RED.md line, a plant at the tip caught against the
+    // scenario at a commit where its file is the tip's is its red; a miss, or a catch on another form of its file, is
+    // none.
+    cases.back_to(&said_red)?;
+    let plant = "check: it\nline: it failed\n\ndiff --git a/x b/x\n";
+    cases.commit(&[(OWN_RED, ""), ("plants/S-X-01/a-bug.patch", plant)])?;
+    let green = cases.builds()?;
+    cases.verdict_of(&green, "it", "missed");
+    cases.expect("no RED.md line, and its plant at the tip missed", false)?;
+    cases.verdict_of(&green, "it", "caught");
+    cases.expect("no RED.md line, and its plant at the tip was caught", true)?;
+    cases.passes(&[(OWN_FILE, EDITED)])?;
+    cases.expect(
+        "no RED.md line, and its plant was caught before its file changed",
+        false,
+    )?;
+
+    // The push rule (`reds_that_count_for_nothing`): a scenario whose every RED.md line names a commit where its file
+    // was other than at the tip is named, and only that one; a file that ends in a newline, unchanged since its red, is
+    // not (a read at a commit comes trimmed and the work tree's does not); a plant at the tip against it keeps it
+    // unnamed until the plant goes.
+    cases.back_to(&said_red)?;
+    let other_red = "scenarios/area/other/RED.md";
+    let another = cases.commit(&[
+        (OTHER_SCENARIO, "fn another() {}\n"),
+        ("promises/routes.txt", "S-X-01 dst\n"),
+    ])?;
+    let line = format!("scenario=another seed=1 commit={another} assertion=it failed\n");
+    cases.commit(&[(other_red, &line)])?;
+    cases.expect_named(
+        "each file, ending in a newline, is what it was at its red",
+        (false, false),
+    )?;
+    cases.passes(&[(OWN_FILE, EDITED)])?;
+    cases.expect_named("its file changed after its red", (true, false))?;
+    let plant = "check: it\nline: it failed\n\ndiff --git a/x b/x\n";
+    cases.commit(&[("plants/S-X-01/a-bug.patch", plant)])?;
+    cases.expect_named(
+        "its file changed after its red, and a plant at the tip stands against it",
+        (false, false),
+    )?;
+    git(&cases.history.root, &["rm", "--quiet", "plants/S-X-01/a-bug.patch"])?;
+    cases.commit(&[])?;
+    cases.expect_named(
+        "its file changed after its red, and its plant was deleted",
+        (true, false),
+    )?;
+
     cases.history.seeds_needed = 200;
     for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
         cases.back_to(&said_red)?;
@@ -1819,6 +1975,9 @@ struct Covering {
     judged_on: Option<u64>,
     twice_only_on: Option<u64>,
     red: Option<String>,
+    /// A plant in `plants/` at the tip, caught against this scenario on its line, that stands as its red when no
+    /// `RED.md` line counts (`History::plant_red`).
+    red_plant: Option<String>,
     green: Option<String>,
 }
 
@@ -1848,6 +2007,8 @@ struct History {
     seeds_needed: u64,
     twice_first: Option<u64>,
     stale: RefCell<HashMap<String, bool>>,
+    /// The plants in `plants/` at the tip they were read at, for `plant_red`.
+    tip_plants: RefCell<Option<(String, Vec<plant::Plant>)>>,
 }
 
 fn records_by_commit(state: &Path) -> HashMap<String, Vec<Record>> {
@@ -1974,6 +2135,7 @@ impl History {
                 .unwrap_or(u64::MAX),
             twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
             stale: RefCell::new(HashMap::new()),
+            tip_plants: RefCell::new(None),
         })
     }
 
@@ -2037,6 +2199,7 @@ impl History {
             judged_on: None,
             twice_only_on: None,
             red: None,
+            red_plant: None,
             green: None,
         }
     }
@@ -2103,7 +2266,10 @@ impl History {
         let fresh_pass = |(at, ok): (&String, bool)| ok && !self.stale_since("60-dst", at);
         let passes_now = |seed: u64| seed_answer(seed).is_some_and(fresh_pass);
         let red = green.and_then(|green| self.red_before(name, &decl.file, green, passes_now));
-        let shown = decl.invariant.is_some() || red.is_some();
+        let red_plant = green
+            .filter(|_| red.is_none())
+            .and_then(|_| self.plant_red(name, &decl.file));
+        let shown = decl.invariant.is_some() || red.is_some() || red_plant.is_some();
         // A suite invariant counts for its covers only on the seeds where it said it judged one or more events: a pass
         // on which it judged nothing is no evidence of what it covers.
         let judged_on = decl
@@ -2127,6 +2293,7 @@ impl History {
             judged_on,
             twice_only_on: answers.filter(|l| !l.twice).map(|l| l.repeated),
             red,
+            red_plant,
             green: green.cloned(),
         }
     }
@@ -2251,6 +2418,27 @@ impl History {
             .any(|l| l.assertion.contains(&red.seed))
     }
 
+    /// A scenario's red as a plant (the rule of red's second form, docs/VERIFICATION.md "Red before green"): a plant
+    /// in `plants/` at the tip whose check is the scenario, caught on its line by a run nothing it reads has changed
+    /// since, at a commit where the scenario's file is the tip's. It shows the scenario fails on the bug it is there to
+    /// catch, on the code as it stands, which is what a `RED.md` line shows of the code before it.
+    fn plant_red(&self, name: &str, file: &str) -> Option<String> {
+        let tip = self.commits.first()?;
+        if self.tip_plants.borrow().as_ref().is_none_or(|(at, _)| at != tip) {
+            let read = plant::load(&self.root, &Tree::At(tip.clone()));
+            *self.tip_plants.borrow_mut() = Some((tip.clone(), read));
+        }
+        let held = self.tip_plants.borrow();
+        let (_, plants) = held.as_ref()?;
+        let mut of_it = plants.iter().filter(|p| p.check == name && p.invariant.is_none());
+        of_it.find_map(|p| {
+            let state = self.plant(p);
+            let at = state.commit.as_deref().filter(|_| state.caught())?;
+            self.same_file(file, at, tip)
+                .then(|| format!("plants/{}/{}", p.id, p.name))
+        })
+    }
+
     fn plant(&self, plant: &plant::Plant) -> PlantState {
         let key = format!("{}/{}", plant.id, plant.name);
         let is_it = |l: &&PlantLine| l.key == key && l.check == plant.check;
@@ -2291,6 +2479,7 @@ fn suite_cases() -> (usize, Vec<String>) {
         judged_on: None,
         twice_only_on: None,
         red: None,
+        red_plant: None,
         green: None,
     };
     let plant = |invariant: Option<&str>, verdict: &str, by: Option<&str>| PlantState {
@@ -2549,9 +2738,12 @@ impl Ledger {
                         ", a suite invariant: no red asked, {caught} plant of this row against it"
                     ));
                 } else if check.route == "dst" {
-                    match (&check.red, &check.green) {
-                        (Some(red), Some(green)) => {
+                    match (&check.red, &check.red_plant, &check.green) {
+                        (Some(red), _, Some(green)) => {
                             line.push_str(&format!(", red {} before green {}", short(red), short(green)));
+                        }
+                        (None, Some(plant), Some(green)) => {
+                            line.push_str(&format!(", red by its plant {plant}, green {}", short(green)));
                         }
                         _ => line.push_str(", no red before green"),
                     }
@@ -2590,7 +2782,7 @@ impl Ledger {
                     .iter()
                     .map(|c| {
                         format!(
-                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"judged_on\":{},\"twice_only_on\":{},\"red\":{},\"green\":{}}}",
+                            "{{\"check\":{},\"invariant\":{},\"route\":{},\"ran\":{},\"failing\":{},\"counts\":{},\"answer\":{},\"stale\":{},\"red_seed\":{},\"last_pass\":{},\"seeds\":{},\"judged_on\":{},\"twice_only_on\":{},\"red\":{},\"red_plant\":{},\"green\":{}}}",
                             quote(&c.name),
                             or_null(&c.invariant),
                             quote(&c.route),
@@ -2605,6 +2797,7 @@ impl Ledger {
                             c.judged_on.map_or("null".to_string(), |n| n.to_string()),
                             c.twice_only_on.map_or("null".to_string(), |n| n.to_string()),
                             or_null(&c.red),
+                            or_null(&c.red_plant),
                             or_null(&c.green),
                         )
                     })

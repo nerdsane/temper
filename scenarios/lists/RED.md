@@ -99,3 +99,56 @@ scenario=a_node_says_its_index_passes seed=0 commit=9b3c4075b28dab81527489e18ee8
 Seeds 1 and 2 of the scenario's earlier form, five starts, failed the same way at main 3c86d2ed29 (60-dst on box
 anopqear8xq5pqdb7htq6, v2-baseline's landing gate, 22 Nov: 11 and 14 commits kept before the latest checkpoint), as the
 line at b7ee628462 did. That form is the one this line replaces, and its fix is this landing's (DST-FINDINGS 255).
+
+## A pass after a restart takes every wait up again on seeds past 0-7 (S-READ-04, main's red, v2-index2's)
+
+At main 3534a1342c the plant tool's clean run of a_pass_after_a_restart_asks_only_what_moved on checks/dst-seeds' 200
+seeds fails seeds 107, 110 and 114 (box jx22944lidtwyptd6wqhb, 22 Nov, v2-dst-claims), each on the class c989007c26
+fixed for seeds 0-7: after start 1, with no move since the last, a pass takes up all five waits again, their epochs
+moving on by two or three. `temper-v2 dst a_pass_after_a_restart_asks_only_what_moved --seed <n>` at that commit
+printed these lines. Owner: v2-index2 (focus-temper-v2, a Forum post).
+
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=107 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 20106: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-107-0 (epoch Some(2) to Some(4)), rw-107-1 (epoch Some(2) to Some(4)), rw-107-2 (epoch Some(2) to Some(4)), rw-107-3 (epoch Some(2) to Some(4)), rw-107-4 (epoch Some(2) to Some(4))
+
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=110 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 26093: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-110-0 (epoch Some(2) to Some(5)), rw-110-1 (epoch Some(3) to Some(5)), rw-110-2 (epoch Some(3) to Some(5)), rw-110-3 (epoch Some(3) to Some(5)), rw-110-4 (epoch Some(2) to Some(4))
+
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=114 commit=3534a1342c149172c188e32c0a508b84306bfdde owner=v2-index2 assertion=transition 20485: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-114-0 (epoch Some(2) to Some(4)), rw-114-1 (epoch Some(2) to Some(4)), rw-114-2 (epoch Some(2) to Some(4)), rw-114-3 (epoch Some(2) to Some(4)), rw-114-4 (epoch Some(2) to Some(4))
+
+## Three lists scenarios fail on a clean tree past the seeds they were fixed on (S-READ-02, U-SOURCE-01, S-WORK-04)
+
+At dstc-combo c3f2de2070 (on main 8acec83d45) v2-dst-claims ran each of these three scenarios on all 200 of
+checks/dst-seeds' seeds on the clean tree (box 8m9cqv9bauiahzuobwec7, 22 Nov), and `temper-v2 dst <scenario> --seed
+<n>` at that commit printed the lines below, the first three red seeds of each. lists_match_single_reads fails seeds
+54, 76, 81, 86, 100 and 138, each with the list never catching up with the single reads after the faults end: the class
+6f351c5805 (finding 238) fixed for seeds 0-7, DST-FINDINGS 262, owner v2-index2. Its file changed in the merge of main
+0bd69c0a28, so its lines were recorded again at that merge, ed139a40e7 (box pdpaul1od0otn8xtlqksu, 22 Nov), where it
+fails seeds 54, 76, 100, 121, 126, 136, 138 and 186 of the 200, by the same assertion. a_pinned_ref_names_one_commit failed
+seed 180 only there, where a pinned ref naming a commit's id cut short was answered 503 by the runtime instead of being
+refused malformed_source: DST-FINDINGS 261, which v2-kernel's combo (77e1f89be6) closed. That combo also gave the
+scenario a new assertion, and at dstc-combo 80ac4f485d, whose code is main 77e1f89be6's, it fails 27 of the 200 seeds
+(17, 23, 26, 37, 42, 65, 82, 85, 87, 91, 96, 115, 120, 121, 124, 128, 131, 138, 141, 143, 148, 168, 169, 170, 185, 190,
+192) on "a whole pinned ref's deploy was not told its proposal and its ref", seeds 17 and 23 the same at main itself
+(box b5mi6ab88wbq5hjm4mgba): DST-FINDINGS 277, owner v2-kernel (focus-temper-v2, a Forum post). Its lines below
+are `temper-v2 dst` at 80ac4f485d. a_wait_answers_the_move_it_waits_for fails seeds 52 and 115, where
+a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. A plant of a scenario that is red on the clean tree
+cannot be caught, so each plant below waits out of plants/ until the push that makes its scenario green on all 200
+seeds, which puts it back (focus-temper-v2, a Forum post):
+plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
+plant waiting: U-SOURCE-01/a-branch-reads-as-a-pin (a_pinned_ref_names_one_commit).
+plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
+
+scenario=lists_match_single_reads seed=54 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=76 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 603003: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-59", ""), ("lw-76-60", ""), ("lw-76-61", "")] behind after round 23
+
+scenario=lists_match_single_reads seed=100 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 252204: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-100-35", ""), ("lw-100-55", ""), ("lw-100-57", ""), ("lw-100-63", ""), ("lw-100-64", ""), ("lw-100-66", "")] behind after round 23
+
+scenario=a_pinned_ref_names_one_commit seed=17 commit=80ac4f485da1c22ae1ccc6a80833d249771f4b6a owner=v2-kernel assertion=transition 21362: a whole pinned ref's deploy was not told its proposal and its ref git https://git.tensorlake.ai/project_p/sourced app 5e1f0c9a3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f: {"bundle":"b0440121384fbf413c242ca068750e58e9604a49e06d0974e3cc6e2552d10f5d","position":3,"nodes_confirmed":false,"chain_head":"7cc3897f80b82b7cad5221fe9c56467421adff1fb4aba9ba1814cc7bcdbb26ea"}
+
+scenario=a_pinned_ref_names_one_commit seed=23 commit=80ac4f485da1c22ae1ccc6a80833d249771f4b6a owner=v2-kernel assertion=transition 9506: a whole pinned ref's deploy was not told its proposal and its ref git https://git.tensorlake.ai/project_p/sourced app 5e1f0c9a3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f: {"bundle":"b0440121384fbf413c242ca068750e58e9604a49e06d0974e3cc6e2552d10f5d","position":3,"nodes_confirmed":true,"chain_head":"83acfaec97a96e13966ed4c7955baad5971d2028bf19d8787340ae0362cc677b"}
+
+scenario=a_pinned_ref_names_one_commit seed=26 commit=80ac4f485da1c22ae1ccc6a80833d249771f4b6a owner=v2-kernel assertion=transition 37839: a whole pinned ref's deploy was not told its proposal and its ref git https://git.tensorlake.ai/project_p/sourced app 5e1f0c9a3b7d2e4f6a8c0b1d3e5f7a9c2b4d6e8f: {"bundle":"b0440121384fbf413c242ca068750e58e9604a49e06d0974e3cc6e2552d10f5d","position":5,"nodes_confirmed":false,"chain_head":"2d8e1154f1cb3a93e1c873c5aee7ea7305bdbe1fce3f5de7cbfe267f323f421c"}
+
+scenario=a_wait_answers_the_move_it_waits_for seed=52 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 34781: the wait on ww-52-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-52-quiet","position":1,"chain_head":"261b0218b19824f5c24bfeb8dfa6496f45328c329d26b6a11c7156fd449301a0","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":2243069,"lapses":1,"pokes":0,"status":"Lapsed","updated":2273969}}
+
+scenario=a_wait_answers_the_move_it_waits_for seed=115 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 32766: the wait on ww-115-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-115-quiet","position":1,"chain_head":"f05dddc579a996ef2d1642eeea1dbdbafc45285515aac6f94d35ffaacdc0815d","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":748714,"lapses":1,"pokes":0,"status":"Lapsed","updated":778933}}

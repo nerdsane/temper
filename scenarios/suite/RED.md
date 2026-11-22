@@ -958,26 +958,6 @@ every seed tried, so no seed asks the plant's case, a follow-on whose commit nam
 iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
 the plant set (focus-temper-v2, a Forum post).
 
-The same push's plants include plants/S-WORK-03/a-wake-of-an-unloaded-actor-is-dropped.patch (v2-dst-claims',
-`due_armings_end_with_nothing_asking`), which the plant runner reads as missed at 7bab6a179a and caught at the base
-7314531e30. The judge does not hide it: the plant breaks it on follow-ons seeds 4 and 5 at both, where an actor the
-storm unloaded holds a due arming, and seeds 0-3 never ask that case (a probe of the judge at 7bab6a179a, DST-FINDINGS
-251). The runner judges a storm plant on the first four seeds the clean tree passes (checks/plant-clean-seeds): 0, 3, 4
-and 5 at the base, where 251 failed seeds 1 and 2, and 0-3 once its fix made them pass. Owner: v2-dst-claims; reach by
-v2-dst-sim. The general rule, a plant naming the seeds that reach its case, is v2-dst-claims' follow-on
-(focus-temper-v2, a Forum post).
-
-## 81-lines-and-packages: the implementation over its line budget (main's, v2-index2 cutting it)
-
-checks/81-lines-and-packages is red on main at 3c86d2ed29 (22 Nov): the implementation (what a node runs and admission,
-lines that hold a token) is 91568 against a budget below 91537. The overage is main's, and v2-index2 is cutting it. A
-change lands with a net of 0 or less on that count: the combo of rr3, W-43 and the status wait's fix (decision 221) adds
-30 (W-43 +2, the status wait +28, rr3 +0) and takes 30 out of temper-quint's lowering, where `own_id` and `sender` go
-the context forms' one way, so it leaves 91568 as it found it. Until the cut, 81 is this known red at both trees of a
-compare, with the implementation's count the one number that moves.
-
-check=81-lines-and-packages commit=3c86d2ed29 lines="the implementation's 91568 is not below 91537"
-
 ## 61-no-unrun-code: no verdict on a box, and past a box's hour (v2-dst-claims)
 
 checks/61-no-unrun-code can give no verdict on a Tensorlake box: the 14 serve and vault checks it runs say "docker is
