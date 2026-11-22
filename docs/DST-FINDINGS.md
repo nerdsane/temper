@@ -2526,3 +2526,33 @@ Each entry's row is in audit G.
   a Forum post) lets the plant name seeds that reach its case, judged beside the clean seeds, once a reach run at
   main says which seeds place the race. The clock-back schedule placing nothing is its own red, with v2-dst-seams' lines
   in scenarios/suite/RED.md.
+
+## 277. A deploy retried under its own key was answered as another request's deploy, so it never heard its proposal
+
+- **Scenario:** `a_pinned_ref_names_one_commit` (`scenarios/lists/sources.rs`, U-SOURCE-01, decision 190), its journaled
+  case: a signed deploy of a whole pinned ref, read back by its proposal's position.
+- **Found at:** main 77e1f89be6, on 27 of 200 seeds (17 23 26 37 42 65 82 85 87 91 96 115 120 121 124 128 131 138 141
+  143 148 168 169 170 185 190 192; v2-dst-claims, box b5mi6ab88wbq5hjm4mgba): "a whole pinned ref's deploy was not told
+  its proposal and its ref", the answer done at position 3 with no `proposal` and no `source`.
+- **Cause:** `Api::heard_pointer_of_proposal` (temper-api) answers a request whose bundle the pointer already names
+  straight from the deploy's answer, with no proposal: decision 190's answer to a bundle another request deployed. A
+  request's own retry got that answer too. Under the faults an earlier try under the same key proposed, admitted and
+  deployed, and its answer was lost; the next try, from `asked`'s asks (seed 17: eight 503s, then the answer) or inside
+  one ask from the front's own tries under the same key (seed 23, `begin_tries`), found the pointer at its own bundle.
+  A probe printing each ask's answer (box 91cmsnhb7o23fykqiq54i) saw both. Seeds 0-5 and 180, the gate's, all pass.
+- **Wrong:** the API. A retry under the same key must hear the first try's answer, so a client whose answer was lost
+  could never read its proposal back.
+- **Fixed:** the control actor's `ControlRequest::ProposedUnder`, a read that journals nothing: the latest proposal this
+  principal journaled under one of the request's own keys, its first proposal's and one for each it made again after an
+  admission ended unknown (attempts 0 to `PROPOSALS_OF_ONE_REQUEST`, which the decoder bounds). The API asks it when the
+  pointer names the bundle: a proposal found is the retry's own; `NoSuchProposal` keeps decision 190's answer; anything
+  else is unavailable. The journaled case now asks its deploy again under its key (the same proposal and ref), has a
+  second person send it under the first's key (no proposal), and proposes the deployed bundle under another key (no
+  proposal), so each path runs on every seed. A first cut asked attempts 0 to 3 only; seed 92 at b0af0ab4c8 showed a
+  proposal made under attempt 4.
+- **Plants:** `plants/U-SOURCE-01/a-retry-hears-no-proposal.patch` (the API answers a retry as another's deploy),
+  `a-proposal-lookup-ignores-the-key.patch` and `a-proposal-lookup-ignores-the-principal.patch` (the lookup by the
+  principal alone, or by the keys alone).
+- **Gate:** box tqaknn8n43oe2ky3sv2u3, all 200 seeds of `checks/dst-seeds`: main 77e1f89be6 red on the 27 above; the
+  fix at 77cb9bf23d green on all 200; each plant red on all of seeds 0-19 (the retry plant at b0af0ab4c8 on seed 17 by
+  the first deploy's own line, its faults losing the answer as at main, and by its own line on the other 19).
