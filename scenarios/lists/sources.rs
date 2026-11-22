@@ -193,10 +193,21 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
 }
 
+/// The waits app's statement that its person reads waits, and what the journaled case adds after it: its person may read
+/// the app's proposals, which nothing permits in the waits app itself (S-POLICY-02).
+const READS_WAITS: &str = r#"what: ReadsOf({ record: "Wait", fields: AllFields }), when: Always },"#;
+const READS_PROPOSALS: &str = "
+    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
+
 /// A whole pinned ref beside its own claim, proposed signed by the person of an app the run made, its bundle's record
-/// in the app's place: the deploy's answer names the ref, and so does the proposal read back by its position.
+/// in the app's place: the deploy's answer names the ref, and so does the proposal read back by its position, which the
+/// app's version permits its person.
 fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let fixture = apps::waits().map_err(|why| failure_of(run, why))?;
+    let fixture = apps::waits_edited(|text| {
+        text.contains(READS_WAITS)
+            .then(|| text.replacen(READS_WAITS, &format!("{READS_WAITS}{READS_PROPOSALS}"), 1))
+    })
+    .map_err(|why| failure_of(run, why))?;
     let Some(made) = run.made.first().cloned() else {
         return Err(failure_of(run, "nothing tested: the run made no tenant".to_owned()));
     };
