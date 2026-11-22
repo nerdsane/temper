@@ -1271,6 +1271,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
             "is_platform" => Some(Ir::CallerIs(CallerKind::Platform)),
             "is_anonymous" => Some(Ir::CallerIs(CallerKind::Anonymous)),
             "acting_for" => Some(Ir::Context(Context::ActingFor)),
+            "own_id" => Some(Ir::OwnId),
+            "sender" => Some(Ir::Sender),
             _ => cause_named(named).map(Ir::CausedBy),
         };
         if let Some(made) = context_form {
@@ -1281,26 +1283,10 @@ impl<'p, 'a> Lowering<'p, 'a> {
             if !matches!(of, Held::Context) {
                 return self.refuse_named(module, span, Reason::WholeContextRead, named);
             }
-            return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
-        }
-        if named == "own_id" {
-            let [of] = arguments else {
-                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
-            };
-            let of = self.lower(module, of, env, below.child())?;
-            if !matches!(of, Held::Context) {
-                return self.refuse_named(module, span, Reason::WholeContextRead, named);
-            }
-            if !self.own_id_readable {
+            if named == "own_id" && !self.own_id_readable {
                 return self.refuse_named(module, span, Reason::OwnIdRead, named);
             }
-            return Ok(Some(Held::Value(self.node(
-                module,
-                span,
-                Ir::OwnId,
-                Shape::Plain,
-                &[],
-            )?)));
+            return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
         }
         // The parent's id, as the kernel reads it: the one loader's checks take it only as the key of a lookup of the
         // parent's table or as an intent's target, so no field, answer or comparison reads it (decision 204 (c)).
@@ -1313,22 +1299,6 @@ impl<'p, 'a> Lowering<'p, 'a> {
             }
             let made = Ir::Unary(UnaryOp::ParentOf, Box::new(Ir::OwnId));
             return Ok(Some(Held::Value(self.node(module, span, made, Shape::Plain, &[])?)));
-        }
-        if named == "sender" {
-            let [of] = arguments else {
-                return self.refuse_named(module, span, Reason::WrongArgumentCount, named);
-            };
-            let of = self.lower(module, of, env, below.child())?;
-            if !matches!(of, Held::Context) {
-                return self.refuse_named(module, span, Reason::WholeContextRead, named);
-            }
-            return Ok(Some(Held::Value(self.node(
-                module,
-                span,
-                Ir::Sender,
-                Shape::Plain,
-                &[],
-            )?)));
         }
         if named == "agent_kind_is" {
             let [of, kind] = arguments else {
