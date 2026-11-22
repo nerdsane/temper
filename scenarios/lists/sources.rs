@@ -176,7 +176,9 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
             None => {
                 return Err(failure_of(
                     run,
-                    format!("{what} was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"),
+                    format!(
+                        "{what} was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"
+                    ),
                 ));
             }
         }
@@ -196,7 +198,9 @@ fn refs_judged(run: &mut Run, seed: u64) -> Result<(), Failure> {
         Some(_) => Ok(()),
         None => Err(failure_of(
             run,
-            format!("a whole pinned ref beside its own claim was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"),
+            format!(
+                "a whole pinned ref beside its own claim was told no end at any front, asked {ASKS} times under the faults and {ASKS} once quiet"
+            ),
         )),
     }
 }
