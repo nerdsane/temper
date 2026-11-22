@@ -667,7 +667,7 @@ impl<'p, 'a> Lowering<'p, 'a> {
             .collect::<Result<Vec<_>, _>>()?;
         let shape = match op {
             ManyOp::MakeList => Shape::Items(Box::new(shared(lowered.iter()))),
-            _ => Shape::Plain,
+            ManyOp::And | ManyOp::Or | ManyOp::MakeSet => Shape::Plain,
         };
         let parts: Vec<&Lowered> = lowered.iter().collect();
         self.many_node(module, span, op, &parts, shape)

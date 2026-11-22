@@ -628,11 +628,11 @@ impl<'a> FormatText<'a> {
     }
 
     fn holds_text(&self, action: Option<(&Name, &Name)>, expr: &Expr) -> bool {
-        subexpressions(expr).any(|current| match current {
-            Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. } => true,
-            Expr::Field { record, field, .. } => self.fields.contains(&(record, field)),
-            Expr::Input(key) => action.is_some_and(|(record, name)| self.inputs.contains(&(record, name, key))),
-            _ => false,
+        subexpressions(expr).any(|current| {
+            matches!(current, Expr::Format { .. } | Expr::Digest(_) | Expr::Calendar { .. })
+                || matches!(current, Expr::Field { record, field, .. } if self.fields.contains(&(record, field)))
+                || matches!(current, Expr::Input(key)
+                    if action.is_some_and(|(record, name)| self.inputs.contains(&(record, name, key))))
         })
     }
 }
@@ -1191,18 +1191,21 @@ fn check_field_value(app: &App, action: &Action, field: &Field, value: &Expr) ->
     if !field.server_derived {
         return Ok(());
     }
-    let from_caller = subexpressions(value).any(|current| match current {
-        Expr::Input(key) => action
-            .input
-            .key(key)
-            .is_some_and(|found| matches!(found.source, InputSource::Caller)),
-        Expr::Field {
-            record, field: read, ..
-        } => {
-            let derived = app.record(record).and_then(|found| found.field(read));
-            !derived.is_some_and(|read_field| read_field.server_derived)
+    let from_caller = subexpressions(value).any(|current| {
+        if let Expr::Input(key) = current {
+            return action
+                .input
+                .key(key)
+                .is_some_and(|found| matches!(found.source, InputSource::Caller));
         }
-        _ => false,
+        if let Expr::Field {
+            record, field: read, ..
+        } = current
+        {
+            let derived = app.record(record).and_then(|found| found.field(read));
+            return !derived.is_some_and(|read_field| read_field.server_derived);
+        }
+        false
     });
     refuse_if(
         (Kind::Action, &action.name),

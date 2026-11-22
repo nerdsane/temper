@@ -215,9 +215,13 @@ pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
 }
 
 fn inputs_read(expr: &Expr) -> BTreeSet<&Name> {
-    subexpressions(expr)
-        .filter_map(|one| if let Expr::Input(key) = one { Some(key) } else { None })
-        .collect()
+    let mut found = BTreeSet::new();
+    for one in subexpressions(expr) {
+        if let Expr::Input(key) = one {
+            found.insert(key);
+        }
+    }
+    found
 }
 
 pub fn personal_inputs<'a>(app: &'a App, action: &'a Action) -> BTreeSet<&'a Name> {
