@@ -175,17 +175,16 @@ pub fn links_from_reply(reply: &[u8]) -> Result<Option<Vec<Link>>, MachineError>
             .into());
         }
     }
-    let mut links = Vec::new();
-    for _ in 0..reader.number()? {
+    let links = reader.many(|reader| {
         let position = reader.number()?;
         let previous = reader.bytes()?;
         let sealed = reader.bytes()?;
-        links.push(Link {
+        Ok(Link {
             position,
             previous,
             sealed,
-        });
-    }
+        })
+    })?;
     reader.finished()?;
     Ok(Some(links))
 }

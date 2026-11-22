@@ -54,8 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_position, put_text,
-    read_position, read_value, write, write_value,
+    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_option, put_position,
+    put_text, read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
@@ -426,23 +426,22 @@ impl ListReply {
         let mut reader = Reader::over(bytes);
         let reply = match Said::of(reader.byte()?) {
             Some(Said::Listed) => {
-                let mut rows = Vec::new();
-                for _ in 0..reader.number()? {
+                let rows = reader.many(|reader| {
                     let actor = reader.text()?;
                     let id = reader.text()?;
                     let position = reader.number()?;
                     let head = reader.bytes()?;
-                    let Value::Record(fields) = read_value(&mut reader)? else {
+                    let Value::Record(fields) = read_value(reader)? else {
                         return Err(malformed("a listed row's fields"));
                     };
-                    rows.push(ListedRow {
+                    Ok(ListedRow {
                         actor,
                         id,
                         position,
                         head,
                         fields: fields.into_entries().into_iter().collect(),
-                    });
-                }
+                    })
+                })?;
                 let next = read_optional_bytes(&mut reader)?;
                 let count = read_position(&mut reader)?;
                 let index_at = read_position(&mut reader)?;
@@ -469,7 +468,7 @@ fn malformed(reading: &'static str) -> InputError {
 }
 
 fn read_optional_bytes(reader: &mut Reader<'_>) -> Result<Option<Vec<u8>>, InputError> {
-    Ok(if reader.present()? { Some(reader.bytes()?) } else { None })
+    reader.optional(Reader::bytes)
 }
 
 /// Something that may be absent, as the log writes one: a byte saying whether it is there, then it, as `put` writes it.
@@ -614,10 +613,7 @@ impl Filter {
         let below = depth.deeper()?;
         Ok(match reader.byte()? {
             tag @ (b'&' | b'|') => {
-                let mut all = Vec::new();
-                for _ in 0..reader.number()? {
-                    all.push(Self::read(reader, below.child())?);
-                }
+                let all = reader.many(|reader| Self::read(reader, below.child()))?;
                 if tag == b'&' {
                     Self::Every(all)
                 } else {
@@ -632,10 +628,7 @@ impl Filter {
             },
             b'i' => {
                 let field = reader.text()?;
-                let mut among = Vec::new();
-                for _ in 0..reader.number()? {
-                    among.push(Literal::read(reader)?);
-                }
+                let among = reader.many(Literal::read)?;
                 Self::Within { field, among }
             }
             b's' => Self::Contains {
@@ -761,11 +754,10 @@ impl ListAsked {
         let principal = reader.read()?;
         let record = reader.name()?;
         let filter = read_filter(&mut reader)?;
-        let mut order = Vec::new();
-        for _ in 0..reader.number()? {
+        let order = reader.many(|reader| {
             let field = reader.text()?;
-            order.push((field, reader.byte()? == 1));
-        }
+            Ok((field, reader.byte()? == 1))
+        })?;
         let top = reader.number()?;
         let after = read_optional_bytes(&mut reader)?;
         let count = reader.byte()? == 1;
@@ -844,15 +836,14 @@ impl ActorRows {
         let position = reader.number()?;
         let epoch = reader.number()?;
         let head = reader.bytes()?;
-        let mut records = Vec::new();
-        for _ in 0..reader.number()? {
+        let records = reader.many(|reader| {
             let record = reader.name()?;
             let id = reader.id()?;
-            let Value::Record(fields) = read_value(&mut reader)? else {
+            let Value::Record(fields) = read_value(reader)? else {
                 return Err(malformed("a row's fields"));
             };
-            records.push((record, id, fields.into_entries().into_iter().collect()));
-        }
+            Ok((record, id, fields.into_entries().into_iter().collect()))
+        })?;
         reader.finished()?;
         Ok(Self {
             actor,
@@ -1163,13 +1154,7 @@ fn cursor_of(key: &[Option<Value>], id: &str) -> Result<Vec<u8>, InputError> {
     let mut out = Vec::new();
     put_count(key.len(), &mut out);
     for value in key {
-        match value {
-            Some(value) => {
-                out.push(1);
-                write_value(value, &mut out)?;
-            }
-            None => out.push(0),
-        }
+        put_option(value.as_ref(), &mut out, write_value)?;
     }
     put_text(id, &mut out)?;
     Ok(out)
@@ -1177,14 +1162,7 @@ fn cursor_of(key: &[Option<Value>], id: &str) -> Result<Vec<u8>, InputError> {
 
 fn read_cursor(bytes: &[u8]) -> Result<(Vec<Option<Value>>, String), InputError> {
     let mut reader = Reader::over(bytes);
-    let mut key = Vec::new();
-    for _ in 0..reader.number()? {
-        key.push(if reader.present()? {
-            Some(read_value(&mut reader)?)
-        } else {
-            None
-        });
-    }
+    let key = reader.many(|reader| reader.optional(read_value))?;
     let id = reader.text()?;
     reader.finished()?;
     Ok((key, id))
@@ -1397,11 +1375,10 @@ impl MoveMachine {
         if reader.byte()? != Said::Behind.byte() {
             return Err(MachineError(String::from("no list of actors")));
         }
-        let mut listed = Vec::new();
-        for _ in 0..reader.number()? {
+        let listed = reader.many(|reader| {
             let actor = reader.text()?;
-            listed.push((actor, StoredAt::of(reader.number()?, reader.number()?)));
-        }
+            Ok((actor, StoredAt::of(reader.number()?, reader.number()?)))
+        })?;
         reader.finished()?;
         let app = self.table.app().clone();
         let view = self.index_view(txn)?;
@@ -1720,8 +1697,7 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
         Some(Said::PassFeed) => true,
         _ => return Err(MachineError(String::from("no feed"))),
     };
-    let mut fed = Vec::new();
-    for _ in 0..reader.number()? {
+    let fed = reader.many(|reader| {
         let listed = if from_a_pass {
             let actor = reader.text()?;
             Some((actor, StoredAt::of(reader.number()?, reader.number()?)))
@@ -1734,8 +1710,8 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
         } else {
             None
         };
-        fed.push((listed, rows));
-    }
+        Ok((listed, rows))
+    })?;
     reader.finished()?;
     Ok(fed)
 }

@@ -275,10 +275,7 @@ impl DoorRequest {
         let destination = reader.name()?;
         let method = DoorMethod::from_tag(reader.byte()?)?;
         let path = reader.text()?;
-        let mut headers = Vec::new();
-        for _ in 0..reader.number()? {
-            headers.push((reader.text()?, reader.text()?));
-        }
+        let headers = reader.many(|reader| Ok((reader.text()?, reader.text()?)))?;
         Ok(Self {
             destination,
             method,
@@ -452,9 +449,8 @@ pub(crate) fn read_place(reader: &mut Reader<'_>) -> Result<u32, InputError> {
 
 /// Reads the form [`put_door_journal`] writes.
 pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry>, InputError> {
-    let mut journal = Vec::new();
-    for _ in 0..reader.number()? {
-        journal.push(match reader.byte()? {
+    let journal = reader.many(|reader| {
+        Ok(match reader.byte()? {
             b's' => DoorEntry::Started {
                 key: reader.text()?,
                 place: read_place(reader)?,
@@ -471,8 +467,8 @@ pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry
                     reading: "what a commit journals of a door call",
                 });
             }
-        });
-    }
+        })
+    })?;
     Ok(journal)
 }
 
@@ -644,22 +640,20 @@ pub(crate) fn put_modules(asked: &[AskedModule], journal: &[ModuleEntry], out: &
 
 /// Reads the form [`put_modules`] writes.
 pub(crate) fn read_modules(reader: &mut Reader<'_>) -> Result<(Vec<AskedModule>, Vec<ModuleEntry>), InputError> {
-    let mut asked = Vec::new();
-    for _ in 0..reader.number()? {
-        asked.push(AskedModule {
+    let asked = reader.many(|reader| {
+        Ok(AskedModule {
             key: reader.text()?,
             record: reader.id()?,
-        });
-    }
-    let mut journal = Vec::new();
-    for _ in 0..reader.number()? {
-        journal.push(ModuleEntry {
+        })
+    })?;
+    let journal = reader.many(|reader| {
+        Ok(ModuleEntry {
             key: reader.text()?,
             module: reader.name()?,
             ended: ModuleEnded::read(reader)?,
             instructions: Count(reader.number()?),
-        });
-    }
+        })
+    })?;
     Ok((asked, journal))
 }
 

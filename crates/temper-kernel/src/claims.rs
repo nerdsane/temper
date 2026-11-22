@@ -812,10 +812,7 @@ impl GrantedMove {
             .into());
         };
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
-        let mut grants = Vec::new();
-        for _ in 0..reader.number()? {
-            grants.push(ClaimId::of_digest(reader.text()?));
-        }
+        let grants = reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)))?;
         reader.finished()?;
         Ok(Self { request, grants })
     }

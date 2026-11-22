@@ -340,11 +340,7 @@ pub(crate) fn put_position(position: Option<u64>, out: &mut Vec<u8>) {
 }
 
 pub(crate) fn read_position(reader: &mut Reader<'_>) -> Result<Option<u64>, InputError> {
-    if reader.present()? {
-        Ok(Some(reader.number()?))
-    } else {
-        Ok(None)
-    }
+    reader.optional(Reader::number)
 }
 
 /// A row or a request being read, front to back.
@@ -418,6 +414,30 @@ impl<'a> Reader<'a> {
             _ => Err(malformed("a stored yes or no")),
         }
     }
+
+    /// A thing that may be missing, as [`put_option`] writes it: a yes or no, then the thing, read by `read`.
+    pub(crate) fn optional<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, InputError>,
+    ) -> Result<Option<T>, InputError> {
+        if self.present()? {
+            read(self).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// A list, as [`put_count`] and its items write it: a count, then each item, read by `read`.
+    pub(crate) fn many<T>(
+        &mut self,
+        mut read: impl FnMut(&mut Self) -> Result<T, InputError>,
+    ) -> Result<Vec<T>, InputError> {
+        let mut items = Vec::new();
+        for _ in 0..self.number()? {
+            items.push(read(self)?);
+        }
+        Ok(items)
+    }
 }
 
 /// One value's form, as a whole row's or a request's fields use it.
@@ -430,12 +450,16 @@ pub(crate) fn read_value(reader: &mut Reader<'_>) -> Result<Value, InputError> {
     reader.read()
 }
 
-/// A value that may be missing: a yes or no, then the value.
-pub(crate) fn write_optional(value: Option<&Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
+/// A thing that may be missing: a yes or no, then the thing, put by `put`.
+pub(crate) fn put_option<T, E>(
+    value: Option<T>,
+    out: &mut Vec<u8>,
+    put: impl FnOnce(T, &mut Vec<u8>) -> Result<(), E>,
+) -> Result<(), E> {
     match value {
         Some(value) => {
             out.push(1);
-            write_value(value, out)
+            put(value, out)
         }
         None => {
             out.push(0);
@@ -444,13 +468,14 @@ pub(crate) fn write_optional(value: Option<&Value>, out: &mut Vec<u8>) -> Result
     }
 }
 
+/// A value that may be missing: a yes or no, then the value.
+pub(crate) fn write_optional(value: Option<&Value>, out: &mut Vec<u8>) -> Result<(), InputError> {
+    put_option(value, out, write_value)
+}
+
 /// Reads the form [`write_optional`] writes.
 pub(crate) fn read_optional(reader: &mut Reader<'_>) -> Result<Option<Value>, InputError> {
-    if reader.present()? {
-        read_value(reader).map(Some)
-    } else {
-        Ok(None)
-    }
+    reader.optional(read_value)
 }
 
 /// What a grant gives, as a follow-on and a control request write it.
@@ -507,13 +532,7 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
         |input: &BTreeMap<Name, Value>, out: &mut Vec<u8>| write_value(&Value::Record(input.clone().into()), out);
     let paths = |paths: &OutcomePaths, out: &mut Vec<u8>| -> Result<(), InputError> {
         for path in [&paths.applied, &paths.failed, &paths.unknown, &paths.refused] {
-            match path {
-                Some(name) => {
-                    out.push(1);
-                    write(name, out)?;
-                }
-                None => out.push(0),
-            }
+            put_option(path.as_ref(), out, write)?;
         }
         Ok(())
     };
@@ -521,14 +540,10 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
         Planned::Intent { action, on, input } => {
             out.push(b'i');
             write(action, out)?;
-            match on {
-                Some((record, id)) => {
-                    out.push(1);
-                    write(record, out)?;
-                    write_value(id, out)?;
-                }
-                None => out.push(0),
-            }
+            put_option(on.as_ref(), out, |(record, id), out| {
+                write(record, out)?;
+                write_value(id, out)
+            })?;
             fields(input, out)?;
         }
         Planned::Message {
@@ -660,13 +675,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
         Ok(fields.into_entries().into_iter().collect())
     };
     let paths = |reader: &mut Reader<'_>| {
-        let mut path = || -> Result<Option<Name>, InputError> {
-            if reader.present()? {
-                reader.name().map(Some)
-            } else {
-                Ok(None)
-            }
-        };
+        let mut path = || reader.optional(Reader::name);
         Ok::<_, InputError>(OutcomePaths {
             applied: path()?,
             failed: path()?,
@@ -676,10 +685,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
     };
     let module_paths = |reader: &mut Reader<'_>| {
         let mut candidates = || -> Result<Vec<Name>, InputError> {
-            let mut named = Vec::new();
-            for _ in 0..reader.number()? {
-                named.push(reader.name()?);
-            }
+            let named = reader.many(Reader::name)?;
             Ok(named)
         };
         Ok::<_, InputError>(ModulePaths {
@@ -692,11 +698,7 @@ pub(crate) fn read_follow_on(reader: &mut Reader<'_>) -> Result<Planned<Value>, 
     Ok(match reader.byte()? {
         b'i' => Planned::Intent {
             action: reader.name()?,
-            on: if reader.present()? {
-                Some((reader.name()?, read_value(reader)?))
-            } else {
-                None
-            },
+            on: reader.optional(|reader| Ok((reader.name()?, read_value(reader)?)))?,
             input: fields(reader)?,
         },
         b'm' => Planned::Message {

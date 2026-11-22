@@ -94,14 +94,14 @@ use crate::dedup::{
 use crate::effects::{
     AskedEffect, AttemptEnd, AttemptHeard, EffectAsk, EffectEntry, EffectOutcome, EffectWork, EffectsSoFar, GoAhead,
     WAKE_TIMER, WaitingEffect, Working, deadline_of, decode_answer, destination_named, effect_key_text,
-    effect_step_key, put_effects, read_effects,
+    effect_step_key, put_effects, put_input, read_effects, read_input,
 };
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_position, put_schema_version,
-    put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on, write_optional,
-    write_value,
+    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_option, put_position,
+    put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write, write_follow_on,
+    write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -146,13 +146,12 @@ impl PlatformPosition {
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Vec<Self>, InputError> {
-        let mut positions = Vec::new();
-        for _ in 0..reader.number()? {
-            positions.push(Self {
+        let positions = reader.many(|reader| {
+            Ok(Self {
                 log: reader.text()?,
                 position: reader.number()?,
-            });
-        }
+            })
+        })?;
         Ok(positions)
     }
 }
@@ -184,11 +183,7 @@ impl MoveRequest {
         let mut out = alloc::vec![b'm'];
         write(&self.action, &mut out)?;
         write(&self.record, &mut out)?;
-        put_count(self.input.len(), &mut out);
-        for (key, value) in &self.input {
-            put_text(key, &mut out)?;
-            write_value(value, &mut out)?;
-        }
+        put_input(&self.input, &mut out)?;
         write(&self.principal, &mut out)?;
         put_text(&self.key, &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
@@ -208,11 +203,7 @@ impl MoveRequest {
         };
         let action = reader.name()?;
         let record = reader.id()?;
-        let mut input = Vec::new();
-        for _ in 0..reader.number()? {
-            let key = reader.text()?;
-            input.push((key, read_value(&mut reader)?));
-        }
+        let input = read_input(&mut reader)?;
         let principal = reader.read()?;
         let key = reader.text()?;
         let trace_context = reader.bytes()?;
@@ -312,13 +303,7 @@ impl Conditional {
             }
             None => out.push(0),
         }
-        match &self.pinned {
-            Some(bundle) => {
-                out.push(1);
-                put_text(bundle, &mut out)?;
-            }
-            None => out.push(0),
-        }
+        put_option(self.pinned.as_deref(), &mut out, put_text)?;
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
@@ -331,12 +316,8 @@ impl Conditional {
             }
             .into());
         };
-        let if_match = if reader.present()? {
-            Some(reader.number()?)
-        } else {
-            None
-        };
-        let pinned = if reader.present()? { Some(reader.text()?) } else { None };
+        let if_match = reader.optional(Reader::number)?;
+        let pinned = reader.optional(Reader::text)?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         reader.finished()?;
         Ok(Self {
@@ -653,13 +634,7 @@ impl RefusedFor {
             Self::KeyHeld { key, by } => {
                 out.push(b'H');
                 put_text(key.as_str(), out)?;
-                match by {
-                    Some(by) => {
-                        out.push(1);
-                        put_text(by.as_str(), out)?;
-                    }
-                    None => out.push(0),
-                }
+                put_option(by.as_ref().map(|by| by.as_str()), out, put_text)?;
                 return Ok(());
             }
             Self::PolicyRefused => (b'p', None, None, None),
@@ -709,17 +684,16 @@ impl RefusedFor {
             b'N' => {
                 let epoch = reader.number()?;
                 let position = reader.number()?;
-                let mut claims = Vec::new();
-                for _ in 0..reader.number()? {
-                    claims.push(NeededClaim {
+                let claims = reader.many(|reader| {
+                    Ok(NeededClaim {
                         claim: ClaimId::of_digest(reader.text()?),
                         holder: reader.text()?,
                         record: reader.name()?,
                         id: reader.id()?,
                         key: reader.name()?,
                         slot: Slot(reader.bytes()?),
-                    });
-                }
+                    })
+                })?;
                 Self::NeedsClaims {
                     epoch,
                     position,
@@ -1178,20 +1152,8 @@ impl CommitRecord {
         }
         write_optional(self.next_due.clone().map(Value::Time).as_ref(), &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
-        match &self.refused {
-            Some(reason) => {
-                out.push(1);
-                reason.write(&mut out)?;
-            }
-            None => out.push(0),
-        }
-        match &self.fired {
-            Some(timer) => {
-                out.push(1);
-                write(timer, &mut out)?;
-            }
-            None => out.push(0),
-        }
+        put_option(self.refused.as_ref(), &mut out, |reason, out| reason.write(out))?;
+        put_option(self.fired.as_ref(), &mut out, write)?;
         put_position(self.caused_by, &mut out);
         put_count(self.claims.len(), &mut out);
         for fact in &self.claims {
@@ -1200,13 +1162,7 @@ impl CommitRecord {
         put_effects(&self.asked_effects, &self.effect_journal, &mut out)?;
         put_modules(&self.asked_modules, &self.module_journal, &mut out)?;
         put_door_journal(&self.door_journal, &mut out)?;
-        match &self.message_outcome {
-            Some(outcome) => {
-                out.push(1);
-                outcome.put(&mut out)?;
-            }
-            None => out.push(0),
-        }
+        put_option(self.message_outcome.as_ref(), &mut out, |outcome, out| outcome.put(out))?;
         put_bytes(&self.previous_hash, &mut out)?;
         Ok(out)
     }
@@ -1239,39 +1195,22 @@ impl CommitRecord {
         let bundle = reader.text()?;
         let control_position = reader.number()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
-        let mut follow_ons = Vec::new();
-        for _ in 0..reader.number()? {
-            follow_ons.push(read_follow_on(&mut reader)?);
-        }
-        let mut follow_on_keys = Vec::new();
-        for _ in 0..reader.number()? {
-            follow_on_keys.push(CommitKey::read(&mut reader)?);
-        }
+        let follow_ons = reader.many(read_follow_on)?;
+        let follow_on_keys = reader.many(CommitKey::read)?;
         let next_due = match read_optional(&mut reader)? {
             None => None,
             Some(Value::Time(time)) => Some(time),
             Some(_) => return Err(misread("a commit's next due time")),
         };
         let trace_context = reader.bytes()?;
-        let refused = if reader.present()? {
-            Some(RefusedFor::read(&mut reader)?)
-        } else {
-            None
-        };
-        let fired = if reader.present()? { Some(reader.name()?) } else { None };
+        let refused = reader.optional(RefusedFor::read)?;
+        let fired = reader.optional(Reader::name)?;
         let caused_by = read_position(&mut reader)?;
-        let mut claims = Vec::new();
-        for _ in 0..reader.number()? {
-            claims.push(ClaimFact::read(&mut reader)?);
-        }
+        let claims = reader.many(ClaimFact::read)?;
         let (asked_effects, effect_journal) = read_effects(&mut reader)?;
         let (asked_modules, module_journal) = read_modules(&mut reader)?;
         let door_journal = read_door_journal(&mut reader)?;
-        let message_outcome = if reader.present()? {
-            Some(MessageOutcome::read(&mut reader)?)
-        } else {
-            None
-        };
+        let message_outcome = reader.optional(MessageOutcome::read)?;
         let previous_hash = reader.bytes()?;
         reader.finished()?;
         Ok(Self {

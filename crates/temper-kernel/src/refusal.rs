@@ -25,7 +25,7 @@ use temper_step::interpret::printed_form::printed;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::{MoveRequest, RefusedFor};
-use crate::log::{Reader, put_count, put_text};
+use crate::log::{Reader, put_count, put_option, put_text};
 use crate::policy::DecidedBy;
 
 /// What a pending decision is asked about: one move of an action, or a read of a record type.
@@ -293,13 +293,7 @@ impl RefusedBy {
             Self::KeyHeld { key, by } => {
                 out.push(b'h');
                 put_text(key.as_str(), out)?;
-                match by {
-                    Some(by) => {
-                        out.push(1);
-                        put_text(by.as_str(), out)?;
-                    }
-                    None => out.push(0),
-                }
+                put_option(by.as_ref().map(|by| by.as_str()), out, put_text)?;
             }
             Self::CouldNotRun { action } => {
                 out.push(b'c');
@@ -588,20 +582,16 @@ impl WouldLetThrough {
     fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         Ok(match reader.byte()? {
             b'c' => {
-                let mut who = Vec::new();
-                for _ in 0..reader.number()? {
-                    who.push(LetThrough {
+                let who = reader.many(|reader| {
+                    Ok(LetThrough {
                         who: read_who(reader)?,
                         on_condition: reader.present()?,
-                    });
-                }
+                    })
+                })?;
                 Self::Callers { who }
             }
             b's' => {
-                let mut statuses = Vec::new();
-                for _ in 0..reader.number()? {
-                    statuses.push(reader.name()?);
-                }
+                let statuses = reader.many(Reader::name)?;
                 Self::Statuses { statuses }
             }
             b'o' => Self::AnotherState,
@@ -736,22 +726,11 @@ impl TypedRefusal {
 
 /// A refusal's place in a reply: whether there is one, and then it.
 pub(crate) fn put_told(told: Option<&TypedRefusal>, out: &mut Vec<u8>) -> Result<(), InputError> {
-    match told {
-        Some(told) => {
-            out.push(1);
-            told.put(out)?;
-        }
-        None => out.push(0),
-    }
-    Ok(())
+    put_option(told, out, |told, out| told.put(out))
 }
 
 pub(crate) fn read_told(reader: &mut Reader<'_>) -> Result<Option<TypedRefusal>, InputError> {
-    if reader.present()? {
-        Ok(Some(TypedRefusal::read(reader)?))
-    } else {
-        Ok(None)
-    }
+    reader.optional(TypedRefusal::read)
 }
 
 /// Everyone a permit of what `covers` names lets through, each once, in the order the app's policy holds them.

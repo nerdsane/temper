@@ -47,12 +47,13 @@ use crate::commit::{
     kernel_set,
 };
 use crate::dedup::{DedupEntry, fingerprint, params_digest};
+use crate::effects::{put_input, read_input};
 use crate::facts::{
     AgentKinds, Audience, Binding, CallerKey, Fact, IssuerUrl, KeySet, NodeCertificate, Person, ReadableName,
     Registered, SealedSubject, line_in,
 };
 use crate::keys::{KeyId, TenantKey, VaultKey, bytes_of_hex, hex_of};
-use crate::log::{Reader, commit_rows, feed, put_count, put_text, read_value, write_value};
+use crate::log::{Reader, commit_rows, feed, put_option, put_text, read_value, write_value};
 use crate::outside::{Journaled, OutsideChange};
 use crate::overdue::OverduePace;
 use crate::policy::MakesDoors;
@@ -305,20 +306,12 @@ impl PlatformRequest {
         let mut out = Vec::new();
         write_u64(self.key, &mut out);
         put_text(self.action.word(), &mut out)?;
-        put_count(self.input.len(), &mut out);
-        for (key, value) in &self.input {
-            put_text(key, &mut out)?;
-            write_value(value, &mut out)?;
-        }
+        put_input(&self.input, &mut out)?;
         write_value(&Value::Principal(self.principal.clone()), &mut out)?;
-        match &self.verified_under {
-            Some(pair) => {
-                out.push(1);
-                put_text(&pair.issuer, &mut out)?;
-                put_text(&pair.audience, &mut out)?;
-            }
-            None => out.push(0),
-        }
+        put_option(self.verified_under.as_ref(), &mut out, |pair, out| {
+            put_text(&pair.issuer, out)?;
+            put_text(&pair.audience, out)
+        })?;
         Ok(out)
     }
 
@@ -327,11 +320,7 @@ impl PlatformRequest {
         let mut reader = Reader::over(bytes);
         let key = reader.number()?;
         let action = PlatformAction::from_word(&reader.text()?).ok_or_else(|| misread("a platform action"))?;
-        let mut input = Vec::new();
-        for _ in 0..reader.number()? {
-            let name = reader.text()?;
-            input.push((name, read_value(&mut reader)?));
-        }
+        let input = read_input(&mut reader)?;
         let Value::Principal(principal) = read_value(&mut reader)? else {
             return Err(misread("a platform request's principal"));
         };

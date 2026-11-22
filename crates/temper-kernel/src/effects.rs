@@ -29,7 +29,9 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
-use crate::log::{Reader, put_bytes, put_count, put_position, put_text, read_position, read_value, write_value};
+use crate::log::{
+    Reader, put_bytes, put_count, put_option, put_position, put_text, read_position, read_value, write_value,
+};
 use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
 /// The name of an actor's one wake-up behind pending work on the seam (S-WORK-01). It is no name a timer an app
@@ -224,18 +226,16 @@ pub(crate) fn put_effects(asked: &[AskedEffect], journal: &[EffectEntry], out: &
 
 /// Reads the form [`put_effects`] writes.
 pub(crate) fn read_effects(reader: &mut Reader<'_>) -> Result<(Vec<AskedEffect>, Vec<EffectEntry>), InputError> {
-    let mut asked = Vec::new();
-    for _ in 0..reader.number()? {
-        asked.push(AskedEffect {
+    let asked = reader.many(|reader| {
+        Ok(AskedEffect {
             destination: reader.name()?,
             key: reader.text()?,
             may_repeat: reader.present()?,
             record: reader.id()?,
-        });
-    }
-    let mut journal = Vec::new();
-    for _ in 0..reader.number()? {
-        journal.push(match reader.byte()? {
+        })
+    })?;
+    let journal = reader.many(|reader| {
+        Ok(match reader.byte()? {
             b's' => EffectEntry::Started {
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
@@ -262,8 +262,8 @@ pub(crate) fn read_effects(reader: &mut Reader<'_>) -> Result<(Vec<AskedEffect>,
                     reading: "what a commit journals of an effect",
                 });
             }
-        });
-    }
+        })
+    })?;
     Ok((asked, journal))
 }
 
@@ -332,7 +332,7 @@ pub enum EffectAsk {
     DoorEnded { key: String, place: u32, heard: DoorHeard },
 }
 
-fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
+pub(crate) fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputError> {
     put_count(input.len(), out);
     for (key, value) in input {
         put_text(key, out)?;
@@ -341,13 +341,11 @@ fn put_input(input: &[(String, Value)], out: &mut Vec<u8>) -> Result<(), InputEr
     Ok(())
 }
 
-fn read_input(reader: &mut Reader<'_>) -> Result<Vec<(String, Value)>, InputError> {
-    let mut input = Vec::new();
-    for _ in 0..reader.number()? {
+pub(crate) fn read_input(reader: &mut Reader<'_>) -> Result<Vec<(String, Value)>, InputError> {
+    reader.many(|reader| {
         let key = reader.text()?;
-        input.push((key, read_value(reader)?));
-    }
-    Ok(input)
+        Ok((key, read_value(reader)?))
+    })
 }
 
 impl AttemptHeard {
@@ -428,13 +426,7 @@ impl EffectAsk {
                 out.push(b'q');
                 put_text(key, &mut out)?;
                 put_number(u64::from(*attempt), &mut out);
-                match done {
-                    Some(body) => {
-                        out.push(1);
-                        put_bytes(body, &mut out)?;
-                    }
-                    None => out.push(0),
-                }
+                put_option(done.as_ref(), &mut out, |body, out| put_bytes(body, out))?;
                 put_number(*jitter, &mut out);
             }
             Self::ModuleEnded {
@@ -503,7 +495,7 @@ impl EffectAsk {
             b'q' => Self::Queried {
                 key: reader.text()?,
                 attempt: read_attempt(&mut reader)?,
-                done: if reader.present()? { Some(reader.bytes()?) } else { None },
+                done: reader.optional(Reader::bytes)?,
                 jitter: reader.number()?,
             },
             b'm' => Self::ModuleEnded {
@@ -697,13 +689,7 @@ impl GoAhead {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
                 write_value(request, &mut out)?;
-                match refused_path {
-                    Some(path) => {
-                        out.push(1);
-                        put_text(path.as_str(), &mut out)?;
-                    }
-                    None => out.push(0),
-                }
+                put_option(refused_path.as_ref().map(|path| path.as_str()), &mut out, put_text)?;
                 put_number(deadline.0, &mut out);
                 match window_left {
                     Some(left) => {
@@ -724,13 +710,9 @@ impl GoAhead {
             b's' => Self::Send {
                 destination: reader.name()?,
                 request: read_value(&mut reader)?,
-                refused_path: if reader.present()? { Some(reader.name()?) } else { None },
+                refused_path: reader.optional(Reader::name)?,
                 deadline: Milliseconds(reader.number()?),
-                window_left: if reader.present()? {
-                    Some(Milliseconds(reader.number()?))
-                } else {
-                    None
-                },
+                window_left: reader.optional(|reader| Ok(Milliseconds(reader.number()?)))?,
             },
             b'n' => Self::No,
             _ => {
