@@ -8,9 +8,9 @@
 //!   not hex, is no artefact, and the engine that loads it is what refuses it, by the hash the line named.
 //! - [`FoundBundles`]: what one life of a node has found in its store of each app it was not started with, by the app's
 //!   handle: the bundle a machine of that app last read there. Only the node's own reads write it ([`crate::Given`]).
-//! - [`found_app`]: an app found so, as its verdict holds it, if it has outside work: a destination to call or a module
-//!   to run ([`crate::node_task::asks_outside`]). Its outside work then starts on this node ([`crate::node_task::OutsideWork`]),
-//!   once a commit of one of its actors is confirmed here.
+//! - [`found_app`]: an app found so, as its verdict holds it. Every app has outside work, since each node feeds its index
+//!   (S-READ-04), so its outside work then starts on this node ([`crate::node_task::OutsideWork`]), once a commit of one
+//!   of its actors is confirmed here.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -22,7 +22,6 @@ use temper_ir::values::Name;
 use temper_kernel::scope::{AppScope, ScopeHandle, Scoped, ScopedMap};
 
 use crate::BundleStore;
-use crate::node_task::asks_outside;
 
 /// What admission compiled of one module, as a verdict names it: the module, the hash the verdict names, and the bytes
 /// held under that hash, which the engine that loads them checks against it.
@@ -168,9 +167,6 @@ pub fn found_app(
         (modules.read_artefact)(&store.at, app, &beside)
     };
     let artefacts = artefacts_named(&lines, read_file).ok()?;
-    if !asks_outside(&ir.doors, !ir.module_contracts.is_empty()) {
-        return None;
-    }
     Some(FoundApp {
         app: app.clone(),
         prefix: app.app_key_prefix(),

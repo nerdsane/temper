@@ -2239,7 +2239,7 @@ pub struct Sim<M: MakesMachine> {
     /// The vault each node keeps for its life now, if this run tells its nodes of one (`Options::vault`).
     vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
-    /// starts it, an app it is started with that declares a destination or has modules (`node_task::asks_outside`).
+    /// starts it, every app it is started with, since each node feeds its app's index (S-READ-04).
     outside_apps: Vec<(String, Vec<Door>)>,
     /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
     api_hosts: Vec<String>,
@@ -2799,8 +2799,8 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// Each app of the run that has outside work on a node: the run's own app (which a scenario may serve with a machine
-    /// and no bundle) and each app a node is started with, and only those that declare a destination or have a module
-    /// (`node_task::asks_outside`, which serve's `outside::start` asks too). An app whose modules no node can load serves
+    /// and no bundle) and each app a node is started with, as serve's `outside::start` takes them: every app, since each
+    /// node feeds its app's index (S-READ-04). An app whose modules no node can load serves
     /// nothing, so it has none. An app with modules declares the doors its decoded bundle does, as serve reads them from
     /// its verdict, and a stored app those its bytes declare, as serve decodes them, or none if they don't read. Any
     /// other declares the doors `Options::outside` names, since the run holds no bundle bytes to read them from: that
@@ -2848,8 +2848,7 @@ impl<M: MakesMachine> Sim<M> {
                 if named_modules && loaded.is_none() {
                     return None;
                 }
-                let has_modules = loaded.is_some_and(|held| !held.is_empty());
-                node_task::asks_outside(&doors, has_modules).then(|| (app.app_key_prefix(), doors))
+                Some((app.app_key_prefix(), doors))
             })
             .collect()
     }

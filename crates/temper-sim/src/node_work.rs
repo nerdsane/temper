@@ -232,7 +232,7 @@ impl OnNode {
 }
 
 /// What a run's nodes hold of the outside: the world they reach, and each app with outside work, by its key prefix, with
-/// the doors it declares (`temper_host::node_task::asks_outside` has said it has some).
+/// the doors it declares.
 pub(crate) struct Reach<'a> {
     pub(crate) world: &'a crate::outside::Outside,
     pub(crate) apps: &'a [(String, Vec<Door>)],

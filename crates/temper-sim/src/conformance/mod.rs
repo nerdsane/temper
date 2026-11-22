@@ -18,11 +18,11 @@ use temperd_execution::GiveUpRecord;
 use temperd_execution::engine::Output as EngineOutput;
 use temperd_messaging::router::Output;
 use temperd_ownership::store::Operation;
-use temperd_ownership::{Activation, Effect, adoption_key};
+use temperd_ownership::{Activation, Effect};
 use temperd_storage::db::{image_kv, open_image};
 use temperd_storage::names::{image_of, list_prefix, parse_key, seed_actor};
 
-pub use temper_host::node::{Barrier, LeaseState};
+pub use temper_host::node::LeaseState;
 pub use temperd_storage::db::Page;
 
 /// The app scope a run serves an actor of a scenario's in, as a node mints it from the name the runtime holds that actor
@@ -406,13 +406,6 @@ impl<M: MakesMachine> Sim<M> {
         let app = app.to_owned();
         self.take(Step::Adopt { node, app, change }, scenario)
     }
-    /// What the barrier's signal says now.
-    #[must_use]
-    pub fn barrier(&self, app: &str, change: u64) -> Barrier {
-        temper_host::node::barrier(&self.cluster.leases(), |node| {
-            self.cluster.holds_object(&adoption_key(app, change, node))
-        })
-    }
     /// This node's lease is taken away, by a node that can, which then tells it.
     pub fn revoke_lease(&mut self, node: u64, scenario: &mut impl Scenario) -> Result<(), Failure> {
         let live = |other: &&u64| self.cluster.live(**other) && !self.cluster.paused(**other);
@@ -426,13 +419,6 @@ impl<M: MakesMachine> Sim<M> {
             self.take(Step::Revoked(node), scenario)?;
         }
         Ok(())
-    }
-    /// The nodes this node counts as members of the cluster.
-    #[must_use]
-    pub fn membership(&self, node: u64) -> Vec<u64> {
-        self.cluster.now_on(node).map_or_else(Vec::new, |now| {
-            temper_host::node::members(&self.cluster.leases(), now.wall_ms)
-        })
     }
     /// Where this node says this actor is placed, which any node reads from the owner record.
     #[must_use]

@@ -16,7 +16,6 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
-use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
     Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, INDEX_PASS_AFTER_START, INDEX_PASS_EVERY,
     INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
@@ -492,25 +491,9 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
     }
 }
 
-/// Whether an app that declares these doors, and has modules or none, has work off its handlers on a node: every app
-/// has, since each node feeds its app's index from the commits it confirms (S-READ-04). What it asks of the outside is
-/// a destination to call or a module to run ([`calls_outside`]); one with neither asks its actors only what comes next,
-/// and is told nothing.
-#[must_use]
-pub const fn asks_outside(_doors: &[Door], _has_modules: bool) -> bool {
-    true
-}
-
-/// Whether an app that declares these doors, and has modules or none, calls anything outside: a destination or a
-/// module.
-#[must_use]
-pub fn calls_outside(doors: &[Door], has_modules: bool) -> bool {
-    has_modules || doors.iter().any(|door| matches!(door, Door::Destination(..)))
-}
-
 impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
-    /// The work of each of these apps, by its key prefix, each over its own seam. An app [`asks_outside`] says has nothing
-    /// to ask should not be among them.
+    /// The work of each of these apps, by its key prefix, each over its own seam. Every app has work off its handlers on a
+    /// node, since each node feeds its app's index from the commits it confirms (S-READ-04).
     pub fn new(apps: impl IntoIterator<Item = (String, S)>) -> Self {
         let apps = apps
             .into_iter()

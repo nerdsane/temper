@@ -22,9 +22,7 @@ use crate::Jitter;
 use crate::grants::NodeGrants;
 use crate::modules::{FoundApp, FoundBundles, FoundIn};
 use crate::node_io::{Going, OutsideIo};
-use crate::node_task::{
-    AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting, asks_outside,
-};
+use crate::node_task::{AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting};
 
 /// What a node holds that its outside work reads: what its operator configured of it, and what this life follows of its
 /// apps' grants.
@@ -257,11 +255,7 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         held,
     } = begins;
     // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
-    let asking: Vec<(String, Vec<Door>)> = apps
-        .iter()
-        .filter(|app| asks_outside(&app.doors, !app.modules.is_empty()))
-        .map(|app| (app.prefix.clone(), app.doors.clone()))
-        .collect();
+    let asking: Vec<(String, Vec<Door>)> = apps.iter().map(|app| (app.prefix.clone(), app.doors.clone())).collect();
     let mut modules = ScopedMap::new();
     for app in apps {
         modules.insert(&app.app, app.modules);
