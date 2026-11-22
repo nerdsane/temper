@@ -11,6 +11,7 @@
 //! - an answer the one client heard from an actor of tenant T names no other tenant that neither its own request nor
 //!   one the client sent that actor before it named: a request's text the actor holds may come back in a later
 //!   answer, a read's or a move's (tenants storm seed 100: a runner's desk, named by an earlier move, in its answer);
+//!   of an app's index, one the client sent any actor of its app before, as its lists answer with its app's records;
 //! - a commit in a log of tenant T, as any node serves it, read no platform log but T's own and the cluster's; and
 //!   one no message caused names no other tenant that neither a request sent to that actor, nor the actor's own name,
 //!   nor a message its log took named, nor, for an app's index actor, the source of a copy it writes (the actor of its
@@ -235,12 +236,20 @@ fn reply_of(ended: Option<&Event>) -> Option<&[u8]> {
 }
 
 /// Whether a request to this ask's actor that names the tenant told at `place` was sent no later than this ask was, this
-/// ask's own among them, so its answer may name that tenant.
+/// ask's own among them, so its answer may name that tenant. An app's index answers with its app's records as its feed
+/// gave them (S-READ-04), so of an index's ask, a request to any actor of its app counts: a tenant's id a request gave
+/// one of its records comes back in the index's lists (a desk named by another tenant's whole runtime name, at the
+/// S-TENANT-07 reach, listed by its app's index).
 fn given(asked: &BTreeMap<String, BTreeMap<usize, usize>>, one: &Heard, place: usize) -> bool {
-    asked
-        .get(&one.actor)
-        .and_then(|asked| asked.get(&place))
-        .is_some_and(|sent| *sent <= one.sent_at)
+    let sent_in_time = |of: &BTreeMap<usize, usize>| of.get(&place).is_some_and(|sent| *sent <= one.sent_at);
+    if asked.get(&one.actor).is_some_and(sent_in_time) {
+        return true;
+    }
+    index_of(&one.actor).is_some_and(|app| {
+        asked
+            .iter()
+            .any(|(actor, of)| actor.starts_with(&app) && sent_in_time(of))
+    })
 }
 
 /// This finished ask's answer names this tenant, so written, which its request did not, and its actor is of another
