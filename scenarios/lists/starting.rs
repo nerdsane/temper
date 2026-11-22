@@ -8,14 +8,14 @@ use temper_ir::limits::{INDEX_PASS_AFTER_START, INDEX_PASS_EVERY};
 use temper_sim::{Failure, Step};
 
 /// How long on the run's clock past a start a pass may take to list the store and ask what it found behind.
-const A_PASS_MS: u64 = 60_000;
+pub(super) const A_PASS_MS: u64 = 60_000;
 /// How many steps of the run go by between looks at its clock.
-const BETWEEN_LOOKS: usize = 60;
+pub(super) const BETWEEN_LOOKS: usize = 60;
 /// How many looks in a row the run's clock may stand still before a scenario says the run stopped: a take-up of the
 /// waits and a node's turns over them can take one look's steps with no time, and the clock goes on after.
-const STILL_LOOKS: usize = 20;
+pub(super) const STILL_LOOKS: usize = 20;
 /// How many tries a read or a list gets after a start before a scenario says no node answered it.
-const TRIES: usize = 20;
+pub(super) const TRIES: usize = 20;
 
 /// Every node stopped and booted again, one after another, as a deploy restarts them, each stop as sudden as the
 /// simulator's own restart's (`Sim::restart_holding_open_files`).

@@ -57,10 +57,10 @@ pub fn a_list_catches_up_with_no_move_left(seed: u64) -> Ending {
 
 /// What a whole list was: every row and the last page's total, or none if a page was not answered now, or why it was not
 /// one.
-type Listed = Result<Option<(Vec<Seen>, Option<u64>)>, String>;
+pub(super) type Listed = Result<Option<(Vec<Seen>, Option<u64>)>, String>;
 
 /// The whole list of waits, unfiltered and ordered by id, read page by page through each page's next link.
-fn the_whole_list(run: &mut Run, waits: &super::Waits) -> Result<Listed, Failure> {
+pub(super) fn the_whole_list(run: &mut Run, waits: &super::Waits) -> Result<Listed, Failure> {
     let mut path = format!(
         "/apps/{}/tdata/{WAIT_SET}?$orderby=id&$top={PAGE}&$count=true",
         waits.app
