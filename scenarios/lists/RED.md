@@ -95,3 +95,7 @@ which reads the typed views a node tells (an earlier line at ae6658682e read lin
 (DST-FINDINGS 258).
 
 scenario=a_node_says_its_index_passes seed=0 commit=b6a8021dd10051115e48d9be8bd116e1efa1b25d assertion=transition 36542: after 5 starts the nodes told 0 views in all: the index teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-index taken up under 0 epochs ({}), against 5 starts, and 0 rounds of its passes, 0 unreadable and 0 whose counts do not hold together
+
+Seeds 1 and 2 of the scenario's earlier form, five starts, failed the same way at main 3c86d2ed29 (60-dst on box
+anopqear8xq5pqdb7htq6, v2-baseline's landing gate, 22 Nov: 11 and 14 commits kept before the latest checkpoint), as the
+line at b7ee628462 did. That form is the one this line replaces, and its fix is this landing's (DST-FINDINGS 255).
