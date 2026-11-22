@@ -206,10 +206,12 @@ impl EgressDoor {
             Ok(endpoint) => endpoint,
             Err(cause) => return refused(0, cause),
         };
-        let keyed = match key.map(|key| self.place_of(key, descriptor.destination).map(|place| (place, key))) {
-            Some(Ok(keyed)) => Some(keyed),
-            Some(Err(cause)) => return refused(0, cause),
-            None => None,
+        let keyed = match key
+            .map(|key| self.place_of(key, descriptor.destination).map(|place| (place, key)))
+            .transpose()
+        {
+            Ok(keyed) => keyed,
+            Err(cause) => return refused(0, cause),
         };
         let own = match first_target(endpoint, descriptor.path_and_query) {
             Ok(own) => own,

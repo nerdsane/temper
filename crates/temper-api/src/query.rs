@@ -114,10 +114,10 @@ pub struct PageAsked {
 impl PageAsked {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
         options.only(&[TOP, CURSOR])?;
-        let after = match options.value(CURSOR) {
-            Some(text) => Some(text.parse().map_err(|_| invalid_cursor())?),
-            None => None,
-        };
+        let after = options
+            .value(CURSOR)
+            .map(|text| text.parse().map_err(|_| invalid_cursor()))
+            .transpose()?;
         let most = match options.value(TOP) {
             Some(text) => text.parse().map_err(|_| bad_value(TOP))?,
             None => HISTORY_PAGE.value().0,
@@ -222,10 +222,10 @@ pub const LIST_OPTIONS: &[&str] = &[SELECT, FILTER, ORDER, TOP, COUNT, EXPAND, C
 impl ListAsk {
     pub fn of(options: &Options) -> Result<Self, ApiAnswer> {
         options.only(LIST_OPTIONS)?;
-        let after = match options.value(CURSOR) {
-            Some(text) => Some(cursor_bytes(text).ok_or_else(invalid_cursor)?),
-            None => None,
-        };
+        let after = options
+            .value(CURSOR)
+            .map(|text| cursor_bytes(text).ok_or_else(invalid_cursor))
+            .transpose()?;
         let mut top = None;
         if let Some(text) = options.value(TOP) {
             let rows = text.parse::<u64>().map_err(|_| bad_value(TOP))?;
@@ -326,10 +326,10 @@ impl ListAsk {
             .value(SET)
             .ok_or_else(|| refused_naming(Status::Malformed, "missing_query_option", SET))?;
         let set = Name::parse(set).map_err(|_| bad_value(SET))?;
-        let after = match options.value(AFTER) {
-            Some(text) => Some(text.parse::<u64>().map_err(|_| bad_value(AFTER))?),
-            None => None,
-        };
+        let after = options
+            .value(AFTER)
+            .map(|text| text.parse::<u64>().map_err(|_| bad_value(AFTER)))
+            .transpose()?;
         let kept: Vec<(String, String)> = options
             .given
             .iter()

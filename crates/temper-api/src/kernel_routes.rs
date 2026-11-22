@@ -34,6 +34,19 @@ use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURC
 const GET: &str = "GET";
 const POST: &str = "POST";
 
+/// What most routes share: a read of nothing, with no options, headers or outcomes of its own.
+const BASE: KernelRoute = KernelRoute {
+    method: GET,
+    path: "",
+    operation: "",
+    principal: "",
+    takes_key: false,
+    body: RouteBody::Nothing,
+    options: &[],
+    headers: &[],
+    outcomes: &[],
+};
+
 /// What a write of a vault key answers, a person's or the platform's.
 const VAULT_WRITE_OUTCOMES: &[&str] = &[
     "version",
@@ -62,15 +75,11 @@ const GRANT_OUTCOMES: &[&str] = &[
 /// One of the app's descriptions, which anyone of its tenant reads: its metadata, its OpenAPI document or its client.
 const fn described(path: &'static str, operation: &'static str) -> KernelRoute {
     KernelRoute {
-        method: GET,
         path,
         operation,
         principal: "anyone of the app's tenant",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
         outcomes: &["no_bundle", "description_not_held", "no_such", "gone", "unavailable"],
+        ..BASE
     }
 }
 
@@ -87,24 +96,19 @@ const fn granting(path: &'static str, operation: &'static str, by_the_platform: 
         },
         takes_key: true,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: GRANT_OUTCOMES,
+        ..BASE
     }
 }
 
 /// One of the kernel's own descriptions, which any verified caller reads: its routes, OpenAPI document or client.
 const fn the_kernels(path: &'static str, operation: &'static str, outcomes: &'static [&'static str]) -> KernelRoute {
     KernelRoute {
-        method: GET,
         path,
         operation,
         principal: "any verified caller",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
         outcomes,
+        ..BASE
     }
 }
 
@@ -116,9 +120,8 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "the platform",
         takes_key: true,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: &["tenant", "key_conflict", "not_allowed", "unavailable"],
+        ..BASE
     },
     KernelRoute {
         method: POST,
@@ -127,8 +130,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "the platform",
         takes_key: true,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: &[
             "position",
             "key_conflict",
@@ -138,6 +139,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     KernelRoute {
         method: POST,
@@ -146,9 +148,8 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "a person, or an agent for one under a binding that manages apps",
         takes_key: true,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: &["app", "key_conflict", "not_allowed", "name_taken", "unavailable"],
+        ..BASE
     },
     KernelRoute {
         method: POST,
@@ -177,16 +178,12 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     KernelRoute {
-        method: GET,
         path: "/apps/{app}/bundles/{proposal}",
         operation: "read_proposal",
         principal: "whom the policy of the version the app serves lets read its proposals",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
         outcomes: &[
             "admission",
             "no_such_proposal",
@@ -195,6 +192,7 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     described("/apps/{app}/$metadata", "read_metadata"),
     KernelRoute {
@@ -204,9 +202,9 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "a person, under a binding that signs people in",
         takes_key: true,
         body: RouteBody::Bytes,
-        options: &[],
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
         outcomes: VAULT_WRITE_OUTCOMES,
+        ..BASE
     },
     KernelRoute {
         method: POST,
@@ -215,21 +213,16 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "the platform",
         takes_key: true,
         body: RouteBody::Bytes,
-        options: &[],
         headers: &[VAULT_EXPECTED_HEADER, VAULT_USER_HEADER],
         outcomes: VAULT_WRITE_OUTCOMES,
+        ..BASE
     },
     described("/apps/{app}/openapi.json", "read_openapi"),
     described("/apps/{app}/client.py", "read_client"),
     KernelRoute {
-        method: GET,
         path: "/apps/{app}/$sheet",
         operation: "read_sheet",
         principal: "anyone of the app's tenant reads what it publishes; its approver reads all of it",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
         outcomes: &[
             "lines",
             "no_bundle",
@@ -238,16 +231,14 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     KernelRoute {
         method: POST,
         path: "/api/authorize",
         operation: "authorize",
         principal: "any caller of the app's tenant, who asks only about itself",
-        takes_key: false,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: &[
             "answers",
             "too_many_moves",
@@ -256,17 +247,14 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     KernelRoute {
-        method: GET,
         path: "/named/{owner}/{readable}",
         operation: "redirect_named",
         principal: "any caller of the tenant",
-        takes_key: false,
-        body: RouteBody::Nothing,
-        options: &[],
-        headers: &[],
         outcomes: &["redirect", "no_such", "gone", "unavailable"],
+        ..BASE
     },
     granting("/apps/{app}/grants", "give_grant", false),
     granting("/apps/{app}/grants/take", "take_grant", false),
@@ -302,8 +290,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         principal: "any caller of the app's tenant, for itself",
         takes_key: true,
         body: RouteBody::Json,
-        options: &[],
-        headers: &[],
         outcomes: &[
             "decision",
             "key_conflict",
@@ -312,39 +298,31 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
+        ..BASE
     },
     KernelRoute {
-        method: GET,
         path: "/status",
         operation: "read_status",
         principal: "the platform",
-        takes_key: false,
-        body: RouteBody::Nothing,
         options: &["after"],
-        headers: &[],
         outcomes: &["status", "not_allowed", "unavailable"],
+        ..BASE
     },
     KernelRoute {
-        method: GET,
         path: "/status/{app}",
         operation: "read_app_status",
         principal: "the platform",
-        takes_key: false,
-        body: RouteBody::Nothing,
         options: &["after"],
-        headers: &[],
         outcomes: &["status", "not_allowed", "no_such", "gone", "unavailable"],
+        ..BASE
     },
     KernelRoute {
-        method: GET,
         path: "/apps/{app}/status",
         operation: "read_own_app_status",
         principal: "a caller of the app's tenant whom its policy lets read AppStatus",
-        takes_key: false,
-        body: RouteBody::Nothing,
         options: &["after"],
-        headers: &[],
         outcomes: &["status", "not_allowed", "no_such", "gone", "unavailable"],
+        ..BASE
     },
     the_kernels("/api/routes", "read_routes", &["routes"]),
     the_kernels("/api/openapi.json", "read_kernel_openapi", &["document"]),

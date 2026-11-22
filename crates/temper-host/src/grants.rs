@@ -268,10 +268,9 @@ impl FollowedGrants {
     /// ask of the last answer adopted (decision 210), so past it no caller's request is decided under them (DST-FINDINGS
     /// 209).
     pub fn before_a_request(&self, now_ms: u64) -> Option<Vec<u8>> {
-        if self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms) {
-            return self.ask();
-        }
-        None
+        (self.confirmed_here.load(Ordering::Acquire) || self.due(now_ms))
+            .then(|| self.ask())
+            .flatten()
     }
 
     /// What came of an ask sent at `asked_ms` on the node's monotonic clock. What is no older than what it holds is what

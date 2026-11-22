@@ -667,6 +667,11 @@ fn asking(actor: String, body: Vec<u8>, at: At) -> Turn {
     })
 }
 
+/// An ask of `actor` whose body is this, which is unavailable if it could not be written.
+fn asking_of<E>(actor: String, body: Result<Vec<u8>, E>, at: At) -> Turn {
+    body.map_or_else(|_| done(unavailable()), |body| asking(actor, body, at))
+}
+
 /// A wait the node holds until this actor commits, or for as long as a wait is held, and then this ask of it again.
 fn held(actor: &str, body: Vec<u8>, then: At) -> Turn {
     asking(
@@ -761,10 +766,9 @@ fn position_in(text: &str) -> Option<u64> {
 }
 
 fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
-    let if_match = match one_header(request, IF_MATCH_HEADER)? {
-        Some(text) => Some(position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match"))?),
-        None => None,
-    };
+    let if_match = one_header(request, IF_MATCH_HEADER)?
+        .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
+        .transpose()?;
     let pinned = pin_of(request)?;
     Ok(Conditions { if_match, pinned })
 }
@@ -1290,12 +1294,13 @@ impl Api {
                 options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
-                let least = match one_header(request, MIN_POSITION_HEADER)? {
-                    Some(text) => Some(position_in(text).ok_or_else(|| {
-                        refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER)
-                    })?),
-                    None => None,
-                };
+                let least = one_header(request, MIN_POSITION_HEADER)?
+                    .map(|text| {
+                        position_in(text).ok_or_else(|| {
+                            refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER)
+                        })
+                    })
+                    .transpose()?;
                 Ok(Read::Job(Job::Read {
                     app,
                     actor,
@@ -1460,10 +1465,7 @@ impl Api {
                 (!body.is_empty()).then_some(())?;
                 let expected = one_header(request, VAULT_EXPECTED_HEADER).ok()??.parse().ok()?;
                 let user = one_header(request, VAULT_USER_HEADER).ok()?;
-                let user = match user {
-                    Some(user) => Some(OpaqueId::parse(user).ok()?),
-                    None => None,
-                };
+                let user = user.map(OpaqueId::parse).transpose().ok()?;
                 Job::WriteVaultKey {
                     key: numbered,
                     app,
@@ -1990,17 +1992,11 @@ impl Api {
     }
 
     fn ask_log(log: &str, asked: &PlatformRequest, at: At) -> Turn {
-        match asked.to_bytes() {
-            Ok(body) => asking(log.to_owned(), body, at),
-            Err(_) => done(unavailable()),
-        }
+        asking_of(log.to_owned(), asked.to_bytes(), at)
     }
 
     fn ask_control(control: &str, asked: &ControlRequest, at: At) -> Turn {
-        match asked.to_bytes() {
-            Ok(body) => asking(control.to_owned(), body, at),
-            Err(_) => done(unavailable()),
-        }
+        asking_of(control.to_owned(), asked.to_bytes(), at)
     }
 
     pub fn heard<'a>(&self, asked: Asking, ended: impl Into<CallEnded<'a>>, now_ms: u64) -> Turn {
@@ -2127,8 +2123,7 @@ impl Api {
             }
             At::MayReadStatus { asked } => match control_reply(reply) {
                 Some(ControlReply::Permitted) => status::first_ask(*asked),
-                Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-                Some(_) | None => done(unavailable()),
+                other => unheard(other),
             },
             At::ProposalToRead { proposal, principal } => {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
@@ -2162,25 +2157,22 @@ impl Api {
     }
 
     fn heard_tenant(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
-        match reply {
-            Some(PlatformReply::Applied { made, .. }) => {
-                let (Some(tenant), Some(log)) = (text_of(&made, field::TENANT), text_of(&made, field::LOG)) else {
-                    return done(unavailable());
-                };
-                let mut fields = vec![("tenant", quoted(&tenant)), ("log", quoted(&log))];
-                fields.extend(head_fields(head));
-                done(answer(Status::Done, &fields))
-            }
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
-        }
+        let (_, made) = match applied(reply) {
+            Ok(applied) => applied,
+            Err(turn) => return turn,
+        };
+        let (Some(tenant), Some(log)) = (text_of(&made, field::TENANT), text_of(&made, field::LOG)) else {
+            return done(unavailable());
+        };
+        let mut fields = vec![("tenant", quoted(&tenant)), ("log", quoted(&log))];
+        fields.extend(head_fields(head));
+        done(answer(Status::Done, &fields))
     }
 
     fn heard_claim(reply: Option<PlatformReply>, key: u64, principal: Principal, binding: Binding) -> Turn {
-        let (position, made) = match reply {
-            Some(PlatformReply::Applied { position, made, .. }) => (position, made),
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Found { .. }) | None => return done(unavailable()),
+        let (position, made) = match applied(reply) {
+            Ok(applied) => applied,
+            Err(turn) => return turn,
         };
         let Some(log) = text_of(&made, field::LOG) else {
             return done(unavailable());
@@ -2199,10 +2191,9 @@ impl Api {
     }
 
     fn heard_binding(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
-        match reply {
-            Some(PlatformReply::Applied { position, .. }) => done(answer(Status::Done, &at_position(position, head))),
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        match applied(reply) {
+            Ok((position, _)) => done(answer(Status::Done, &at_position(position, head))),
+            Err(turn) => turn,
         }
     }
 
@@ -2227,8 +2218,7 @@ impl Api {
     fn heard_key_write_decided(reply: Option<ControlReply>, mut writing: KeyWriting) -> Turn {
         let position = match reply {
             Some(ControlReply::Committed { position }) => position,
-            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
-            Some(_) | None => return done(unavailable()),
+            other => return unheard(other),
         };
         let decided_at = Value::Int(Int::from_i128(i128::from(position)));
         writing.input.push((field::DECIDED_AT.to_owned(), decided_at));
@@ -2247,10 +2237,9 @@ impl Api {
         mut writing: Box<KeyWriting>,
         (tenant, app): (TenantId, AppId),
     ) -> Turn {
-        let fact = match reply {
-            Some(PlatformReply::Found { fact, .. }) => fact,
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        let fact = match found(reply) {
+            Ok(fact) => fact,
+            Err(turn) => return turn,
         };
         let Some(log) = status::log_of_tenant(&fact, tenant) else {
             return done(of_platform(&PlatformRefusal::NoSuch));
@@ -2260,12 +2249,9 @@ impl Api {
     }
 
     fn heard_vault_write(reply: Option<PlatformReply>) -> Turn {
-        match reply {
-            Some(PlatformReply::Applied { position, .. }) => {
-                done(answer(Status::Done, &[("version", position.to_string())]))
-            }
-            Some(PlatformReply::Refused { reason, .. }) => done(of_platform(&reason)),
-            Some(PlatformReply::Found { .. }) | None => done(unavailable()),
+        match applied(reply) {
+            Ok((position, _)) => done(answer(Status::Done, &[("version", position.to_string())])),
+            Err(turn) => turn,
         }
     }
 
@@ -2276,10 +2262,9 @@ impl Api {
         key: u64,
         nonce: NonceBytes,
     ) -> Turn {
-        let (position, made) = match reply {
-            Some(PlatformReply::Applied { position, made, .. }) => (position, made),
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Found { .. }) | None => return done(unavailable()),
+        let (position, made) = match applied(reply) {
+            Ok(applied) => applied,
+            Err(turn) => return turn,
         };
         let (Some(app), Some(actors), Some(person)) = (
             text_of(&made, field::APP),
@@ -2313,8 +2298,7 @@ impl Api {
     ) -> Turn {
         match reply {
             Some(ControlReply::Committed { .. }) => {}
-            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
-            Some(_) | None => return done(unavailable()),
+            other => return unheard(other),
         }
         if !caller.lacks_identity_record() {
             return done(first);
@@ -2373,8 +2357,7 @@ impl Api {
                 let control = proposing.control.clone();
                 Self::ask_control(&control, &ControlRequest::Pointer, At::PointerOfProposal { proposing })
             }
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
@@ -2455,8 +2438,7 @@ impl Api {
                 proposing.position = position;
                 Self::to_the_gate(proposing)
             }
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
@@ -2529,8 +2511,7 @@ impl Api {
     fn heard_admission(reply: Option<ControlReply>, mut proposing: Box<Proposing>) -> Turn {
         let outcome = match reply {
             Some(ControlReply::Admission { outcome, .. }) => outcome,
-            Some(ControlReply::Refused { reason }) => return done(of_control(&reason)),
-            Some(_) | None => return done(unavailable()),
+            other => return unheard(other),
         };
         match outcome {
             AdmissionOutcome::Admitted => {
@@ -2571,21 +2552,17 @@ impl Api {
         match reply {
             Some(ControlReply::Committed { position }) => Self::ask_the_answer(position, proposing),
             Some(ControlReply::Conflict { .. }) => done(refused(Status::Conflict, "conflict")),
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
     fn ask_the_answer(deploy: u64, proposing: Box<Proposing>) -> Turn {
-        let Ok(body) = (ControlRequest::AnswerOf { deploy }).to_bytes() else {
-            return done(unavailable());
-        };
-        Turn::Ask(Asking {
-            actor: proposing.control.clone(),
-            body,
-            wait_ms: 0,
-            at: Box::new(At::DeployAnswer { proposing }),
-        })
+        let control = proposing.control.clone();
+        Self::ask_control(
+            &control,
+            &ControlRequest::AnswerOf { deploy },
+            At::DeployAnswer { proposing },
+        )
     }
 
     fn heard_deploy_answer(reply: Option<ControlReply>, head: Option<&HeadNamed>, proposing: Box<Proposing>) -> Turn {
@@ -2599,8 +2576,7 @@ impl Api {
                 NOT_YET_CONFIRMED,
                 head,
             )),
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
@@ -2655,8 +2631,7 @@ impl Api {
             Some(ControlReply::Committed { position }) => {
                 done(answer(Status::Done, &[("answered", position.to_string())]))
             }
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
@@ -2678,10 +2653,9 @@ impl Api {
     }
 
     fn heard_tenant_of_grant(&self, reply: Option<PlatformReply>, asked: Box<PlatformGranting>) -> Turn {
-        let fact = match reply {
-            Some(PlatformReply::Found { fact, .. }) => fact,
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        let fact = match found(reply) {
+            Ok(fact) => fact,
+            Err(turn) => return turn,
         };
         let Some(log) = status::log_of_tenant(&fact, asked.platform.tenant) else {
             return done(of_platform(&PlatformRefusal::NoSuch));
@@ -2748,8 +2722,7 @@ impl Api {
     fn heard_grant_change(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
         match reply {
             Some(ControlReply::Committed { position }) => done(answer(Status::Done, &at_position(position, head))),
-            Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
-            Some(_) | None => done(unavailable()),
+            other => unheard(other),
         }
     }
 
@@ -2823,10 +2796,11 @@ impl Api {
                 request: asked,
                 repeat_only: true,
             };
-            return match unless.to_bytes() {
-                Ok(body) => asking(actor.clone(), body, At::UnlessARepeat { actor, served, code }),
-                Err(_) => done(unavailable()),
-            };
+            return asking_of(
+                actor.clone(),
+                unless.to_bytes(),
+                At::UnlessARepeat { actor, served, code },
+            );
         }
         let asked = Conditional {
             request: asked,
@@ -3140,10 +3114,7 @@ impl Api {
                 principal: serving.principal.clone(),
                 from: *from,
             };
-            return match asked.to_bytes() {
-                Ok(body) => asking(actor, body, At::ReadingCommits { bundle }),
-                Err(_) => done(unavailable()),
-            };
+            return asking_of(actor, asked.to_bytes(), At::ReadingCommits { bundle });
         }
         let answered = self.served(serving, actors, &bundle);
         done(under_bundle(answered, &bundle))
@@ -3518,10 +3489,9 @@ impl Api {
     }
 
     fn heard_app_named(reply: Option<PlatformReply>, rest: &str) -> Turn {
-        let fact = match reply {
-            Some(PlatformReply::Found { fact, .. }) => fact,
-            Some(PlatformReply::Refused { reason, .. }) => return done(of_platform(&reason)),
-            Some(PlatformReply::Applied { .. }) | None => return done(unavailable()),
+        let fact = match found(reply) {
+            Ok(fact) => fact,
+            Err(turn) => return turn,
         };
         let Some(app) = text_of(&fact, field::APP) else {
             return done(unavailable());
@@ -3602,6 +3572,29 @@ fn actors_named(reply: Option<PlatformReply>) -> Result<(String, BTreeMap<Name, 
     match text_of(&fact, field::ACTORS) {
         Some(actors) => Ok((actors, fact)),
         None => Err(done(unavailable())),
+    }
+}
+
+fn unheard(reply: Option<ControlReply>) -> Turn {
+    match reply {
+        Some(ControlReply::Refused { reason }) => done(of_control(&reason)),
+        Some(_) | None => done(unavailable()),
+    }
+}
+
+fn applied(reply: Option<PlatformReply>) -> Result<(u64, BTreeMap<Name, Value>), Turn> {
+    match reply {
+        Some(PlatformReply::Applied { position, made, .. }) => Ok((position, made)),
+        Some(PlatformReply::Refused { reason, .. }) => Err(done(of_platform(&reason))),
+        Some(PlatformReply::Found { .. }) | None => Err(done(unavailable())),
+    }
+}
+
+fn found(reply: Option<PlatformReply>) -> Result<BTreeMap<Name, Value>, Turn> {
+    match reply {
+        Some(PlatformReply::Found { fact, .. }) => Ok(fact),
+        Some(PlatformReply::Refused { reason, .. }) => Err(done(of_platform(&reason))),
+        Some(PlatformReply::Applied { .. }) | None => Err(done(unavailable())),
     }
 }
 

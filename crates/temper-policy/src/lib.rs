@@ -255,24 +255,10 @@ impl<'a> Asked<'a> {
 }
 
 fn person_of(types: &Types, principal: &RequestPrincipal, acting_for: &ActingFor) -> cedar::EntityUID {
-    match (principal.kind, acting_for) {
-        (CallerKind::Person, _) => types.user(&principal.id),
-        (
-            CallerKind::AgentForPerson
-            | CallerKind::App
-            | CallerKind::Platform
-            | CallerKind::Anonymous
-            | CallerKind::Hook,
-            ActingFor::Person(person),
-        ) => types.user(person),
-        (
-            CallerKind::AgentForPerson
-            | CallerKind::App
-            | CallerKind::Platform
-            | CallerKind::Anonymous
-            | CallerKind::Hook,
-            ActingFor::NoPerson,
-        ) => types.no_person(),
+    match (principal.kind == CallerKind::Person, acting_for) {
+        (true, _) => types.user(&principal.id),
+        (false, ActingFor::Person(person)) => types.user(person),
+        (false, ActingFor::NoPerson) => types.no_person(),
     }
 }
 
@@ -296,16 +282,17 @@ impl CedarDoor {
     }
 
     fn named_in(app: &App, budget: Count, serving_in: &str) -> Self {
+        let converted: Vec<Name> = app.converters.iter().map(|one| one.record.clone()).collect();
         let of_nothing = Self {
             compiled: Compiled::of(app, serving_in, AskedOf::Nothing),
             budget,
-            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
+            converted: converted.clone(),
             of_nothing: None,
         };
         Self {
             compiled: Compiled::of(app, serving_in, AskedOf::ARecord),
             budget,
-            converted: app.converters.iter().map(|one| one.record.clone()).collect(),
+            converted,
             of_nothing: Some(Box::new(of_nothing)),
         }
     }
@@ -325,41 +312,48 @@ impl CedarDoor {
         Ok(self.reach_move(request)?.allowed)
     }
 
-    fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
+    /// What the policy says of one action on one resource, once the request is affordable: the action and resource are
+    /// the types' own, named by `entities`.
+    fn reach(
+        &self,
+        asked: &Asked<'_>,
+        entities: impl FnOnce(&Types) -> (cedar::EntityUID, cedar::EntityUID),
+    ) -> Result<Reached, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
+        let values = asked.values()?;
+        let (action, resource) = entities(&compiled.types);
+        self.afford(compiled.work(&action, values))?;
+        let (principal, context, held) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
+        reached(compiled, (principal, action, resource), context, &held)
+    }
+
+    fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
         let asked = Asked {
             resource: Some(&request.resource),
             input: Some(&request.input),
             ..Asked::by(&request.principal, &request.acting_for, request.cause, &request.now)
         };
-        let values = asked.values()?;
-        let action = compiled.types.action(&request.set, &request.action.0);
-        self.afford(compiled.work(&action, values))?;
-        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        let resource = compiled.types.record(&request.resource.record, &request.resource.id);
-        reached(compiled, (principal, action, resource), context, &entities)
+        self.reach(&asked, |types| {
+            (
+                types.action(&request.set, &request.action.0),
+                types.record(&request.resource.record, &request.resource.id),
+            )
+        })
     }
 
     fn part_permitted(&self, request: &PartRequest) -> Result<bool, Undecided> {
-        let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
-        let values = asked.values()?;
-        let action = compiled.types.read_of_part(request.part);
-        self.afford(compiled.work(&action, values))?;
-        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        let resource = compiled.types.part(request.part);
-        permitted(compiled, (principal, action, resource), context, &entities)
+        let part = request.part;
+        Ok(self
+            .reach(&asked, |types| (types.read_of_part(part), types.part(part)))?
+            .allowed)
     }
 
     fn change_allowed(&self, request: &ChangeRequest) -> Result<bool, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
-        let values = asked.values()?;
-        let action = compiled.types.change_of_app(request.change);
-        self.afford(compiled.work(&action, values))?;
-        let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        let resource = compiled.types.the_app();
-        let reached = reached(compiled, (principal, action, resource), context, &entities)?;
+        let change = request.change;
+        let reached = self.reach(&asked, |types| (types.change_of_app(change), types.the_app()))?;
         let own_key = request.own_key
             && request.change == AppChange::WriteVaultKey
             && request.principal.kind == CallerKind::Person;
@@ -424,15 +418,6 @@ struct Reached {
     forbids: Vec<String>,
 }
 
-fn permitted(
-    compiled: &Compiled,
-    parts: (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
-    context: cedar::Context,
-    entities: &Entities,
-) -> Result<bool, Undecided> {
-    Ok(reached(compiled, parts, context, entities)?.allowed)
-}
-
 fn reached(
     compiled: &Compiled,
     (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
@@ -475,13 +460,17 @@ fn reached(
     })
 }
 
+fn answered(decision: Result<bool, Undecided>) -> PolicyAnswer {
+    match decision {
+        Ok(true) => PolicyAnswer::Permit,
+        Ok(false) => PolicyAnswer::Refuse,
+        Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
+    }
+}
+
 impl PolicyDoor for CedarDoor {
     fn decide(&self, request: &PolicyRequest) -> PolicyAnswer {
-        match self.decide_move(request) {
-            Ok(true) => PolicyAnswer::Permit,
-            Ok(false) => PolicyAnswer::Refuse,
-            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
-        }
+        answered(self.decide_move(request))
     }
 
     fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
@@ -490,17 +479,12 @@ impl PolicyDoor for CedarDoor {
                 why: "what is asked of a record that isn't there writes nothing".to_owned(),
             });
         }
-        if request.action.0.as_str() == KERNEL_COMMIT_ACTION {
-            if !self.converted.contains(&request.resource.record) {
-                return Err(NotAuthorized::Refused);
-            }
-            return Ok(Authorized::mint(
-                request.resource.record.clone(),
-                request.resource.id.clone(),
-                position,
-            ));
-        }
-        match self.decide_move(request) {
+        let allowed = if request.action.0.as_str() == KERNEL_COMMIT_ACTION {
+            Ok(self.converted.contains(&request.resource.record))
+        } else {
+            self.decide_move(request)
+        };
+        match allowed {
             Ok(true) => Ok(Authorized::mint(
                 request.resource.record.clone(),
                 request.resource.id.clone(),
@@ -530,19 +514,11 @@ impl PolicyDoor for CedarDoor {
     }
 
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
-        match self.part_permitted(request) {
-            Ok(true) => PolicyAnswer::Permit,
-            Ok(false) => PolicyAnswer::Refuse,
-            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
-        }
+        answered(self.part_permitted(request))
     }
 
     fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
-        match self.change_allowed(request) {
-            Ok(true) => PolicyAnswer::Permit,
-            Ok(false) => PolicyAnswer::Refuse,
-            Err(undecided) => PolicyAnswer::EngineError { why: undecided.why() },
-        }
+        answered(self.change_allowed(request))
     }
 
     fn of_nothing(&self) -> DoorOfNothing<'_> {
