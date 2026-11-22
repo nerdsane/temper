@@ -2266,3 +2266,35 @@ Each entry's row is in audit G.
   a view (S-READ-04), so no record is made by it and the SPEC is unchanged.
 - **Not changed:** why the setup's own moves never fed the index in this scenario (it held no files before the restart
   in every order tried) is not traced; the pass is what catches the index up, and it now begins.
+
+## 255. An index kept its whole log, so on staging its database reached the runtime's cap and every feed to it failed
+
+- **Scenario:** `an_index_keeps_no_log_before_its_checkpoint` (`scenarios/lists/trims.rs`): eight settled waits, every
+  node restarted five times with a list, a read of every wait and the index's passes after each start, as
+  `an_index_checkpoints_its_places_too` drives it; the index's log as the bucket holds it must keep no commit before its
+  latest checkpoint, and its entries must be at most twice what that checkpoint holds and the last commit's
+  (scenarios/lists/RED.md).
+- **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026). serve.log has
+  `node: a handler of ...-a355f8d6390339f1a1f3eedebad6b2350-index failed: database or disk is full` 860 times under
+  990735e4 from 00:30Z and 807 times in the first 15 minutes of c02f57aea5. The node's disk had 25 GB free; the bench
+  app's index database was 256 MiB, temperd's cap on one actor's database (`temperd_storage::Config::max_db_bytes`,
+  SQLite's `max_page_count`). Its log held 601 commits and 264.7 MB: full checkpoints of 4.4 MB each at 12,045 records,
+  and the passes' feeds after each restart, 2 to 3.4 MB each with thousands of places. With every feed failing, no place
+  was recorded, each pass took up the same actors again, and the node held about 3,200 actor databases open, 3.45 GB
+  RSS and 100% CPU at +900 s with almost no requests.
+- **Wrong:** a take-up of the index folds its log from the latest checkpoint (`IndexView::read`), but nothing takes out
+  a commit before it, and each checkpoint writes every copy and every place again. The log grows by a whole index at
+  each checkpoint, and since 249 a checkpoint comes once the entries after the last are as many as it holds.
+- **Where:** `crates/temper-kernel/src/commit/index.rs`, `run_feed` and `checkpoint_due`.
+- **Not fixed yet:** a fix that takes out the log before a checkpoint in the checkpoint's own transaction makes this
+  red green on seeds 0 to 3, and with it every index log fails the suite's `a_log_has_no_gap` (the commit after 0
+  others is at position 3), which holds every actor's log to S-LOG-10: an entry leaves a log only after its 30-day
+  window. So the fix waits on Sesh, with this ask (focus-temper-v2, a Forum post): "S-LOG-10's 30-day window
+  applies to logs a reader can ask for. A kernel-run view's log (the index) may drop entries before its latest committed
+  checkpoint, because S-READ-05 reads the records' own logs, never the view's." With a yes, `a_log_has_no_gap` lets a
+  view's log start at its latest checkpoint, in the same push.
+- **The checkpoint's size:** at the trigger since 249 a checkpoint writes as many entries as were written since the
+  last, about 2 rows per move against Rita's target of about 1 (decision 5 of 20 November). A trigger at k times the
+  index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
+  move and about 48 MB for the bench index's 4.4 MB checkpoint, under the 256 MiB cap until about 64,000 records of
+  its size. Past that size, the answer is incremental checkpoints.
