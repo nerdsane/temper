@@ -26,7 +26,9 @@ pub enum Sighting<'a> {
     Called { actor: &'a str, request: &'a [u8] },
     /// A run's transaction is about to commit on a node. The actor's database will then hold `writes`, of
     /// which this run made `made`, and `sends` goes out with them. `request` is what started the run, if a
-    /// message did. If the commit then fails, a rig shows `RolledBack`.
+    /// message did. If the commit then fails, a rig shows `RolledBack`. `kept_from` is the write this commit
+    /// names as its actor's checkpoint, if it names one: a view's log may take out its writes before it, the
+    /// ones under the same name up to its last `/` that sort before it, which it holds whole (S-LOG-10).
     Committing {
         node: u64,
         actor: &'a str,
@@ -34,6 +36,7 @@ pub enum Sighting<'a> {
         writes: &'a [&'a str],
         made: &'a [&'a str],
         sends: &'a [(&'a str, &'a [u8])],
+        kept_from: Option<&'a str>,
     },
     /// A run ended on a holder. If the owner record had already moved past that holder, it was `replaced`.
     RunEnded {
@@ -106,7 +109,14 @@ impl Judged {
 }
 
 /// What each of a request's runs that wait behind a check left, oldest run first.
-type RunsWaiting = VecDeque<BTreeSet<String>>;
+type RunsWaiting = VecDeque<Left>;
+
+/// What a run that ended left for a check to let go: its own writes, and the checkpoint its commit named.
+#[derive(Debug, Default)]
+struct Left {
+    writes: BTreeSet<String>,
+    kept_from: Option<String>,
+}
 
 /// What the system under test has shown so far.
 #[derive(Debug, Default)]
@@ -127,8 +137,12 @@ pub(super) struct Shown {
     /// What a check that found its holder the owner let go, by actor and request: each write, and the
     /// first epoch it was let go under. A reply names only its request, so that is all it can be owed.
     let_go: BTreeMap<(String, Vec<u8>), BTreeMap<String, u64>>,
+    /// The checkpoint a check let go with each request's writes, the latest, by actor and request.
+    let_go_kept: BTreeMap<(String, Vec<u8>), String>,
     /// Each write a caller has had a reply for, by actor, and the first epoch it was let go under.
     answered: BTreeMap<String, BTreeMap<String, u64>>,
+    /// The latest checkpoint an answered commit of each actor named: its log's writes before it are owed no more.
+    answered_kept: BTreeMap<String, String>,
     /// Every write a commit has held, by actor.
     made: BTreeMap<String, BTreeSet<String>>,
     /// Every write a restore has held, by actor.
@@ -150,6 +164,7 @@ struct Run {
     writes: BTreeSet<String>,
     made: BTreeSet<String>,
     sends: Vec<(String, Vec<u8>)>,
+    kept_from: Option<String>,
 }
 
 /// A run that committed a message.
@@ -169,12 +184,28 @@ fn owned(writes: &[&str]) -> BTreeSet<String> {
     writes.iter().map(|write| (*write).to_owned()).collect()
 }
 
+/// Whether this write is one of a log's before this checkpoint: under the same name up to its last `/`, and
+/// sorting before it, as a log's positions written at a fixed width do (S-LOG-10).
+fn before_the_checkpoint(write: &str, checkpoint: &str) -> bool {
+    let under = |name: &str| name.rsplit_once('/').map(|(under, _)| under.to_owned());
+    under(write).is_some() && under(write) == under(checkpoint) && write < checkpoint
+}
+
+/// The later of two checkpoints of one log.
+fn later(was: Option<&String>, now: String) -> String {
+    was.filter(|was| **was > now).cloned().unwrap_or(now)
+}
+
 impl Shown {
     /// A caller has had a reply for this write, so every later restore owes it.
     pub(super) fn owes(&self, actor: &str, write: &str) -> bool {
         self.answered
             .get(actor)
             .is_some_and(|writes| writes.contains_key(write))
+            && !self
+                .answered_kept
+                .get(actor)
+                .is_some_and(|kept| before_the_checkpoint(write, kept))
     }
     fn note(&mut self, sighting: &Sighting<'_>) {
         match *sighting {
@@ -206,6 +237,7 @@ impl Shown {
                 writes,
                 made,
                 sends,
+                kept_from,
             } => {
                 self.made.entry(actor.to_owned()).or_default().extend(owned(writes));
                 if let Some(request) = request {
@@ -220,6 +252,7 @@ impl Shown {
                         .iter()
                         .map(|(to, body)| ((*to).to_owned(), body.to_vec()))
                         .collect(),
+                    kept_from: kept_from.map(str::to_owned),
                 };
                 self.running.insert((node, actor.to_owned()), run);
             }
@@ -242,19 +275,29 @@ impl Shown {
             } => {
                 for request in requests {
                     let runs = self.ended.get_mut(&(node, actor.to_owned(), epoch, request.to_vec()));
-                    let own = runs.and_then(VecDeque::pop_front);
-                    let let_go = self.let_go.entry((actor.to_owned(), request.to_vec())).or_default();
-                    for write in own.into_iter().flatten() {
+                    let Left { writes, kept_from } = runs.and_then(VecDeque::pop_front).unwrap_or_default();
+                    let at = (actor.to_owned(), request.to_vec());
+                    if let Some(kept) = kept_from {
+                        let kept = later(self.let_go_kept.get(&at), kept);
+                        self.let_go_kept.insert(at.clone(), kept);
+                    }
+                    let let_go = self.let_go.entry(at).or_default();
+                    for write in writes {
                         let_go.entry(write).or_insert(epoch);
                     }
                 }
             }
             Sighting::Replied { actor, request } => {
-                if let Some(writes) = self.let_go.get(&(actor.to_owned(), request.to_vec())) {
+                let at = (actor.to_owned(), request.to_vec());
+                if let Some(writes) = self.let_go.get(&at) {
                     let answered = self.answered.entry(actor.to_owned()).or_default();
                     for (write, epoch) in writes {
                         answered.entry(write.clone()).or_insert(*epoch);
                     }
+                }
+                if let Some(kept) = self.let_go_kept.get(&at).cloned() {
+                    let kept = later(self.answered_kept.get(actor), kept);
+                    self.answered_kept.insert(actor.to_owned(), kept);
                 }
             }
             Sighting::Restored {
@@ -288,7 +331,7 @@ impl Shown {
     fn run_ended(&mut self, node: u64, actor: &str, epoch: u64, request: Option<&[u8]>, replaced: bool) {
         let run = self.running.remove(&(node, actor.to_owned()));
         let run = run.filter(|run| run.request.as_deref() == request);
-        let mut own = BTreeSet::new();
+        let mut own = Left::default();
         if let Some(run) = run {
             for (to, message) in run.sends {
                 self.senders.entry((to, message)).or_default().push(Sender {
@@ -300,7 +343,9 @@ impl Shown {
             if let Some(request) = request {
                 let made_for = self.made_for.get(&(actor.to_owned(), request.to_vec()));
                 let made = made_for.into_iter().flatten();
-                own.extend(made.filter(|write| run.writes.contains(*write)).cloned());
+                own.writes
+                    .extend(made.filter(|write| run.writes.contains(*write)).cloned());
+                own.kept_from = run.kept_from;
             }
         }
         // A failed run's outcome is let go in its turn too, with nothing of its own to say.
@@ -339,6 +384,7 @@ const fn committing(sends: &'static [(&'static str, &'static [u8])]) -> Sighting
         writes: &["w"],
         made: &["w"],
         sends,
+        kept_from: None,
     }
 }
 const fn run_ended(replaced: bool) -> Sighting<'static> {
@@ -414,18 +460,42 @@ const PROPERTIES: [Property; 11] = [
     Property {
         id: "a_restore_holds_every_answered_write",
         judge: a_restore_holds_every_answered_write,
-        broken_by: &[&[
-            committing(&[]),
-            run_ended(false),
-            released(true),
-            REPLIED,
-            Sighting::Restored {
-                node: 2,
-                actor: "a",
-                epoch: 2,
-                writes: &[],
-            },
-        ]],
+        broken_by: &[
+            &[
+                committing(&[]),
+                run_ended(false),
+                released(true),
+                REPLIED,
+                Sighting::Restored {
+                    node: 2,
+                    actor: "a",
+                    epoch: 2,
+                    writes: &[],
+                },
+            ],
+            // A view's log taken out through the checkpoint its answered commit names, one row too far: what is
+            // before the checkpoint is owed no more, the checkpoint itself still is (S-LOG-10).
+            &[
+                Sighting::Committing {
+                    node: 1,
+                    actor: "a",
+                    request: Some(W),
+                    writes: &["log/1", "log/2"],
+                    made: &["log/1", "log/2"],
+                    sends: &[],
+                    kept_from: Some("log/2"),
+                },
+                run_ended(false),
+                released(true),
+                REPLIED,
+                Sighting::Restored {
+                    node: 2,
+                    actor: "a",
+                    epoch: 2,
+                    writes: &[],
+                },
+            ],
+        ],
     },
     Property {
         id: "a_restore_holds_only_what_a_commit_made",
@@ -604,7 +674,8 @@ fn a_commit_is_all_or_nothing(shown: &Shown, sighting: &Sighting<'_>) -> Option<
     })
 }
 
-/// A write a caller had a reply for survives any later takeover.
+/// A write a caller had a reply for survives any later takeover, but a write of a view's log before the latest
+/// checkpoint an answered commit named, which holds it whole (S-LOG-10).
 fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
     let Sighting::Restored {
         actor, epoch, writes, ..
@@ -615,7 +686,7 @@ fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) 
     let answered = shown.answered.get(actor)?;
     let mut owed = answered
         .iter()
-        .filter(|(_, committed_in)| **committed_in < epoch)
+        .filter(|(write, committed_in)| **committed_in < epoch && shown.owes(actor, write))
         .peekable();
     owed.peek()?;
     let lost = owed.into_iter().find(|(write, _)| !writes.contains(&write.as_str()));

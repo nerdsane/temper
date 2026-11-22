@@ -2306,7 +2306,12 @@ Each entry's row is in audit G.
   latest committed checkpoint; S-READ-05 never reads a view's log. The suite's `a_log_has_no_gap` lets an index's log
   start past 0 only at a checkpoint, the one its last commit names, and `every_move_checked_at_its_position` lets a
   held index lose the rows before it, the rows left judged from there: without that it broke on seeds 0-3 of both
-  checkpoint scenarios at the fix, "a row moved or vanished once written". The checkpoint scenarios start 24 times, so a
+  checkpoint scenarios at the fix, "a row moved or vanished once written". temper-sim's
+  `a_restore_holds_every_answered_write` broke the same way ("restored at epoch 23 without write commit/0…"): a
+  commit's sighting now carries the checkpoint its row names (`kept_from`, read by the simulator's rig), and a write
+  before the latest checkpoint an answered commit named is owed no more; the checkpoint's own write still is, which its
+  second hand-written case holds, and `ForgetsItsLog`, which names none, still breaks it. The plant
+  plants/S-LOG-10/an-index-takes-out-its-checkpoint-too.patch takes the log out one row too far. The checkpoint scenarios start 24 times, so a
   second checkpoint comes at the new trigger, and hold it to 10 times and 1 + 10 times what the index holds. A log
   already past the cap is staging's case only: no scenario can plant one (below).
 - **Left:** the store keeps every snapshot file an actor ever wrote, since temperd's storage never deletes an object

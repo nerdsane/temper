@@ -1,0 +1,18 @@
+check: an_index_keeps_no_log_before_its_checkpoint
+invariant: a_log_has_no_gap
+by: v2-index2
+why: S-LOG-10: "a kernel-run view's log ... may drop its entries and its older snapshots in the store before its latest committed checkpoint, which holds the whole view": before it, and no further. Here an index's commit takes out its log through its latest checkpoint when a later commit follows it, one row too far, so the log starts past the checkpoint that holds the view and a take-up has nothing to fold from.
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index 7b492feabb..7b35ecfcad 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -1430,7 +1430,7 @@ impl MoveMachine {
+         let from = named.unwrap_or(0);
+         taken_out_before(from.min(position.saturating_sub(1)), txn)?;
+         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+-        taken_out_before(from, txn)?;
++        taken_out_before(from.saturating_add(1).min(position), txn)?;
+         let row = commit_row_at(position, txn)?
+             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;
+         let commit = CommitRecord::from_row(&row)?;
