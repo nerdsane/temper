@@ -8,7 +8,7 @@
 //! before its latest checkpoint is left, and the entries of all its commits are at most twice what that checkpoint holds
 //! and the last commit's. A take-up folds from the latest checkpoint, so a commit before it is read by nothing, and an
 //! index that keeps every one grows by a whole checkpoint each time it writes one, until its database reaches the
-//! runtime's cap on an actor's database and every feed to it fails (DST-FINDINGS 255: staging's bench index, at 256 MiB).
+//! runtime's cap on an actor's database and every feed to it fails (DST-FINDINGS 255: Axia's index on staging, at 256 MiB).
 //!
 //! check = "an_index_keeps_no_log_before_its_checkpoint"
 //! covers = ["S-READ-04"]

@@ -2280,12 +2280,16 @@ Each entry's row is in audit G.
   (scenarios/lists/RED.md).
 - **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026). serve.log has
   `node: a handler of ...-a355f8d6390339f1a1f3eedebad6b2350-index failed: database or disk is full` 860 times under
-  990735e4 from 00:30Z and 807 times in the first 15 minutes of c02f57aea5. The node's disk had 25 GB free; the bench
-  app's index database was 256 MiB, temperd's cap on one actor's database (`temperd_storage::Config::max_db_bytes`,
-  SQLite's `max_page_count`). Its log held 601 commits and 264.7 MB: full checkpoints of 4.4 MB each at 12,045 records,
-  and the passes' feeds after each restart, 2 to 3.4 MB each with thousands of places. With every feed failing, no place
-  was recorded, each pass took up the same actors again, and the node held about 3,200 actor databases open, 3.45 GB
-  RSS and 100% CPU at +900 s with almost no requests.
+  990735e4 from 00:30Z and 807 times in the first 15 minutes of c02f57aea5. The node's disk had 25 GB free; that index,
+  Axia's (app 355f8d63, 199 records), had a database of 256 MiB, temperd's cap on one actor's database
+  (`temperd_storage::Config::max_db_bytes`, SQLite's `max_page_count`). Its log held 601 commits and 264.7 MB, its
+  largest checkpoint 4.4 MB, about 22 KB a record (637 commits and 266.9 MB on 22 November at 04:15Z, still at the cap).
+  With every feed failing, no place was recorded and each pass took up the same actors again; at 04:15Z, 38 of its 199
+  rows were behind their records, the earliest by a move of 01:15Z. The node held about 3,200 actor databases open,
+  3.45 GB RSS and 100% CPU at +900 s with almost no requests. The bench app's index (app 9b52e913, 12,045 records) is
+  not at the cap: at 04:15Z its database was 81.9 MB, its log 3,666 commits and 72.0 MB, its largest checkpoint
+  12.9 MB, about 1.1 KB a record. Both indexes keep every checkpoint's files in the bucket (Axia's 688 files,
+  4.9 GB). An earlier draft of this entry called Axia's index the bench app's.
 - **Wrong:** a take-up of the index folds its log from the latest checkpoint (`IndexView::read`), but nothing takes out
   a commit before it, and each checkpoint writes every copy and every place again. The log grows by a whole index at
   each checkpoint, and since 249 a checkpoint comes once the entries after the last are as many as it holds.
@@ -2300,8 +2304,10 @@ Each entry's row is in audit G.
 - **The checkpoint's size:** at the trigger since 249 a checkpoint writes as many entries as were written since the
   last, about 2 rows per move against Rita's target of about 1 (decision 5 of 20 November). A trigger at k times the
   index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
-  move and about 48 MB for the bench index's 4.4 MB checkpoint, under the 256 MiB cap until about 64,000 records of
-  its size. Past that size, the answer is incremental checkpoints.
+  move, and the 256 MiB cap holds a checkpoint of about 24.4 MB (268,435,456 / 11). That is about 48 MB of log for
+  Axia's 4.4 MB checkpoint, under the cap until about 1,100 records of its 22 KB, and about 142 MB for the bench
+  index's 12.9 MB checkpoint, under the cap until about 22,800 records of its 1.1 KB. Past that size, the answer is
+  incremental checkpoints.
 - **The log's form changed with it (22 November 2026):** an index's places and checkpoints are typed facts now
   (`Fact::IndexPlace`, `Fact::IndexCheckpoint`), and its copies keep the form they had (`copy_of`; a copy holds an
   app's values, which checks/44-secret-type rightly refuses in a fact, so where its maker may stand is Sesh's). A
@@ -2311,5 +2317,8 @@ Each entry's row is in audit G.
   nor the vendored harness can plant a row or a file in an actor's store, and a change of form made once is not worth
   new harness machinery (focus-temper-v2, a Forum post). The staging proof: readyz holds for 10 minutes after the
   ship, the bench index's first list counts 12,045 and its rows match the list taken before it (index position 3640,
-  sha256 dc98be63...), and one checkpoint of the new form follows the first pass. The one rebuild of the bench index
-  for this finding covers the change of form too.
+  sha256 dc98be63...), and one checkpoint of the new form follows the first pass. It held on 3d59cf719d (22 November):
+  0 of 600 readyz samples failed, with one temper-serve throughout; the first list's 12,045 rows were the same as the
+  before-list's by id; and the bench index's commit 3665 is its first new-form checkpoint, right after old-form 3664, so
+  an old-form log is read and carried on in place. The bench index was not rebuilt (focus-temper-v2,
+  a Forum post).
