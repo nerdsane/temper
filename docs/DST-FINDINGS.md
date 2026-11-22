@@ -2310,8 +2310,13 @@ Each entry's row is in audit G.
   `a_restore_holds_every_answered_write` broke the same way ("restored at epoch 23 without write commit/0…"): a
   commit's sighting now carries the checkpoint its row names (`kept_from`, read by the simulator's rig), and a write
   before the latest checkpoint an answered commit named is owed no more; the checkpoint's own write still is, which its
-  second hand-written case holds, and `ForgetsItsLog`, which names none, still breaks it. The plant
-  plants/S-LOG-10/an-index-takes-out-its-checkpoint-too.patch takes the log out one row too far. The checkpoint scenarios start 24 times, so a
+  second hand-written case holds, and `ForgetsItsLog`, which names none, still breaks it. A plant that takes the log out
+  one row too far (`taken_out_before(from.saturating_add(1).min(position), txn)` for the second take-out in
+  `MoveMachine`'s index commit) breaks `an_index_keeps_no_log_before_its_checkpoint` on seeds 0-3 at 3110f0977d, each
+  first by `a_log_has_no_gap` ("its log starts at position 1, which is not its latest checkpoint"; box
+  bkdzm3kq80nhvi2lsky9j, run by hand). It is not under plants/: S-LOG-10's route is proven, and `a_log_has_no_gap`
+  names no promise yet, so 50-ledger can count it against nothing, and its writer wrote the scenario. It is handed to
+  v2-dst-claims, which keeps the plant set, to file once that invariant names a promise. The checkpoint scenarios start 24 times, so a
   second checkpoint comes at the new trigger, and hold it to 10 times and 1 + 10 times what the index holds. A log
   already past the cap is staging's case only: no scenario can plant one (below).
 - **Left:** the store keeps every snapshot file an actor ever wrote, since temperd's storage never deletes an object
