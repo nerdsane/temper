@@ -62,14 +62,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: the commit's red-seeds script, which the base may not hold
+        run: cp .github/dst-red-seeds.py "$RUNNER_TEMP/dst-red-seeds.py"
       - name: the base, the commit this push moved from
-        if: matrix.tree == 'base'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
           base=$BEFORE
           if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
-          git checkout -q "$base" && git log --oneline -1
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          if [ "${{ matrix.tree }}" = base ]; then git checkout -q "$base"; fi
+          git log --oneline -1
+      # Both trees run the same seeds for the scenarios they share: each takes the other's RED.md seeds.
+      - name: the other tree's red seeds
+        run: |
+          if [ "${{ matrix.tree }}" = base ]; then other=$GITHUB_SHA; else other=$BASE; fi
+          python3 -I "$RUNNER_TEMP/dst-red-seeds.py" "$other"
       - name: toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2

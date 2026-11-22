@@ -3,15 +3,18 @@
 usage: python3 -I .github/dst-compare.py <base output> <head output>
 
 Each output is what `temper-v2 dst all --seeds 1 --twice` printed. A seed's line is `<scenario> seed <n> trace <hash>`,
-with ` FAILED: <assertion>` after it when it failed. Exit 1 when a seed that passed at the base fails at the commit, when
-a scenario new at the commit fails, or when the commit's run printed no seed at all; 0 otherwise. A seed red at both is
-main's known red, said and not refused: the repo's rule is that a red check is fixed forward.
+a storm's receipts after that, and ` FAILED: <assertion>` last when it failed. Exit 1 when a seed that passed at the
+base fails at the commit, when a scenario new at the commit fails, or when the commit's run printed no seed at all; 0
+otherwise. A seed red at both is main's known red, said and not refused: the repo's rule is that a red check is fixed
+forward.
 """
 
 import re
 import sys
 
-LINE = re.compile(r"^(\S+) seed (\d+) trace (\S+)( FAILED: (.*))?$")
+# Since 270baf7fa4 a storm's seed line says its receipts after the trace (` receipts <n> under faults, <m> after
+# healing`), before any ` FAILED: `; a pattern without them read none of those seeds, red or passing.
+LINE = re.compile(r"^(\S+) seed (\d+) trace (\S+)(?: receipts .*?)?( FAILED: (.*))?$")
 
 
 def seeds(path):
