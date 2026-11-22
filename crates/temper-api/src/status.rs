@@ -23,6 +23,8 @@ const CHANGE_OF_THE_STATUS: &str = "change-of-the-status";
 pub enum NodeAsk {
     Reports,
     Change,
+    /// Whether a delivery to an inbound route carries what its key signs (`HookCheck`), which only the node can say.
+    Verify,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

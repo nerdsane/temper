@@ -2,6 +2,7 @@
 
 mod clients;
 mod described;
+mod hooks;
 pub mod http;
 mod json;
 pub mod kernel_routes;
@@ -165,7 +166,25 @@ impl Asking {
         if let At::Status(at) = self.at.as_ref() {
             return at.of_the_node();
         }
+        if self.hook_check().is_some() {
+            return Some(NodeAsk::Verify);
+        }
         matches!(self.at.as_ref(), At::Held { .. }).then_some(NodeAsk::Change)
+    }
+
+    /// What the node is asked to check of a delivery to an inbound route: the control actor of its app, the version of
+    /// the route's key and the check itself.
+    pub fn hook_check(&self) -> Option<(String, u64, &HookCheck)> {
+        let At::Hook(at) = self.at.as_ref() else {
+            return None;
+        };
+        match at.as_ref() {
+            hooks::HookAt::Verify(checking) => Some(checking.asked()),
+            hooks::HookAt::Tenant(_)
+            | hooks::HookAt::App { .. }
+            | hooks::HookAt::Pointer { .. }
+            | hooks::HookAt::KeyVersion(_) => None,
+        }
     }
 
     /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
@@ -403,6 +422,8 @@ struct Proposing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
+    /// A delivery to an inbound route on its way (S-DOOR-05).
+    Hook(Box<hooks::HookAt>),
     Verifying {
         door: VerifyingAsk,
         job: Job,
@@ -1388,7 +1409,22 @@ impl Api {
                 }
             }
             Ok(Read::Job(job)) => self.go_on_from(first, job, nonce.0),
+            Ok(Read::Hook { tenant, app, path }) => Self::begin_hook(tenant, app, path, request, now_ms),
             Err(refusal) => done(refusal),
+        }
+    }
+
+    /// What the node said of a delivery's signature ([`Asking::hook_check`]): `None` is that it could not read the key.
+    pub fn hook_checked(&self, asked: Asking, said: Option<bool>) -> Turn {
+        let At::Hook(at) = *asked.at else {
+            return done(unavailable());
+        };
+        match *at {
+            hooks::HookAt::Verify(checking) => self.heard_hook_checked(said, *checking),
+            hooks::HookAt::Tenant(_)
+            | hooks::HookAt::App { .. }
+            | hooks::HookAt::Pointer { .. }
+            | hooks::HookAt::KeyVersion(_) => done(unavailable()),
         }
     }
 
@@ -1580,6 +1616,10 @@ impl Api {
                     rest: path_after(&rest, request),
                 }))
             }
+            Route::Hook { tenant, app, path } => {
+                options.none()?;
+                Ok(Read::Hook { tenant, app, path })
+            }
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
             | Route::MakeApp
@@ -1736,7 +1776,8 @@ impl Api {
             | Route::KernelClient
             | Route::Named { .. }
             | Route::Status { .. }
-            | Route::AppStatus { .. } => return None,
+            | Route::AppStatus { .. }
+            | Route::Hook { .. } => return None,
         })
     }
 
@@ -2219,6 +2260,7 @@ impl Api {
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::OwnProposal { proposing, deploy } => Self::heard_own_proposal(control_reply(reply), deploy, proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
+            At::Hook(at) => self.heard_hook(*at, reply),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
             At::DeployAnswer { proposing } => {
@@ -2924,6 +2966,11 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        self.move_under(actors, bundle, moving, now_ms)
+    }
+
+    /// A move under the app's deployed bundle, by the actors' names its tenant's log gave.
+    fn move_under(&self, actors: &str, bundle: String, moving: Box<Moving>, now_ms: u64) -> Turn {
         let held = self.held_of(actors, &bundle);
         let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
@@ -3854,6 +3901,12 @@ impl Api {
 enum Read {
     Write(Route),
     Job(Job),
+    /// A delivery to an inbound route, which goes its own way from here (`hooks`).
+    Hook {
+        tenant: TenantId,
+        app: AppId,
+        path: String,
+    },
 }
 
 fn routes_answer() -> ApiAnswer {

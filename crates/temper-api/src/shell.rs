@@ -101,6 +101,13 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                     None => Turn::Done(unavailable()),
                 };
             }
+            Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Verify) => {
+                let said = match asking.hook_check() {
+                    Some((control, version, check)) => node.verifies(&control, version, check).await,
+                    None => None,
+                };
+                turn = api.hook_checked(asking, said);
+            }
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
                 node.hold_until(asking.status_waits_on(), &|heard| asking.moved_by(heard))
                     .await;
