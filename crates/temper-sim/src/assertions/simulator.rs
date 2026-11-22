@@ -221,7 +221,9 @@ fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, row
 /// The write this run's commit row names as its actor's checkpoint, if it names one: an index's commit names the latest,
 /// which holds the whole view, so its log's writes before it may be taken out (S-LOG-10). Any other commit names none.
 fn checkpoint_named(rows: &[Row], made: &[Vec<u8>]) -> Option<String> {
-    let (_, row) = rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX) && made.contains(key))?;
+    let (_, row) = rows
+        .iter()
+        .find(|(key, _)| key.starts_with(LOG_PREFIX) && made.contains(key))?;
     let checkpoint = entries_of(&CommitRecord::from_row(row).ok()?).1?;
     write_names([&log_key(checkpoint)]).pop()
 }
