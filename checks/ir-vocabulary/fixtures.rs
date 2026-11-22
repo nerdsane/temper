@@ -28,8 +28,8 @@ use temper_ir::json::{
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, Reach, Route, Scheme, StatusQuery, StreamDecoder,
-    Verifier, VerifierKind,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, Reach, Route, Scheme, StatusQuery,
+    StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -44,6 +44,7 @@ use temper_ir::kinds::rule::{AGGREGATE_FORMS, AggregateForm, HelperFact, ProofSt
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, ProofMethod, Sentence};
 use temper_ir::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, Unit};
+use temper_ir::sorted::SortedMap;
 use temper_ir::schema::{
     InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerSource, ServerValues,
 };
@@ -761,26 +762,8 @@ fn whole_app() -> App {
             },
         }],
         doors: vec![
-            Door::Route(Route {
-                name: name("hook"),
-                path: "/hooks/pay".to_string().into(),
-                verifier: Verifier {
-                    kind: VerifierKind::RequestSignature,
-                    key: name("hook_key"),
-                },
-                record: name("Order"),
-                action: name("Pay"),
-            }),
-            Door::Route(Route {
-                name: name("closing_hook"),
-                path: "/hooks/close".into(),
-                verifier: Verifier {
-                    kind: VerifierKind::RequestSignature,
-                    key: name("hook_key"),
-                },
-                record: name("Order"),
-                action: name("Close"),
-            }),
+            Door::Route(signed_route("hook", "/hooks/pay", "Order", "Pay")),
+            Door::Route(signed_route("closing_hook", "/hooks/close", "Order", "Close")),
             Door::KeyHandle(KeyHandle {
                 name: name("hook_key"),
                 place: KeyPlace::Header("X-Signature".to_string().into()),
@@ -3038,7 +3021,7 @@ fn other_kind_breaks() -> Vec<Break> {
                 let Door::Route(route) = &mut app.doors[0] else {
                     unreachable!("the fixture's first door is a route")
                 };
-                route.action = name("Ghost");
+                route.moves[0].action = name("Ghost");
             },
             kind: Kind::Door,
             problem: Problem::Undeclared(name("Ghost")),
@@ -5889,16 +5872,15 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         Err(refusal) => broken.push(format!("the whole form was refused through the one loader: {refusal:?}")),
     }
     as_each_form_writes(&spec, &score, &charge, broken);
-    // A verifier is a closed type, so what the kernel does not ship has no place in an app: the skin refuses it.
-    match loaded_with(&spec, &score, &charge, "verifier: \"hmac\"", "verifier: \"no_such_verifier\"") {
+    // A verifier is a closed type in the library, so one the kernel does not ship is a name the type check knows nothing of.
+    match loaded_with(&spec, &score, &charge, "verifier: SignedBody(", "verifier: NoSuchVerifier(") {
         Err(why) => broken.push(format!("a route's verifier the kernel does not ship: {why}")),
-        Ok(LoadRefusal::Spec(refusal))
-            if format!("{:?}", refusal.reason) == "VerifierNotShipped" && refusal.naming == Some(name("no_such_verifier")) => {}
+        Ok(LoadRefusal::Spec(refusal)) if format!("{:?}", refusal.reason) == "UnknownName" => {}
         Ok(refusal) => broken.push(format!(
             "a route's verifier the kernel does not ship, through the one loader, was refused as {refusal:?}"
         )),
     }
-    let cases: [(&str, &str, &str, Kind, Problem); 9] = [
+    let cases: [(&str, &str, &str, Kind, Problem); 12] = [
         (
             "a route's path that says more than a path",
             "path: \"/hooks/paid\"",
@@ -5909,9 +5891,30 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         (
             "two routes on one path, running two actions",
             "RouteDoor({ name: \"paid_hook\",",
-            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: \"hmac\", key: \"hook_key\", move: \"close\" }),\n    RouteDoor({ name: \"paid_hook\",",
+            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    RouteDoor({ name: \"paid_hook\",",
             Kind::Door,
             Problem::TwoRoutesOnOnePath(name("other_hook")),
+        ),
+        (
+            "a route that moves nothing",
+            "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }] })",
+            "moves: [] })",
+            Kind::Door,
+            Problem::RouteMovesNothing,
+        ),
+        (
+            "a route's move that an earlier move always takes first",
+            "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }] })",
+            "moves: [{ when: [], move: \"remind\", id: FromBody(\"/id\"), inputs: [] }, { when: [{ part: FromHeader(\"x-event\"), is: \"paid\" }], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] })",
+            Kind::Door,
+            Problem::RouteMoveNeverRuns(name("close")),
+        ),
+        (
+            "a route whose key is not read from a header",
+            "key: \"hook_key\", event_id: None",
+            "key: \"query_key\", event_id: None",
+            Kind::Door,
+            Problem::RouteKeyNotInAHeader(name("query_key")),
         ),
         (
             "a superstate of an undeclared status",
@@ -5988,17 +5991,33 @@ fn same_as_written<T: PartialEq + std::fmt::Debug>(what: &str, lowered: &T, writ
     }
 }
 
-fn hook_door() -> Door {
-    Door::Route(Route {
-        name: name("paid_hook"),
-        path: "/hooks/paid".into(),
+/// A route as the fixtures write one: signed over its body with HMAC-SHA256, its key `hook_key`, and one move that
+/// always runs on the record the body's `/id` names.
+fn signed_route(route: &str, path: &str, record: &str, action: &str) -> Route {
+    Route {
+        name: name(route),
+        path: path.to_string().into(),
         verifier: Verifier {
-            kind: VerifierKind::RequestSignature,
+            kind: VerifierKind::RequestSignature {
+                digest: Digest::Sha256,
+                prefix: "sha256=".to_string().into(),
+                signed_time: None,
+            },
             key: name("hook_key"),
         },
-        record: name("Order"),
-        action: name("remind"),
-    })
+        event_id: None,
+        moves: vec![HookMove {
+            when: Vec::new(),
+            record: name(record),
+            action: name(action),
+            id: Part::Body("/id".to_string().into()),
+            inputs: SortedMap::new(),
+        }],
+    }
+}
+
+fn hook_door() -> Door {
+    Door::Route(signed_route("paid_hook", "/hooks/paid", "Order", "remind"))
 }
 
 /// A destination, as `shop.qnt` writes `stream_out`, with what its other destinations write in its place.

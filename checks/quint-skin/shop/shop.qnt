@@ -747,7 +747,7 @@ module shop {
   pure val doors: List[DoorDecl] = [
     KeyDoor({ name: "hook_key", place: InHeader("x-signature") }),
     KeyDoor({ name: "query_key", place: InQuery("key") }),
-    RouteDoor({ name: "paid_hook", path: "/hooks/paid", verifier: "hmac", key: "hook_key", move: "remind" }),
+    RouteDoor({ name: "paid_hook", path: "/hooks/paid", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "hook_key", event_id: None, moves: [{ when: [], move: "remind", id: FromBody("/id"), inputs: [] }] }),
     DestinationDoor({
       name: "payments", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,

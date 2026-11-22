@@ -2865,7 +2865,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 let digest = match constructor_of(self.literal_field(index, inner, "digest")?) {
                     Some(("HmacSha256", None)) => Digest::Sha256,
                     Some(("HmacSha1", None)) => Digest::Sha1,
-                    _ => return self.refuse_named(index, inner.span, Reason::VerifierNotShipped, "digest"),
+                    _ => return self.not_literal(index, inner.span, "digest"),
                 };
                 let signed_time = match self.literal_option(index, inner, "signed_time")? {
                     Some(part) => Some(self.read_hook_part(index, part)?),
@@ -2878,7 +2878,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 })
             }
             Some(("SharedToken", None)) => Ok(VerifierKind::Token),
-            _ => self.refuse_named(index, said.span, Reason::VerifierNotShipped, "verifier"),
+            _ => self.not_literal(index, said.span, "verifier"),
         }
     }
 
