@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build cdaf23691e38a79668a4126bacd995ff53a777458eb187d7f8310f0e2b4e0244
+tool seeds development-build 07dfefbd6e5765b7e346645c7c1e378596366e21feec71e27d90b0b0f524b79f
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -34,14 +34,14 @@ bound vacuity: each of 0 rules reads what some move writes, and each of 5 action
 bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take
 bound vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded)
 bound seeds: seeds bundle 600b3ac49faa2cc736d75b8e843432ca3c82214f41fda917cc3a9b59f5f72291
-bound seeds: seed 1 passed trace 081111f7cd006fb3 commits 36 module calls 0 takeovers 0
-bound seeds: seed 2 passed trace d521a1314ca619a5 commits 33 module calls 0 takeovers 2
-bound seeds: seed 3 passed trace e4571076c61c6b3c commits 17 module calls 0 takeovers 0
-bound seeds: seed 4 passed trace a05bf9a5f1543289 commits 21 module calls 0 takeovers 1
-bound seeds: seed 5 passed trace b7d3e045f0440377 commits 49 module calls 0 takeovers 7
-bound seeds: seed 6 passed trace b5b610237a564b44 commits 27 module calls 0 takeovers 0
-bound seeds: seed 7 passed trace a2360d8cc20444c9 commits 29 module calls 0 takeovers 0
-bound seeds: seed 8 passed trace d92740574714d8d5 commits 20 module calls 0 takeovers 0
+bound seeds: seed 1 passed trace f7e9d61de90fbd73 commits 36 module calls 0 takeovers 0
+bound seeds: seed 2 passed trace e1a90bb2f8e91c4c commits 33 module calls 0 takeovers 2
+bound seeds: seed 3 passed trace 5d389566e02e45d2 commits 17 module calls 0 takeovers 0
+bound seeds: seed 4 passed trace 2225db6bc0dfa3c7 commits 21 module calls 0 takeovers 1
+bound seeds: seed 5 passed trace af0c1826aeadec8d commits 49 module calls 0 takeovers 7
+bound seeds: seed 6 passed trace d79d4aa5b2fded70 commits 27 module calls 0 takeovers 0
+bound seeds: seed 7 passed trace ff3a9671422d56ee commits 29 module calls 0 takeovers 0
+bound seeds: seed 8 passed trace dd9db6fee07ca209 commits 20 module calls 0 takeovers 0
 bound seeds: landed CrashRestart 11
 bound seeds: landed CrashInCommit 5
 bound seeds: landed CrashBetweenWrites 4
@@ -69,6 +69,8 @@ bound seeds: landed StoreConflict 31
 bound seeds: landed HandlerStalled 11
 bound seeds: landed SlowStore 1
 bound seeds: landed SlowNetwork 3
+bound seeds: landed ListingsFail 0
+bound seeds: landed DestinationsSlow 0
 bound seeds: seeds end
 bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
 sheet # Policy sheet of bundle 600b3ac49faa2cc736d75b8e843432ca3c82214f41fda917cc3a9b59f5f72291
@@ -154,7 +156,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build cdaf23691e38a79668a4126bacd995ff53a777458eb187d7f8310f0e2b4e0244 |
+sheet | seeds development-build 07dfefbd6e5765b7e346645c7c1e378596366e21feec71e27d90b0b0f524b79f |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -193,14 +195,14 @@ sheet | vacuity: each of 0 rules reads what some move writes, and each of 5 acti
 sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: from of take |
 sheet | vacuity: the actions of Desk, Runner: nothing new was left; explored to depth 9: 172 states, 2607 moves tried, 438 generated, 301 bytes per state; bounds: 2 records of Desk; 2 records of Runner; from of take in [Text(fresh)]; desk of send_run in [s0, s1, s4]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Desk, Runner; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 172 of 172 states it expanded); branches never taken: none (only over the 172 of 172 states it expanded) |
 sheet | seeds: seeds bundle 600b3ac49faa2cc736d75b8e843432ca3c82214f41fda917cc3a9b59f5f72291 |
-sheet | seeds: seed 1 passed trace 081111f7cd006fb3 commits 36 module calls 0 takeovers 0 |
-sheet | seeds: seed 2 passed trace d521a1314ca619a5 commits 33 module calls 0 takeovers 2 |
-sheet | seeds: seed 3 passed trace e4571076c61c6b3c commits 17 module calls 0 takeovers 0 |
-sheet | seeds: seed 4 passed trace a05bf9a5f1543289 commits 21 module calls 0 takeovers 1 |
-sheet | seeds: seed 5 passed trace b7d3e045f0440377 commits 49 module calls 0 takeovers 7 |
-sheet | seeds: seed 6 passed trace b5b610237a564b44 commits 27 module calls 0 takeovers 0 |
-sheet | seeds: seed 7 passed trace a2360d8cc20444c9 commits 29 module calls 0 takeovers 0 |
-sheet | seeds: seed 8 passed trace d92740574714d8d5 commits 20 module calls 0 takeovers 0 |
+sheet | seeds: seed 1 passed trace f7e9d61de90fbd73 commits 36 module calls 0 takeovers 0 |
+sheet | seeds: seed 2 passed trace e1a90bb2f8e91c4c commits 33 module calls 0 takeovers 2 |
+sheet | seeds: seed 3 passed trace 5d389566e02e45d2 commits 17 module calls 0 takeovers 0 |
+sheet | seeds: seed 4 passed trace 2225db6bc0dfa3c7 commits 21 module calls 0 takeovers 1 |
+sheet | seeds: seed 5 passed trace af0c1826aeadec8d commits 49 module calls 0 takeovers 7 |
+sheet | seeds: seed 6 passed trace d79d4aa5b2fded70 commits 27 module calls 0 takeovers 0 |
+sheet | seeds: seed 7 passed trace ff3a9671422d56ee commits 29 module calls 0 takeovers 0 |
+sheet | seeds: seed 8 passed trace dd9db6fee07ca209 commits 20 module calls 0 takeovers 0 |
 sheet | seeds: landed CrashRestart 11 |
 sheet | seeds: landed CrashInCommit 5 |
 sheet | seeds: landed CrashBetweenWrites 4 |
@@ -228,6 +230,8 @@ sheet | seeds: landed StoreConflict 31 |
 sheet | seeds: landed HandlerStalled 11 |
 sheet | seeds: landed SlowStore 1 |
 sheet | seeds: landed SlowNetwork 3 |
+sheet | seeds: landed ListingsFail 0 |
+sheet | seeds: landed DestinationsSlow 0 |
 sheet | seeds: seeds end |
 sheet | seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet |
 sheet 

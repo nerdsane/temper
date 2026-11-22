@@ -2156,8 +2156,12 @@ Each entry's row is in audit G.
 ## 246. No simulated run reaches a module call's deadline stop, as a simulated module computes in no time (open, by decision)
 
 - **Found by:** task t-v2-dst-faults, 21 November 2026, reaching the deadline under `FaultKind::DestinationsSlow`
-  (4c2f8d711d). On `outside_work_holds_through_a_storm` seeds 0-15 a destination answered a calling module's call 6 to
-  10 s late on 4 seeds, and no module call ended `FailedCall::PastDeadline` on any seed.
+  (4c2f8d711d). A destination answers a calling module's call 6 to 10 s late. The 4 seeds of 0-15 first said here were
+  the fault's windows, not its landings; and the keyed app's destination then declared 5 s (keyed.qnt), as the
+  pager's does, so a late answer ended the door call at that deadline, and no module waited one out. Since the
+  review fixes of 4c2f8d711d and a99c00f55d the keyed app's declares 15 s, so its module waits out each late answer,
+  and a late answer lands only when a receive meets it still to come: on `outside_work_holds_through_a_storm` seeds
+  0-31 (arni main 990735e4ff with the fixes) it landed on 8 seeds (1, 2, 4, 6, 11, 14, 24 and 29), and all 32 passed.
 - **Why:** S-MODULE-09's deadline counts what a module computes. `temper_wasm`'s door call sets the epoch deadline
   again at each reply, so a destination's wait never counts, by design. A module's computing runs inside one poll of
   its run, and the run's clock moves only between polls, so no tick of its node's deadline clock
@@ -2261,3 +2265,102 @@ Each entry's row is in audit G.
 - **Not changed:** a loaded record actor still holds three SQLite connections of 256 KiB page cache each
   (`vendor/temperd/crates/storage/src/db.rs`), about 0.75 MB, until it idles out after 300 s; a first pass over an index
   with no places, a backfill, takes up to the node's cap of actors (7,936 here) at once.
+
+## 250. A list of an app whose index had no files was answered empty at the door, and no node took the index up
+
+- **Scenario:** `a_list_after_reads_lists_what_is_stored` (`scenarios/lists/after_reads.rs`): eight settled waits, every
+  node restarted, every wait read once before any list, then a list past that start's first index pass and one period
+  must hold all eight (scenarios/lists/RED.md).
+- **Found at:** making DST-FINDINGS 249's red real (v2-index2, 21 November 2026): with the reads before the first list,
+  no node ever held the index, and every list answered `{"rows":[],"several_actors":true}` with eight waits stored.
+  With the list first, the index was taken up and caught up.
+- **Wrong:** a door decides what is asked of an actor with no files on no rows, and answers what leaves nothing with no
+  claim (`temper_host::door::at_the_door`, `told_on_nothing`; SPEC S-CLUSTER-02's default for a read on an unloaded
+  actor). An index list writes nothing, so on an index with no files the door answered it with an empty page. But an
+  index is a view of its app's records, caught up from their logs by passes that a node begins only when it takes the
+  index up (`temper_host::node_task`, `heard` of the index's epoch). An index with no files has caught up with nothing,
+  and its empty page told the caller that an app with records holds none, at every list, for as long as no move fed it.
+  The order in the scenario only decides whether the door has read its app's pointer yet: before it has, what is asked
+  goes to the actor, which is why a list straight after a start took the index up.
+- **Where:** `crates/temper-kernel/src/commit.rs`, `CommitMachine::told_on_nothing`.
+- **Fixed:** this push. An app's index is never told on nothing: whatever is asked of it goes to the actor, and its
+  take-up begins the pass. S-CLUSTER-02's default speaks of a record's read and a move on an unloaded actor; the index is
+  a view (S-READ-04), so no record is made by it and the SPEC is unchanged.
+- **Not changed:** why the setup's own moves never fed the index in this scenario (it held no files before the restart
+  in every order tried) is not traced; the pass is what catches the index up, and it now begins.
+
+## 255. An index kept its whole log, so on staging its database reached the runtime's cap and every feed to it failed
+
+- **Scenario:** `an_index_keeps_no_log_before_its_checkpoint` (`scenarios/lists/trims.rs`): eight settled waits, every
+  node restarted five times with a list, a read of every wait and the index's passes after each start, as
+  `an_index_checkpoints_its_places_too` drives it; the index's log as the bucket holds it must keep no commit before its
+  latest checkpoint, and its entries must be at most twice what that checkpoint holds and the last commit's
+  (scenarios/lists/RED.md).
+- **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026). serve.log has
+  `node: a handler of ...-a355f8d6390339f1a1f3eedebad6b2350-index failed: database or disk is full` 860 times under
+  990735e4 from 00:30Z and 807 times in the first 15 minutes of c02f57aea5. The node's disk had 25 GB free; that index,
+  Axia's (app 355f8d63, 199 records), had a database of 256 MiB, temperd's cap on one actor's database
+  (`temperd_storage::Config::max_db_bytes`, SQLite's `max_page_count`). Its log held 601 commits and 264.7 MB, its
+  largest checkpoint 4.4 MB, about 22 KB a record (637 commits and 266.9 MB on 22 November at 04:15Z, still at the cap).
+  With every feed failing, no place was recorded and each pass took up the same actors again; at 04:15Z, 38 of its 199
+  rows were behind their records, the earliest by a move of 01:15Z. The node held about 3,200 actor databases open,
+  3.45 GB RSS and 100% CPU at +900 s with almost no requests. The bench app's index (app 9b52e913, 12,045 records) is
+  not at the cap: at 04:15Z its database was 81.9 MB, its log 3,666 commits and 72.0 MB, its largest checkpoint
+  12.9 MB, about 1.1 KB a record. Both indexes keep every checkpoint's files in the bucket (Axia's 688 files,
+  4.9 GB). An earlier draft of this entry called Axia's index the bench app's.
+- **Wrong:** a take-up of the index folds its log from the latest checkpoint (`IndexView::read`), but nothing takes out
+  a commit before it, and each checkpoint writes every copy and every place again. The log grows by a whole index at
+  each checkpoint, and since 249 a checkpoint comes once the entries after the last are as many as it holds.
+- **Where:** `crates/temper-kernel/src/commit/index.rs`, `run_feed` and `checkpoint_due`.
+- **Not fixed yet:** a fix that takes out the log before a checkpoint in the checkpoint's own transaction makes this
+  red green on seeds 0 to 3, and with it every index log fails the suite's `a_log_has_no_gap` (the commit after 0
+  others is at position 3), which holds every actor's log to S-LOG-10: an entry leaves a log only after its 30-day
+  window. So the fix waits on Sesh, with this ask (focus-temper-v2, a Forum post): "S-LOG-10's 30-day window
+  applies to logs a reader can ask for. A kernel-run view's log (the index) may drop entries before its latest committed
+  checkpoint, because S-READ-05 reads the records' own logs, never the view's." With a yes, `a_log_has_no_gap` lets a
+  view's log start at its latest checkpoint, in the same push.
+- **The checkpoint's size:** at the trigger since 249 a checkpoint writes as many entries as were written since the
+  last, about 2 rows per move against Rita's target of about 1 (decision 5 of 20 November). A trigger at k times the
+  index's entries gives 1 + 1/k rows per move, and a trimmed log holds about (1 + k) checkpoints: at k = 10, 1.1 rows per
+  move, and the 256 MiB cap holds a checkpoint of about 24.4 MB (268,435,456 / 11). That is about 48 MB of log for
+  Axia's 4.4 MB checkpoint, under the cap until about 1,100 records of its 22 KB, and about 142 MB for the bench
+  index's 12.9 MB checkpoint, under the cap until about 22,800 records of its 1.1 KB. Past that size, the answer is
+  incremental checkpoints.
+- **The log's form changed with it (22 November 2026):** an index's places and checkpoints are typed facts now
+  (`Fact::IndexPlace`, `Fact::IndexCheckpoint`), and its copies keep the form they had (`copy_of`; a copy holds an
+  app's values, which checks/44-secret-type rightly refuses in a fact, so where its maker may stand is Sesh's). A
+  log written before reads as its copies with no place and no checkpoint: the fold leaves out the two old forms alone,
+  a kernel record holding only an actor, an epoch and a transaction, or only a position (`written_before_facts`), and
+  refuses any other record it does not know. That old form is covered by staging only, not by DST: neither temper-sim
+  nor the vendored harness can plant a row or a file in an actor's store, and a change of form made once is not worth
+  new harness machinery (focus-temper-v2, a Forum post). The staging proof: readyz holds for 10 minutes after the
+  ship, the bench index's first list counts 12,045 and its rows match the list taken before it (index position 3640,
+  sha256 dc98be63...), and one checkpoint of the new form follows the first pass. It held on 3d59cf719d (22 November):
+  0 of 600 readyz samples failed, with one temper-serve throughout; the first list's 12,045 rows were the same as the
+  before-list's by id; and the bench index's commit 3665 is its first new-form checkpoint, right after old-form 3664, so
+  an old-form log is read and carried on in place. The bench index was not rebuilt (focus-temper-v2,
+  a Forum post).
+
+## 257. The runtime caps an actor's database at 256 MiB, and no reason is written next to the cap
+
+- **Scenario:** none: the cap is a setting, not a behavior a seed reaches; this records it under No Arbitrary
+  Blockers, as focus-temper-v2 asked (a Forum post). Seen on staging, where Axia's index reached it (255).
+- **Where:** `vendor/temperd/crates/storage/src/lib.rs:55`, `Config::default`'s `max_db_bytes: 256 << 20`, whose only
+  words are "A transaction that would grow the database past this fails". `crates/storage/src/db.rs:1065` turns it
+  into SQLite's `max_page_count`, so the write that would pass it fails "database or disk is full". temperd's
+  `Storage::max_actor_bytes` (`crates/temperd/src/system.rs:159`) sets it per node; temper-serve does not, so the
+  vendored default holds on every node. Nothing in `crates/temper-ir/src/limits.rs` names it.
+- **What it also sets:** the deadline of every read from the bucket. `request_ms` (`crates/storage/src/core.rs:119`)
+  gives a get the time to move a file of `max_db_bytes` at `SLOWEST_BYTES_PER_MS` (4 KiB a millisecond), about 65.5 s
+  on top of the base, whatever the file's size, and temperd-postgres's `DEFAULT_LARGEST_FILE` (`crates/postgres/src/
+  lib.rs:32`) copies the same 256 MiB for the same reason. A snapshot file (`<txid>.snapshot`) is one put
+  (`Operation::put_checked`, `core.rs` `upload`) of the whole database, so the cap is also the largest single object
+  an actor uploads.
+- **Wrong:** no reason is written for 256 MiB, so nobody can say whether a larger app, or an index such as Axia's, may
+  have more, and what that would cost.
+- **Inference, not written anywhere:** the constraint behind the cap is likely the restore. A restore reads the newest
+  snapshot whole before the actor serves, and every read waits for a file this large, so the cap bounds one restore's
+  time and one object's size (R2's single put takes at most 5 GiB). If that is the reason, the limit belongs beside the
+  others as a `Limit` with `Reason::Resource` naming it, and the snapshot bytes are a cost of their own: Axia's index
+  kept 688 files, 4.9 GB, for 199 records, about 18 times its database (255).
+- **Not fixed:** a change to the cap or its reason is in `vendor/temperd` and Sesh's (W-db-cap, with 255's trim).

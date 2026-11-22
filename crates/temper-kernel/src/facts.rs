@@ -24,6 +24,7 @@ use temper_ir::limits::IDEMPOTENCY_KEY;
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
+use crate::commit::index::word as index_word;
 use crate::control::{
     ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
     HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
@@ -567,6 +568,17 @@ pub(crate) enum Fact {
         at: u64,
         change: AppChange,
     },
+    /// Where an actor's files stood in the store when an index's pass caught it up (S-READ-04).
+    IndexPlace {
+        actor: OpaqueId,
+        epoch: u64,
+        txid: u64,
+    },
+    /// The latest checkpoint an index's commit names: the position of a commit that holds every copy and every actor's
+    /// place, as the index stood there (S-READ-04).
+    IndexCheckpoint {
+        at: u64,
+    },
 }
 
 /// One of the kernel's own words for what its own logs hold, as a name. No app declares anything on these logs, and no
@@ -712,6 +724,20 @@ impl Fact {
                 DECIDED,
                 id_of_position(*at)?,
                 fields_of([(WHAT, Value::Text(change.name().as_str().into()))])?,
+            ),
+            Self::IndexPlace { actor, epoch, txid } => (
+                index_word::PLACE,
+                actor.clone(),
+                fields_of([
+                    (index_word::ACTOR, text_of(actor)),
+                    (index_word::EPOCH, number(*epoch)),
+                    (index_word::TXID, number(*txid)),
+                ])?,
+            ),
+            Self::IndexCheckpoint { at } => (
+                index_word::CHECKPOINT,
+                OpaqueId::parse(index_word::CHECKPOINT)?,
+                fields_of([(index_word::AT, number(*at))])?,
             ),
         };
         Ok((word_of(kind)?, id, fields))

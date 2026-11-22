@@ -44,10 +44,13 @@ use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 use temper_sim::Failure;
 
+mod after_reads;
 mod checkpoints;
 mod converges;
 mod restarts;
 mod sources;
+mod starting;
+mod trims;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -64,12 +67,20 @@ pub const SCENARIOS: &[Entry] = &[
         run: converges::a_list_catches_up_with_no_move_left,
     },
     Entry {
+        name: "a_list_after_reads_lists_what_is_stored",
+        run: after_reads::a_list_after_reads_lists_what_is_stored,
+    },
+    Entry {
         name: "an_index_checkpoints_its_places_too",
         run: checkpoints::an_index_checkpoints_its_places_too,
     },
     Entry {
         name: "a_pass_after_a_restart_asks_only_what_moved",
         run: restarts::a_pass_after_a_restart_asks_only_what_moved,
+    },
+    Entry {
+        name: "an_index_keeps_no_log_before_its_checkpoint",
+        run: trims::an_index_keeps_no_log_before_its_checkpoint,
     },
     Entry {
         name: "a_pinned_ref_names_one_commit",

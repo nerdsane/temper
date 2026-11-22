@@ -573,6 +573,21 @@ impl Text {
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.utf8).unwrap_or_default()
     }
+
+    /// Whether this text holds `part`, with case folded on both sides, as a list's `contains` filter reads a text field.
+    #[must_use]
+    pub fn holds_folded(&self, part: &str) -> bool {
+        let held = self.as_str();
+        held.to_lowercase().contains(&part.to_lowercase())
+    }
+
+    /// Whether this text starts with `part`, with case folded on both sides, as a list's `startswith` filter reads a
+    /// text field.
+    #[must_use]
+    pub fn starts_folded(&self, part: &str) -> bool {
+        let held = self.as_str();
+        held.to_lowercase().starts_with(&part.to_lowercase())
+    }
 }
 
 /*~ verus! { ~*/

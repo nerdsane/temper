@@ -157,6 +157,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                  "a_pass_after_a_restart_asks_only_what_moved"),
                                                 ("scenarios/lists/checkpoints.rs",
                                                  "an_index_checkpoints_its_places_too"),
+                                                ("scenarios/lists/after_reads.rs",
+                                                 "a_list_after_reads_lists_what_is_stored"),
+                                                ("scenarios/lists/trims.rs",
+                                                 "an_index_keeps_no_log_before_its_checkpoint"),
                                                 # The grants' window kept by a node that is asked (W-hotpath, 21 November).
                                                 ("scenarios/hotpath/mod.rs", "grants_kept_current_while_asked"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
