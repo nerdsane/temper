@@ -281,6 +281,29 @@ fn journaled(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ));
         }
     }
+    // The same request again, under its own key, as a caller whose answer was lost sends it: it hears its first try's
+    // answer, the same proposal and ref, though the pointer already names its bundle (DST-FINDINGS 277).
+    let retried = proposed(
+        run,
+        (&id, Some(&person)),
+        (&format!("pinned-{seed}-journaled"), &fixture.written),
+        &whole,
+    )?;
+    match retried {
+        Some(answer)
+            if front::done(&answer)
+                && front::number(&answer, "proposal") == Some(proposal)
+                && front::said(&answer, "source").as_deref() == Some(pinned.as_str()) => {}
+        retried => {
+            let said = retried.map_or_else(|| "no end".to_owned(), |answer| text_of(&answer));
+            return Err(failure_of(
+                run,
+                format!(
+                    "a whole pinned ref's deploy asked again under its key was not told proposal {proposal} and its ref {pinned}: {said}"
+                ),
+            ));
+        }
+    }
     // Another request of the same bundle, under its own key, finds it deployed and journaled nothing of its own, so its
     // answer names no proposal and no ref (decision 190): only a request's own retry hears its first try's (277).
     let again = proposed(

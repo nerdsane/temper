@@ -1,0 +1,18 @@
+check: a_pinned_ref_names_one_commit
+line: another request of a deployed bundle was not told decision 190's answer
+by: v2-kernel
+why: DST-FINDINGS 277: the control actor's ProposedUnder read finds a proposal by the caller alone, not by the request's own keys, so another request of a bundle already deployed is told a proposal it never made. The journaled case proposes the deployed bundle again under another key and must be told no proposal and no ref.
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+index 9b9e8bcd66..d30d2f3aef 100644
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1614,7 +1614,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
+             .map(|key| CommitKey::of_caller(&key))
+             .collect();
+         let own = self.log.commits.iter().filter(|commit| {
+-            commit.action.as_str() == PROPOSE && commit.principal == *principal && keys.contains(&commit.key)
++            commit.action.as_str() == PROPOSE && commit.principal == *principal
+         });
+         own.map(|commit| commit.position).max().map_or(
+             ControlReply::Refused {
