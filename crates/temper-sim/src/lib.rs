@@ -2247,6 +2247,9 @@ pub struct Sim<M: MakesMachine> {
     kernel_commit: Option<KernelCommit>,
     /// The commits each node has heard are confirmed and has yet to tell its work of.
     confirmed_heard: Vec<(u64, String, u64)>,
+    /// What each node's outside work has said for whoever runs the node, by node, in the order it said it: what serve
+    /// writes to its log.
+    node_said: Vec<(u64, String)>,
     taking_outside_turns: bool,
     /// The kinds the run was started with, which a last look's [`Self::quiet`] does not clear from its coverage.
     kinds_on: Vec<FaultKind>,
@@ -2605,6 +2608,7 @@ impl<M: MakesMachine> Sim<M> {
             api_hosts: vec![],
             kernel_commit: None,
             confirmed_heard: vec![],
+            node_said: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
             pointers: BTreeMap::new(),
@@ -4146,6 +4150,13 @@ impl<M: MakesMachine> Sim<M> {
         self.world().vault(node)
     }
 
+    /// What each node's outside work has said so far for whoever runs the node, with the node that said it, in order:
+    /// the lines serve writes to its log.
+    #[must_use]
+    pub fn node_said(&self) -> &[(u64, String)] {
+        &self.node_said
+    }
+
     /// The world as it stands.
     #[must_use]
     pub fn world(&self) -> World<'_> {
@@ -5516,6 +5527,8 @@ impl<M: MakesMachine> Sim<M> {
                     let asks = cluster.on_its_clock(node, || work.turn(node, (cluster.elapsed_ms(), mono_ms, wall_ms)));
                     asked.extend(asks.into_iter().map(|ask| (node, ask)));
                     // What the work said to keep loaded reaches the node's engine as `Node::keep_loaded` sends it there.
+                    let said = self.outside_work.said(node);
+                    self.node_said.extend(said.into_iter().map(|line| (node, line)));
                     for (actor, keep) in self.outside_work.kept(node) {
                         let step = if keep {
                             Step::Pin(node, actor)

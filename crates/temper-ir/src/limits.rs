@@ -267,6 +267,17 @@ pub const PRESENTED_BYTES: Limit<Bytes> = Limit::new(
     Reason::Attack("a credential made long so that reading it costs more than refusing it should"),
 );
 
+/// How large one actor's database may grow on its node (S-LOG-10's store): a transaction that would grow it past this
+/// fails its handler, "database or disk is full". The runtime turns it into SQLite's page cap, which counts every page
+/// of the file, free ones too, and a database never shrinks, so pages freed by a trim are reused under it rather than
+/// given back (DST-FINDINGS 257, 255). Each store read is given time for a file this large at 4 KiB a millisecond,
+/// about 65 s.
+pub const ACTOR_DATABASE: Limit<Bytes> = Limit::new(
+    "one actor's database on its node",
+    Bytes(268_435_456),
+    Reason::Resource("a snapshot puts the whole database and a restore reads it before the actor serves, in 65 s"),
+);
+
 /// How long a request's body may be. It is read whole before anything else it says counts, by a door that doesn't yet
 /// know who sent it (S-DOOR-06).
 pub const REQUEST_BODY: Limit<Bytes> = Limit::new(
@@ -1154,6 +1165,16 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
     "actors one ask of a pass names to its index",
     Count(1_000),
     Reason::Resource("the ask is one message to the index, which a message's cap bounds"),
+);
+
+/// How many times what an app's index holds, a copy for each record and a place for each actor, its commits since its
+/// latest checkpoint write before the next is one (S-READ-04). A checkpoint writes the whole index again, so a move costs
+/// 1 + 1/10 rows, within the index's target of at most 1.1 rows a move (t-v2-index), and since every commit takes out
+/// the log before the latest checkpoint, the log holds at most about 11 times the index (DST-FINDINGS 255).
+pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
+    "times what an index holds that its commits write before its next checkpoint",
+    Count(10),
+    Reason::Resource("an index's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
 );
 
 /// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a

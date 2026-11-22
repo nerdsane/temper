@@ -13,6 +13,11 @@
 //! succeeded among them. A log changed with no commit or restore heard, by a restore before its report or by a fault on
 //! its node's disk, is read at every look while that lasts (`Seen::changed`).
 //!
+//! An app's index is a view the kernel runs, and its log starts at its latest checkpoint: each of its commits takes out
+//! the log before that checkpoint (DST-FINDINGS 255), as S-LOG-10 lets a view's log do. So an index's log may start
+//! past 0, only at a commit that is a checkpoint, the one its last commit names, and runs on from there one after
+//! another.
+//!
 //! It says how much it judged, for the seed's report (`judged`): the commits it held to their place, each once by its
 //! node, actor and position, however many looks showed it.
 use std::cell::RefCell;
@@ -20,6 +25,9 @@ use std::collections::BTreeMap;
 
 use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::{Read, Unread};
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::index::{entries_of, is_index_actor};
+use temper_kernel::scope::mint_running;
 
 #[derive(Debug, Default)]
 pub struct NoGap {
@@ -84,12 +92,15 @@ impl NoGap {
     fn judge(&self, seen: &dyn Sees, read: &[Read]) -> Result<(), Broken> {
         for (node, actor, rows) in read {
             let (commits, failed) = seen.commits_of(*node, actor, rows);
+            let first = view_starts_at(actor, commits.as_slice())
+                .map_err(|what| self.broken(format!("{actor} on node {node}: {what}")))?;
             for (at, commit) in commits.iter().enumerate() {
-                let at = u64::try_from(at).unwrap_or(u64::MAX);
+                let at = u64::try_from(at).unwrap_or(u64::MAX).saturating_add(first);
                 if commit.position != at {
                     return Err(self.broken(format!(
-                        "{actor} on node {node}: the commit after {} others is at position {}",
-                        at, commit.position
+                        "{actor} on node {node}: the commit after {} others from {first} is at position {}",
+                        at.saturating_sub(first),
+                        commit.position
                     )));
                 }
             }
@@ -103,4 +114,27 @@ impl NoGap {
         }
         Ok(())
     }
+}
+
+/// Where this log starts: 0, or, for an app's index, at its latest checkpoint, the one its last commit names, which its
+/// first commit must be. A log of any other actor that starts past 0 is judged from 0, so its gap is named.
+pub(super) fn view_starts_at(actor: &str, commits: &[CommitRecord]) -> Result<u64, String> {
+    let running = mint_running(actor).ok();
+    let Some(first) = commits.first().filter(|_| is_index_actor(running.as_ref())) else {
+        return Ok(0);
+    };
+    if first.position == 0 {
+        return Ok(0);
+    }
+    let names = |commit: &CommitRecord| entries_of(commit).1;
+    let latest = commits.last().and_then(names);
+    if names(first) != Some(first.position) || latest != Some(first.position) {
+        return Err(format!(
+            "its log starts at position {}, which is not its latest checkpoint: that commit names {:?}, and its last \
+             commit names {latest:?}",
+            first.position,
+            names(first)
+        ));
+    }
+    Ok(first.position)
 }

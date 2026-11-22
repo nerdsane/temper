@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;
 use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::index::entries_of;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temperd_execution::READ_POINTER;
 
@@ -93,6 +94,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
                 .as_ref()
                 .map_or_else(Vec::new, |rows| show_stored(library, *node, actor, rows));
             let sends: Vec<(&str, &[u8])> = sends.iter().map(|(to, body)| (to.as_str(), body.as_slice())).collect();
+            let kept_from = rows.as_ref().and_then(|rows| checkpoint_named(rows, made));
             library.see(&Sighting::Committing {
                 node: *node,
                 actor,
@@ -100,6 +102,7 @@ pub(super) fn show_event<B: Backend>(library: &mut Library<B>, event: &Event, wo
                 writes: &words(&writes),
                 made: &words(&write_names(made)),
                 sends: &sends,
+                kept_from: kept_from.as_deref(),
             });
         }
         // A rollback whose database did not read, a changed disk's among them (its copy reads back nothing it never
@@ -213,6 +216,16 @@ fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, row
         pairs: &words(&pairs),
     });
     writes
+}
+
+/// The write this run's commit row names as its actor's checkpoint, if it names one: an index's commit names the latest,
+/// which holds the whole view, so its log's writes before it may be taken out (S-LOG-10). Any other commit names none.
+fn checkpoint_named(rows: &[Row], made: &[Vec<u8>]) -> Option<String> {
+    let (_, row) = rows
+        .iter()
+        .find(|(key, _)| key.starts_with(LOG_PREFIX) && made.contains(key))?;
+    let checkpoint = entries_of(&CommitRecord::from_row(row).ok()?).1?;
+    write_names([&log_key(checkpoint)]).pop()
 }
 
 /// The name of the write each of these keys is, if it is one: what follows `row/`, or a commit row's key.

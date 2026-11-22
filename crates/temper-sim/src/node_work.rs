@@ -29,6 +29,7 @@ use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::Count;
 use temper_ir::values::Name;
+use temper_ir::views::View;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::{ModuleEnded, RunStopped};
@@ -62,6 +63,8 @@ struct Desk {
     to_list: Vec<(u64, String)>,
     /// What each listing found, by ticket, until the work reads it.
     listed: BTreeMap<u64, Option<Vec<(String, StoredAt)>>>,
+    /// What this node's work has said for whoever runs the node, in order, since it was last asked.
+    said: Vec<String>,
 }
 
 /// An ask waiting to become its step.
@@ -138,8 +141,14 @@ impl NodeIo for DeskIo {
         work
     }
 
-    /// A run has no one there.
-    fn say(&self, _said: &str) {}
+    /// What a node says for whoever runs it, kept for the run to read, as serve writes it to its log.
+    fn say(&self, said: &str) {
+        self.desk().said.push(said.to_owned());
+    }
+    /// What a node tells its telemetry, kept for the run to read as the one line serve's log writer shows of it.
+    fn tell(&self, view: &View<'_>) {
+        self.desk().said.push(view.to_string());
+    }
 }
 
 impl OutsideIo for DeskIo {
@@ -315,6 +324,7 @@ impl NodesWork {
             began: vec![],
             to_list: vec![],
             listed: BTreeMap::new(),
+            said: vec![],
         }));
         let io = DeskIo {
             node,
@@ -425,6 +435,13 @@ impl NodesWork {
         self.on
             .get_mut(&node)
             .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().kept))
+    }
+
+    /// What this node's work has said for whoever runs it since it was last asked, in order.
+    pub(crate) fn said(&mut self, node: u64) -> Vec<String> {
+        self.on
+            .get_mut(&node)
+            .map_or_else(Vec::new, |on| std::mem::take(&mut on.desk().said))
     }
 
     /// This ask has become this call.

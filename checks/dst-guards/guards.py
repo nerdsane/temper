@@ -161,6 +161,7 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                  "a_list_after_reads_lists_what_is_stored"),
                                                 ("scenarios/lists/trims.rs",
                                                  "an_index_keeps_no_log_before_its_checkpoint"),
+                                                ("scenarios/lists/passes.rs", "a_node_says_its_index_passes"),
                                                 # The grants' window kept by a node that is asked (W-hotpath, 21 November).
                                                 ("scenarios/hotpath/mod.rs", "grants_kept_current_while_asked"),
                                                 # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,

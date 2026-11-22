@@ -79,16 +79,23 @@ fcae991c (DST-FINDINGS 250).
 
 scenario=a_list_after_reads_lists_what_is_stored seed=0 commit=fcae991c5b3133d30a435879905890e218f65aed assertion=transition 18864: after a restart and a read of each of the 8 settled waits, a list past the start's first index pass and one period leaves out 8 of them (lr-0-0, lr-0-1, lr-0-2, lr-0-3, lr-0-4, lr-0-5, lr-0-6, lr-0-7): it answered {"rows":[],"several_actors":true}, and the list right after the reads {"rows":[],"several_actors":true}
 
-22 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before an index took out its log before its latest
-checkpoint, five starts with a list, a read of each wait and the index's passes left every commit since the first in
-the bucket, 9 to 14 of them before the latest checkpoint, writing 112 to 116 entries against a ceiling of 48. Seeds 0 to
-3 all failed on this assertion at b7ee628462 (DST-FINDINGS 255). The fix waits on Sesh's word on S-LOG-10.
+22 November 2026, W-SPEC-LOG-10 (v2-index2), Tensorlake build sandbox. Before an index took out its log before its
+latest checkpoint, 24 starts with a list, a read of each wait and the index's passes left every commit since the first in
+the bucket, 55 to 81 of them before the latest checkpoint, writing 518 to 566 entries against a ceiling of 178 to 192.
+Seeds 0 to 3 all failed on this assertion at ea4a0eae02, the scenario's last form: a checkpoint every 10 times what an
+index holds, over 24 starts (DST-FINDINGS 255). The earlier line at b7ee628462, taken at twice and over 5 starts, is
+replaced. At the same commit an_index_checkpoints_its_places_too passed seeds 0 to 3: its bound scales with the trigger.
 
-scenario=an_index_keeps_no_log_before_its_checkpoint seed=0 commit=b7ee628462d6fbfee52bd4f198bd850ff5014ebb assertion=transition 36542: after 5 starts the index's log in the bucket keeps 9 commits before its latest checkpoint at 9 (first Some(0)), and its 10 commits write 112 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+scenario=an_index_keeps_no_log_before_its_checkpoint seed=0 commit=ea4a0eae0255819fb62be8a4327f971dedaa9c53 assertion=transition 126231: after 24 starts the index's log in the bucket keeps 68 commits before its latest checkpoint at 68 (first Some(0)), and its 69 commits write 534 entries, against a ceiling of 192: 1 + 10 times the 16 a checkpoint holds and the last commit's 16
 
-Seeds 1 and 2 at main 3c86d2ed29 fail the same assertion (60-dst on box anopqear8xq5pqdb7htq6, the same traces at the
-merged head 7314531e30, v2-baseline's landing gate, 22 Nov). Owner: v2-index2.
+22 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before a node told its index's take-ups and the rounds
+of its passes, five starts with a list, a read of each wait and the index's passes left no view told by any node: no
+take-up under any epoch and no round. Seeds 0 to 3 all failed on this assertion at 9b3c4075b2, the scenario's last form,
+which reads the typed views a node tells (an earlier line at ae6658682e read lines a node said, and is replaced)
+(DST-FINDINGS 258).
 
-scenario=an_index_keeps_no_log_before_its_checkpoint seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-index2 assertion=transition 29198: after 5 starts the index's log in the bucket keeps 11 commits before its latest checkpoint at 11 (first Some(0)), and its 12 commits write 113 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+scenario=a_node_says_its_index_passes seed=0 commit=9b3c4075b28dab81527489e18ee8d03c4c2c4cf9 assertion=transition 36542: after 5 starts the nodes told 0 views in all: the index teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-index taken up under 0 epochs ({}), against 5 starts, and 0 rounds of its passes, 0 unreadable and 0 whose counts do not hold together
 
-scenario=an_index_keeps_no_log_before_its_checkpoint seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-index2 assertion=transition 26631: after 5 starts the index's log in the bucket keeps 14 commits before its latest checkpoint at 14 (first Some(0)), and its 15 commits write 116 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+Seeds 1 and 2 of the scenario's earlier form, five starts, failed the same way at main 3c86d2ed29 (60-dst on box
+anopqear8xq5pqdb7htq6, v2-baseline's landing gate, 22 Nov: 11 and 14 commits kept before the latest checkpoint), as the
+line at b7ee628462 did. That form is the one this line replaces, and its fix is this landing's (DST-FINDINGS 255).

@@ -2,13 +2,15 @@
 //! that installs the waits through the front with the seed's faults held (`Run::start_set_up_before_the_faults`, decision
 //! 207), ends the faults (`Sim::quiet`), opens a few waits of its own and settles each, and then starts every node again
 //! and again, as a deploy does, each start followed by a list, a read of every wait and the index's passes, as
-//! checkpoints.rs drives it: each start writes a place for every wait, so the index writes a checkpoint every start or so.
+//! checkpoints.rs drives it: each start writes a place for every wait, so the index writes a checkpoint every
+//! `2 * INDEX_CHECKPOINT_AFTER` starts or so.
 //!
 //! What it holds the run to, as the index's log stands in the bucket, which is what its next take-up restores: no commit
-//! before its latest checkpoint is left, and the entries of all its commits are at most twice what that checkpoint holds
-//! and the last commit's. A take-up folds from the latest checkpoint, so a commit before it is read by nothing, and an
-//! index that keeps every one grows by a whole checkpoint each time it writes one, until its database reaches the
-//! runtime's cap on an actor's database and every feed to it fails (DST-FINDINGS 255: Axia's index on staging, at 256 MiB).
+//! before its latest checkpoint is left, and the entries of all its commits are at most 1 + `INDEX_CHECKPOINT_AFTER`
+//! times what that checkpoint holds and the last commit's, with a latest checkpoint past the index's first commit. A
+//! take-up folds from the latest checkpoint, so a commit before it is read by nothing, and an index that keeps every one
+//! grows by a whole checkpoint each time it writes one, until its database reaches the runtime's cap on an actor's
+//! database and every feed to it fails (DST-FINDINGS 255: Axia's index on staging, at 256 MiB).
 //!
 //! check = "an_index_keeps_no_log_before_its_checkpoint"
 //! covers = ["S-READ-04"]
@@ -16,7 +18,7 @@
 
 use std::collections::BTreeSet;
 
-use super::checkpoints::{Read, STARTS, installed, started_again, stored_log};
+use super::checkpoints::{AFTER, CHECKPOINT_STARTS, Read, installed, started_again, stored_log, times_after};
 use super::failure_of;
 use crate::Ending;
 use crate::suite::storm::Run;
@@ -35,7 +37,7 @@ pub fn an_index_keeps_no_log_before_its_checkpoint(seed: u64) -> Ending {
 fn trimmed(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let waits = installed(run)?;
     run.sim.quiet(&mut run.judge)?;
-    started_again(run, &waits, &format!("tw-{seed}"))?;
+    started_again(run, &waits, &format!("tw-{seed}"), CHECKPOINT_STARTS)?;
     let index = waits.place.actor(INDEX_ACTOR);
     let log = stored_log(run, &index)?;
     let read: Vec<Read> = log
@@ -55,6 +57,16 @@ fn trimmed(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     };
     let checkpoint = *checkpoint;
+    if checkpoint == 0 {
+        return Err(failure_of(
+            run,
+            format!(
+                "nothing tested: after {CHECKPOINT_STARTS} starts the index's latest checkpoint is its first commit \
+                 ({} commits in its log), so no log before a checkpoint was left to take out",
+                log.len()
+            ),
+        ));
+    }
     let before: Vec<u64> = read
         .iter()
         .map(|(position, _, _)| *position)
@@ -67,14 +79,16 @@ fn trimmed(run: &mut Run, seed: u64) -> Result<(), Failure> {
         .flat_map(|(_, entries, _)| entries.iter())
         .collect();
     let entries: usize = read.iter().map(|(_, entries, _)| entries.len()).sum();
-    let ceiling = held.len().saturating_mul(2).saturating_add(last_entries.len());
+    let ceiling = times_after(held.len())
+        .saturating_add(held.len())
+        .saturating_add(last_entries.len());
     if !before.is_empty() || entries > ceiling {
         return Err(failure_of(
             run,
             format!(
-                "after {STARTS} starts the index's log in the bucket keeps {} commits before its latest checkpoint at \
-                 {checkpoint} (first {:?}), and its {} commits write {entries} entries, against a ceiling of {ceiling}: \
-                 twice the {} a checkpoint holds and the last commit's {}",
+                "after {CHECKPOINT_STARTS} starts the index's log in the bucket keeps {} commits before its latest \
+                 checkpoint at {checkpoint} (first {:?}), and its {} commits write {entries} entries, against a ceiling \
+                 of {ceiling}: 1 + {AFTER} times the {} a checkpoint holds and the last commit's {}",
                 before.len(),
                 before.first(),
                 log.len(),

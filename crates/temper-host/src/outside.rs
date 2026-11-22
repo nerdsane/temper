@@ -12,6 +12,7 @@ use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
+use temper_ir::views::View;
 use temper_kernel::keys::VaultKey;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap};
 use temper_kernel::seal::KeyBytes;
@@ -219,6 +220,11 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
     /// The node's store, listed as its own reads list it.
     fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a> {
         self.io.beside(self.io.files_for_the_index(prefix))
+    }
+
+    /// As the node says anything, for whoever runs it.
+    fn tell(&self, view: &View<'_>) {
+        self.io.tell(view);
     }
 
     /// The node's own vault reads the value off its store, as the node keeps it.
