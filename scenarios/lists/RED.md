@@ -85,3 +85,10 @@ the bucket, 9 to 14 of them before the latest checkpoint, writing 112 to 116 ent
 3 all failed on this assertion at b7ee628462 (DST-FINDINGS 255). The fix waits on Sesh's word on S-LOG-10.
 
 scenario=an_index_keeps_no_log_before_its_checkpoint seed=0 commit=b7ee628462d6fbfee52bd4f198bd850ff5014ebb assertion=transition 36542: after 5 starts the index's log in the bucket keeps 9 commits before its latest checkpoint at 9 (first Some(0)), and its 10 commits write 112 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+
+22 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before a node said its index's take-ups and the rounds
+of its passes, five starts with a list, a read of each wait and the index's passes left nothing said by any node: no
+take-up under any epoch and no round. Seed 3 failed on this assertion at ae6658682e, twice over in one `--twice` run;
+seeds 0 to 2 ran past the 150 s that run allowed each (DST-FINDINGS 258).
+
+scenario=a_node_says_its_index_passes seed=3 commit=ae6658682ea66bcc7bc5108c9bb2283e4a63346d assertion=transition 29536: after 5 starts the nodes said 0 lines in all: the index teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-index taken up under 0 epochs ({}), against 5 starts, and 0 rounds of its passes, 0 unreadable and 0 whose counts do not hold together

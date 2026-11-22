@@ -2363,3 +2363,34 @@ Each entry's row is in audit G.
   reused under it. Measured with SQLite 3.53.2 at a 2,560-page cap: a database full at 2,551 pages took, in one
   transaction, a delete of all but its last row and a row 4 times the size, and 30 commits after it, with its page
   count still 2,551.
+
+## 258. A node said nothing of its index's take-ups and passes, so a node at 100% CPU could not say what its passes did
+
+- **Scenario:** `a_node_says_its_index_passes` (`scenarios/lists/passes.rs`): eight settled waits installed with the
+  seed's faults held, the faults ended, then every node started again five times with a list, a read of every wait and
+  the index's passes after each start, as `an_index_checkpoints_its_places_too` drives it. What the nodes said must
+  name a take-up of the index under at least as many epochs as there were starts, and at least one round of its passes,
+  each round's counts holding together (behind at most listed, taken up at most behind, feeds through at most feeds
+  made) (scenarios/lists/RED.md).
+- **Found at:** the fresh-start live check of c02f57aea5 on staging (v2-index2, 22 November 2026; 255). The node sat at
+  100% CPU at +900 s with almost no requests while every feed to Axia's index failed, and serve.log had no line that
+  could say whether its passes were taking the same actors up again and again.
+- **Where:** `OutsideWork::heard` (`crates/temper-host/src/node_task.rs`) begins the index's passes again when the index
+  commits under a new epoch, and `catch_up` lists, asks the actors behind and feeds the index each round, without a
+  word to whoever runs the node. The sim's `DeskIo::say` (`crates/temper-sim/src/node_work.rs`) dropped what a node
+  said, so no scenario could read it.
+- **Fixed:** `NodeSeam::tell`, which `OnANode` hands to the new `NodeIo::tell`: a typed view (S-OBSERVE-01, S-DOOR-09),
+  a what and fields that are names and numbers only, which serve writes with temper-io's `LogWriter`, the log's one
+  view writer, as the listener does. `heard` tells `index: taken up under a new epoch, its passes begin again`, with
+  what was under way (from the epoch they began under, `began_under`; from this node's start; or none) and the fields
+  `tenant`, `app` and `epoch`. `catch_up` tells, for each round that listed anything, `index: a round of its passes`
+  with `tenant`, `app`, `round`, `listed`, `behind`, `taken_up`, `feeds` and `through`. The sim keeps each view's one
+  line (`Sim::node_said`). Counting the take-ups and rounds a minute on staging tests the claim behind c02f57aea5's
+  100% CPU. No OTLP exporter is wired yet (temper-egress's `TelemetryWriter` has no caller), so the log's view writer
+  is where these reach.
+- **Not in the view:** the log position. The index's commit answer and the Behind reply carry none, so the view names
+  the epoch; a position would need the Behind reply to carry one.
+- **Gap, not fixed here:** no check flags a kernel log line written outside the telemetry path, though S-OBSERVE-01
+  says no other kernel code writes one. temper-host already writes plain text through `NodeIo::say`: `door.rs`
+  ("a listing of ... failed") and `outside.rs` (two lines), and serve writes those to its log. They are breaches a
+  later change fixes, with a check that fails on a stray line, as S-OBSERVE-01's planted defect asks.
