@@ -16,7 +16,9 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use temper_egress::authorities::{Authorities, NotAnAuthority};
-use temper_egress::client::{Addresses, Bounds, Client, ClientError, ConnectRefused, Method, Reply, Request, Target};
+use temper_egress::client::{
+    Addresses, Bounds, Client, ClientError, ConnectRefused, Method, OutsideConnections, Reply, Request, Target,
+};
 use temper_egress::secret::door::send_with_key;
 use temper_egress::secret::inbound::{matches, presented};
 use temper_io::net::{CertificateRefused, NetError};
@@ -94,13 +96,13 @@ fn over_a_socket(reply: &str) -> (Result<Reply, ClientError>, Vec<u8>) {
 
 /// A node's client whose operator named no authority, which reaches no https address.
 fn trusting_none() -> Client {
-    Client::on_this_host(&Authorities::none())
+    Client::on_this_host(&Authorities::none(), &OutsideConnections::default())
 }
 
 /// A node's client that trusts the authority in this file.
 fn trusting(keys: &str, authority: &str) -> Result<Client, NotAnAuthority> {
     let pem = std::fs::read_to_string(format!("{keys}/{authority}.pem")).expect("the script made the authority");
-    Authorities::from_pem(&pem).map(|trusted| Client::on_this_host(&trusted))
+    Authorities::from_pem(&pem).map(|trusted| Client::on_this_host(&trusted, &OutsideConnections::default()))
 }
 
 /// A TLS server on loopback, rustls's own, that shows the certificate in `{name}.pem` to one connection,
