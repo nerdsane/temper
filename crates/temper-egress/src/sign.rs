@@ -31,17 +31,10 @@ impl StoreKeys {
     /// The headers that sign this request to this host (as its `Host` header says it) and path, made at this time, in
     /// seconds since 1970: its time, its body's hash and the authorization. The request carries no query.
     #[must_use]
-    pub fn headers(
-        &self,
-        method: Method,
-        host: &str,
-        path_and_query: &str,
-        body: &[u8],
-        seconds: u64,
-    ) -> [(&'static str, String); 3] {
-        let (day, time) = utc_of(seconds);
+    pub fn headers(&self, method: Method, host: &str, path: &str, body: &[u8], at: u64) -> [(&'static str, String); 3] {
+        let (day, time) = utc_of(at);
         let body_hash = sha256(body).hex();
-        let path = path_and_query.split('?').next().unwrap_or("/");
+        let path = path.split('?').next().unwrap_or("/");
         let signed = "host;x-amz-content-sha256;x-amz-date";
         let canonical = format!(
             "{}\n{}\n\nhost:{host}\nx-amz-content-sha256:{body_hash}\nx-amz-date:{time}\n\n{signed}\n{body_hash}",
