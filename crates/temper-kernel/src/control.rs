@@ -38,7 +38,7 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::PROPOSALS_OF_ONE_REQUEST;
+use temper_ir::limits::proposal_keys_of_one_request;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_step::TransitionTable;
@@ -524,10 +524,9 @@ impl ControlRequest {
             },
             b'y' => {
                 let principal = principal(&mut reader)?;
-                // A request has one key for its first proposal and one for each it may make again after an admission
-                // ended unknown, so more than that is no request's.
+                // More keys than one request has are no request's.
                 let count = reader.number()?;
-                if count > PROPOSALS_OF_ONE_REQUEST.value().0.saturating_add(1) {
+                if count > proposal_keys_of_one_request() {
                     return Err(malformed("a request's keys"));
                 }
                 let mut keys = Vec::new();

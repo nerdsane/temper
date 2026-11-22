@@ -294,6 +294,14 @@ pub const PROPOSALS_OF_ONE_REQUEST: Limit<Count> = Limit::new(
     Reason::Resource("each runs a whole admission and adds two commits to the control log"),
 );
 
+/// How many proposal keys one request has: its first proposal's, and one for each of the [`PROPOSALS_OF_ONE_REQUEST`] it
+/// makes again after an admission ended unknown (temper-api's `Attempts`, spent once for each). The lookup of a request's
+/// own proposal asks these keys, and the control actor's decoder takes no more (DST-FINDINGS 277).
+#[must_use]
+pub const fn proposal_keys_of_one_request() -> u64 {
+    PROPOSALS_OF_ONE_REQUEST.value().0.saturating_add(1)
+}
+
 /// How long a node waits to ask an app's control actor for its pointer again, when asking failed.
 pub const POINTER_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
     "a wait to ask a control actor for its pointer again",

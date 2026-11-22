@@ -23,7 +23,7 @@ use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef}
 use temper_ir::kinds::principal::Principal;
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
-    REQUEST_BODY, STATUS_WAIT_HELD,
+    REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
 };
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
@@ -2397,8 +2397,7 @@ impl Api {
     /// request's keys, so a retry hears its first try's proposal and ref, and one that made none hears decision 190's
     /// answer (DST-FINDINGS 277).
     fn ask_own_proposal(deploy: u64, proposing: Box<Proposing>) -> Turn {
-        // Its first proposal's key and one for each it made again after an admission ended unknown (`heard_admission`).
-        let keys = (0..=PROPOSALS_OF_ONE_REQUEST.value().0)
+        let keys = (0..proposal_keys_of_one_request())
             .map(|attempt| control_key(&proposing.key, "propose", attempt))
             .collect();
         let asked = ControlRequest::ProposedUnder {
