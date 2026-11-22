@@ -21,9 +21,9 @@ use std::collections::BTreeSet;
 struct Table {
     /// Where its functions come from.
     home: Home,
-    /// How a verdict names one, with `{f}` for its float and `{c}` for the word a source calls it by.
+    /// The type a verdict names one under, with `{f}` for its float; [`path_of`] writes the rest.
     path: &'static str,
-    /// How Verus names one, the same way.
+    /// The type Verus names one under, the same way.
     target: &'static str,
     /// Each function: the word a source calls it by, and its signature, with `{f}` for its float, `{u}` for the
     /// unsigned integer of the float's width and `{n}` for the float's bytes.
@@ -38,20 +38,20 @@ const FLOATS: [(&str, &str, &str); 2] = [("f64", "u64", "8"), ("f32", "u32", "4"
 const TABLES: [Table; 3] = [
     Table {
         home: Home::Core,
-        path: "{f}::{c}",
-        target: "<{f}>::{c}",
+        path: "{f}",
+        target: "<{f}>",
         rows: CORE,
     },
     Table {
         home: Home::Core,
-        path: "<{f} as FromStr>::{c}",
-        target: "<{f} as core::str::FromStr>::{c}",
+        path: "<{f} as FromStr>",
+        target: "<{f} as core::str::FromStr>",
         rows: &[("from_str", "(text: &str) -> Result<{f}, core::num::ParseFloatError>")],
     },
     Table {
         home: Home::Std,
-        path: "{f}::{c}",
-        target: "<{f}>::{c}",
+        path: "{f}",
+        target: "<{f}>",
         rows: STD,
     },
 ];
@@ -151,16 +151,18 @@ fn stand_ins() -> impl Iterator<Item = (&'static str, &'static str, Opaque)> {
                     form.replace("{f}", float)
                         .replace("{u}", unsigned)
                         .replace("{n}", bytes)
-                        .replace("{c}", called)
                 };
                 let signature = fill(signature);
                 let needs = NEEDS
                     .iter()
                     .find(|(named, _)| signature.contains(named))
                     .map(|(_, needs)| *needs);
-                let proof = format!("pub assume_specification[ {} ]{signature};", fill(table.target));
+                let proof = format!(
+                    "pub assume_specification[ {} ]{signature};",
+                    path_of(&fill(table.target), called)
+                );
                 let one = Opaque {
-                    path: fill(table.path),
+                    path: path_of(&fill(table.path), called),
                     home: table.home,
                     proof,
                     needs,
@@ -169,6 +171,11 @@ fn stand_ins() -> impl Iterator<Item = (&'static str, &'static str, Opaque)> {
             })
         })
     })
+}
+
+/// A function's path, the one place one is written out: the type it is under, then `::`, then its name.
+fn path_of(under: &str, called: &str) -> String {
+    [under, "::", called].concat()
 }
 
 /// Where a function a module may call comes from.

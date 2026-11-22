@@ -723,7 +723,7 @@ fn part_words(part: &Part) -> String {
 }
 
 fn hook_move_words(one: &HookMove) -> String {
-    let mut words = format!("{}.{}", one.record.as_str(), one.action.as_str());
+    let mut words = format!("{} of {}", one.action.as_str(), one.record.as_str());
     let when: Vec<String> = one
         .when
         .iter()
