@@ -13,7 +13,7 @@
 //! database and every feed to it fails (DST-FINDINGS 255: Axia's index on staging, at 256 MiB).
 //!
 //! check = "an_index_keeps_no_log_before_its_checkpoint"
-//! covers = ["S-READ-04"]
+//! covers = ["S-READ-09"]
 //! route = "dst"
 
 use std::collections::BTreeSet;

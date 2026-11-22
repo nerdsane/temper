@@ -13,7 +13,7 @@
 //! last of them is reached (DST-FINDINGS 242).
 //!
 //! check = "a_pass_after_a_restart_asks_only_what_moved"
-//! covers = ["S-READ-04"]
+//! covers = ["S-READ-09"]
 //! route = "dst"
 
 use std::collections::BTreeMap;

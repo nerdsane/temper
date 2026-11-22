@@ -13,7 +13,7 @@
 //! (DST-FINDINGS 249).
 //!
 //! check = "an_index_checkpoints_its_places_too"
-//! covers = ["S-READ-04"]
+//! covers = ["S-READ-09"]
 //! route = "dst"
 
 use std::collections::BTreeSet;
