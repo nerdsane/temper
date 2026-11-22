@@ -872,7 +872,9 @@ impl Capturer {
             self.disk
                 .files
                 .read_range(&ActorDb::path(&self.dir), at, count as usize * PAGE_SIZE);
-        for (number, page) in (first..first + count).zip(bytes.chunks_exact(PAGE_SIZE)) {
+        // A torn read's last part page is no page: it is left for the next scrub, as `reached` says below.
+        let (whole, _torn) = bytes.as_chunks::<PAGE_SIZE>();
+        for (number, page) in (first..first + count).zip(whole) {
             if !in_the_log.contains(&number) && sums.holds(number, page) == Some(false) {
                 return Err(self.damage.found(format!(
                     "page {number} of the database file does not hold what the files so far say"

@@ -38,7 +38,7 @@ If the code has to differ from the plan or the model, write that down in the lay
 
 ## Running the checks
 
-Needs Rust 1.92, Python 3, Quint 0.33.1, Java for TLC, and the determinism linter (`cargo determinism setup`, see `determinism/linter/README.md`). The linter builds on a pinned nightly. If your machine doesn't have it, the linter didn't run: say so, and don't call the gate green.
+Needs Rust 1.99, Python 3, Quint 0.33.1, Java for TLC, and the determinism linter (`cargo determinism setup`, see `determinism/linter/README.md`). The linter builds on a pinned nightly. If your machine doesn't have it, the linter didn't run: say so, and don't call the gate green.
 
 ```sh
 ulimit -Sn 524288     # the real-thread tests open many files
