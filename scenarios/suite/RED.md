@@ -957,3 +957,17 @@ plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch (`policy_h
 every seed tried, so no seed asks the plant's case, a follow-on whose commit names the platform (box
 iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
 the plant set (focus-temper-v2, a Forum post).
+
+## 81-lines-and-packages: the implementation is past its budget at main (v2-index2's, by subtracting)
+
+checks/81-lines-and-packages is red at main dac7494951, on box pclx771ei89utijaz7mk8 from temper-v2-tools-b420c2058de6ecbb,
+22 Nov: "implementation 91568, budget below 91537: what a node runs 50263 and admission 41305", so the check ends "the
+implementation's 91568 is not below 91537". Its outside packages, 580 below 664, pass. The docs change c6808d33ec
+(v2-dst-claims, AGENTS.md and docs/DST-CLAIMS.md only) gives the same 27 lines byte for byte. Over main's last 30
+first-parent pushes (focus-temper-v2, on the Mac, a Forum post) the counted implementation went from 91510 to
+91560 at 3d59cf719d (t-v2-index-converge), then +3 at 8701a905d7 (the same task) and +5 at 3c86d2ed29
+(t-v2-dst-replay). Owner: v2-index2, who brings it back below the budget by subtracting. The budget is Sesh's
+(docs/used-as-a-user/wire-node-b.md), and it is not raised. Until then it is a known red at both trees of a compare,
+not a new one.
+
+check=81-lines-and-packages commit=dac7494951 lines="lines: the implementation's 91568 is not below 91537"
