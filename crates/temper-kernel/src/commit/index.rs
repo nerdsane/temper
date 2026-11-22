@@ -982,15 +982,19 @@ fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
     Some(OwnEntry::StoredAt(actor.to_string(), at))
 }
 
+/// A copy as the index's view holds it: its fields, and where it was taken from.
+type HeldCopy = (BTreeMap<Name, Value>, Source);
+
 /// What the index actor's machine keeps between runs: the fold of its log from its latest checkpoint, as of the position
 /// after its last commit, and what a list, a pass and a page of changes read of it.
 pub(crate) struct IndexView {
     log: LogSoFar,
-    /// Each copy's fields and source by its type and id, as the fold holds it: what a list sorts and filters on, since
-    /// the fold's own records are found one by one, which grows with the index (`ActorRecords` is a list of rows).
-    copies: BTreeMap<(Name, String), (BTreeMap<Name, Value>, Source)>,
+    /// Each copy's fields and source by its type, then its id, as the fold holds it: what a list sorts and filters on,
+    /// since the fold's own records are found one by one, which grows with the index (`ActorRecords` is a list of rows).
+    /// A type's copies are one map, so a list of it reads that map alone.
+    copies: BTreeMap<Name, BTreeMap<OpaqueId, HeldCopy>>,
     /// Each copy by the position of the index's log that last moved it: what a page of changes after a position walks.
-    moved: BTreeSet<(u64, Name, String)>,
+    moved: BTreeMap<u64, BTreeSet<(Name, OpaqueId)>>,
     /// Where each actor's files stood when a pass last caught it up.
     stored_at: BTreeMap<String, StoredAt>,
     /// The position of the latest checkpoint, if the log holds one.
@@ -1014,7 +1018,7 @@ impl IndexView {
         let mut view = Self {
             log: LogSoFar::default(),
             copies: BTreeMap::new(),
-            moved: BTreeSet::new(),
+            moved: BTreeMap::new(),
             stored_at: BTreeMap::new(),
             checkpoint: None,
             since_checkpoint: 0,
@@ -1036,12 +1040,21 @@ impl IndexView {
         for written in &commit.written {
             if let Some((record, id, mut fields)) = copied(written) {
                 if let Some(source) = Source::taken_from(&mut fields) {
-                    let key = (record, id.as_str().to_string());
-                    if let Some((_, was)) = self.copies.get(&key) {
-                        self.moved.remove(&(was.moved_at, key.0.clone(), key.1.clone()));
+                    let of_type = self.copies.entry(record.clone()).or_default();
+                    if let Some((_, was)) = of_type.get(&id) {
+                        let at = was.moved_at;
+                        if let Some(moved_then) = self.moved.get_mut(&at) {
+                            moved_then.remove(&(record.clone(), id.clone()));
+                            if moved_then.is_empty() {
+                                self.moved.remove(&at);
+                            }
+                        }
                     }
-                    self.moved.insert((source.moved_at, key.0.clone(), key.1.clone()));
-                    self.copies.insert(key, (fields, source));
+                    self.moved
+                        .entry(source.moved_at)
+                        .or_default()
+                        .insert((record, id.clone()));
+                    of_type.insert(id, (fields, source));
                     entries_written = entries_written.saturating_add(1);
                 }
                 continue;
@@ -1068,7 +1081,8 @@ impl IndexView {
     /// folds at most about twice what the index holds. A place costs a fold as a copy does, so a rule that counted copies
     /// alone would let places that no move came with pile up past every checkpoint (DST-FINDINGS 249).
     fn checkpoint_due(&self) -> bool {
-        let holds = self.copies.len().saturating_add(self.stored_at.len());
+        let copies: usize = self.copies.values().map(BTreeMap::len).sum();
+        let holds = copies.saturating_add(self.stored_at.len());
         self.checkpoint.is_none() || self.since_checkpoint >= u64::try_from(holds).unwrap_or(u64::MAX)
     }
 
@@ -1273,7 +1287,7 @@ impl MoveMachine {
                     continue;
                 }
                 let key = (record, id);
-                let held = view.copies.get(&(key.0.clone(), key.1.as_str().to_string()));
+                let held = view.copies.get(&key.0).and_then(|of_type| of_type.get(&key.1));
                 let behind = |copy: Option<&Source>| copy.is_some_and(|copy| copy.position >= source.position);
                 if behind(held.map(|(_, held)| held)) || behind(newest.get(&key).map(|(_, pending)| pending)) {
                     continue;
@@ -1289,12 +1303,13 @@ impl MoveMachine {
         if checkpoint {
             // Every copy as the index holds it, with what moved it then, and every actor's place, so this commit and those
             // after it fold to what the whole log would.
-            for ((record, id), (fields, source)) in &view.copies {
-                let id = OpaqueId::parse(id)?;
-                written.insert(
-                    (record.clone(), id.clone()),
-                    copied_out(record, &id, fields.clone(), source)?,
-                );
+            for (record, of_type) in &view.copies {
+                for (id, (fields, source)) in of_type {
+                    written.insert(
+                        (record.clone(), id.clone()),
+                        copied_out(record, id, fields.clone(), source)?,
+                    );
+                }
             }
             for (actor, at) in &view.stored_at {
                 let entry = stored_at_entry(actor, *at)?;
@@ -1498,17 +1513,18 @@ impl MoveMachine {
         let most = usize::try_from(PAGE_ROWS.value().0).unwrap_or(usize::MAX);
         let mut changed = Vec::new();
         let mut read_to = last.unwrap_or(after).max(after);
-        let first = (after.saturating_add(1), Name::parse("A")?, String::new());
-        for (at, of, id) in view.moved.range(first..) {
-            if *of != asked.record {
-                continue;
+        'positions: for (at, moved_then) in view.moved.range(after.saturating_add(1)..) {
+            for (of, id) in moved_then {
+                if *of != asked.record {
+                    continue;
+                }
+                // A page holds whole positions: once it is full, it ends before the next position's copies.
+                if changed.len() >= most && changed.last().is_some_and(|(last_at, _)| last_at != at) {
+                    read_to = at.saturating_sub(1);
+                    break 'positions;
+                }
+                changed.push((*at, id.as_str().to_string()));
             }
-            // A page holds whole positions: once it is full, it ends before the next position's copies.
-            if changed.len() >= most && changed.last().is_some_and(|(last_at, _)| last_at != at) {
-                read_to = at.saturating_sub(1);
-                break;
-            }
-            changed.push((*at, id.clone()));
         }
         let now = view.log.commit_time(now_ms);
         let at = ReadAt {
@@ -1608,18 +1624,18 @@ fn candidates_of(
     filter: Option<&Filter>,
 ) -> Vec<Candidate> {
     let mut found = Vec::new();
-    let of_type = view
-        .copies
-        .range((record.name.clone(), String::new())..)
-        .take_while(|((of, _), _)| *of == record.name);
-    for ((_, id), (fields, _)) in of_type {
+    let Some(of_type) = view.copies.get(&record.name) else {
+        return found;
+    };
+    for (id, (fields, _)) in of_type {
+        let id = id.as_str();
         if filter.is_some_and(|filter| !filter.holds(id, fields)) {
             continue;
         }
         let key = order.iter().map(|(field, _)| field_value(id, fields, field)).collect();
         found.push(Candidate {
             key,
-            id: id.clone(),
+            id: id.to_string(),
             fields: fields.clone(),
         });
     }
