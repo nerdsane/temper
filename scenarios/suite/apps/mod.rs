@@ -16,7 +16,7 @@
 use std::cell::RefCell;
 
 use temper_check::gate::{bundle_hash, bundle_of_files};
-use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader::{BundleFile, PARENT, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
@@ -74,6 +74,15 @@ const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
 const WAITS: &str = include_str!("waits.qnt");
 /// What the production admission program journals on the waits' bundle.
 const WAITS_VERDICT: &str = include_str!("waits.verdict");
+/// The first version of a person's own app (scenarios/lists/approver.rs): the counter, whose people may also propose and
+/// deploy.
+const HELD_FIRST: &str = include_str!("held-first.qnt");
+/// What the production admission program journals on the first version's bundle.
+const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
+/// Its second version, over the first, which removes a permit, so admission holds it for the app's approver.
+const HELD_SECOND: &str = include_str!("held-second.qnt");
+/// What the production admission program journals on the second version's bundle, given the first's files.
+const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -182,12 +191,32 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
+/// A person's own app's two versions, each through the one generator and the one loader: the first, and the second,
+/// whose bundle names the first as the version it replaces, as its author proposes it over that one (S-EVOLVE-06).
+pub fn held_versions() -> Result<(Loaded, Loaded), String> {
+    let first = loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))?;
+    let second = loaded_over(
+        Some(&first.hash),
+        ("held-second.qnt", HELD_SECOND),
+        &[],
+        (HELD_SECOND_VERDICT, &[]),
+    )?;
+    Ok((first, second))
+}
+
 /// An app's text and its modules' sources, one bundle as its author proposes it, through the one generator and the one
 /// loader, with the verdict admission journals on it and what admission compiled of each module that verdict names. A
 /// verdict on another bundle, one that does not admit it, one whose IR is not the one loader's on its text (which the
 /// storm's invariants judge by), or one naming a module with no compiled artefact held beside it is refused here, so a
 /// fixture changed without admission run again on it stops the storm before it starts.
-fn loaded(
+fn loaded(spec: (&str, &str), sources: &[(&str, &str)], held: (&str, &[(&str, &str)])) -> Result<Loaded, String> {
+    loaded_over(None, spec, sources, held)
+}
+
+/// As [`loaded`], for a version whose bundle names the version it replaces, if `parent`, in its `parent` file: the one
+/// loader reads the app's own files, and the bundle's hash is over that file too, as production hashes what is proposed.
+fn loaded_over(
+    parent: Option<&str>,
     (path, text): (&str, &str),
     sources: &[(&str, &str)],
     (verdict, compiled): (&str, &[(&str, &str)]),
@@ -205,6 +234,10 @@ fn loaded(
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
     let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused {path}: {why:?}"))?;
+    files.extend(parent.map(|hash| BundleFile {
+        path: PARENT.to_owned(),
+        text: hash.to_owned(),
+    }));
     let bundle = String::from_utf8(bundle_of_files(&files)).map_err(|_| format!("{path}'s bundle is no text"))?;
     let hash = bundle_hash(bundle.as_bytes());
     let Some(record) = VerdictRecord::read(verdict) else {
@@ -244,50 +277,6 @@ fn loaded(
         written: bundle,
         journaled: (record.key.file_name(), verdict.to_owned()),
         artefacts,
-    })
-}
-
-/// A version of the counter, its text edited by `edit`, with the record admission journals on it, as a version over
-/// `parent` and held back for the approver if `held` (S-EVOLVE-06): the counter's own record on this bundle, storing what
-/// the one loader makes of this text, so a node serves it as it serves any version admission admitted. For a scenario
-/// whose versions the storm's apps hold none of, since no policy of theirs lets a second be proposed.
-pub fn counter_edited(
-    edit: impl Fn(&str) -> Option<String>,
-    parent: Option<&str>,
-    held: bool,
-) -> Result<Loaded, String> {
-    let counter = counter()?;
-    let text = edit(COUNTER).ok_or("the counter's text has no line the edit looks for")?;
-    let written =
-        generate_marked_part(&text).map_err(|why| format!("the generator refused the edited counter: {why:?}"))?;
-    let files = vec![BundleFile {
-        path: "counter.qnt".to_owned(),
-        text: written,
-    }];
-    let ceilings = Ceilings {
-        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
-    };
-    let admitted =
-        load(&files, &ceilings).map_err(|why| format!("the one loader refused the edited counter: {why:?}"))?;
-    let bundle = String::from_utf8(bundle_of_files(&files)).map_err(|_| "the edited counter's bundle is no text")?;
-    let hash = bundle_hash(bundle.as_bytes());
-    let mut record = VerdictRecord::read(&counter.journaled.1).ok_or("the counter's verdict is no record")?;
-    let depth = || DepthLeft::of(RECURSION);
-    let ir = value_to_ir_bytes(&admitted.ir, depth(), depth())
-        .map_err(|why| format!("the edited counter's IR has no bytes: {why:?}"))?;
-    record.key.bundle = hash.clone();
-    record.stored = Some(ir.as_slice().to_vec());
-    record.compared_with = parent.map(str::to_owned);
-    record.held = held;
-    let text = record
-        .text()
-        .map_err(|why| format!("the edited counter's record has no text: {why:?}"))?;
-    Ok(Loaded {
-        app: admitted.ir,
-        hash,
-        written: bundle,
-        journaled: (record.key.file_name(), text),
-        artefacts: vec![],
     })
 }
 

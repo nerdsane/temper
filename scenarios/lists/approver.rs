@@ -3,9 +3,12 @@
 //! seed's faults held, and the faults then begin (`Run::start_set_up_before_the_faults`, decision 207).
 //!
 //! Its person then makes an app of their own and deploys its first version, the counter with statements that let a
-//! person propose and deploy, so a second version can be proposed at all. Its second version changes a statement of
-//! the first's policy, which is not additive (it removes a permit, as an Arni Ops version did, c7e6d067): the record
-//! admission journals on it holds it back for the app's approver, and the API tells its proposer it waits there,
+//! person propose and deploy, so a second version can be proposed at all (scenarios/suite/apps/held-first.qnt). Its
+//! second version, over the first, changes a statement of the first's policy, which is not additive (it removes a
+//! permit, as an Arni Ops version did, c7e6d067; held-second.qnt): the record the production admission program journals
+//! on it, given the first's files, holds it back for the app's approver (held-second.verdict, which
+//! checks/85-suite-verdicts-are-admissions holds to what admission journals now), and the API tells its proposer it
+//! waits there,
 //! `held_for_approval`, naming its proposal. Each answer is then asked under the faults, and each is judged by what the
 //! control actor told it:
 //! - the proposer's own answer, and one by an agent acting for the proposer, are refused `own_request`: no one
@@ -38,7 +41,7 @@ use temper_sim::Failure;
 use super::failure_of as failed;
 use crate::Ending;
 use crate::client::To;
-use crate::suite::apps::{self, Loaded, Place};
+use crate::suite::apps::{self, Place};
 use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
@@ -46,16 +49,6 @@ use crate::suite::storm::{AUDIENCE, Run, person_of};
 /// How many times a request is asked under its key, a lease apart, while none was told an end: so many under the
 /// faults, and so many again once the run is quiet.
 const ASKS: usize = 8;
-/// The counter's one statement, as its text writes it, which the first version keeps and the second changes.
-const MOVES: &str = r#"what: MovesOf({ record: "Counter", moves: ["start", "bump", "stop"] }), when: Always },"#;
-/// What the first version adds after it: a person may propose and deploy a version of the app, and read its proposals.
-const PROPOSE_AND_DEPLOY: &str = "
-    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppPropose), when: Always },
-    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppDeploy), when: Always },
-    { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppReadProposals), when: Always },";
-/// The second version's statement in place of the counter's: a person may no longer stop a counter.
-const NO_STOP: &str = r#"what: MovesOf({ record: "Counter", moves: ["start", "bump"] }), when: Always },"#;
-
 /// The run, its suite's apps installed before the seed's faults and those faults then begun; the version held and
 /// answered under them, each request held to an end once the run is quiet if no front ended it under them; and the
 /// invariants' last look.
@@ -114,7 +107,7 @@ fn held(run: &mut Run) -> Result<(), Failure> {
             format!("a made tenant's or app's id is no hex: {}, {id}", made.tenant),
         ));
     };
-    let (first, second) = versions().map_err(|why| failed(run, why))?;
+    let (first, second) = apps::held_versions().map_err(|why| failed(run, why))?;
     let place = Place { tenant, app }.actor("");
     // The operator's runs of admission on both left their records in the app's place in the storm's store.
     apps::admit(&run.front.store, &place, &first);
@@ -253,28 +246,6 @@ fn held(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     Ok(())
-}
-
-/// The counter's two versions: the first adds that a person may propose and deploy, and the second, over it, changes
-/// its one statement of moves, held back for the app's approver.
-fn versions() -> Result<(Loaded, Loaded), String> {
-    let first = apps::counter_edited(
-        |text| {
-            text.contains(MOVES)
-                .then(|| text.replacen(MOVES, &format!("{MOVES}{PROPOSE_AND_DEPLOY}"), 1))
-        },
-        None,
-        false,
-    )?;
-    let second = apps::counter_edited(
-        |text| {
-            text.contains(MOVES)
-                .then(|| text.replacen(MOVES, &format!("{NO_STOP}{PROPOSE_AND_DEPLOY}"), 1))
-        },
-        Some(&first.hash),
-        true,
-    )?;
-    Ok((first, second))
 }
 
 fn told(answer: Option<&ApiAnswer>) -> String {
