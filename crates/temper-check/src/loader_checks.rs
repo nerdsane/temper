@@ -108,6 +108,9 @@ pub enum Problem {
     TwoRoutesOnOnePath(Name),
     /// A route lists no move, so every delivery it took would move nothing.
     RouteMovesNothing,
+    /// This move of a route can never run: an earlier move's conditions are all among its own, so whatever lets this
+    /// one through takes the earlier one first.
+    RouteMoveNeverRuns(Name),
     /// A route's key handle sits anywhere but a header, which is all its verifier reads.
     RouteKeyNotInAHeader(Name),
     /// A route's input names a key the action takes from the kernel, not its caller.
@@ -1834,6 +1837,12 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
         Problem::RoutePathNotPlain,
     )?;
     refuse_if(route.moves.is_empty(), kind, &route.name, Problem::RouteMovesNothing)?;
+    for (at, later) in route.moves.iter().enumerate() {
+        let shadowed = route.moves[..at]
+            .iter()
+            .any(|earlier| earlier.when.iter().all(|condition| later.when.contains(condition)));
+        refuse_if(shadowed, kind, &route.name, Problem::RouteMoveNeverRuns(later.action.clone()))?;
+    }
     for one in &route.moves {
         must_declare(app.record(&one.record).is_some(), kind, &route.name, &one.record)?;
         let Some(action) = app.action(&one.record, &one.action) else {
