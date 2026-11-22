@@ -814,3 +814,8 @@ judge on follow-ons seeds 4 and 5. Commits seed 1 then fails first on finding 6'
 Sesh), as it does on main d030e1037 (box mnazut0vepsd14x8xxb0f, the same transition on both):
 
 scenario=commits_and_logs_hold_through_a_storm seed=1 commit=d030e10378862a4373ce77057a7bee167a201f1f assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48
+
+Every-invariant seed 2 broke the judge the same way at main (a Forum post, seeds 0-15 traced the same twice), a Wait record's arming of `lapsing` at position 0 that no confirmed commit made; with the fix it passes, and seeds 0-63 of
+the four storms of mine show no new red against main (box zc84ej9ok2pz96u9yjzer):
+
+scenario=a_storm_holds_every_invariant seed=2 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=transition 35481: due_armings_end_with_nothing_asking (S-WORK-03) broke at the run's end: t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0's arming of lapsing at position 0, due at 2121841, had not ended by 2904016, the end of the quiet phase's pass with nothing asking, which held each arming due by 2615016: it ended first at 2979994; at the run's end a node holds t6f575
