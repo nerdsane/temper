@@ -36,14 +36,16 @@ const AUTHORIZED: &str = "authorized::Authorized";
 const AUTHORIZED_MOVE: &str = "authorized::AuthorizedMove";
 const WRITTEN_RECORD: &str = "commit::WrittenRecord";
 /// Who may build a `WrittenRecord`, by where it sits in `temper-kernel`: the door's end, what the compiler derives to
-/// copy one, what reads a row back, and what commits no record of the app.
-const BUILDS_WRITTEN: [(&str, &str); 6] = [
+/// copy one, what reads a row back, and what commits no record of the app: the kernel's own logs, and an index's copy of
+/// a record, a record of the kernel's set named for the one it copies (S-READ-04, W-index-copy, decision 222).
+const BUILDS_WRITTEN: [(&str, &str); 7] = [
     ("commit::written_records", ""),
     ("commit::{impl#", "}::clone"),
     ("commit::{impl#", "}::from_row"),
     ("outside::{impl#", "}::to_written"),
     ("platform::", ""),
     ("control::", ""),
+    ("commit::index::copy_of", ""),
 ];
 /// What must be there for the rules to mean anything.
 const THE_DOOR_IN_THE_KERNEL: &str = "commit::{impl#";
