@@ -931,3 +931,13 @@ scenario=a_storm_holds_every_invariant seed=2 commit=3c86d2ed29c14b7fe73e54356e2
 scenario=commits_and_logs_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-kernel assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 log(s) unread in all)
 
 scenario=tenants_and_sign_in_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 35856: the keyed ask of t6f575988fc751ff919085bfa62d6c733-ad8f0428b39a12dcd4eb033d86628c3f5-Entry-r0 the storm left with no answer was not answered within 313000 ms, the faults stopped
+
+## A plant main's every-invariant storm misses (S-COMMIT-02, seen 22 Nov)
+
+plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch (`a_storm_holds_every_invariant`) is missed at main's
+storm traces: at b69cfd3fa6 (7314531e30 with the receipts line fix and the S-WORK-04 re-cut, neither of which moves a
+trace) the plant runner's clean seeds are 0, 1, 3 and 4, the storm passes with the plant in on 0, 3 and 4, and seed 1
+fails first on a grants POST answered 404 `no_such` (box iit5yb7yzc6pceexmr8em, v2-dst-suite). Before the receipts
+fix, every such seed read as cut short, so this miss could not be told from a catch. At 7bab6a179a, whose storm traces
+differ through the S-TENANT-07 reach, seed 1 catches it. Owner: v2-dst-claims, which owns the plant set
+(focus-temper-v2, a Forum post).
