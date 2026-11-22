@@ -290,7 +290,7 @@ fn judge_loaded(
             rules,
             bounds,
             compared_with,
-            holds,
+            held,
             ..
         } = judged;
         let module_step = judge_modules(app, sources, steps);
@@ -298,7 +298,7 @@ fn judge_loaded(
             rules,
             bounds,
             compared_with,
-            holds,
+            held,
             ..module_step
         }
     };
