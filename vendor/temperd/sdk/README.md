@@ -53,7 +53,7 @@ Default builds remain dependency-free; `tokio` adds Tokio.
 
 ## Compatibility
 
-The `temper-sdk` crate supports Rust 1.92 and newer. Seeded entropy, byte-to-value
+The `temper-sdk` crate supports Rust 1.99 and newer. Seeded entropy, byte-to-value
 mapping, and seeded hashes are part of the replay contract; changes to those
 outputs are breaking changes.
 

@@ -974,15 +974,19 @@ pub enum Event {
         made: Vec<Vec<u8>>,
         sends: Vec<(String, Vec<u8>)>,
     },
-    /// A run's transaction committed on this node, as the run's report to its node says, with `made`, the keys the
-    /// `Committing` before it read that it wrote: which log changed, for an observer that reads each commit once, from
+    /// A run's transaction committed on this node, as the run's report to its node says, with `made`, the rows the
+    /// `Committing` before it read that it wrote, keys and values: which log changed, for an observer that reads each commit once, from
     /// its node, as it commits (decision 208). Once for each commit. A commit whose node went
     /// down before its report has none, and neither has one a plant takes as failed (`Plant::RunsTakenAsFailed`,
-    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`.
+    /// `Plant::TimerRunsTakenAsFailed`), which has its `RolledBack`. `call` is the client's call whose message the run
+    /// served, as the message's name on the network says (`Cluster::call_of_arrival`), and `None` for a run no client's
+    /// send started (a timer's, a library's, a handler's send's, a wake's) or one whose message the core no longer held
+    /// when it began.
     Committed {
         node: u64,
         actor: String,
-        made: Vec<Vec<u8>>,
+        made: Vec<Row>,
+        call: Option<u64>,
     },
     /// A failed run's transaction rolled back on this node, and these keys show now that did not, or held
     /// something else, when it began. Once for each rollback its report says: `left` is `None` when the database

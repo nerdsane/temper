@@ -11,6 +11,7 @@
 //! - an answer the one client heard from an actor of tenant T names no other tenant that neither its own request nor
 //!   one the client sent that actor before it named: a request's text the actor holds may come back in a later
 //!   answer, a read's or a move's (tenants storm seed 100: a runner's desk, named by an earlier move, in its answer);
+//!   of an app's index, one the client sent any actor of its app before, as its lists answer with its app's records;
 //! - a commit in a log of tenant T, as any node serves it, read no platform log but T's own and the cluster's; and
 //!   one no message caused names no other tenant that neither a request sent to that actor, nor the actor's own name,
 //!   nor a message its log took named, nor, for an app's index actor, the source of a copy it writes (the actor of its
@@ -159,21 +160,47 @@ fn index_of(actor: &str) -> Option<String> {
 }
 
 /// The source an index's copy names beside its fields, under the name no app may declare (temper-kernel commit/index.rs
-/// `FED_FROM`, `KERNEL_COMMIT_ACTION`): its actor and the position there it reflects.
+/// `copy_of`, `FED_FROM`, `KERNEL_COMMIT_ACTION`): a copy is a kernel record holding the copied record's fields as its
+/// `row`, and the source, its actor and the position there it reflects, is among those fields.
 fn source_of(copy: &WrittenRecord) -> Option<(String, u64)> {
-    let Value::Record(source) = copy.fields.get(&Name::parse(KERNEL_COMMIT_ACTION).ok()?)? else {
+    if copy.record.as_str() != KERNEL_COMMIT_ACTION {
         return None;
-    };
-    let part = |name: &str| {
-        source
+    }
+    let part = |fields: &[(Name, Value)], name: &str| {
+        fields
             .iter()
             .find(|(held, _)| held.as_str() == name)
-            .map(|(_, value)| value)
+            .map(|(_, value)| value.clone())
     };
-    let (Some(Value::Text(actor)), Some(Value::Int(position))) = (part("actor"), part("position")) else {
+    let Value::Record(row) = copy.fields.get(&Name::parse("row").ok()?)? else {
+        return None;
+    };
+    let row = row.clone().into_entries();
+    let Some(Value::Record(source)) = part(&row, KERNEL_COMMIT_ACTION) else {
+        return None;
+    };
+    let source = source.into_entries();
+    let (Some(Value::Text(actor)), Some(Value::Int(position))) = (part(&source, "actor"), part(&source, "position"))
+    else {
         return None;
     };
     Some((actor.as_str().to_owned(), u64::try_from(position.small()?).ok()?))
+}
+
+/// The kernel's word for the fact an index's commit says where an actor's files stood by (temper-kernel
+/// commit/index.rs `word::PLACE`, facts.rs `Fact::IndexPlace`).
+const INDEX_PLACE: &str = "index_place";
+
+/// The actor an index's own entry says where its files stood (temper-kernel commit/index.rs `stored_at_entry`): an
+/// `index_place` fact whose id is the actor's name, which its `actor` field holds.
+fn stored_at_of(entry: &WrittenRecord) -> Option<String> {
+    if entry.record.as_str() != INDEX_PLACE {
+        return None;
+    }
+    let Value::Text(actor) = entry.fields.get(&Name::parse("actor").ok()?)? else {
+        return None;
+    };
+    Some(actor.as_str().to_owned())
 }
 
 /// How the runtime writes a tenant's id: in the names under it, and as a value's text.
@@ -209,12 +236,20 @@ fn reply_of(ended: Option<&Event>) -> Option<&[u8]> {
 }
 
 /// Whether a request to this ask's actor that names the tenant told at `place` was sent no later than this ask was, this
-/// ask's own among them, so its answer may name that tenant.
+/// ask's own among them, so its answer may name that tenant. An app's index answers with its app's records as its feed
+/// gave them (S-READ-04), so of an index's ask, a request to any actor of its app counts: a tenant's id a request gave
+/// one of its records comes back in the index's lists (a desk named by another tenant's whole runtime name, at the
+/// S-TENANT-07 reach, listed by its app's index).
 fn given(asked: &BTreeMap<String, BTreeMap<usize, usize>>, one: &Heard, place: usize) -> bool {
-    asked
-        .get(&one.actor)
-        .and_then(|asked| asked.get(&place))
-        .is_some_and(|sent| *sent <= one.sent_at)
+    let sent_in_time = |of: &BTreeMap<usize, usize>| of.get(&place).is_some_and(|sent| *sent <= one.sent_at);
+    if asked.get(&one.actor).is_some_and(sent_in_time) {
+        return true;
+    }
+    index_of(&one.actor).is_some_and(|app| {
+        asked
+            .iter()
+            .any(|(actor, of)| actor.starts_with(&app) && sent_in_time(of))
+    })
 }
 
 /// This finished ask's answer names this tenant, so written, which its request did not, and its actor is of another
@@ -365,18 +400,33 @@ impl Carried {
         Ok(())
     }
 
-    /// Each tenant told (by its place) that this commit of an app's index may name, as it copies records: of each copy
-    /// it writes, what the rows kept of its source name, on any node, up to the source's position (`source_of`), its
-    /// source being an actor of this app. A copy holds its record as its source's commits to that position left it.
+    /// Each tenant told (by its place) that this commit of an app's index may name: of each copy it writes, what the
+    /// rows kept of its source name, on any node, up to the source's position (`source_of`), a copy holding its record
+    /// as its source's commits to that position left it; and of each of its own entries saying where an actor's files
+    /// stood (`stored_at_of`), what that actor's name names, a name the runtime gave it under this app's scope, as a
+    /// request may have named it (a desk named by another tenant's whole runtime name, at the S-TENANT-07 reach).
     fn copied_into(&self, app: &str, commit: &CommitRecord) -> BTreeSet<usize> {
+        // An index names an actor as the actor named itself in the rows it answered, within its app (`Runner-r0`, seen
+        // at the S-TENANT-07 reach): the actor of this app by that name. A whole runtime name is taken as it is, and
+        // counts only if it is of this app: one of another scope is no source of this index's.
+        let of_this_app = |actor: String| match tenant_of(&actor) {
+            None => Some(format!("{app}{actor}")),
+            Some(_) => actor.starts_with(app).then_some(actor),
+        };
         let mut names = BTreeSet::new();
         for (source, position) in commit.written.iter().filter_map(source_of) {
-            if !source.starts_with(app) {
-                continue;
-            }
+            let Some(source) = of_this_app(source) else { continue };
             let rows = self.logs.values().filter_map(|of_node| of_node.get(&source));
             let to_position = rows.flat_map(|rows| rows.iter().filter(|row| row.commit.position <= position));
             names.extend(to_position.flat_map(|row| row.names.iter().copied()));
+        }
+        for actor in commit.written.iter().filter_map(stored_at_of).filter_map(of_this_app) {
+            let named = self
+                .told
+                .iter()
+                .enumerate()
+                .filter(|(_, told)| told.written.in_bytes(actor.as_bytes()));
+            names.extend(named.map(|(place, _)| place));
         }
         names
     }

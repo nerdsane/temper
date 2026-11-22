@@ -301,6 +301,9 @@ enum ArrivalStage {
 #[derive(Debug)]
 struct Arrival {
     origin: Origin,
+    /// The message's name on the network: its sender's process and that sender's sequence for it, as its frame said,
+    /// or this node's own for a send that arrives here (v2's own patch, decision 188: DST names the call a run serves).
+    wire: WireId,
     actor: String,
     body: Vec<u8>,
     limit_ms: Option<u64>,
@@ -537,6 +540,20 @@ impl Messaging {
             may_wait: y.may_wait,
             has_caller: y.has_caller,
         })
+    }
+    /// The sequence of the newest send in progress for this call, if one is (v2's own patch, decision 188).
+    #[must_use]
+    pub fn sequence_of_call(&self, call: u64) -> Option<u64> {
+        self.sends
+            .iter()
+            .rev()
+            .find_map(|(sequence, y)| (y.call == call).then_some(*sequence))
+    }
+    /// The network name of a message this core holds or Execution has, by its message ID (v2's own patch,
+    /// decision 188).
+    #[must_use]
+    pub fn arrival_wire(&self, id: MessageId) -> Option<WireId> {
+        self.arrivals.get(&id).map(|a| a.wire)
     }
     /// How many sends are in progress.
     #[must_use]
@@ -915,8 +932,13 @@ impl Messaging {
                 target: Target::Here,
             },
         );
+        let wire = WireId {
+            sender: self.process,
+            sequence,
+        };
         let id = self.new_arrival(
             Origin::Here(sequence),
+            wire,
             actor.clone(),
             body,
             limit_ms,
@@ -1626,6 +1648,7 @@ impl Messaging {
     fn new_arrival(
         &mut self,
         origin: Origin,
+        wire: WireId,
         actor: String,
         body: Vec<u8>,
         limit_ms: Option<u64>,
@@ -1641,6 +1664,7 @@ impl Messaging {
             id,
             Arrival {
                 origin,
+                wire,
                 actor,
                 body,
                 limit_ms,
@@ -1694,10 +1718,18 @@ impl Messaging {
             });
             return;
         }
+        let wire = WireId {
+            sender: Process {
+                node: envelope.sender_node,
+                boot: envelope.sender_boot,
+            },
+            sequence: envelope.sequence,
+        };
         let actor = envelope.actor;
         let writing = self.giving.contains_key(&actor);
         let id = self.new_arrival(
             Origin::Stream(stream),
+            wire,
             actor.clone(),
             body,
             envelope.limit_ms,

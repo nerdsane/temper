@@ -675,6 +675,9 @@ pub struct Judge {
     /// conflict the audit holds to a commit of another action under their key by the bucket alone (audit.rs
     /// `another_writes`).
     pub other_writes: Vec<Vec<u8>>,
+    /// Which calls' runs committed each row of each actor's log, from each commit its node's report said committed
+    /// (`Event::Committed`), for the audit's rule on a refused or failed write (audit.rs `MadeBy`).
+    pub made_by: super::audit::MadeBy,
     /// What the audit's look after the storm saw, under the faults (audit.rs `after_the_storm`): how many answers the
     /// client had heard, from which on the look after the quiet phase holds its floor, and how many receipts it held,
     /// said beside the quiet phase's at the run's end, one line per seed.
@@ -911,7 +914,19 @@ impl Scenario for Judge {
             _ => {}
         }
         // A commit, kept with the life of its node it came in, for the next look's invariants to hear once.
-        if let Event::Committed { node, actor, made } = event {
+        if let Event::Committed {
+            node,
+            actor,
+            made,
+            call,
+        } = event
+        {
+            for (key, row) in made {
+                self.made_by
+                    .entry((actor.clone(), key.clone()))
+                    .or_default()
+                    .push((*call, row.clone()));
+            }
             let nodes = world.nodes();
             let Some(life) = nodes
                 .iter()
@@ -927,7 +942,7 @@ impl Scenario for Judge {
                 node: *node,
                 life,
                 actor: actor.clone(),
-                made: made.clone(),
+                made: made.iter().map(|(key, _)| key.clone()).collect(),
             });
             return Ok(());
         }
@@ -1231,8 +1246,12 @@ impl Judge {
             trace: seen.trace.clone(),
         };
         let heard_under_faults = self.under_faults.map_or(0, |under| under.heard);
-        let looked =
-            super::audit::after_the_quiet_phase(&seen, self.floor_at_the_end, &self.other_writes, heard_under_faults);
+        let looked = super::audit::after_the_quiet_phase(
+            &seen,
+            self.floor_at_the_end,
+            (&self.other_writes, &self.made_by),
+            heard_under_faults,
+        );
         say_receipts(looked.as_ref().ok().map(|([_, after], _)| after.receipts));
         let ([under, after], floor) = looked.map_err(fails)?;
         eprintln!(
@@ -1543,6 +1562,7 @@ impl Run {
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
+            made_by: BTreeMap::new(),
             under_faults: None,
             nothing_asked: None,
             listened: None,
@@ -2688,6 +2708,7 @@ impl Run {
         self.across.begin();
         // What each invariant had judged as the faults began, so the storm can say what each judged under them.
         let as_the_faults_began = self.judge.judged_now();
+        self.a_runner_names_another_tenants_desk()?;
         if self.shape.asks_again_in_the_quiet {
             self.reach = Some(Reach {
                 steps_back: self.shape.steps_a_new_holder_back,
@@ -2758,6 +2779,43 @@ impl Run {
              asks of one, the start's own pass among them",
             self.swarm.seed, self.install_requests, self.installs_through, most
         );
+        self.drain()
+    }
+
+    /// As the faults begin, before the storm's first step, on a storm of two tenants' relays or more: the first tenant's
+    /// maker opens a desk on its relay, and the second's sends a run of one of its runners naming that desk by its whole
+    /// runtime name, as a caller may give an id that holds another tenant's name (S-TENANT-07). So every such seed
+    /// carries one tenant's text into another's actors by a request, a path no_tenant_crossed judges (inv_tenant.rs),
+    /// where the storm's own runners name another tenant's desk only now and then. The runtime holds what the second
+    /// names under its own scope, so nothing of the first's changes; a runtime that resolved it under the first's would
+    /// take a message from outside its tenant into the first's desk. They are storm requests, so they go out under the
+    /// faults (decision 207: only the install path's go out while the faults are held), and the quiet phase asks again
+    /// either one whose caller was told nothing, as it does the steps'. Its answers are held as the storm's are, and it
+    /// draws on no stream.
+    fn a_runner_names_another_tenants_desk(&mut self) -> Result<(), Failure> {
+        let relays: Vec<Place> = self.places.iter().filter_map(|tenant| tenant.relay).collect();
+        let (Some(&first), Some(&second)) = (relays.first(), relays.get(1)) else {
+            return Ok(());
+        };
+        let desk = first.record(DESK_SET, "r0");
+        let desk = apps::id(DESK_SET, &desk)
+            .ok_or_else(|| self.failed(format!("the setup's ask across tenants: {desk} is no id of a desk")))?;
+        let asks = [
+            (first, (DESK_SET, "r0"), ("open_desk", vec![])),
+            (
+                second,
+                (RUNNER_SET, "r0"),
+                ("send_run", vec![("desk".to_owned(), desk)]),
+            ),
+        ];
+        for (place, (set, record), (action, input)) in asks {
+            let key = self.a_key();
+            let principal = apps::caller_as(place.tenant, CallerKind::Person, 0);
+            let request = apps::a_move(place, (set, record), (action, input), principal, &key)
+                .map_err(|why| self.failed(format!("the setup's ask across tenants: {why}")))?;
+            self.wrote(&request.actor, (place, set, record));
+            drop(self.ask(To::Any, &request)?);
+        }
         self.drain()
     }
 

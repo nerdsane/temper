@@ -92,6 +92,14 @@ scenario=commits_and_logs_hold_through_a_storm seed=30 commit=91537d884 assertio
 scenario=commits_and_logs_hold_through_a_storm seed=48 commit=91537d884 assertion=transition 91503: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 0 rows, and 1 were committed there, or a row this process never wrote (1 log(s) unread in all)
 scenario=commits_and_logs_hold_through_a_storm seed=50 commit=91537d884 assertion=transition 47537: a_log_has_no_gap () broke at the run's end: cluster-platform on node 4: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 4: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
 
+At main c02f57aea5 (and at 875bf247af, the rule B fix of DST-FINDINGS 229 merged with it, the same trace 21f63f885e94f0d5
+twice at each) commits storm seed 116 is this class by another judge: a judge's read of Counter-n1's log on node 1 met
+a disk I/O error, that copy is never read again before the run's end, and `door_holds` says the writes it holds were
+never asked of the door. Held for Sesh with the three above (v2-baseline's line, 22 Nov; the class's question is
+Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class.
+
+scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
 ## The waits beside the counter (S-COMMIT-03's own defect; work/commits-two-actions)
 
 The commits storm's tenant installs the waits beside its counter (work/commits-two-actions), whose moves all take no
@@ -358,6 +366,10 @@ the commit, which a fifth was told `Replayed`; the audit's `made_later` names a 
 `Applied`. DST-FINDINGS 229 (Part 2); the judge's fix is its own landing (decision 208), whose log runs fd400c4c6's
 tree with and without it. At c28a0cf2e the seed passed with 2 receipts, and at 3108a7723 it passes with 19; the line
 below is fd400c4c6's, where it was red.
+
+The judge's fix (task t-v2-dst-seams, v2-baseline): each run names the client's call it serves, and rule B excuses a
+commit only when every run that wrote the bucket's row there served a later ask's call under the key (DST-FINDINGS
+229, "Fixed"). Its plant is plants/S-COMMIT-02/its-own-try-told-failed-after-it-applied.patch.
 
 scenario=a_storm_holds_every_invariant seed=38 commit=fd400c4c6882ef5210642043463c12a89471cca6 assertion=transition 13734: the audit (S-LOG-02, S-COMMIT-02; S-LOG-02 in part: a confirmed commit is in storage): teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6: the client heard storm-102 refused or failed, and the bucket holds its move applied at 0: Failed { code: Store, reflects: Reflects { actor: "teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-r6", position: None } }
 
@@ -714,6 +726,28 @@ of the read's request and reply (scratch afb2939e1, never to land). Letting the 
 takes would pass what the judge failed before, so it waits for Sesh. At b41c850d7 no seed of 0-63 draws it; one that
 does stays red with this cause.
 
+## 84-release-integrity: hosted workflows and the line image's base (W-84-hosted and W-line-image, held for Sesh)
+
+checks/84-release-integrity is red on main, at 84932a2032 (the base of the whole-set compare of de00471496, 22 Nov),
+with four lines: its HOSTED rule refuses every file under `.github/workflows/` whether or not it
+can publish, so ci.yml and deploy.yml are each red; deploy/deploy.sh's `gh run download` reads as publishing outside a
+commit where every check passed; and tools/line-image/Dockerfile's FROM names no digest. The rule's change (refuse a
+hosted file only when it can publish) is W-84-hosted, and the digest-pinned base is W-line-image, both waiting on Sesh.
+Until then 84 is this known red at both trees of a compare, not a new one.
+
+check=84-release-integrity commit=84932a2032 lines="names an image by no digest: FROM tensorlake/cas/ubuntu-minimal; .github/workflows/ci.yml is run by a hosted machine; .github/workflows/deploy.yml is run by a hosted machine; deploy/deploy.sh publishes outside a commit where every check passed"
+
+## 85-suite-verdicts-are-admissions: three held verdicts are not what admission journals (v2-dst-seams's)
+
+checks/85-suite-verdicts-are-admissions is red at e2795435e1 (v2-baseline-ruleb with main 78a9cbbe17 merged, which
+changes nothing under scenarios/suite/apps or crates/temper-admission), on a box from temper-v2-tools-b420c2058de6ecbb
+with module_compile built from the tree, 22 Nov: pager.verdict, keyed.verdict and teller.verdict each say "its sheet
+lines differ" from what admission journals on their .qnt now, while pager.artefact and keyed.artefact still match byte
+for byte and the other five apps' verdicts match. They are the three 0bdfe60ca2 re-recorded. v2-dst-seams owns it
+(a Forum post); until it is fixed it is a known red at both trees of a compare, not a new one.
+
+check=85-suite-verdicts-are-admissions commit=e2795435e1 lines="scenarios/suite/apps/pager.verdict: its sheet lines differ; scenarios/suite/apps/keyed.verdict: its sheet lines differ; scenarios/suite/apps/teller.verdict: its sheet lines differ"
+
 ## Check 72's clean run and C-11's plant (audit row 1's class)
 
 checks/72-trace-check-against-the-model runs `dst a_storm_holds_every_invariant --seeds 4`, seeds 0-3 of the storm of
@@ -802,29 +836,136 @@ scenario=a_refused_admission_names_its_refusal seed=0 commit=c78a6a7c154c5413e54
 scenario=a_refused_admission_names_its_refusal seed=1 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 10565: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 scenario=a_refused_admission_names_its_refusal seed=2 commit=c78a6a7c154c5413e54b15c065fc57dac437bec6 assertion=transition 13248: the caller of a bundle whose verdict rejects count_stays_positive was told 422 {"code":"refused_by_admission","why":"its verdict does not admit it"}, not refused_by_admission naming the rule
 
-## A due timer of an actor no ask loads is not delivered with nothing asking (S-WORK-03, due_armings_end_with_nothing_asking)
+## The nothing-asking pass held armings no confirmed commit made (the judge's, DST-FINDINGS 251)
 
-SPEC's host facts: a timer is delivered at least once while set, even on an unloaded actor, with nothing else
-happening. The quiet phase's pass with nothing asking (quiet.rs `nothing_asking`) runs, after the faults stop, as long as
-the longest timer and the time an unasked fire takes (two scanner wakes, its expiry and renew, a lease, the widest
-clock skew and an ask's bounds), and asks nothing. On these seeds a `Wait` record's `lapsing` timer, armed by its first
-commit, was due during the storm, long before the pass (117 s on the commits storm's seed 1, unfired at 4618 s), and no
-fire or give-up naming it came while nothing asked; it fired only once the quiet phase's later asks loaded its actor,
-40-45 s after the pass. Not a bound: the first is 75 minutes overdue, against temperd's wake backoff of at most 120 s.
-With the same change on 7e9a17432, before its rebase, 26 seeds of the six storms' 0-15 held a due arming to the pass,
-and 23 ended each one in it. From `temper-scenarios --run` at that commit as `temper-v2 dst` runs it (`env -i`, an empty directory), seeds 0-15 of the
-every-invariant, commits and follow-ons storms on box 3n9me1g87a69k7lq7ap00 (opt-level 0):
+The S-WORK-03 judge's reds this section held (commits storm seeds 1 and 50, follow-ons seeds 1 and 2, at e37dcf96d and
+1373ff934) were the judge's. Each arming it held to the quiet phase's pass with nothing asking came from a commit its
+node made and never confirmed, its caller told it may have run; the node then restored the actor without it, so it left
+every log, and nothing had to end it (v2-kernel's trace, a Forum post). The judge now holds an arming only if the
+bucket holds the commit that made it at the run's end (inv_due_armings.rs `armed_in_the_bucket`). There, follow-ons
+seeds 1 and 2 and commits seed 50 pass, and v2-dst-claims' plant a-wake-of-an-unloaded-actor-is-dropped still breaks the
+judge on follow-ons seeds 4 and 5. Commits seed 1 then fails first on finding 6's class (`a_log_has_no_gap`, held for
+Sesh), as it does on main d030e1037 (box mnazut0vepsd14x8xxb0f, the same transition on both):
 
-scenario=commits_and_logs_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 58735: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0's arming of lapsing at position 0, due at 117669, had not ended by 4618601, the end of the quiet phase's pass with nothing asking, which held each arming due by 4339601: it ended first at 4663230; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r0
-scenario=follow_ons_hold_through_a_storm seed=1 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 38181: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2's arming of lapsing at position 0, due at 168227, had not ended by 3283995, the end of the quiet phase's pass with nothing asking, which held each arming due by 3004995: it ended first at 3321453; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r2
-scenario=follow_ons_hold_through_a_storm seed=2 commit=e37dcf96dff040ca20dda5757a51f57f2afb18b6 assertion=transition 18902: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 1037375, had not ended by 2595292, the end of the quiet phase's pass with nothing asking, which held each arming due by 2306292: it ended first at 2633264; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+scenario=commits_and_logs_hold_through_a_storm seed=1 commit=d030e10378862a4373ce77057a7bee167a201f1f assertion=transition 61838: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-platform on node 2: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read its row 1 under key [99, 111, 109, 109, 105, 116, 47, 48
 
-At 1373ff934, e37dcf96d merged with main, CI's commits storm seed 50 is the same class (green at 4c2f8d711, which
-had no such pass): Wait-r1's lapsing, due at 2665 s, unfired at 3589 s, fired 40 s after the pass (v2-dst-seams found
-it; reproduced on box mnazut0vepsd14x8xxb0f by a build of 1373ff934 with only the receipts line added on stderr,
-trace 9bfd517fc6094ee9):
+Every-invariant seed 2 broke the judge the same way at main (a Forum post, seeds 0-15 traced the same twice), a Wait record's arming of `lapsing` at position 0 that no confirmed commit made; with the fix it passes, and seeds 0-63 of
+the four storms of mine show no new red against main (box zc84ej9ok2pz96u9yjzer):
 
-scenario=commits_and_logs_hold_through_a_storm seed=50 commit=1373ff93462cc70adc19e840337cda55e8f1d98e assertion=transition 48402: due_armings_end_with_nothing_asking () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1's arming of lapsing at position 0, due at 2665027, had not ended by 3589164, the end of the quiet phase's pass with nothing asking, which held each arming due by 3310164: it ended first at 3629957; at the run's end a node holds teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-Wait-r1
+scenario=a_storm_holds_every_invariant seed=2 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=transition 35481: due_armings_end_with_nothing_asking (S-WORK-03) broke at the run's end: t6f575988fc751ff919085bfa62d6c733-a5660c42b8f301037853f8fe727ccff0f-Wait-r0's arming of lapsing at position 0, due at 2121841, had not ended by 2904016, the end of the quiet phase's pass with nothing asking, which held each arming due by 2615016: it ended first at 2979994; at the run's end a node holds t6f575
+
+## Two reach floors main misses over its seed set (checks/62-storm-reach, seen at main 78a9cbbe17)
+
+checks/62-storm-reach at ae8b3d71f4 held 145 of its 147 floors. The two it did not hold are main's: each storm's seeds
+0-63 at main 78a9cbbe17, read by main's reader with those floors alone, give the same count on the same seeds (box
+zc84ej9ok2pz96u9yjzer, v2-dst-suite, 22 Nov). A floor is over the seed set, not one seed: each line names seed 0, the
+set's first, and the count over seeds 0-63. The cause of each is not traced. Owner of both: v2-dst-sim (the races and
+the schedule's streams), until the lead says otherwise.
+
+scenario=commits_and_logs_hold_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: commits_and_logs_hold_through_a_storm reach:a new holder's clock stepped back, placed: reached on 1 of 64 finished seeds (floor 9 of 64): BELOW its floor; 1 in all, on seeds 53 (owner v2-dst-sim)
+scenario=outside_work_holds_through_a_storm seed=0 commit=78a9cbbe17e9cbbdec3e852ccf06c0f4231ba4c9 assertion=reach floors over seeds 0-63: outside_work_holds_through_a_storm faulted:the_key_goes_where_bound: reached on 4 of 64 finished seeds (floor 5 of 64): BELOW its floor; 5 in all, on seeds 16, 42, 54, 56 (owner v2-dst-sim)
+
+## Seeds red at main 3c86d2ed29 with no line before (60-dst, v2-baseline's landing gate, 22 Nov)
+
+60-dst at main 3c86d2ed29 (box anopqear8xq5pqdb7htq6) and at the merged head 7314531e30 (box gr4nvyxicj9chdqgzx29a),
+29 scenarios, seeds 0-2 and each seed a RED.md names, gave the same trace on every seed both ran. These seeds failed at
+both and had no line in any RED.md; they are main's. The race scenarios end "none placed its race ... nothing tested":
+their races are not placed, the class "The inherited-fire schedule places no race yet" above names, and now a
+`temper-v2 dst` run of them is recorded. Owner: v2-dst-seams for the race scenarios (focus-temper-v2, a Forum post)
+and for the tenants storm's seed 2, a keyed ask left with no answer past the faults; v2-wake, which owns timers, for
+the every-invariant storm's seed 2, S-WORK-03's due-timer class ("A due timer of an actor no ask loads" above); and
+v2-kernel, the W-temperd-254 disk work, for the commits storm's seed 2, finding 6's held class (the commits storm and
+disk corruption, held for Sesh).
+
+scenario=a_takeover_with_an_upload_in_flight seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 16461: in 3 tries, none placed its race; the last: c-takeover-2's start was told None: nothing tested
+
+scenario=a_takeover_with_an_upload_in_flight seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 10292: in 3 tries, none placed its race; the last: c-takeover-2's start was told None: nothing tested
+
+scenario=a_takeover_with_an_upload_in_flight seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13341: in 3 tries, none placed its race; the last: node 1's upload of the write under c-takeover-2-bump had landed before it could be held: nothing tested
+
+scenario=a_stale_permit_after_a_commit_moves_the_log_on seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 16461: in 3 tries, none placed its race; the last: c-stale-2's start was told None: nothing tested
+
+scenario=a_stale_permit_after_a_commit_moves_the_log_on seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 10292: in 3 tries, none placed its race; the last: c-stale-2's start was told None: nothing tested
+
+scenario=a_stale_permit_after_a_commit_moves_the_log_on seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13341: in 3 tries, none placed its race; the last: node 1's upload of the write under c-stale-2-first had landed before it could be held: nothing tested
+
+scenario=two_writes_to_one_record_from_two_nodes_at_once seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 15659: in 3 tries, none placed its race; the last: c-two-2's start was told None: nothing tested
+
+scenario=two_writes_to_one_record_from_two_nodes_at_once seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 10268: in 3 tries, none placed its race; the last: c-two-2 was started, and no node serves its start once with another node beside it: nothing tested
+
+scenario=two_writes_to_one_record_from_two_nodes_at_once seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13672: in 3 tries, none placed its race; the last: the two bumps' asks of c-two-2 were never in flight at once: the first's [(1568, 1573)], the second's [(1577, 1578)], as sent and ended: nothing tested
+
+scenario=a_start_waits_for_its_apps_grants seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 72231: in 20 tries, no request waited at a start for its app's grants while its node could not have heard them: nothing tested (try 0: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 5: 1 requests sent, their asks ended {"decided": 1}, 2 starts begun there, its stops {"S3 startup conditional-write probe failed": 1}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 1 not placed: no counter started through nodes [2, 3] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1], but the control actor's, Some(1); try 2 not placed: no counter started through nodes [2] (["committed", "no end", "committed", "no end"], held by [Some(2), Some(1)]) was held by a node up, [], but the control actor's, Some(1); try 3: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {}, 0 starts begun there, its stops {"S3 startup conditional-write probe failed": 5}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 4 not placed: no counter started through nodes [2] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [], but the control actor's, Some(2); try 5 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [], but the control actor's, Some(2); try 6 not placed: no counter started through nodes [1] (["committed", "no end", "no end", "no end"], held by [Some(2)]) was held by a node up, [1], but the control actor's, Some(2); try 7 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [2], but the control actor's, Some(2); try 8 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2], but the control actor's, Some(2); try 9 not placed: no counter started through nodes [1] (["committed", "no end", "no end", "no end"], held by [Some(2)]) was held by a node up, [1, 2], but the control actor's, Some(2); try 10 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2], but the control actor's, Some(2); try 11 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1], but the control actor's, Some(2); try 12 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [2], but the control actor's, Some(1); try 13 not placed: no counter started through nodes [2] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2], but the control actor's, Some(1); try 14 not placed: no counter started through nodes [2] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [2], but the control actor's, Some(1); try 15 not placed: no counter started through nodes [2] (["no end", "committed", "no end", "no end"], held by [Some(1)]) was held by a node up, [1, 2], but the control actor's, Some(1); try 16 not placed: no counter started through nodes [2] (["no end", "no end", "committed", "no end"], held by [Some(1)]) was held by a node up, [2], but the control actor's, Some(2); try 17 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [], but the control actor's, Some(2); try 18 not placed: no counter started through nodes [1] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1], but the control actor's, Some(2); try 19 not placed: no counter started through nodes [1] (["committed", "no end", "no end", "no end"], held by [Some(2)]) was held by a node up, [1, 2], but the control actor's, Some(2))
+
+scenario=a_start_waits_for_its_apps_grants seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 84502: in 20 tries, no request waited at a start for its app's grants while its node could not have heard them: nothing tested (try 0: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 3: 1 requests sent, their asks ended {"unknown": 1}, 0 starts begun there, its stops {}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 1: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {"unknown": 1}, 1 starts begun there, its stops {"S3 startup conditional-write probe failed": 8, "request timed out": 1}, 1 of 2 looks found a start in its hook, could hear from 14343; try 2: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 1: 1 requests sent, their asks ended {}, 0 starts begun there, its stops {"S3 startup conditional-write probe failed": 1, "could not establish the node lease": 1}, 0 of 1 looks found a start in its hook, could hear from 18224; try 3: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 4: 2 requests sent, their asks ended {"unknown": 1}, 1 starts begun there, its stops {"S3 startup conditional-write probe failed": 3}, 0 of 1 looks found a start in its hook, could hear from 22135; try 4 not placed: no counter started through nodes [2, 3, 4] (["no end", "committed", "no end", "no end"], held by [Some(1)]) was held by a node up, [1, 2], but the control actor's, Some(1); try 5 not placed: no counter started through nodes [2, 3, 4] (["no end", "no end", "committed", "no end"], held by [Some(2)]) was held by a node up, [3, 4], but the control actor's, Some(1); try 6 not placed: no counter started through nodes [2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [], but the control actor's, Some(1); try 7: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 3: 2 requests sent, their asks ended {}, 2 starts begun there, its stops {}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 8 not placed: no counter started through nodes [1, 3, 4] (["no end", "no end", "no end", "committed"], held by [Some(2)]) was held by a node up, [1, 2, 3, 4], but the control actor's, Some(2); try 9 not placed: no counter started through nodes [1, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [3, 4], but the control actor's, Some(4); try 10: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {"unknown": 1}, 1 starts begun there, its stops {"lease expired": 1}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 11 not placed: no counter started through nodes [1, 2, 3] (["no end", "no end", "no end", "committed"], held by [Some(2)]) was held by a node up, [1, 2, 3, 4], but the control actor's, Some(2); try 12: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 4: 1 requests sent, their asks ended {"unavailable": 1}, 3 starts begun there, its stops {"S3 startup conditional-write probe failed": 1, "could not establish the node lease": 1, "lease expired": 1}, 1 of 3 looks found a start in its hook, could hear from 54858; try 13 not placed: no counter started through nodes [2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3], but the control actor's, Some(1); try 14 not placed: no counter started through nodes [2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3, 4], but the control actor's, None; try 15 not placed: no counter started through nodes [1, 2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [2, 3, 4], but the control actor's, None; try 16 not placed: no counter started through nodes [1, 2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3, 4], but the control actor's, Some(1); try 17 not placed: no counter started through nodes [2, 3, 4] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3, 4], but the control actor's, None; try 18: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {"unknown": 1}, 4 starts begun there, its stops {"lease expired": 1}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 19 not placed: no counter started through nodes [1, 2, 4] (["committed", "no end", "no end", "no end"], held by [Some(4)]) was held by a node up, [1, 2, 3, 4], but the control actor's, Some(4))
+
+scenario=a_start_waits_for_its_apps_grants seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 55592: in 20 tries, no request waited at a start for its app's grants while its node could not have heard them: nothing tested (try 0: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {"unknown": 1}, 1 starts begun there, its stops {"S3 startup conditional-write probe failed": 1}, 0 of 1 looks found a start in its hook, could hear from 14642; try 1: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 1: 1 requests sent, their asks ended {"unavailable": 1}, 0 starts begun there, its stops {"S3 startup conditional-write probe failed": 4}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 2: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 1: 1 requests sent, their asks ended {"unknown": 1}, 0 starts begun there, its stops {"S3 startup conditional-write probe failed": 5}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 3 not placed: no counter started through nodes [1, 2, 3] (["no end", "no end", "no end", "committed"], held by [Some(2)]) was held by a node up, [1, 2, 3], but the control actor's, Some(2); try 4 not placed: no counter started through nodes [1, 3] (["no end", "no end", "committed", "no end"], held by [Some(3)]) was held by a node up, [1, 2, 3], but the control actor's, Some(3); try 5 not placed: no counter started through nodes [1, 2] (["no end", "no end", "committed", "committed"], held by [Some(2), Some(2)]) was held by a node up, [1, 2, 3], but the control actor's, Some(2); try 6 not placed: no counter started through nodes [2, 3] (["committed", "no end", "no end", "no end"], held by [Some(1)]) was held by a node up, [1, 2, 3], but the control actor's, Some(1); try 7: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 3: 2 requests sent, their asks ended {}, 0 starts begun there, its stops {"S3 startup conditional-write probe failed": 1}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 8 not placed: no counter started through nodes [2, 3] (["no end", "no end", "committed", "no end"], held by [Some(2)]) was held by a node up, [], but the control actor's, Some(2); try 9 not placed: no counter started through nodes [1, 3] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3], but the control actor's, Some(2); try 10 not placed: no counter started through nodes [1, 3] (["committed", "no end", "no end", "no end"], held by [Some(2)]) was held by a node up, [], but the control actor's, Some(2); try 11 not placed: no counter started through nodes [1, 3] (["no end", "no end", "committed", "no end"], held by [Some(1)]) was held by a node up, [1, 3], but the control actor's, Some(1); try 12 not placed: no counter started through nodes [2, 3] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3], but the control actor's, Some(1); try 13: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 2: 1 requests sent, their asks ended {"unknown": 1}, 1 starts begun there, its stops {}, 0 of 1 looks found a start in its hook, could hear from 43150; try 14 not placed: no counter started through nodes [2, 3] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [1, 2, 3], but the control actor's, Some(1); try 15: 0 waited at a start, 0 dropped while waiting, 0 while another waited; node 1: 1 requests sent, their asks ended {"unavailable": 1}, 1 starts begun there, its stops {"S3 startup conditional-write probe failed": 2, "lease expired": 1}, 0 of 1 looks found a start in its hook, could hear from 18446744073709551615; try 16 not placed: no counter started through nodes [1, 2] (["no end", "no end", "no end", "no end"], held by []) was held by a node up, [2, 3], but the control actor's, Some(3); try 17 not placed: no counter started through nodes [1, 2] (["committed", "no end", "no end", "no end"], held by [None]) was held by a node up, [1, 2, 3], but the control actor's, Some(3); try 18 not placed: no counter started through nodes [1, 2] (["no end", "committed", "committed", "no end"], held by [Some(1), Some(1)]) was held by a node up, [1, 2, 3], but the control actor's, Some(1); try 19 not placed: no counter started through nodes [2, 3] (["no end", "no end", "no end", "committed"], held by [Some(1)]) was held by a node up, [1, 2, 3], but the control actor's, Some(1))
+
+scenario=a_wait_settled_before_its_timer seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 17092: in 3 tries, none placed its race; the last: w-settled-2's open was told None: nothing tested
+
+scenario=a_wait_settled_before_its_timer seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 11596: in 3 tries, none placed its race; the last: w-settled-2's open was told None: nothing tested
+
+scenario=a_grant_revoked_while_its_holder_is_cut_off seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 19587: in 5 tries, none placed its race: nothing tested (try 0: cut-0-proof's start was told None; try 1: cut-1-proof's start was told None; try 2: the give was told 503 {"code":"unavailable"}; try 3: the give was told 503 {"code":"unavailable"}; try 4: the give was told 503 {"code":"unavailable"})
+
+scenario=a_grant_revoked_while_its_holder_is_cut_off seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13349: in 3 tries, none placed its race: nothing tested (try 0: the two fresh counters are held by (Some(3), Some(3)) and the control actor by Some(2) (by node 4 at the give): no one node up but the control actor's holds both; try 1: cut-1-proof's start was told None; try 2: cut-2-proof's start was told None)
+
+scenario=a_grant_revoked_while_its_holders_wall_clock_steps_back seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 19587: in 5 tries, none placed its race: nothing tested (try 0: cut-0-proof's start was told None; try 1: cut-1-proof's start was told None; try 2: the give was told 503 {"code":"unavailable"}; try 3: the give was told 503 {"code":"unavailable"}; try 4: the give was told 503 {"code":"unavailable"})
+
+scenario=a_grant_revoked_while_its_holders_wall_clock_steps_back seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13349: in 3 tries, none placed its race: nothing tested (try 0: the two fresh counters are held by (Some(3), Some(3)) and the control actor by Some(2) (by node 4 at the give): no one node up but the control actor's holds both; try 1: cut-1-proof's start was told None; try 2: cut-2-proof's start was told None)
+
+scenario=a_fire_on_the_rows_a_new_holder_inherited seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 24907: in 12 tries, none placed its race; the last: the takeover wasn't placed: w-moved-11's open under w-moved-11-open was told None
+
+scenario=a_fire_on_the_rows_a_new_holder_inherited seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 21566: in 12 tries, none placed its race; the last: the takeover wasn't placed: w-moved-11's open under w-moved-11-open was told None
+
+scenario=a_fire_on_the_rows_a_new_holder_inherited seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 20871: in 12 tries, none placed its race; the last: the takeover wasn't placed: w-moved-11's open under w-moved-11-open was told None
+
+scenario=a_commit_after_its_new_holders_clock_steps_back seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 24976: in 12 tries, none placed its race; the last: c-clock-11's start was told None: nothing tested
+
+scenario=a_commit_after_its_new_holders_clock_steps_back seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 19348: in 12 tries, none placed its race; the last: c-clock-11's start was told None: nothing tested
+
+scenario=a_commit_after_its_new_holders_clock_steps_back seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 21832: in 12 tries, none placed its race; the last: c-clock-11's start was told None: nothing tested
+
+scenario=a_life_begun_where_its_last_life_began seed=0 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 25130: in 12 tries, none placed its race; the last: the life begun again wasn't placed: no node but 4 is up: nothing tested
+
+scenario=a_life_begun_where_its_last_life_began seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 29086: in 12 tries, none placed its race; the last: the life begun again wasn't placed: node 3 left its life Some(51) while the write of life_11_first went on: nothing tested
+
+scenario=a_life_begun_where_its_last_life_began seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-dst-seams assertion=transition 13401: in 12 tries, none placed its race; the last: the life begun again wasn't placed: no node but 2 is up: nothing tested
+
+
+scenario=commits_and_logs_hold_through_a_storm seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-kernel assertion=transition 26191: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-index on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] read 0 rows, and 1 were written there (1 log(s) unread in all)
+
+Of the three storm seeds, every-invariant seed 2 and the tenants storm's seed 2 pass at 7bab6a179a, with DST-FINDINGS
+251's fix (the section on the nothing-asking pass above) and the S-TENANT-07 reach, so their lines went with that
+push; the commits storm's seed 2 stays red there, on the same trace as main.
+
+## A plant main's every-invariant storm misses (S-COMMIT-02, seen 22 Nov)
+
+plants/S-COMMIT-02/a-failed-listing-reads-as-no-files.patch (`a_storm_holds_every_invariant`) is missed at main's
+storm traces: at b69cfd3fa6 (7314531e30 with the receipts line fix and the S-WORK-04 re-cut, neither of which moves a
+trace) the plant runner's clean seeds are 0, 1, 3 and 4, the storm passes with the plant in on 0, 3 and 4, and seed 1
+fails first on a grants POST answered 404 `no_such` (box iit5yb7yzc6pceexmr8em, v2-dst-suite). Before the receipts
+fix, every such seed read as cut short, so this miss could not be told from a catch. At 7bab6a179a, whose storm traces
+differ through the S-TENANT-07 reach, seed 1 catches it. Owner: v2-dst-claims, which owns the plant set
+(focus-temper-v2, a Forum post).
+
+## Plants follow_ons_hold_through_a_storm misses at main (S-AUTH-07, seen 22 Nov)
+
+push.rs's plants for a change to scenarios/suite/inv_due_armings.rs include the two S-AUTH-07 plants judged by
+`follow_ons_hold_through_a_storm`, plants/S-AUTH-07/a-delivered-move-is-journaled-as-the-platform.patch and
+plants/S-AUTH-07/a-message-is-asked-of-the-door-as-the-platform.patch (`policy_holds`). Both are missed at the base
+7314531e30 (clean seeds 0, 3, 4 and 5) and at 7bab6a179a (clean seeds 0-3): the storm passes with each plant in on
+every seed tried, so no seed asks the plant's case, a follow-on whose commit names the platform (box
+iit5yb7yzc6pceexmr8em, v2-dst-suite). A gap in main's judge or its reach, not traced. Owner: v2-dst-claims, which owns
+the plant set (focus-temper-v2, a Forum post).
+
+The same push's plants include plants/S-WORK-03/a-wake-of-an-unloaded-actor-is-dropped.patch (v2-dst-claims',
+`due_armings_end_with_nothing_asking`), which the plant runner reads as missed at 7bab6a179a and caught at the base
+7314531e30. The judge does not hide it: the plant breaks it on follow-ons seeds 4 and 5 at both, where an actor the
+storm unloaded holds a due arming, and seeds 0-3 never ask that case (a probe of the judge at 7bab6a179a, DST-FINDINGS
+251). The runner judges a storm plant on the first four seeds the clean tree passes (checks/plant-clean-seeds): 0, 3, 4
+and 5 at the base, where 251 failed seeds 1 and 2, and 0-3 once its fix made them pass. Owner: v2-dst-claims; reach by
+v2-dst-sim. The general rule, a plant naming the seeds that reach its case, is v2-dst-claims' follow-on
+(focus-temper-v2, a Forum post).
 
 ## 81-lines-and-packages: the implementation over its line budget (main's, v2-index2 cutting it)
 

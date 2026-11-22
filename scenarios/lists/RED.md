@@ -85,3 +85,10 @@ the bucket, 9 to 14 of them before the latest checkpoint, writing 112 to 116 ent
 3 all failed on this assertion at b7ee628462 (DST-FINDINGS 255). The fix waits on Sesh's word on S-LOG-10.
 
 scenario=an_index_keeps_no_log_before_its_checkpoint seed=0 commit=b7ee628462d6fbfee52bd4f198bd850ff5014ebb assertion=transition 36542: after 5 starts the index's log in the bucket keeps 9 commits before its latest checkpoint at 9 (first Some(0)), and its 10 commits write 112 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+
+Seeds 1 and 2 at main 3c86d2ed29 fail the same assertion (60-dst on box anopqear8xq5pqdb7htq6, the same traces at the
+merged head 7314531e30, v2-baseline's landing gate, 22 Nov). Owner: v2-index2.
+
+scenario=an_index_keeps_no_log_before_its_checkpoint seed=1 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-index2 assertion=transition 29198: after 5 starts the index's log in the bucket keeps 11 commits before its latest checkpoint at 11 (first Some(0)), and its 12 commits write 113 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
+
+scenario=an_index_keeps_no_log_before_its_checkpoint seed=2 commit=3c86d2ed29c14b7fe73e54356e26d1bd1468f947 owner=v2-index2 assertion=transition 26631: after 5 starts the index's log in the bucket keeps 14 commits before its latest checkpoint at 14 (first Some(0)), and its 15 commits write 116 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
