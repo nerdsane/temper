@@ -1138,9 +1138,7 @@ pub const INDEX_PASS_AFTER_START: Limit<Milliseconds> = Limit::new(
 pub const INDEX_PASS_RELIST: Limit<Milliseconds> = Limit::new(
     "the wait before a pass whose listing of the store failed lists it again",
     Milliseconds(10_000),
-    Reason::Resource(
-        "a store that did not answer a page is asked again once it may, not at once into the same failure",
-    ),
+    Reason::Resource("a store that left a page unanswered is asked again later, not into the same failure at once"),
 );
 
 /// How long after one pass over an app's actors for its index ends a node begins the next (S-READ-04): a feed lost with
@@ -1156,6 +1154,15 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
     "actors one ask of a pass names to its index",
     Count(1_000),
     Reason::Resource("the ask is one message to the index, which a message's cap bounds"),
+);
+
+/// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a
+/// pass that takes an actor up takes that snapshot for where its files stand, so the next pass does not take the actor
+/// for one that moved.
+pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
+    "the transaction of a holder's first file in its epoch",
+    Count(1),
+    Reason::Resource("the runtime numbers each holding's files from one, the snapshot before its first reply first"),
 );
 
 /// How long a node waits before it feeds again what a feed of an app's index could not hand over (S-READ-04).
@@ -1182,14 +1189,12 @@ pub const GRANTS_ASK_AGAIN: Limit<Milliseconds> = Limit::new(
 
 /// How long after the ask of the grants a node last adopted it asks for them again when a machine of the app is asked
 /// something, before their window ends: half of [`GRANTS_ASK_AGAIN`], so the ask has the other half to be answered
-/// before any request the node decides would find them past their window.
+/// before any request the node decides would find them past their window. A node asked to decide under its app's grants
+/// so asks again before their 10 s window ends, and a request it decides is not refused for a window it let run out.
 pub const GRANTS_ASK_AHEAD: Limit<Milliseconds> = Limit::new(
     "a wait to ask an app's control actor again, while its machines are asked, before the grants' window ends",
     Milliseconds(5_000),
-    Reason::Spec(
-        "S-POLICY-04 with S-WORK-04 (decision 177): a node asked to decide under its app's grants asks again before \
-         their 10 s window ends, so a request it decides is not refused for a window it let run out",
-    ),
+    Reason::Spec("S-POLICY-04 with S-WORK-04 (decision 177): a node asks again before the grants' 10 s window ends"),
 );
 
 /// How long a node waits to ask the cluster's log again when what it asked at boot came to nothing.

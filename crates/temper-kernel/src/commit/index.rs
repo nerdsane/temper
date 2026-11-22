@@ -3,7 +3,7 @@
 //! those copies, through the one read door.
 //!
 //! How it is fed. Each node's task off its handlers hears every commit an actor it holds confirms (section 0) and, a
-//! batch at a time, asks each actor it heard of for its records as they stand ([`ROWS_ASK`]), once however many moves
+//! batch at a time, asks each actor it heard of for its records as they stand ([`rows_ask`]), once however many moves
 //! that actor made since, and hands the answers to the index actor in one feed ([`feed_of`]). The index actor keeps,
 //! for each record, the newest copy by its own actor's position, and writes what is newer as one commit of its own
 //! log: one row for the whole batch, whatever it holds (`KernelCause::Index`). Its log is the index: a copy is a
@@ -45,7 +45,7 @@ use core::cmp::Ordering;
 use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
-use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION};
+use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 
 use super::{
@@ -69,15 +69,51 @@ pub const INDEX_ACTOR: &str = "index";
 /// kernel's commit action's name, which no app may declare.
 const FED_FROM: &str = KERNEL_COMMIT_ACTION;
 
-const ROWS_ASK: u8 = b'I';
-const ROWS: u8 = b'R';
-const FEED: u8 = b'F';
-const PASS_FEED: u8 = b'S';
-const BEHIND: u8 = b'B';
-const LIST: u8 = b'L';
-const EVENTS: u8 = b'E';
-const LISTED: u8 = b'P';
-const REFUSED: u8 = b'X';
+/// What a message to or from an index actor is, by its first byte: each ask, feed and answer has its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    RowsAsk,
+    Rows,
+    Feed,
+    PassFeed,
+    Behind,
+    List,
+    Events,
+    Listed,
+    Refused,
+}
+
+impl Said {
+    const fn byte(self) -> u8 {
+        match self {
+            Self::RowsAsk => b'I',
+            Self::Rows => b'R',
+            Self::Feed => b'F',
+            Self::PassFeed => b'S',
+            Self::Behind => b'B',
+            Self::List => b'L',
+            Self::Events => b'E',
+            Self::Listed => b'P',
+            Self::Refused => b'X',
+        }
+    }
+
+    const fn of(byte: u8) -> Option<Self> {
+        match byte {
+            b'I' => Some(Self::RowsAsk),
+            b'R' => Some(Self::Rows),
+            b'F' => Some(Self::Feed),
+            b'S' => Some(Self::PassFeed),
+            b'B' => Some(Self::Behind),
+            b'L' => Some(Self::List),
+            b'E' => Some(Self::Events),
+            b'P' => Some(Self::Listed),
+            b'X' => Some(Self::Refused),
+            _ => None,
+        }
+    }
+}
+
 /// The id of the kernel record each commit of the index names its latest checkpoint by.
 const CHECKPOINT_ID: &str = "index-checkpoint";
 /// What starts the id of the kernel record that says where an actor's files stood when a pass caught it up.
@@ -86,16 +122,16 @@ const STORED_AT_ID: &str = "stored-";
 /// What a node-local task asks a record's actor for its records as they stand, to feed its app's index.
 #[must_use]
 pub fn rows_ask() -> Vec<u8> {
-    vec![ROWS_ASK]
+    vec![Said::RowsAsk.byte()]
 }
 
 /// Whether this is a request to an index actor or of an actor's rows for one: each only reads, but a feed.
 #[must_use]
 pub fn only_reads(body: &[u8]) -> Option<bool> {
-    match body.first().copied() {
-        Some(ROWS_ASK | LIST | EVENTS | BEHIND) => Some(true),
-        Some(FEED | PASS_FEED) => Some(false),
-        Some(_) | None => None,
+    match body.first().copied().and_then(Said::of) {
+        Some(Said::RowsAsk | Said::List | Said::Events | Said::Behind) => Some(true),
+        Some(Said::Feed | Said::PassFeed) => Some(false),
+        Some(Said::Rows | Said::Listed | Said::Refused) | None => None,
     }
 }
 
@@ -103,11 +139,14 @@ pub fn only_reads(body: &[u8]) -> Option<bool> {
 /// that is no actor's rows is left out, so a failed or refused ask feeds nothing.
 #[must_use]
 pub fn feed_of(answers: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let rows: Vec<&Vec<u8>> = answers.iter().filter(|answer| answer.first() == Some(&ROWS)).collect();
+    let rows: Vec<&Vec<u8>> = answers
+        .iter()
+        .filter(|answer| answer.first() == Some(&Said::Rows.byte()))
+        .collect();
     if rows.is_empty() {
         return None;
     }
-    let mut out = vec![FEED];
+    let mut out = vec![Said::Feed.byte()];
     put_count(rows.len(), &mut out);
     for answer in rows {
         put_bytes(answer, &mut out).ok()?;
@@ -125,13 +164,9 @@ pub struct StoredAt {
     pub txid: u64,
 }
 
-/// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply: each holding
-/// numbers its files from one (temperd storage's `Activation`, whose built transaction starts at none).
-const FIRST_TXID: u64 = 1;
-
 /// What a pass asks an index: which of these actors, each with where its files stand, it has not caught up with.
 pub fn behind_ask(listed: &[(String, StoredAt)]) -> Result<Vec<u8>, InputError> {
-    let mut out = vec![BEHIND];
+    let mut out = vec![Said::Behind.byte()];
     put_count(listed.len(), &mut out);
     for (actor, at) in listed {
         put_text(actor, &mut out)?;
@@ -145,7 +180,7 @@ pub fn behind_ask(listed: &[(String, StoredAt)]) -> Result<Vec<u8>, InputError> 
 #[must_use]
 pub fn behind_of(reply: &[u8]) -> Option<Vec<String>> {
     let mut reader = Reader::over(reply);
-    if reader.byte().ok()? != BEHIND {
+    if reader.byte().ok()? != Said::Behind.byte() {
         return None;
     }
     let mut actors = Vec::new();
@@ -184,12 +219,14 @@ pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>)
 pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> {
     let taken: Vec<&(String, StoredAt, Vec<u8>)> = answers
         .iter()
-        .filter(|(_, _, answer)| answer.first() == Some(&ROWS) || answer.as_slice() == [REFUSED])
+        .filter(|(_, _, answer)| {
+            answer.first() == Some(&Said::Rows.byte()) || answer.as_slice() == [Said::Refused.byte()]
+        })
         .collect();
     if taken.is_empty() {
         return None;
     }
-    let mut out = vec![PASS_FEED];
+    let mut out = vec![Said::PassFeed.byte()];
     put_count(taken.len(), &mut out);
     for (actor, at, answer) in taken {
         put_text(actor, &mut out).ok()?;
@@ -334,7 +371,7 @@ impl ListReply {
                 count,
                 index_at,
             } => {
-                out.push(LISTED);
+                out.push(Said::Listed.byte());
                 put_count(rows.len(), out);
                 for row in rows {
                     put_text(&row.actor, out)?;
@@ -348,7 +385,7 @@ impl ListReply {
                 put_optional_number(*index_at, out);
             }
             Self::Refused { code, named } => {
-                out.push(REFUSED);
+                out.push(Said::Refused.byte());
                 put_text(code, out)?;
                 put_text(named, out)?;
             }
@@ -358,8 +395,8 @@ impl ListReply {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
-        let reply = match reader.byte()? {
-            LISTED => {
+        let reply = match Said::of(reader.byte()?) {
+            Some(Said::Listed) => {
                 let mut rows = Vec::new();
                 for _ in 0..reader.number()? {
                     let actor = reader.text()?;
@@ -387,7 +424,7 @@ impl ListReply {
                     index_at,
                 }
             }
-            REFUSED => Self::Refused {
+            Some(Said::Refused) => Self::Refused {
                 code: reader.text()?,
                 named: reader.text()?,
             },
@@ -676,7 +713,7 @@ fn compare(value: &Value, literal: &Literal) -> Option<Ordering> {
 
 impl ListAsked {
     pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
-        let mut out = vec![LIST];
+        let mut out = vec![Said::List.byte()];
         self.put(&mut out)?;
         Ok(out)
     }
@@ -698,7 +735,7 @@ impl ListAsked {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != LIST {
+        if reader.byte()? != Said::List.byte() {
             return Err(malformed("a list's request"));
         }
         let principal = reader.read()?;
@@ -727,7 +764,7 @@ impl ListAsked {
 
 impl EventsAsked {
     pub fn to_bytes(&self) -> Result<Vec<u8>, InputError> {
-        let mut out = vec![EVENTS];
+        let mut out = vec![Said::Events.byte()];
         self.put(&mut out)?;
         Ok(out)
     }
@@ -743,7 +780,7 @@ impl EventsAsked {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != EVENTS {
+        if reader.byte()? != Said::Events.byte() {
             return Err(malformed("a request of changes"));
         }
         let principal = reader.read()?;
@@ -785,7 +822,7 @@ fn read_filter(reader: &mut Reader<'_>) -> Result<Option<Filter>, InputError> {
 
 impl ActorRows {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        out.push(ROWS);
+        out.push(Said::Rows.byte());
         put_text(&self.actor, out)?;
         write_u64(self.position, out);
         write_u64(self.epoch, out);
@@ -801,7 +838,7 @@ impl ActorRows {
 
     fn read(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != ROWS {
+        if reader.byte()? != Said::Rows.byte() {
             return Err(malformed("an actor's rows"));
         }
         let actor = reader.text()?;
@@ -1188,11 +1225,11 @@ impl MoveMachine {
     /// position, with its chain head there. It writes nothing. An actor whose log holds nothing answers no rows.
     pub(super) fn run_rows_ask(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let Some(actor) = self.own_name.clone().filter(|_| !self.runs_the_index()) else {
-            return Ok(vec![REFUSED]);
+            return Ok(vec![Said::Refused.byte()]);
         };
         let log = LogSoFar::read(self.table.app(), txn)?;
         let Some(position) = log.last_position() else {
-            return Ok(vec![REFUSED]);
+            return Ok(vec![Said::Refused.byte()]);
         };
         let kernel = kernel_set()?;
         let none = OpaqueId::new(String::new());
@@ -1263,7 +1300,7 @@ impl MoveMachine {
             let listed = listed.map(|(actor, at)| {
                 let answered = rows.as_ref().map(|rows| StoredAt {
                     epoch: rows.epoch,
-                    txid: FIRST_TXID,
+                    txid: STORE_FIRST_TXID.value().0,
                 });
                 (actor, answered.map_or(at, |answered| at.max(answered)))
             });
@@ -1351,7 +1388,7 @@ impl MoveMachine {
     /// one of the app's record types whose files are newer than where a pass last caught it up, or that no pass has.
     pub(super) fn run_behind(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let mut reader = Reader::over(request);
-        if reader.byte()? != BEHIND {
+        if reader.byte()? != Said::Behind.byte() {
             return Err(MachineError(String::from("no list of actors")));
         }
         let mut listed = Vec::new();
@@ -1366,7 +1403,7 @@ impl MoveMachine {
         reader.finished()?;
         let app = self.table.app().clone();
         let view = self.index_view(txn)?;
-        let mut out = vec![BEHIND];
+        let mut out = vec![Said::Behind.byte()];
         let behind: Vec<&String> = listed
             .iter()
             .filter(|(actor, at)| {
@@ -1659,9 +1696,9 @@ type Fed = Vec<(Option<(String, StoredAt)>, Option<ActorRows>)>;
 
 fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
     let mut reader = Reader::over(request);
-    let from_a_pass = match reader.byte()? {
-        FEED => false,
-        PASS_FEED => true,
+    let from_a_pass = match Said::of(reader.byte()?) {
+        Some(Said::Feed) => false,
+        Some(Said::PassFeed) => true,
         _ => return Err(MachineError(String::from("no feed"))),
     };
     let mut fed = Vec::new();
@@ -1677,7 +1714,7 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
             None
         };
         let answer = reader.bytes()?;
-        let rows = if answer.first() == Some(&ROWS) {
+        let rows = if answer.first() == Some(&Said::Rows.byte()) {
             Some(ActorRows::read(&answer)?)
         } else {
             None
