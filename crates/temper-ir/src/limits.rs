@@ -1156,6 +1156,16 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
     Reason::Resource("the ask is one message to the index, which a message's cap bounds"),
 );
 
+/// How many times what an app's index holds, a copy for each record and a place for each actor, its commits since its
+/// latest checkpoint write before the next is one (S-READ-04). A checkpoint writes the whole index again, so a move costs
+/// 1 + 1/10 rows, within the index's target of at most 1.1 rows a move (t-v2-index), and since every commit takes out
+/// the log before the latest checkpoint, the log holds at most about 11 times the index (DST-FINDINGS 255).
+pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
+    "times what an index holds that its commits write before its next checkpoint",
+    Count(10),
+    Reason::Resource("an index's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
+);
+
 /// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a
 /// pass that takes an actor up takes that snapshot for where its files stand, so the next pass does not take the actor
 /// for one that moved.
