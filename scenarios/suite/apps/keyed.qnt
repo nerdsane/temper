@@ -52,9 +52,12 @@ module keyed {
   type KeyedIn = { keyed_path: str, keyed_body: str, bare_path: str, bare_body: str, handle: str }
   type KeyedOut = int
 
+  // Its destination's deadline is longer than any late answer the outside work's storm draws (DestinationsSlow: a module
+  // call's deadline and 1 to 5 s more), so its module waits one out, as a calling module's deadline counts what it
+  // computes and not what a destination takes (S-MODULE-09).
   pure val doors: List[DoorDecl] = [
     DestinationDoor({
-      name: "api", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
+      name: "api", deadline: seconds(15), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: SecureHttp, host: "api.keyed.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),

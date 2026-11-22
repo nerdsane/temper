@@ -198,7 +198,7 @@ struct State {
     handshakes_cut: u64,
     /// How late the next answer any destination gives comes, while one is to (`FaultKind::DestinationsSlow`).
     late: Option<u64>,
-    /// The answers that came late so, each by the node it went to, when known.
+    /// The late answers a receive met still to come, each by the node it went to, when known.
     late_answers: Vec<Option<u64>>,
 }
 
@@ -575,6 +575,7 @@ impl Network for Outside {
                 inbound: vec![],
                 outbound: vec![],
                 answers_at: None,
+                late_unmet: false,
                 broken: false,
                 far: None,
                 began: false,
@@ -599,6 +600,8 @@ struct Connection {
     outbound: Vec<u8>,
     /// The simulated time the peer's answer comes at, if it takes any.
     answers_at: Option<u64>,
+    /// The peer's answer was made late (`FaultKind::DestinationsSlow`), and no receive has waited on it yet.
+    late_unmet: bool,
     /// The peer read a request, and the connection then broke.
     broken: bool,
     /// The peer's TLS, once the client's first bytes opened a handshake.
@@ -685,7 +688,7 @@ impl Connection {
             let turn = match (state.turn_of(self.reached, &request.target), state.late) {
                 (Turn::Answer(answer), Some(late_ms)) => {
                     state.late = None;
-                    state.late_answers.push(self.outside.node);
+                    self.late_unmet = true;
                     Turn::AnswerAfter(late_ms, answer)
                 }
                 (turn, _) => turn,
@@ -738,6 +741,12 @@ impl Stream for Connection {
         }
         if let Some(at) = self.answers_at {
             let gives_up_at = state.now_ms.saturating_add(within.0);
+            // A late answer lands on the run when a receive first meets it still to come, as it waits or gives up:
+            // one made for a node that never read again never slowed it.
+            if self.late_unmet && at > state.now_ms {
+                self.late_unmet = false;
+                state.late_answers.push(self.outside.node);
+            }
             if at > gives_up_at {
                 return at_time(outside.clone(), gives_up_at, Err(NetError::TimedOut));
             }

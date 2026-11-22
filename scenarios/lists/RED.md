@@ -78,3 +78,10 @@ start's first pass and one period, and no node took the index up. Seeds 0 to 3 a
 fcae991c (DST-FINDINGS 250).
 
 scenario=a_list_after_reads_lists_what_is_stored seed=0 commit=fcae991c5b3133d30a435879905890e218f65aed assertion=transition 18864: after a restart and a read of each of the 8 settled waits, a list past the start's first index pass and one period leaves out 8 of them (lr-0-0, lr-0-1, lr-0-2, lr-0-3, lr-0-4, lr-0-5, lr-0-6, lr-0-7): it answered {"rows":[],"several_actors":true}, and the list right after the reads {"rows":[],"several_actors":true}
+
+22 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before an index took out its log before its latest
+checkpoint, five starts with a list, a read of each wait and the index's passes left every commit since the first in
+the bucket, 9 to 14 of them before the latest checkpoint, writing 112 to 116 entries against a ceiling of 48. Seeds 0 to
+3 all failed on this assertion at b7ee628462 (DST-FINDINGS 255). The fix waits on Sesh's word on S-LOG-10.
+
+scenario=an_index_keeps_no_log_before_its_checkpoint seed=0 commit=b7ee628462d6fbfee52bd4f198bd850ff5014ebb assertion=transition 36542: after 5 starts the index's log in the bucket keeps 9 commits before its latest checkpoint at 9 (first Some(0)), and its 10 commits write 112 entries, against a ceiling of 48: twice the 16 a checkpoint holds and the last commit's 16
