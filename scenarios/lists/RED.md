@@ -127,11 +127,13 @@ refused malformed_source: DST-FINDINGS 261, which v2-kernel's combo (77e1f89be6)
 scenario a new assertion, which failed 27 of the 200 seeds at dstc-combo 80ac4f485d (main 77e1f89be6's code), a
 deploy asked again under its own key not told its proposal and its ref: DST-FINDINGS 277, owner v2-kernel, closed by its
 fix (green on all 200), which put its waiting plant back in plants/. a_wait_answers_the_move_it_waits_for fails seeds 52 and 115, where
-a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. A plant of a scenario that is red on the clean tree
+a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. Its timer lapsed between the held read's
+stretch and the poke; at 4122894c80 a wait answered lapsed or closed with no poke is judged on that answer (its poke
+finds no move left, and a read once caught up finds it there), and on box edei12hbond4nva7mu404 (23 Nov) the scenario
+passes all 200 seeds, where at bd6e81c8dc it fails 52 and 115 by the assertion below, and its plant is caught. A plant of a scenario that is red on the clean tree
 cannot be caught, so each plant below waits out of plants/ until the push that makes its scenario green on all 200
 seeds, which puts it back (focus-temper-v2, a Forum post):
 plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
-plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
 
 scenario=lists_match_single_reads seed=54 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
 

@@ -1,0 +1,19 @@
+check: a_wait_answers_the_move_it_waits_for
+line: a wait that polls
+why: The held read's own rule (S-WORK-04) taken back: a read past where its record's log stands is held for no time, so it is answered position_not_reached at once and its caller asks again and again, as before the held read existed.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 0f5973a4b6..c5b4bef0a2 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -2923,9 +2923,7 @@ impl Api {
+             ReadOutcome::Found { reflects, .. } | ReadOutcome::Absent { reflects } => Some(reflects.position),
+             ReadOutcome::Failed { .. } => None,
+         };
+-        let until_ms = *ask
+-            .until_ms
+-            .get_or_insert(now_ms.saturating_add(STATUS_WAIT_HELD.value().0));
++        let until_ms = *ask.until_ms.get_or_insert(now_ms);
+         if reflects.is_some_and(not_there_yet) && now_ms < until_ms {
+             let body = ask.body.clone();
+             let then = At::Reading {
