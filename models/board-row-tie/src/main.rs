@@ -691,7 +691,13 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real, reached: &mut Re
     match step {
         Step::Propose(proposal) if serves => {
             let parent = m.size.proposals[usize::from(proposal)];
-            let request = ControlRequest::Propose { bundle: bundle(proposal + 1), parent: bundle(parent), principal: a_person(), key: format!("propose-{proposal}") };
+            let request = ControlRequest::Propose {
+                bundle: bundle(proposal + 1),
+                parent: bundle(parent),
+                principal: a_person(),
+                key: format!("propose-{proposal}"),
+                source: None,
+            };
             let (reply, wrote, told) = real.ask(&request)?;
             sides(wrote)?;
             real.tell(s, &after, &control, told, reached)?;

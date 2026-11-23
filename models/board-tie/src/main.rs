@@ -220,6 +220,7 @@ fn step_both(m: &Board, s: &State, step: Step, real: &mut Real) -> Result<Option
                 parent: bundle(parent),
                 principal: a_person(),
                 key: format!("propose-{proposal}"),
+                source: None,
             };
             let (reply, wrote) = real.ask(&request).map_err(failed)?;
             sides(wrote, &next)?;
@@ -294,7 +295,7 @@ fn agree(s: &State, real: &mut Real) -> Result<(), String> {
             _ => None,
         });
         let stands = match real.read(&ControlRequest::AdmissionOf { proposal: at }).map_err(failed)? {
-            ControlReply::Admission { outcome } => outcome,
+            ControlReply::Admission { outcome, .. } => outcome,
             other => return Err(format!("a read of an admission said {other:?}")),
         };
         let same = match (ended, &stands) {
