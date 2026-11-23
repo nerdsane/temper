@@ -1180,6 +1180,7 @@ trait Peek {
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
+    fn let_go_damaged(&self, node: u64, actor: &str) -> bool;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn owner_node(&self, actor: &str) -> Option<u64>;
@@ -1283,6 +1284,10 @@ impl<A: SimActor> Peek for Peeked<A> {
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
             .map_err(ReadFailure::from)
+    }
+    /// The node unloaded its last copy of this actor because its storage of it failed (`Cluster::let_go_damaged`).
+    fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
+        Cluster::let_go_damaged(&self.cluster, node, &self.runtime(actor))
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &self.runtime(actor))
@@ -1667,6 +1672,12 @@ impl World<'_> {
     #[must_use]
     pub fn handler_panics(&self) -> &[HandlerPanic] {
         self.panics
+    }
+    /// This node unloaded its last copy of this actor because its storage of it failed, and has opened none
+    /// since: production drops a copy it finds bad, and restores the actor from the bucket at its next claim.
+    #[must_use]
+    pub fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
+        self.cluster.let_go_damaged(node, actor)
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]

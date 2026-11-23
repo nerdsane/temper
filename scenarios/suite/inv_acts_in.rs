@@ -283,7 +283,12 @@ impl ActsSoFar {
         for (node, log) in to_read {
             let rows = match seen.log_rows(node, &log) {
                 Ok(Some(rows)) => rows,
+                // An unread log stays unread, unless its node unloaded its copy because its storage of it failed
+                // (unread.rs).
                 Ok(None) => {
+                    if seen.let_go_damaged(node, &log) {
+                        self.platform_unread.remove(&(node, log.clone()));
+                    }
                     if going_on {
                         shown.read(seen, (node, &log), false)?;
                     }

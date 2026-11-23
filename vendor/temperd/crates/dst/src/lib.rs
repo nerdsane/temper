@@ -654,6 +654,9 @@ pub struct Cluster<A: SimActor = TestActor> {
     /// What an observer last read of each node's database of each actor (`observed_rows_or_failure`): the files it
     /// read and the rows they held, read again only once a file is not as it was.
     observed: RefCell<BTreeMap<(u64, String), ObservedFiles>>,
+    /// Each node's copy of an actor that the node unloaded because its storage failed (`OwnerEvent::StorageFailed`:
+    /// the node's own word that its copy is bad), until that node installs or reuses a copy of the actor again.
+    let_go_damaged: BTreeSet<(u64, String)>,
     /// The probe bits `coverage` has the names of, for each node.
     probes_noted: BTreeMap<u64, ProbeBits>,
     boots: BTreeMap<u64, u64>,
@@ -812,6 +815,7 @@ impl<A: SimActor> Cluster<A> {
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             observed: RefCell::default(),
+            let_go_damaged: BTreeSet::new(),
             probes_noted: BTreeMap::new(),
             boots: BTreeMap::new(),
             io: BTreeMap::new(),
@@ -1261,6 +1265,12 @@ impl<A: SimActor> Cluster<A> {
             return Ok(None);
         };
         Ok(Some(slot.observe(|txn| txn.list(prefix))?))
+    }
+    /// This node's last copy of this actor (by its runtime name) was unloaded because the node's storage of it failed,
+    /// and the node has installed or reused none since: the node dropped it as bad, so no read of it there is to come.
+    #[must_use]
+    pub fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
+        self.let_go_damaged.contains(&(node, actor.to_owned()))
     }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
     #[must_use]
@@ -2607,6 +2617,10 @@ impl<A: SimActor> Cluster<A> {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     let stamp = h.now().wall_ms;
                     let result = h.local.install(&activation, plan.as_ref(), &objects, stamp);
+                    if result.is_ok() {
+                        self.let_go_damaged
+                            .remove(&(node, activation.actor.clone()));
+                    }
                     let input = match result {
                         Ok(file) => Input::Installed {
                             activation,
@@ -2621,7 +2635,12 @@ impl<A: SimActor> Cluster<A> {
                 Output::Reuse(activation) => {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     let stamp = h.now().wall_ms;
-                    let input = match h.local.reuse(&activation, stamp) {
+                    let result = h.local.reuse(&activation, stamp);
+                    if result.is_ok() {
+                        self.let_go_damaged
+                            .remove(&(node, activation.actor.clone()));
+                    }
+                    let input = match result {
                         Ok(file) => Input::Installed {
                             activation,
                             reused: true,
@@ -2705,6 +2724,10 @@ impl<A: SimActor> Cluster<A> {
             }
             Effect::Unload { actor, reason } => {
                 views.remove(&actor);
+                // The reason ownership gives an unload on `OwnerEvent::StorageFailed`.
+                if reason == "storage failed" {
+                    self.let_go_damaged.insert((node, actor));
+                }
                 if reason.contains("ownership check") {
                     self.coverage.insert("check fenced an owner");
                 }
