@@ -8,6 +8,9 @@
 //! is lost on a broken connection. With the next scan's listing answering without that delay, the retry must land on
 //! that next scan and fire the alarm within `WAKE_SCAN_EVERY + RETRY_MARGIN_MS` (75 s, well under two scans).
 //!
+//! That bound is tighter than S-WORK-03's own, which asks only that a due timer fire once T has passed while a node
+//! runs; it is B-10's one-scan lateness, kept here because it holds on 200 of 200 seeds (focus ruling, 23 Nov).
+//!
 //! check = "a_failed_first_wake_fires_within_one_scan"
 //! covers = ["S-WORK-03"]
 //! route = "dst"

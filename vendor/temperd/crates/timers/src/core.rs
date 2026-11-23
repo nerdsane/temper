@@ -762,6 +762,9 @@ impl Timers {
         // retry lands on the scan `wait` later rather than slipping an extra scan whenever that
         // listing answers faster than this one did. If a slow listing ran past `next_at`, measure
         // from now so the immediately following scan does not re-wake an entry just sent.
+        // A listing that answers just before `next_at` can send a retry the next scan re-sends at
+        // once, spending one doubling step; that is extra traffic, never a second fire, since
+        // `waiting_wakes` and `WakeFromCurrent` absorb the repeat (focus ruling, 23 Nov, finding 280).
         let rewake_from = if now.mono_ms < self.scan.next_at {
             self.scan.started_at
         } else {
