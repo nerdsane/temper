@@ -11,9 +11,10 @@
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end,
-//! but for one: a copy its node unloaded because its storage of it failed (`Sees::let_go_damaged`) leaves the
-//! list, as production drops a copy it finds bad and no caller can have that node read it again (Rita, hub chat, 23
-//! November 2026, Track A). A copy that left with no such mark still breaks.
+//! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node unloaded because its
+//! storage of it failed, as production drops a copy it finds bad and no caller can have that node read it again (Rita,
+//! hub chat, 23 November 2026, Track A); and one that left because its node stopped, once another node holds the
+//! actor at a later epoch (Rita, hub chat, 23 November 2026, lease-lost). Any other copy that left still breaks.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,10 +124,10 @@ impl Unread {
                     read.push((node, actor, rows));
                 }
                 // A node showing no log of it now has shown none of what it held: a kept log stays kept, unless that
-                // node unloaded its copy because its storage of it failed. One an event changed is read again at a
+                // node's copy is gone for good. One an event changed is read again at a
                 // later look, while its node has a place for its actor (`Changed`).
                 Ok(None) => {
-                    if seen.let_go_damaged(node, &actor) {
+                    if seen.let_go_for_good(node, &actor) {
                         kept.remove(&(node, actor.clone()));
                     }
                     if new.is_some() {

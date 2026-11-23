@@ -96,7 +96,10 @@ Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since 
 guarded rule (hub chat, 23 Nov 2026, Track A) clears a kept copy only when its node unloaded it because its storage
 failed: seeds 30, 48 and 50 pass at main and so left this file, and 116 stays here, since node 1 never unloaded that
 copy (v2-hotpath's trace, Forum a Forum post); a plant that counts every copy that left as unloaded so turns it
-green.
+green. Rita's lease-lost rule (hub chat, 23 Nov 2026) also clears a copy that left because its node stopped, once
+another node holds the actor at a later epoch; 116 stays under it too, as a crash, not a stop, ended node 1's process
+while it was releasing Counter-n1 (epoch 1, boot 1), and node 2 holds it at epoch 2 (a probe of each ownership effect on
+box n72s5tzgs3xsumqot8qmy, 23 Nov). Whether a crash counts as a stop is Rita's question (focus, Forum a Forum post).
 
 scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 

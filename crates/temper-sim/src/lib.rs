@@ -1181,6 +1181,7 @@ trait Peek {
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn let_go_damaged(&self, node: u64, actor: &str) -> bool;
+    fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64>;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn owner_node(&self, actor: &str) -> Option<u64>;
@@ -1288,6 +1289,11 @@ impl<A: SimActor> Peek for Peeked<A> {
     /// The node unloaded its last copy of this actor because its storage of it failed (`Cluster::let_go_damaged`).
     fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
         Cluster::let_go_damaged(&self.cluster, node, &self.runtime(actor))
+    }
+    /// The epoch this node held its last copy of this actor under, when that copy left because the node stopped
+    /// (`Cluster::left_on_stop`).
+    fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64> {
+        Cluster::left_on_stop(&self.cluster, node, &self.runtime(actor))
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &self.runtime(actor))
@@ -1673,11 +1679,23 @@ impl World<'_> {
     pub fn handler_panics(&self) -> &[HandlerPanic] {
         self.panics
     }
-    /// This node unloaded its last copy of this actor because its storage of it failed, and has opened none
-    /// since: production drops a copy it finds bad, and restores the actor from the bucket at its next claim.
+    /// This node's last copy of this actor is gone for good, and the node has opened none since: it unloaded the copy
+    /// because its storage of it failed, as production drops a copy it finds bad; or the copy left because the node
+    /// stopped, and another node holds the actor now at a later epoch than the one it was held under, so the bucket's
+    /// owner record fences the old copy off (Rita, hub chat, 23 November 2026). A copy whose node stopped while no
+    /// other node has taken the actor since is not gone for good.
     #[must_use]
-    pub fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
+    pub fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
         self.cluster.let_go_damaged(node, actor)
+            || self.cluster.left_on_stop(node, actor).is_some_and(|held_at| {
+                self.cluster.owner_node(actor).is_some_and(|holder| holder != node)
+                    && self.cluster.owner_epoch(actor).is_some_and(|epoch| epoch > held_at)
+            })
+    }
+    /// Every node of the run, up or not.
+    #[must_use]
+    pub fn node_ids(&self) -> &[u64] {
+        self.nodes
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
