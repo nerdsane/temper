@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# temperd's own storms keep their audit clean on every seed its storm test runs: `temperd-dst soak 400 1000`, the
+# seeds and steps of vendor/temperd/crates/dst/tests/storm.rs (SEEDS, STEPS), built from the vendored tree. The CI job
+# since e0a208562a only builds temperd's tests, and from 43b1c2ca94 (14 Nov) to aee7569a7e they did not build at all, so
+# a red in them went unrun for nine days (DST-FINDINGS 290, storm seed 115). This runs the storm itself, so it fails
+# on its first bad seed, and the plants that reopen a temperd fix name it.
+# Exit 1 is a seed whose storm failed, and 2 that the storm could not be built.
+# covers = ["S-LOG-06"]
+# route = "dst"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["vendor/temperd"]
+set -uo pipefail
+cd vendor/temperd || exit 2
+cargo build -q --release --locked -p temperd-dst || exit 2
+target=${CARGO_TARGET_DIR:-target}
+run=$(mktemp -d)
+trap 'rm -rf "$run"' EXIT
+dst="$PWD/$target/release/temperd-dst"
+case "$target" in /*) dst="$target/release/temperd-dst" ;; esac
+# The soak writes each failing seed's schedule where it runs, so it runs in a directory of its own.
+(cd "$run" && "$dst" soak 400 1000) >"$run/soak.log" 2>&1
+status=$?
+if [ $status -ne 0 ]; then
+  grep -m1 '^seed ' "$run/soak.log" || tail -5 "$run/soak.log"
+  exit 1
+fi
+echo "temperd storm: 400 seeds of 1000 steps, audit clean"
