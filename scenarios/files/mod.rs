@@ -34,10 +34,18 @@ use crate::{Ending, Entry};
 use temper_kernel::commit::MoveReply;
 use temper_sim::{Event, Failure, Options, Scenario, Sim, Step, World};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_node_holds_more_records_than_its_open_files",
-    run: a_node_holds_more_records_than_its_open_files,
-}];
+mod upload;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_node_holds_more_records_than_its_open_files",
+        run: a_node_holds_more_records_than_its_open_files,
+    },
+    Entry {
+        name: "a_file_reads_back_as_it_went_in",
+        run: upload::a_file_reads_back_as_it_went_in,
+    },
+];
 
 /// The files each node's process may hold open after the restart: what 14 loaded actors hold open at once, at the 8
 /// files each the vendored storage holds at most (`temperd_storage::FILES_PER_LOADED_ACTOR`).

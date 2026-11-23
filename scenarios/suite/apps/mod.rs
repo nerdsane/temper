@@ -83,6 +83,10 @@ const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
 const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
+/// The filer's text, whose docs and notes are filed by an upload (scenarios/files/upload.rs), and what admission journals
+/// on it.
+const FILER: &str = include_str!("filer.qnt");
+const FILER_VERDICT: &str = include_str!("filer.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -111,6 +115,11 @@ pub fn relay() -> Result<Loaded, String> {
 /// The waits, through the one generator and the one loader.
 pub fn waits() -> Result<Loaded, String> {
     loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
+}
+
+/// The filer, through the one generator and the one loader.
+pub fn filer() -> Result<Loaded, String> {
+    loaded(("filer.qnt", FILER), &[], (FILER_VERDICT, &[]))
 }
 
 /// The waits app with its text edited by `edit`, as [`edited`] makes it.
