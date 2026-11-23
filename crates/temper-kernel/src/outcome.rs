@@ -208,8 +208,12 @@ pub open spec fn write_is_told<E>(
         },
         // A handler ran, and what it did can't be read from this.
         (CallEnded::Replied(_), _) => told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None,
-        (CallEnded::HandlerFailed, _) => told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
-            && reflects.actor@ == actor && reflects.position is None,
+        (CallEnded::HandlerFailed, _) => if keyed {
+            told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None
+        } else {
+            told matches WriteOutcome::Failed { code, reflects } && code == FailureCode::Store
+                && reflects.actor@ == actor && reflects.position is None
+        },
         (CallEnded::NeverRan, _) => if keyed {
             told matches WriteOutcome::Unknown { reflects } && reflects.actor@ == actor && reflects.position is None
         } else {
@@ -284,6 +288,11 @@ fn outcome_of_write<E>(
             Some(Err(_)) | None => WriteOutcome::Unknown {
                 reflects: reflecting(actor, None),
             },
+        },
+        // This call's handler failed on the store and left the actor as it was, but a try before it under the same key
+        // may have committed (DST-FINDINGS 291, as 185 for one that never ran).
+        CallEnded::HandlerFailed if keyed => WriteOutcome::Unknown {
+            reflects: reflecting(actor, None),
         },
         CallEnded::HandlerFailed => WriteOutcome::Failed {
             code: FailureCode::Store,
