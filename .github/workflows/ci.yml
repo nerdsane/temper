@@ -31,6 +31,8 @@ jobs:
         run: cargo fmt --all --check
       - name: build the workspace
         run: cargo build --workspace --locked
+      - name: build check 79's tie models
+        run: python3 -I .github/build-79-ties.py
       - name: build release binaries
         run: cargo build --release --locked --bins
       - name: package
