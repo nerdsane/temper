@@ -11,7 +11,8 @@
 # notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. notes-tagged.qnt gives
 # each note a field the stored one lacks, and is refused. A version whose evidence is another version's files, and one
 # given none, are refused by admission. The additive version admitted as a first version, naming no parent, is refused
-# at its route. A status read after each says what the app serves.
+# at its route. notes-rewritten.qnt changes write's guard, which is not additive, so admission holds it for the app's
+# approver and its deploy waits there. A status read after each says what the app serves.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -45,7 +46,7 @@ umask 022
 # ---- the author's tool: each later version's marked part, by the production generator ----
 rustc --edition 2024 -o "$base/fill" -L "dependency=$deps" --extern "temper_check=$built/libtemper_check.rlib" \
     --extern "temper_ir=$built/libtemper_ir.rlib" "$root/checks/authoring-pilot/fill.rs" || exit 1
-for later in notes-signed notes-tagged notes-reopened notes-split; do
+for later in notes-signed notes-tagged notes-reopened notes-split notes-rewritten; do
     "$base/fill" "$root/docs/first-run/$later.qnt" "$base/out/$later.qnt" "$base/out/$later.read" || exit 1
     echo "\$ fill docs/first-run/$later.qnt  # the loader read: $(cat "$base/out/$later.read")"
 done
@@ -209,6 +210,15 @@ admit notes-signed-unparented.qnt "$base/out/notes-signed-unparented.qnt"
 call ann POST "/apps/$app/bundles" "$base/out/notes-signed-unparented.qnt"
 call platform GET "/status/$app"
 echo "\$ the status after the version compared with nothing names $(said bundle)"
+
+# ---- a version over the second that changes an action: not additive, so held for the app's approver ----
+bundle_of "$base/out/rewritten.bundle" parent "$over_second" spec.qnt "$base/out/notes-rewritten.qnt"
+bundle_of "$base/out/rewritten.input" parent "$over_second" parent/parent "$over_first" \
+    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-rewritten.qnt"
+admit notes-rewritten.input "$base/out/rewritten.input"
+call ann POST "/apps/$app/bundles" "$base/out/rewritten.bundle"
+call platform GET "/status/$app"
+echo "\$ the status after the held version names $(said bundle)"
 
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 rm -f "$keys/curl.conf"
