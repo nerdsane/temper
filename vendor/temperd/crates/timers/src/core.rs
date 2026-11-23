@@ -162,6 +162,8 @@ enum Pending {
 
 #[derive(Debug, Default)]
 struct Scan {
+    /// When the current listing began, on this node's monotonic clock.
+    started_at: u64,
     /// When the next scan starts, on this node's monotonic clock.
     next_at: u64,
     /// A listing is in progress, and how many wakes it has sent.
@@ -214,6 +216,7 @@ impl Timers {
             pending: BTreeMap::new(),
             resends: Vec::new(),
             scan: Scan {
+                started_at: 0,
                 next_at: 0,
                 listing: false,
                 sent: 0,
@@ -724,6 +727,7 @@ impl Timers {
         self.scan.listing = true;
         self.scan.sent = 0;
         self.scan.cursor = None;
+        self.scan.started_at = now.mono_ms;
         self.scan.next_at = now.mono_ms.saturating_add(self.config.scan_ms);
         self.send(now, Operation::list(names::PREFIX, None), Pending::List);
     }
@@ -754,6 +758,15 @@ impl Timers {
             self.scan.listing = false;
             return;
         };
+        // Measure rewakes from when this scan began (while still inside its scan period), so a
+        // retry lands on the scan `wait` later rather than slipping an extra scan whenever that
+        // listing answers faster than this one did. If a slow listing ran past `next_at`, measure
+        // from now so the immediately following scan does not re-wake an entry just sent.
+        let rewake_from = if now.mono_ms < self.scan.next_at {
+            self.scan.started_at
+        } else {
+            now.mono_ms
+        };
         for key in keys {
             self.forget_before(&key);
             self.scan.cursor = Some(key.clone());
@@ -781,7 +794,7 @@ impl Timers {
                     self.rewakes.insert(
                         key.clone(),
                         Rewake {
-                            at: now.mono_ms.saturating_add(wait),
+                            at: rewake_from.saturating_add(wait),
                             wait,
                         },
                     );
@@ -798,7 +811,7 @@ impl Timers {
                     self.rewakes.insert(
                         key.clone(),
                         Rewake {
-                            at: now.mono_ms.saturating_add(wait),
+                            at: rewake_from.saturating_add(wait),
                             wait,
                         },
                     );
