@@ -33,7 +33,7 @@ const REACHED: [&str; 22] = [
 ];
 
 /// Code probes no run takes: every other one is reached, or this list is out of date.
-const NEVER_TAKEN: [&str; 31] = [
+const NEVER_TAKEN: [&str; 30] = [
     "execution: commit failed",
     "messaging: a lookup named a new address and closed the old connection",
     "messaging: a named node without the actor type gave up the record",
@@ -57,7 +57,6 @@ const NEVER_TAKEN: [&str; 31] = [
     "ownership: give-up asked for an actor it holds",
     "ownership: give-up write could not be confirmed",
     "ownership: handler observed a regressing TXID",
-    "ownership: handoff write conflicted",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
     "storage: a different file held the TXID",
