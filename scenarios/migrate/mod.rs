@@ -1,6 +1,7 @@
 //! What a V1 app's move to V2 leans on (S-EVOLVE-05): the importer outside the kernel brings each record in through its
 //! app's import action, with the times V1 kept of it.
 use crate::Entry;
+use crate::suite::front;
 use crate::suite::storm::Run;
 use temper_api::ApiAnswer;
 use temper_sim::Failure;
@@ -12,20 +13,28 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: imports::a_v1_record_comes_in_once_with_its_own_times,
 }];
 
-/// How many times an ask whose answer a scenario judges is sent, and how many of the seed's steps go by between: a
-/// client told 503 (or never told) sends the same ask again under the same key, as the front's answers ask it to.
+/// How many times an ask whose answer a scenario judges is sent under the faults, and as many again once the run is
+/// quiet, and how many of the seed's steps go by between: a client told 503 (or never told) sends the same ask again
+/// under the same key, as the front's answers ask it to.
 const TRIES: usize = 20;
 const STEPS_BETWEEN_TRIES: usize = 200;
 
-/// The answer to an ask once a node gave one that is not 503, or the last of `TRIES`.
+/// The answer to an ask once a node gave one that is not 503, or the last of its tries. Its first such answer is judged
+/// at once, faults or not; one unavailable answer after another says nothing of the import, so the run is made quiet
+/// and the ask goes on (t-v2-dst-liveness, Sesh and Rita, hub chat, 21 November 2026: safety is judged under the
+/// faults, liveness after them). Seeds 0-12 of 200 at 43d5120e22: a node's listener answered `not_ready` (failed
+/// runtime) to every one of twenty tries under the faults.
 pub(super) fn answered(
     run: &mut Run,
     mut ask: impl FnMut(&mut Run) -> Result<Option<ApiAnswer>, Failure>,
 ) -> Result<Option<ApiAnswer>, Failure> {
     let mut answer = None;
-    for _ in 0..TRIES {
+    for at in 0..2 * TRIES {
+        if at == TRIES {
+            run.sim.quiet(&mut run.judge)?;
+        }
         answer = ask(run)?;
-        if answer.as_ref().is_some_and(|answer| answer.status != 503) {
+        if answer.as_ref().is_some_and(|answer| !front::unavailable(answer)) {
             break;
         }
         run.steps(STEPS_BETWEEN_TRIES)?;

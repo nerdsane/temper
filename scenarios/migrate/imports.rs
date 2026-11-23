@@ -8,19 +8,26 @@
 //! beside them; then, with the faults on, a person of the tenant, as the importer, through production's front:
 //! - brings in half of `CARDS` cards, open and done, each with its own first move, entry and last move times long past,
 //!   and then a node that is up crashes and boots, so the run is cut off;
-//! - asks two imports the kernel must refuse: one whose first move is after now, one that entered its status before its
-//!   first move;
+//! - asks five imports the kernel must refuse, as their times cannot be V1's: a first move after now, an entry before
+//!   its first move, an entry after its last move, a last move after now, and a first move after its last;
 //! - runs the whole import again, as a cut-off importer resumes;
-//! - waits, under the faults, until each open card has gone late by its timer;
+//! - with the run quiet, brings in one more open card, which entered Open long ago;
+//! - waits until each open card has gone late by its timer, and then three of its timers longer;
 //! - reads every card, runs the whole import a third time, and reads every card again.
 //!
-//! Every ask it judges is sent again under its same key after a 503, as a client told to come back sends it.
+//! Every ask it judges is sent again under its same key after a 503, as a client told to come back sends it, and once
+//! twenty in a row are, again once the run is quiet (`answered`).
 //!
 //! It holds the run to:
 //! - each card's created time is the first move time it came with, and a done card's updated time its last move time;
-//! - each open card went late within its timer of coming in: its timer counts from when V1 says it entered Open, long
-//!   past, so it is due at once (overdue work stays overdue), not a minute after its import;
-//! - the two bad imports are refused, and neither card exists;
+//! - the card brought in with the run quiet went late within half its timer of coming in: its timer counts from when V1
+//!   says it entered Open, long past, so it is due at once (overdue work stays overdue), not a minute after its import.
+//!   That is a time, so liveness, judged once the faults are over (t-v2-dst-liveness); under them a node down may hold
+//!   any wake back;
+//! - each open card went late exactly once: its overdue timer fired on its first wake and never again, so its history
+//!   holds one `late` and its `lates` reads 1, and no done card went late (the shadow import counts these per app from
+//!   each record's `$history`);
+//! - the five bad imports are refused at the kernel's boundary with a reason, and none of their cards exists;
 //! - every import of the third run is answered as a repeat of its first receipt, and each card reads byte for byte the
 //!   same after it as before.
 //!
@@ -50,8 +57,8 @@ const APART: u64 = 10_000;
 const LATENESS_MS: u64 = 60_000;
 /// A first move time after any commit of the run can be: 1 January 2100.
 const AFTER_NOW: u64 = 4_102_444_800_000;
-/// How long the run waits, on its own clock and under the faults, for every open card to go late, and how many of the
-/// seed's steps it takes between looks.
+/// How long the run waits, on its own clock, for every open card to go late, and how many of the seed's steps it takes
+/// between looks.
 const LATE_WITHIN_MS: u64 = 600_000;
 const STEPS_BETWEEN_LOOKS: usize = 200;
 
@@ -206,7 +213,7 @@ fn once_with_its_times(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
     one_node_restarted(run)?;
 
-    // Two imports the kernel must refuse.
+    // Five imports the kernel must refuse: (first, entered, last) that no V1 record has.
     let bad = [
         (
             "card-ahead",
@@ -218,12 +225,31 @@ fn once_with_its_times(run: &mut Run, seed: u64) -> Result<(), Failure> {
             (FIRST_AT + APART, FIRST_AT, FIRST_AT + 2 * APART),
             "an entry before its first move",
         ),
+        (
+            "card-entered-late",
+            (FIRST_AT, FIRST_AT + 2 * APART, FIRST_AT + APART),
+            "an entry after its last move",
+        ),
+        (
+            "card-last-ahead",
+            (FIRST_AT, FIRST_AT, AFTER_NOW),
+            "a last move after now",
+        ),
+        (
+            "card-reversed",
+            (FIRST_AT + 2 * APART, FIRST_AT + 2 * APART, FIRST_AT),
+            "a first move after its last",
+        ),
     ];
     for (id, times, what) in bad {
         let answer = importer.bring_in(run, id, &import_body("open", id, times))?;
-        // Refused before the step, as the kernel refuses any input its schema does not take (S-EVOLVE-05).
-        let refused =
-            |answer: &ApiAnswer| answer.status == 400 && front::said(answer, "code").as_deref() == Some("bad_input");
+        // Refused before the step, as the kernel refuses any input its schema does not take (S-EVOLVE-05), naming the
+        // time that does not fit.
+        let refused = |answer: &ApiAnswer| {
+            answer.status == 400
+                && front::said(answer, "code").as_deref() == Some("bad_input")
+                && String::from_utf8_lossy(&answer.body).contains("OutOfOrder")
+        };
         if !answer.as_ref().is_some_and(refused) {
             return Err(failed(
                 run,
@@ -252,7 +278,48 @@ fn once_with_its_times(run: &mut Run, seed: u64) -> Result<(), Failure> {
         }
     }
 
-    // Each open card goes late by its timer, under the faults.
+    // Liveness from here: the run quiet, one more open card comes in, entered Open long ago, so due at once.
+    run.sim.quiet(&mut run.judge)?;
+    let (overdue, entered) = ("card-overdue".to_owned(), FIRST_AT + ENTERED_AFTER_FIRST);
+    let (first, last) = (FIRST_AT, FIRST_AT + LAST_AFTER_FIRST);
+    let answer = importer.bring_in(run, &overdue, &import_body("open", &overdue, (first, entered, last)))?;
+    if !answer.as_ref().is_some_and(front::done) {
+        return Err(failed(
+            run,
+            seed,
+            format!("{overdue}, with the run quiet, was answered {}", shown(answer.as_ref())),
+        ));
+    }
+    let until = run.sim.world().elapsed_ms().saturating_add(LATENESS_MS);
+    let mut history;
+    loop {
+        history = importer.read(run, format!("{}/$history", importer.record(&overdue)))?;
+        let moves = history.as_ref().map(moves_of).unwrap_or_default();
+        let came = moves
+            .iter()
+            .find(|(action, _)| action == "bring_in")
+            .map(|(_, time)| *time);
+        let late = moves.iter().find(|(action, _)| action == "late").map(|(_, time)| *time);
+        if let (Some(came), Some(late)) = (came, late) {
+            // Due when V1 says, or at once if that is past: half a timer after, a timer counted from now is not.
+            if late < came.max(entered + LATENESS_MS) + LATENESS_MS / 2 {
+                break;
+            }
+        }
+        if run.sim.world().elapsed_ms() >= until {
+            return Err(failed(
+                run,
+                seed,
+                format!(
+                    "{overdue} entered Open long ago and so was due at once, but its history is {}",
+                    shown(history.as_ref())
+                ),
+            ));
+        }
+        run.steps(STEPS_BETWEEN_LOOKS)?;
+    }
+
+    // Each open card goes late by its timer.
     let until = run.sim.world().elapsed_ms().saturating_add(LATE_WITHIN_MS);
     let mut histories: Vec<Option<ApiAnswer>>;
     loop {
@@ -269,29 +336,30 @@ fn once_with_its_times(run: &mut Run, seed: u64) -> Result<(), Failure> {
         }
         run.steps(STEPS_BETWEEN_LOOKS)?;
     }
-    for n in (0..CARDS).filter(|n| open(*n)) {
+    // Three of its timers longer, under the faults: an overdue timer fired once, and its card left Open with it.
+    let until = run.sim.world().elapsed_ms().saturating_add(3 * LATENESS_MS);
+    while run.sim.world().elapsed_ms() < until {
+        run.steps(STEPS_BETWEEN_LOOKS)?;
+    }
+    let histories: Vec<Option<ApiAnswer>> = (0..CARDS)
+        .map(|n| importer.read(run, format!("{}/$history", importer.record(&card(n).0))))
+        .collect::<Result<_, _>>()?;
+    for n in 0..CARDS {
         let history = histories[n as usize].as_ref();
-        let moves = history.map(moves_of).unwrap_or_default();
-        let came = moves
+        let lates = history
+            .map(moves_of)
+            .unwrap_or_default()
             .iter()
-            .find(|(action, _)| action == "bring_in")
-            .map(|(_, time)| *time);
-        let late = moves.iter().find(|(action, _)| action == "late").map(|(_, time)| *time);
-        match (came, late) {
-            (Some(came), Some(late)) if late.saturating_sub(came) < LATENESS_MS => {}
-            _ => {
-                return Err(failed(
-                    run,
-                    seed,
-                    format!(
-                        "card-{n} entered Open long ago and so was due at once, but its history is {}",
-                        shown(history)
-                    ),
-                ));
-            }
+            .filter(|(action, _)| action == "late")
+            .count();
+        if lates != usize::from(open(n)) {
+            return Err(failed(
+                run,
+                seed,
+                format!("card-{n} went late {lates} times, open {}: {}", open(n), shown(history)),
+            ));
         }
     }
-
     // What each card holds, then the whole run a third time, then what each holds again.
     let before = importer.every_read(run)?;
     for n in 0..CARDS {
@@ -299,14 +367,16 @@ fn once_with_its_times(run: &mut Run, seed: u64) -> Result<(), Failure> {
         let held = before[n as usize].as_ref();
         let created = held.and_then(|answer| front::number(answer, "created"));
         let updated = held.and_then(|answer| front::number(answer, "updated"));
-        let times_hold = created == Some(first) && (open(n) || updated == Some(last));
+        let lates = held.and_then(|answer| front::number(answer, "lates"));
+        let times_hold =
+            created == Some(first) && (open(n) || updated == Some(last)) && lates == Some(u64::from(open(n)));
         if !times_hold {
             return Err(failed(
                 run,
                 seed,
                 format!(
                     "{id} came in with first move {first} and last move {last}, and holds created {created:?}, \
-                     updated {updated:?}: {}",
+                     updated {updated:?}, lates {lates:?}: {}",
                     shown(held)
                 ),
             ));
