@@ -88,15 +88,15 @@ input (with the input carried over unchanged, the kernel refused it as bad input
 232). S-COMMIT-03's own defect needs an app with two such actions in this storm, which the waits landing, below, gives
 it.
 
-scenario=commits_and_logs_hold_through_a_storm seed=30 commit=91537d884 assertion=transition 19093: a_log_has_no_gap () broke at the run's end: cluster-platform on node 1: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
-scenario=commits_and_logs_hold_through_a_storm seed=48 commit=91537d884 assertion=transition 91503: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 0 rows, and 1 were committed there, or a row this process never wrote (1 log(s) unread in all)
-scenario=commits_and_logs_hold_through_a_storm seed=50 commit=91537d884 assertion=transition 47537: a_log_has_no_gap () broke at the run's end: cluster-platform on node 4: its log never read again before the run's end, so what it holds was never judged: cluster-platform on node 4: its log read back what that node never wrote: this database read back what this process never wrote to it: the committed files under [99, 111, 109, 109, 105, 116, 47] hold 3 rows, and 3 were committed there, or a row this process never wrote (1 log(s) unread in all)
-
 At main c02f57aea5 (and at 875bf247af, the rule B fix of DST-FINDINGS 229 merged with it, the same trace 21f63f885e94f0d5
 twice at each) commits storm seed 116 is this class by another judge: a judge's read of Counter-n1's log on node 1 met
 a disk I/O error, that copy is never read again before the run's end, and `door_holds` says the writes it holds were
-never asked of the door. Held for Sesh with the three above (v2-baseline's line, 22 Nov; the class's question is
-Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class.
+never asked of the door. Held for Sesh with seeds 30, 48 and 50 (v2-baseline's line, 22 Nov; the class's question is
+Sesh's). It passed at b3bc3b6f17 with the rule B fix, so the main commits since moved the seed onto this class. Rita's
+guarded rule (hub chat, 23 Nov 2026, Track A) clears a kept copy only when its node unloaded it because its storage
+failed: seeds 30, 48 and 50 pass at main and so left this file, and 116 stays here, since node 1 never unloaded that
+copy (v2-hotpath's trace, Forum a Forum post); a plant that counts every copy that left as unloaded so turns it
+green.
 
 scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
