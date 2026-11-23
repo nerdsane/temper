@@ -55,10 +55,6 @@
 //! Its import arm runs only where an app declares an import action, which no storm app does: the run that brings V1
 //! records in through one, scenarios/migrate/imports.rs, under the suite's judge at every step, is where a plant of it
 //! is caught.
-//! check = "a_v1_record_comes_in_once_with_its_own_times"
-//! invariant = "commit_time_moves_only_forward"
-//! covers = ["S-COMMIT-01"] owner = "suite-commit-log"
-//! route = "dst"
 //!
 //! [`RecordsBeginWithTheirFirstMove`], written for S-COMMIT-04: "No action creates a record implicitly: a record exists
 //! only once a move of one of its type's declared initial actions commits ... any other action on an absent id is
