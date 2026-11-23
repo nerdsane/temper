@@ -5711,6 +5711,11 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
+            // A commit its node confirmed is a file that node knows of, whether or not its program runs yet, as a
+            // production node's events thread marks it (`Node::start`'s `hear_events`).
+            if let (_, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
+                self.listed_on(activation.holder, &activation.actor, true);
+            }
             // A node hears the commits it confirms only once its program has begun to run off its handlers, as a
             // production node's does after its start: one confirmed before then is told to no one.
             if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output

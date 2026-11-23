@@ -286,8 +286,9 @@ struct Running<A: Actor> {
     /// its own here, on the same client, left a connection it opened with nobody to drive it once the
     /// listing was over, and the node's next store call that took it never heard back.
     listing: Handle,
-    /// The actors this node has seen a file of, by the rule a simulated node's door keeps too.
-    with_files: Mutex<WithFiles>,
+    /// The actors this node has seen a file of, by the rule a simulated node's door keeps too, and which its events
+    /// thread marks for each commit the node confirms.
+    with_files: Arc<Mutex<WithFiles>>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -297,6 +298,7 @@ fn hear_events(
     waiting: &Waiting,
     telling: &Telling,
     starts: &StartHearing,
+    with_files: &Mutex<WithFiles>,
 ) {
     let tell_start = |heard: StartHeard| {
         if let Some(hear) = held(starts).as_mut() {
@@ -306,6 +308,7 @@ fn hear_events(
     while let Ok(event) = events.recv() {
         match event {
             Event::Confirmed { actor, epoch } => {
+                held(with_files).confirmed(&actor);
                 if let Some(tell) = &*held(telling) {
                     let _ = tell.send(Told::Commit(Confirmed { actor, epoch }));
                 }
@@ -476,8 +479,10 @@ impl<A: Actor> Node<A> {
         let telling = Telling::default();
         let ended: StartHearing = Arc::new(Mutex::new(hear));
         let (hearing, tells) = (waiting.clone(), telling.clone());
+        let with_files = Arc::new(Mutex::new(WithFiles::default()));
+        let marking = Arc::clone(&with_files);
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing, &tells, &ended);
+            hear_events(&events, &hearing, &tells, &ended, &marking);
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
@@ -487,7 +492,7 @@ impl<A: Actor> Node<A> {
             given,
             store,
             listing,
-            with_files: Mutex::new(WithFiles::default()),
+            with_files,
         })))
     }
 
