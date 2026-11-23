@@ -61,7 +61,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
-use temper_ir::kinds::action::{Action, Sources, import_times};
+use temper_ir::kinds::action::{Action, ImportedTime, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::module::ModuleForm;
@@ -2225,7 +2225,8 @@ pub fn move_of(
 /// move, and the move bringing it in now (S-EVOLVE-05). The step stamps and times the record by them, so one out of
 /// that order would be a history no record had. The loader holds that the three are declared Times.
 fn in_order(input: &CheckedInput, now: &Time) -> Result<(), InputRefusal> {
-    let [first, last, entered] = import_times();
+    let [first, last, entered] =
+        [ImportedTime::First, ImportedTime::Last, ImportedTime::Entered].map(ImportedTime::input);
     let refused = |name: &Name, reason| InputRefusal {
         key: String::from(name.as_str()),
         reason,

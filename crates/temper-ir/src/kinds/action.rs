@@ -225,7 +225,7 @@ pub fn import_times() -> impl Iterator<Item = Name> {
 impl ImportedTime {
     /// The input that carries this time.
     pub fn input(self) -> Name {
-        let [first, last, entered] = import_times();
+        let [first, last, entered] = IMPORT_TIMES.map(Name::of_the_library);
         match self {
             Self::First => first,
             Self::Last => last,
