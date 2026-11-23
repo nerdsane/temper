@@ -20,7 +20,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::encoding::from_ir_bytes;
+use temper_ir::encoding::StoredUnread;
 use temper_ir::kinds::App;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
@@ -186,9 +186,13 @@ impl HeldBundle {
     }
 }
 
-/// The `App` these stored bytes are, through the IR's one decoder (S-EVOLVE-08).
+/// The `App` these stored bytes are, through the IR's one reader of a stored app, at any version this release reads
+/// (S-EVOLVE-08, S-EVOLVE-04).
 fn read_stored(stored: &[u8]) -> Result<App, BundleUnreadable> {
-    from_ir_bytes(stored, DepthLeft::of(RECURSION)).map_err(|_| BundleUnreadable::Malformed)
+    temper_ir::encoding::read_stored(stored, DepthLeft::of(RECURSION)).map_err(|why| match why {
+        StoredUnread::Version(version) => BundleUnreadable::Version(version),
+        StoredUnread::Malformed(_) => BundleUnreadable::Malformed,
+    })
 }
 
 /// What a node can find of the bundles it can serve, as a machine asks. A node's program answers beyond what it was started
@@ -423,10 +427,13 @@ impl ServedMachine {
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
         let unreadable = self.unreadable;
         self.moves.as_mut().ok_or_else(|| {
-            MachineError(String::from(match unreadable {
-                Some(BundleUnreadable::Malformed) => "what this node holds of this actor's app is no bundle",
-                None => "this actor's app has no bundle on this node",
-            }))
+            MachineError(match unreadable {
+                Some(BundleUnreadable::Malformed) => String::from("what this node holds of this actor's app is no bundle"),
+                Some(BundleUnreadable::Version(version)) => alloc::format!(
+                    "what this node holds of this actor's app is written at IR {version}, which this release does not read"
+                ),
+                None => String::from("this actor's app has no bundle on this node"),
+            })
         })
     }
 }
@@ -592,8 +599,8 @@ impl ActorMachine for ServedMachine {
         // Its start ends here, so a start that never looked for its grants leaves none of its runs' marks held back.
         self.starting = false;
         // Its control actor stands as this too, since what an app stands as is what that actor's start came to.
-        if self.unreadable.is_some() {
-            return Err(StartFailure::MalformedBundle.into());
+        if let Some(why) = self.unreadable {
+            return Err(why.start_failure().into());
         }
         if is_control_actor(running) {
             // What an app stands as is what its control actor's start came to, so a bundle that can't be loaded shows.

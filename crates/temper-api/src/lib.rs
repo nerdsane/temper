@@ -14,7 +14,7 @@ mod status;
 
 use std::collections::BTreeMap;
 
-use temper_ir::encoding::{from_ir_bytes, write_u64};
+use temper_ir::encoding::{read_stored, write_u64};
 use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
@@ -1318,7 +1318,7 @@ impl Api {
         }
         let records = finds.verdicts(actors, bundle);
         let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
-        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+        let app = read_stored(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
         Some(share_app(app, Some(verdict)))
     }
 

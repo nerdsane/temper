@@ -60,8 +60,7 @@ use temper_host::pointers::{
 use temper_host::status::served_on_board;
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
-use temper_ir::encoding::from_ir_bytes;
-use temper_ir::kinds::App;
+use temper_ir::encoding::read_stored;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY};
 use temper_kernel::asks::Asks;
@@ -2859,7 +2858,7 @@ impl<M: MakesMachine> Sim<M> {
             .map(|of| (of.of.clone(), of.app.doors.clone(), true));
         // A stored app declares what its bytes say, as serve decodes them; one whose bytes don't read serves nothing.
         let stored = self.options.stored_apps.iter().filter_map(|(named, stored, _)| {
-            let decoded = from_ir_bytes::<App>(stored, DepthLeft::of(RECURSION)).ok()?;
+            let decoded = read_stored(stored, DepthLeft::of(RECURSION)).ok()?;
             Some((named.clone(), decoded.doors, false))
         });
         let others = std::iter::once(runtime_name("the-one-app"))

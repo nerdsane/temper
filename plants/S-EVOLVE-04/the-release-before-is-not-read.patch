@@ -1,0 +1,17 @@
+check: a_cluster_upgraded_from_the_release_before_serves_its_apps
+line: stored at IR 17, does not read
+why: S-EVOLVE-04's planted defect, the version list without the release before: READS holds this release's version alone, so what a cluster the release before ran stored is refused by its number, and a cluster upgraded in place serves none of its apps.
+
+diff --git a/crates/temper-ir/src/encoding.rs b/crates/temper-ir/src/encoding.rs
+index 10a262f1f2..3345f1ba9b 100644
+--- a/crates/temper-ir/src/encoding.rs
++++ b/crates/temper-ir/src/encoding.rs
+@@ -1135,7 +1135,7 @@ pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T,
+ /// The versions a node reads a stored app at: this release's and the release before's, so a cluster upgraded in place
+ /// serves what the release before admitted (S-EVOLVE-04). Any other is refused by its number. A release that moves
+ /// `IR_VERSION` on writes the reader of the one it leaves behind (`before`), or does not build.
+-pub const READS: &[IrVersion] = &[IR_VERSION, IrVersion(before::VERSION)];
++pub const READS: &[IrVersion] = &[IR_VERSION];
+ const _: () = assert!(before::VERSION + 1 == IR_VERSION.0);
+ 
+ /// Why stored bytes were not read as an app.
