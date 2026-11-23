@@ -7,9 +7,16 @@
 //!
 //! This scenario boots a five-node cluster under the seed's faults with a `BundleStore` whose `read` counts
 //! calls through the real seam, deploys the counter bundle, creates several records, runs warm moves and warm
-//! reads on an existing record, and holds the run to:
-//! - every cold create, warm move, and warm read ran (non-vacuity);
-//! - `BundleStore::read` was called at most once per node life across the run (strict `reads <= lives`).
+//! reads on an existing record, exercises the HTTP API describe routes (`$metadata`, `openapi.json`, `$sheet`)
+//! through `temper_api::Api` backed by production's `StoreBundles`, and exercises `CachedDoors::door_of_bundle`
+//! on one node life's `FoundBundles`, holding the run to:
+//! - every cold create, warm move, warm read, and API describe route ran (non-vacuity);
+//! - `BundleStore::read` was called at most once per node life across the run (strict `reads <= lives`);
+//! - API describe requests on one node life parsed the stored verdict at most once (`api_reads == 1`) without
+//!   mutating the actor-path `last` bundle;
+//! - `CachedDoors::door_of_bundle` reused the same compiled `CachedDoor` across repeated door checks;
+//! - rolling back `A -> B -> A` on the actor path updates `bundle_of` / `last_of` back to `A` on cache hit without
+//!   re-reading the store, and an API lookup of `B` does not overwrite `last`.
 //!
 //! check = "a_stored_bundle_loads_once_per_life"
 //! covers = ["S-EVOLVE-03"]
@@ -18,18 +25,26 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use temper_api::{Api, ApiRequest, FindsBundles, Turn};
+use temper_host::modules::{BundleOutcome, FoundBundles, StoreBundles};
+use temper_host::{CachedDoors, Given};
 use temper_ir::kinds::principal::CallerKind;
-use temper_ir::values::{Name, OpaqueId};
-use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::values::{Name, OpaqueId, Text, Value};
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::commit::MoveReply;
-use temper_kernel::control::{AdmissionOutcome, ControlReply, ControlRequest};
+use temper_kernel::control::{AdmissionOutcome, CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::outcome::{CallEnded, FailureCode, ReadOutcome, ReadRequest, read_outcome};
-use temper_kernel::platform::PlatformMachine;
-use temper_kernel::scope::{AppScope, ScopeHandle};
+use temper_kernel::platform::{PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
+use temper_kernel::policy::MakesDoors;
+use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, mint_running};
+use temper_kernel::seal::{KeyMaterial, Nonce};
+use temper_kernel::served::{share_bundle, table_of_stored};
 use temper_sim::{BundleStore, Event, Failure, Options, Scenario, Sim, World};
 
 use crate::Ending;
 use crate::suite::apps::{self, Place};
+use crate::suite::caller::{Claims, Issuer};
 
 /// The nodes of the cluster.
 const NODES: [u64; 5] = [1, 2, 3, 4, 5];
@@ -68,13 +83,32 @@ fn store_reads(at: &str) -> u64 {
     STORE_READS.with_borrow(|reads| reads.get(at).copied().unwrap_or(0))
 }
 
-fn counted_stored(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+fn count_read(at: &str, bundle: &str) {
     if !bundle.is_empty() {
         STORE_READS.with_borrow_mut(|reads| {
             *reads.entry(at.to_owned()).or_default() += 1;
         });
     }
+}
+
+fn counted_stored(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    count_read(at, bundle);
     apps::stored(at, app, bundle)
+}
+
+fn counted_load(store: &BundleStore, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<BundleOutcome> {
+    count_read(&store.at, bundle);
+    let records = verdicts_among(bundle, &apps::journaled(&store.at, &app.app_key_prefix(), bundle));
+    let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
+    let stored = verdict.stored.as_ref()?;
+    Some(table_of_stored(stored).map(|table| share_bundle(table, Some(verdict))))
+}
+
+fn app_of_actors(actors: &str) -> Option<ScopeHandle<AppScope>> {
+    match mint_running(&format!("{actors}{CONTROL_ACTOR}")) {
+        Ok(RunningScope::Actor(actor)) => Some(actor.app()),
+        _ => None,
+    }
 }
 
 struct Watcher {
@@ -180,18 +214,26 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
         message,
         trace: String::new(),
     })?;
+    let loaded_b = apps::relay().map_err(|message| Failure {
+        seed,
+        transition: 0,
+        message,
+        trace: String::new(),
+    })?;
     let at = format!("bundle-cache-seed-{seed}");
     apps::a_new_store(&at);
     reset_reads(&at);
     let place = Place { tenant: 1, app: 1 };
     let prefix = format!("t{:032x}-a{:032x}-", place.tenant, place.app);
     apps::admit(&at, &prefix, &loaded);
+    apps::admit(&at, &prefix, &loaded_b);
+    let store = BundleStore {
+        at: at.clone(),
+        read: counted_stored,
+    };
     let options = Options {
         nodes: NODES.to_vec(),
-        store: Some(BundleStore {
-            at: at.clone(),
-            read: counted_stored,
-        }),
+        store: Some(store.clone()),
         ..Options::default()
     };
     let mut watcher = Watcher::new(at.clone());
@@ -435,7 +477,226 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
     watcher
         .check_reads(&sim.world())
         .map_err(|message| make_err(&sim, message))?;
+    check_api_and_door_caches(seed, &store, &prefix, &loaded.hash, &loaded_b.hash)
+        .map_err(|msg| make_err(&sim, msg))?;
     Ok(sim.trace_hash())
+}
+
+fn check_api_and_door_caches(
+    seed: u64,
+    store: &BundleStore,
+    prefix: &str,
+    bundle: &str,
+    bundle_b: &str,
+) -> Result<(), String> {
+    let found = FoundBundles::loading_with(counted_load);
+    let mut api = Api::new(KeyMaterial::from_bytes([7; 32]));
+    api.find_others_in(Box::new(StoreBundles::new(found.clone(), store.clone(), app_of_actors)));
+    let issuer = Issuer::drawn(seed, "https://tenant.example/", 1);
+    let token = issuer.signed(&Claims::of("records", "alice", 1_000));
+    let mut claim_fact = BTreeMap::new();
+    claim_fact.insert(
+        Name::parse(field::TENANT).map_err(|why| format!("field::TENANT: {why:?}"))?,
+        Value::Text(Text::from("1")),
+    );
+    claim_fact.insert(
+        Name::parse(field::LOG).map_err(|why| format!("field::LOG: {why:?}"))?,
+        Value::Text(Text::from("t00000000000000000000000000000001-platform")),
+    );
+    let claim_reply = PlatformReply::Found {
+        fact: claim_fact,
+        read: Vec::new(),
+    }
+    .to_bytes()
+    .map_err(|why| format!("PlatformReply::Found(claim) encode: {why:?}"))?;
+    let mut binding_fact = BTreeMap::new();
+    binding_fact.insert(
+        Name::parse(field::KEYS).map_err(|why| format!("field::KEYS: {why:?}"))?,
+        issuer.keys_value(),
+    );
+    binding_fact.insert(
+        Name::parse(field::SIGNS_PEOPLE_IN).map_err(|why| format!("field::SIGNS_PEOPLE_IN: {why:?}"))?,
+        Value::Bool(true),
+    );
+    let binding_reply = PlatformReply::Found {
+        fact: binding_fact,
+        read: Vec::new(),
+    }
+    .to_bytes()
+    .map_err(|why| format!("PlatformReply::Found(binding) encode: {why:?}"))?;
+    let mut standing_fact = BTreeMap::new();
+    standing_fact.insert(
+        Name::parse(field::RECORDED).map_err(|why| format!("field::RECORDED: {why:?}"))?,
+        Value::Bool(true),
+    );
+    let standing_reply = PlatformReply::Found {
+        fact: standing_fact,
+        read: Vec::new(),
+    }
+    .to_bytes()
+    .map_err(|why| format!("PlatformReply::Found(standing) encode: {why:?}"))?;
+    let mut app_fact = BTreeMap::new();
+    let actors_key = Name::parse(field::ACTORS).map_err(|why| format!("field::ACTORS: {why:?}"))?;
+    app_fact.insert(actors_key, Value::Text(Text::from(prefix)));
+    let app_reply = PlatformReply::Found {
+        fact: app_fact,
+        read: Vec::new(),
+    }
+    .to_bytes()
+    .map_err(|why| format!("PlatformReply::Found encode: {why:?}"))?;
+    let pointer_reply = ControlReply::Pointer {
+        bundle: bundle.to_owned(),
+        position: 1,
+    }
+    .to_bytes()
+    .map_err(|why| format!("ControlReply::Pointer encode: {why:?}"))?;
+    let grants_reply = ControlReply::Grants {
+        grants: Vec::new(),
+        position: 1,
+    }
+    .to_bytes()
+    .map_err(|why| format!("ControlReply::Grants encode: {why:?}"))?;
+    let permitted_reply = ControlReply::Permitted
+        .to_bytes()
+        .map_err(|why| format!("ControlReply::Permitted encode: {why:?}"))?;
+
+    let before = store_reads(&store.at);
+    let routes = [
+        "/apps/1/$metadata",
+        "/apps/1/openapi.json",
+        "/apps/1/$sheet",
+        "/apps/1/$metadata",
+    ];
+    for (idx, path) in routes.iter().enumerate() {
+        let req = ApiRequest {
+            method: "GET".to_owned(),
+            path: (*path).to_owned(),
+            headers: vec![
+                ("Authorization".to_owned(), format!("Bearer {token}")),
+                ("x-tenant-id".to_owned(), "1".to_owned()),
+            ],
+            body: Vec::new(),
+        };
+        let mut turn = api.begin(&req, 1_000, &Nonce([idx as u8; 12]));
+        let mut steps = 0;
+        let answer = loop {
+            steps += 1;
+            if steps > 12 {
+                return Err(format!("nothing tested: API route {path} did not finish"));
+            }
+            match turn {
+                Turn::Done(answer) => break answer,
+                Turn::Admit(_) => return Err(format!("nothing tested: API route {path} asked Admit")),
+                Turn::Store(_) | Turn::Fetch(_) => {
+                    return Err(format!("nothing tested: API route {path} asked file I/O"));
+                }
+                Turn::Ask(asking) => {
+                    let reply = if let Ok(control) = ControlRequest::from_bytes(&asking.body) {
+                        match control {
+                            ControlRequest::Grants => grants_reply.clone(),
+                            ControlRequest::MayRead { .. } => permitted_reply.clone(),
+                            _ => pointer_reply.clone(),
+                        }
+                    } else if let Ok(platform) = PlatformRequest::from_bytes(&asking.body) {
+                        match platform.action {
+                            PlatformAction::ResolveIssuer => claim_reply.clone(),
+                            PlatformAction::ReadBinding => binding_reply.clone(),
+                            PlatformAction::ReadStanding => standing_reply.clone(),
+                            _ => app_reply.clone(),
+                        }
+                    } else {
+                        app_reply.clone()
+                    };
+                    turn = api.heard(asking, Some(reply.as_slice()), 1_000);
+                }
+            }
+        };
+        if answer.status != 200 {
+            return Err(format!(
+                "nothing tested: API route {path} answered status {} ({}) instead of 200",
+                answer.status,
+                String::from_utf8_lossy(&answer.body)
+            ));
+        }
+    }
+    let api_reads = store_reads(&store.at).saturating_sub(before);
+    if api_reads == 0 {
+        return Err("nothing tested: API path never loaded the stored bundle".to_owned());
+    }
+    if api_reads > 1 {
+        return Err(format!(
+            "API path parsed the stored verdict {api_reads} times across 4 describe routes on one node life (at most 1)"
+        ));
+    }
+
+    let app = app_of_actors(prefix).ok_or_else(|| "nothing tested: could not mint app scope".to_owned())?;
+    if found.last_of(&app).is_some() {
+        return Err("API lookup mutated actor-path FoundBundles::last_of".to_owned());
+    }
+    let loaded = found
+        .peek_or_load(&app, bundle, store)
+        .and_then(Result::ok)
+        .ok_or_else(|| "nothing tested: FoundBundles did not keep loaded bundle after API describe".to_owned())?;
+    let app_ir = loaded.app();
+    let given = Given::default().keeping_what_it_finds_in(found.clone());
+    let doors = CachedDoors(&given);
+    let first_door = doors.door_of_bundle(bundle, app_ir, &app);
+    for _ in 0..MIN_CREATED {
+        let next_door = doors.door_of_bundle(bundle, app_ir, &app);
+        if !first_door.same_compiled(&next_door) {
+            return Err("a node life compiled a fresh Cedar door instead of reusing its cached door".to_owned());
+        }
+    }
+    let other_door = doors.door_of_bundle(bundle_b, app_ir, &app);
+    if first_door.same_compiled(&other_door) {
+        return Err("distinct bundles reused the same Cedar door allocation".to_owned());
+    }
+
+    // A -> B -> A rollback on the actor path: cache hit on A must update `last` back to A without re-reading the
+    // store, and an API lookup of B must not overwrite `last`.
+    let aba = FoundBundles::loading_with(counted_load);
+    let aba_before = store_reads(&store.at);
+    if !matches!(aba.table_or_load(&app, bundle, store), Some(Ok(_))) {
+        return Err("nothing tested: A-B-A initial load of bundle A failed".to_owned());
+    }
+    if aba.last_of(&app).map(|(b, _)| b).as_deref() != Some(bundle) {
+        return Err("A-B-A: last_of did not record bundle A after initial load".to_owned());
+    }
+    if !matches!(aba.table_or_load(&app, bundle_b, store), Some(Ok(_))) {
+        return Err("nothing tested: A-B-A load of bundle B failed".to_owned());
+    }
+    if aba.last_of(&app).map(|(b, _)| b).as_deref() != Some(bundle_b) {
+        return Err("A-B-A: last_of did not advance to bundle B".to_owned());
+    }
+    if !matches!(aba.table_or_load(&app, bundle, store), Some(Ok(_))) {
+        return Err("nothing tested: A-B-A rollback load of bundle A failed".to_owned());
+    }
+    let aba_reads = store_reads(&store.at).saturating_sub(aba_before);
+    if aba_reads != 2 {
+        return Err(format!(
+            "A-B-A rollback read the store {aba_reads} times instead of 2 (A miss, B miss, A hit)"
+        ));
+    }
+    if aba.last_of(&app).map(|(b, _)| b).as_deref() != Some(bundle) {
+        return Err(format!(
+            "A-B-A rollback left last_of stale at {:?} instead of Some({bundle:?})",
+            aba.last_of(&app).map(|(b, _)| b)
+        ));
+    }
+    let api_store = StoreBundles::new(aba.clone(), store.clone(), app_of_actors);
+    if api_store.loaded(prefix, bundle_b).is_none() {
+        return Err("nothing tested: API lookup of bundle B returned None".to_owned());
+    }
+    if aba.last_of(&app).map(|(b, _)| b).as_deref() != Some(bundle) {
+        return Err("API lookup of bundle B overwrote actor-path last_of".to_owned());
+    }
+    let after_api = store_reads(&store.at).saturating_sub(aba_before);
+    if after_api != 2 {
+        return Err(format!(
+            "API lookup of cached bundle B caused an extra store read ({after_api} total)"
+        ));
+    }
+    Ok(())
 }
 
 fn move_committed(reply: &[u8]) -> bool {
