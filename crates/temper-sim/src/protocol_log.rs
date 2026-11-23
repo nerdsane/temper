@@ -78,6 +78,19 @@ pub fn line_of(step: &ProtocolStep) -> String {
         ProtocolStep::EpochWritten { actor, record } => {
             format!("EpochWritten actor={} record={}", text(actor), record_text(*record))
         }
+        ProtocolStep::Preloaded { actor, record, areas } => {
+            let areas: Vec<String> = areas.iter().map(|(epoch, files)| format!("{epoch}.{files}")).collect();
+            let areas = if areas.is_empty() {
+                "-".to_owned()
+            } else {
+                areas.join(",")
+            };
+            format!(
+                "Preloaded actor={} record={} areas={areas}",
+                text(actor),
+                record_text(*record)
+            )
+        }
         ProtocolStep::Acquire { hold } => format!("Acquire hold={}", hold_text(hold)),
         ProtocolStep::Recover { hold, load } => {
             let load = match load {
@@ -308,6 +321,20 @@ pub fn step_of(line: &str) -> Result<ProtocolStep, String> {
         "EpochWritten" => ProtocolStep::EpochWritten {
             actor: fields.actor()?,
             record: record_from(fields.get("record")?)?,
+        },
+        "Preloaded" => ProtocolStep::Preloaded {
+            actor: fields.actor()?,
+            record: record_from(fields.get("record")?)?,
+            areas: match fields.get("areas")? {
+                "-" => vec![],
+                areas => areas
+                    .split(',')
+                    .map(|area| {
+                        let (epoch, files) = area.split_once('.').ok_or(format!("no area is {area}"))?;
+                        Ok((number(epoch)?, number(files)?))
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
         },
         "Acquire" => ProtocolStep::Acquire { hold: fields.hold()? },
         "Recover" => ProtocolStep::Recover {

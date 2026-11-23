@@ -2698,6 +2698,14 @@ impl<M: MakesMachine> Sim<M> {
         for (key, bytes) in &sim.options.preloaded {
             sim.cluster.preload(key, bytes);
         }
+        for step in recording::preloaded(&sim.cluster) {
+            if sim.options.keep_log {
+                sim.log.push(protocol_log::line_of(&step));
+            }
+            sim.protocol
+                .take_step(&step)
+                .map_err(|illegal| sim.failure(illegal.to_string()))?;
+        }
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);

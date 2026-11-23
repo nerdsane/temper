@@ -264,6 +264,34 @@ fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, step
     });
 }
 
+/// What a stored bucket holds before any node boots, for each actor with a record: its record and how
+/// many files each of its epochs' areas holds.
+pub fn preloaded<A: SimActor>(cluster: &Cluster<A>) -> Vec<ProtocolStep> {
+    let mut areas: BTreeMap<String, BTreeMap<u64, u64>> = BTreeMap::new();
+    for (key, _) in cluster.stored_objects("") {
+        if let Some(file) = parse_file_key(key) {
+            *areas
+                .entry(file.actor_prefix)
+                .or_default()
+                .entry(file.epoch)
+                .or_default() += 1;
+        }
+    }
+    let owners = cluster
+        .stored_objects("")
+        .filter_map(|(key, _)| key.strip_suffix("/owner.json"));
+    let prefixes: Vec<String> = owners.map(str::to_owned).collect();
+    prefixes
+        .into_iter()
+        .filter_map(|prefix| {
+            let actor = actor_named(&prefix, None, cluster)?;
+            let record = found_of(cluster.owner_of(&actor).as_ref()?);
+            let areas = areas.remove(&prefix).unwrap_or_default().into_iter().collect();
+            Some(ProtocolStep::Preloaded { actor, record, areas })
+        })
+        .collect()
+}
+
 const fn found_of(owner: &Owner) -> EpochRecord {
     EpochRecord {
         owner: match owner.holder {
