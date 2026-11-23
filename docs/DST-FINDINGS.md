@@ -2462,7 +2462,7 @@ Each entry's row is in audit G.
   ("a listing of ... failed") and `outside.rs` (two lines), and serve writes those to its log. They are breaches a
   later change fixes, with a check that fails on a stray line, as S-OBSERVE-01's planted defect asks.
 
-## 252. A status wait on a node that held nothing of its app heard only that node's adoptions, so it ran to its hold's end
+## 282. A status wait on a node that held nothing of its app heard only that node's adoptions, so it ran to its hold's end
 
 - **Scenario:** `a_status_wait_hears_its_apps_adoption` (`scenarios/status/mod.rs`, decision 221, task
   t-v2-dst-liveness): a tenant's person makes an app and deploys its first bundle, and the platform reads its status at

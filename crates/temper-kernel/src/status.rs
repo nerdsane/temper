@@ -274,7 +274,7 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
     // the node holding its control actor has adopted, if that was asked, both its bundle and its position, and none at
     // position zero, where nothing is deployed, and the latest any of these nodes serves; or else that latest. Each is a
     // reply of the control actor's that a node adopted, so neither names a position its log has not recorded (decision
-    // 221: a node a status wait is held on adopts for it, DST-FINDINGS 252).
+    // 221: a node a status wait is held on adopts for it, DST-FINDINGS 282).
     let held_under: Vec<Option<u64>> = nodes
         .iter()
         .filter(holds_any)

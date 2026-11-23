@@ -1,7 +1,7 @@
 //! A status wait is answered once what it reads has moved (S-WORK-04: a read of an app's status `?after=` the version it
 //! was last answered is held until the status changes or its hold ends, `STATUS_WAIT_HELD`), and what it reads of an
 //! app no node it asks holds is a position the app's control actor has recorded (S-CLUSTER-07). Decision 221 (task
-//! 3-15's DST work), DST-FINDINGS 252: a wait held on a node that holds nothing of its app heard only that node's own
+//! 3-15's DST work), DST-FINDINGS 282: a wait held on a node that holds nothing of its app heard only that node's own
 //! adoptions, and the app's deploy was adopted only where its control actor ran, so the wait ran to the end of its
 //! hold though the status it read had moved within the second (the storm's seed 117 at 0bdfe60c).
 //!

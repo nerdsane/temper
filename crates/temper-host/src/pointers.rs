@@ -54,7 +54,7 @@ fn key_of(row: NodeRow, under: &str) -> Vec<u8> {
 /// How a row a status wait puts on its node's board starts its key: no handler names one, as no machine reads it.
 const WAITED_ON: &str = "waited:";
 
-/// The row a status wait held on this node puts on its board for an app it reads (decision 221, DST-FINDINGS 252): the
+/// The row a status wait held on this node puts on its board for an app it reads (decision 221, DST-FINDINGS 282): the
 /// node's next turn takes it off, and asks the app's control actor for its pointer once, and adopts what the reply
 /// names if it is past what the node has adopted, which moves what the wait reads (`temper_api::StatusMoved::Adopted`).
 /// It keeps nothing past that ask, so no ask is made again for it, whatever the reply. The app is named by its key
