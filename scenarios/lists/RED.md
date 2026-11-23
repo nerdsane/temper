@@ -133,7 +133,6 @@ finds no move left, and a read once caught up finds it there), and on box edei12
 passes all 200 seeds, where at bd6e81c8dc it fails 52 and 115 by the assertion below, and its plant is caught. A plant of a scenario that is red on the clean tree
 cannot be caught, so each plant below waits out of plants/ until the push that makes its scenario green on all 200
 seeds, which puts it back (focus-temper-v2, a Forum post):
-plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
 
 scenario=lists_match_single_reads seed=54 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
 
@@ -160,31 +159,12 @@ stopped "lease expired" (35132), failed its start probe three times, and was los
 move of node 2 after that to the run's end (72048); node 4 holds the actor from epoch 7 (37368) to epoch 10. Node 2
 never unloaded the copy as "storage failed", so the guard keeps it: the lease-lapse class of commits storm 116, which
 needs-sesh asks of Sesh ("Unread rule, second class"), and the rule proposed there (a copy whose node stopped and whose
-actor another node then holds at a later epoch) would clear it. The plant
-S-READ-02/a-pass-feeds-nothing still waits for all 200; planted by hand at 6f471ca59a's tree (box m9suprsykx6adctdfdz4f),
-12 of seeds 0-29 fail by the list never catching up (1, 3, 4, 6, 11, 14, 16, 19, 20, 21, 24, 29), where the clean tree
-passes all 30.
-
-Whoever clears that class puts this file back as plants/S-READ-02/a-pass-feeds-nothing.patch, rebuilt against
-node_task.rs at aac5fce6d0 (it was 9d1e30ba72, on the branch only), and runs `temper-v2 plant` on it:
-
-    check: lists_match_single_reads
-    line: the list never caught up with the single reads
-    why: 6f351c5805's own repair (DST-FINDINGS 238) taken back: a pass finds the records the index is behind on and asks them for their rows, but never feeds the index, so a live feed lost under the faults is never made again.
-
-    diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
-    index 7346bd6d73..3c25123371 100644
-    --- a/crates/temper-host/src/node_task.rs
-    +++ b/crates/temper-host/src/node_task.rs
-    @@ -396,7 +396,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
-                     if let Some(feed) = pass_feed_of(&answers) {
-                         // A feed that did not get through is the next pass's to make again.
-                         feeds = feeds.saturating_add(1);
-    -                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
-    +                    drop(feed);
-                     }
-                 }
-             }
+actor another node then holds at a later epoch) clears it: Rita said yes (23 Nov), and v2-dst-suite landed it as
+bc22253f47. Resolved there: at 8b54221452 (this unit on main bc22253f47, box vz2tmrdq6qc0ij14pzggz, 23 Nov)
+`lists_match_single_reads` and `a_wait_answers_the_move_it_waits_for` pass all 200 seeds each, and both waiting plants
+come back to plants/ caught: S-READ-02/a-pass-feeds-nothing (seed 0, the list never catching up; by hand at 6f471ca59a
+it failed 12 of seeds 0-29 where the clean tree passed all 30) and S-WORK-04/a-read-past-its-position-is-not-held
+(seed 0, a wait that polls).
 
 scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
