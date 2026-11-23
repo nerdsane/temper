@@ -64,11 +64,13 @@ jobs:
           fetch-depth: 0
       - name: the commit's red-seeds script, which the base may not hold
         run: cp .github/dst-red-seeds.py "$RUNNER_TEMP/dst-red-seeds.py"
-      - name: the base, the commit this push moved from
+      - name: the base, main where this commit left it
         env:
           BEFORE: ${{ github.event.before }}
+        # On main the base is the main this push moved from. On any other branch it is where the branch left main,
+        # never the branch's own earlier push or HEAD^, which can be the commit that brought a red in (W-proof-base).
         run: |
-          base=$BEFORE
+          if [ "$GITHUB_REF" = refs/heads/main ]; then base=$BEFORE; else git fetch -q origin main && base=$(git merge-base HEAD FETCH_HEAD); fi
           if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
           echo "BASE=$base" >> "$GITHUB_ENV"
           if [ "${{ matrix.tree }}" = base ]; then git checkout -q "$base"; fi
@@ -220,12 +222,14 @@ jobs:
       - name: this share of the checks red at the commit
         id: only
         run: echo "only=$(python3 -I "$RUNNER_TEMP/checks-compare.py" reds "$RUNNER_TEMP/at-the-commit" ${{ matrix.share }} 4)" >> "$GITHUB_OUTPUT"
-      - name: the base, the commit this push moved from
+      - name: the base, main where this commit left it
         if: steps.only.outputs.only != ''
         env:
           BEFORE: ${{ github.event.before }}
+        # On main the base is the main this push moved from. On any other branch it is where the branch left main,
+        # never the branch's own earlier push or HEAD^, which can be the commit that brought a red in (W-proof-base).
         run: |
-          base=$BEFORE
+          if [ "$GITHUB_REF" = refs/heads/main ]; then base=$BEFORE; else git fetch -q origin main && base=$(git merge-base HEAD FETCH_HEAD); fi
           if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then base=$(git rev-parse HEAD^); fi
           git checkout -q "$base" && git log --oneline -1
       - *room
