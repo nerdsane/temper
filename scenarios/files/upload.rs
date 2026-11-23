@@ -173,9 +173,17 @@ fn read_back(run: &mut Run) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A doc's bytes read back from this node as they went up, and its record names their hash and length.
+/// A doc's bytes read back from this node as they went up, under the record's position as their ETag, which an
+/// upload's If-Match names, and its record names their hash and length.
 fn reads_back(run: &mut Run, at: &AppAt, node: u64, doc: &Upload) -> Result<(), Failure> {
     let answer = read_at(run, at, node, &doc.path)?;
+    let etag = answer.as_ref().and_then(|answer| {
+        let mut tags = answer
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("etag"));
+        tags.next().map(|(_, tag)| tag.clone())
+    });
     if !answer
         .as_ref()
         .is_some_and(|answer| front::done(answer) && answer.body == doc.bytes.as_bytes())
@@ -205,6 +213,16 @@ fn reads_back(run: &mut Run, at: &AppAt, node: u64, doc: &Upload) -> Result<(), 
                 "node {node} answered GET {record} {}, where its file's SHA-256 is {hash} and its size {}",
                 said(answer.as_ref()),
                 doc.bytes.len()
+            ),
+        ));
+    }
+    let position = answer.as_ref().and_then(|answer| front::number(answer, "position"));
+    if etag.is_none() || etag != position.map(|position| format!("\"{position}\"")) {
+        return Err(failed(
+            run,
+            format!(
+                "node {node} answered GET {} under the ETag {etag:?}, where its record is at position {position:?}",
+                doc.path
             ),
         ));
     }

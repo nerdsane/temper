@@ -2294,7 +2294,7 @@ impl MoveMachine {
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
-    fn converted_first(&self, position: u64, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+    fn converted_first(&self, position: u64, log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
         let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
             return Ok(log);
@@ -2306,6 +2306,26 @@ impl MoveMachine {
         let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        Ok(Self::with_converted(log, written, position, commit_time))
+    }
+
+    /// This log as a write would find it once its converters ran, with nothing appended: what an asked move is decided
+    /// on, so that it is decided on the records its write would be (S-READ-08).
+    fn seen_converted(&self, log: LogSoFar, txn: &impl Txn) -> Result<LogSoFar, MachineError> {
+        let (position, commit_time) = (log.next_position, log.commit_time(txn.now()));
+        match self.conversions(position, &log, &commit_time)? {
+            Some(authorized) => Ok(Self::with_converted(
+                log,
+                written_records(&authorized)?,
+                position,
+                commit_time,
+            )),
+            None => Ok(log),
+        }
+    }
+
+    /// This log with these converted records written at this position.
+    fn with_converted(mut log: LogSoFar, written: Vec<WrittenRecord>, position: u64, commit_time: Time) -> LogSoFar {
         for one in written {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
             let record = (one.record, one.id);
@@ -2314,7 +2334,7 @@ impl MoveMachine {
         }
         log.next_position = position.saturating_add(1);
         log.last_time = Some(commit_time);
-        Ok(log)
+        log
     }
 
     /// The policy of the bundle this machine serves.
@@ -2484,28 +2504,32 @@ impl MoveMachine {
     }
 
     /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
-    /// is decided as its own commit would be, and nothing of that is kept: `decide` writes nothing.
+    /// is decided as its own commit would be, on the records its write would find, and nothing of that is kept: `decide`
+    /// writes nothing. A move whose key a commit already took is that commit's repeat, as its write would hear.
     fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
         let now = log.commit_time(txn.now());
-        let answer = if asked.repeat_only {
-            match self.heard_as_a_repeat(&log, &asked.request, &now)? {
-                Some(reply) => AskedAnswer::Repeat(reply),
-                None => AskedAnswer::NotARepeat,
-            }
-        } else {
-            match self.decide((&asked.request, None), Cause::Request, &now, &log) {
-                Ok(_moved) => AskedAnswer::Allowed { position },
-                Err(reason) => {
-                    let says =
-                        reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, &now, &log);
-                    let position = position.filter(|_| says);
-                    AskedAnswer::Refused { reason, position }
-                }
-            }
+        let log = self.seen_converted(log, txn)?;
+        let answer = match self.heard_as_a_repeat(&log, &asked.request, &now)? {
+            Some(reply) => AskedAnswer::Repeat(reply),
+            None if asked.repeat_only => AskedAnswer::NotARepeat,
+            None => self.decided_asked(asked, position, &now, &log),
         };
         answer.to_bytes()
+    }
+
+    /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
+    /// caller may hear it.
+    fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
+        match self.decide((&asked.request, None), Cause::Request, now, log) {
+            Ok(_moved) => AskedAnswer::Allowed { position },
+            Err(reason) => {
+                let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, now, log);
+                let position = position.filter(|_| says);
+                AskedAnswer::Refused { reason, position }
+            }
+        }
     }
 
     /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it

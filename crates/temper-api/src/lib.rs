@@ -544,10 +544,6 @@ enum At {
         bytes: Vec<u8>,
         object: String,
     },
-    UploadRefused {
-        writing: Box<Writing>,
-        refusal: Vec<u8>,
-    },
     AppToServe {
         serving: Box<Serving>,
     },
@@ -629,6 +625,8 @@ struct FileRead {
     blob: Blob,
     names: Vec<String>,
     bundle: String,
+    /// The position of the read that let it through, its answer's ETag, which an upload's If-Match names.
+    position: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -826,6 +824,16 @@ fn position_in(text: &str) -> Option<u64> {
         .ok()
 }
 
+/// The position a read waits for its record's actor to reach (`x-temper-min-position`), if its caller names one.
+fn least_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
+    one_header(request, MIN_POSITION_HEADER)?
+        .map(|text| {
+            position_in(text)
+                .ok_or_else(|| refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER))
+        })
+        .transpose()
+}
+
 fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
     let if_match = one_header(request, IF_MATCH_HEADER)?
         .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
@@ -925,7 +933,7 @@ fn upload_of(app: &App, set: &Name) -> Option<(Name, Bytes)> {
 }
 
 /// The one blob field of this record type, which its `$value` reads.
-fn file_field<'a>(app: &'a App, set: &Name) -> Option<&'a Field> {
+pub(crate) fn file_field<'a>(app: &'a App, set: &Name) -> Option<&'a Field> {
     let record = app.records.iter().find(|one| one.name == *set)?;
     let mut blobs = record.fields.iter().filter(|field| field.ty == Type::Blob);
     let (Some(one), None) = (blobs.next(), blobs.next()) else {
@@ -1422,13 +1430,7 @@ impl Api {
                 options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
-                let least = one_header(request, MIN_POSITION_HEADER)?
-                    .map(|text| {
-                        position_in(text).ok_or_else(|| {
-                            refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER)
-                        })
-                    })
-                    .transpose()?;
+                let least = least_of(request)?;
                 Ok(Read::Job(Job::Read {
                     app,
                     actor,
@@ -1456,7 +1458,7 @@ impl Api {
                     record,
                     ask: ListAsk::default(),
                     pinned: pin_of(request)?,
-                    least: None,
+                    least: least_of(request)?,
                     page: None,
                     file: true,
                 }))
@@ -2250,7 +2252,6 @@ impl Api {
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::UploadDecided { writing, bytes, object } => Self::heard_upload_decided(ended, writing, bytes, object),
-            At::UploadRefused { writing, refusal } => Self::heard_upload_refused(ended, &writing, &refusal),
             At::AppToRead { reading } => {
                 Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfRead { reading, actors })
             }
@@ -3056,40 +3057,17 @@ impl Api {
         asking(actor, body, at)
     }
 
-    /// An upload its actor allows has its bytes stored under their unnamed name, and then its write runs. One it refuses
-    /// is asked once more whether its key repeats a committed upload, whose bytes went on the store before it committed:
-    /// a repeat hears its first receipt, and anything else that refusal.
+    /// An upload its actor allows has its bytes stored under their unnamed name, and then its write runs. One whose key
+    /// a commit already took hears that commit's receipt, its bytes on the store before it committed, so a retry needs
+    /// no store; and one it refuses hears that refusal.
     fn heard_upload_decided(ended: CallEnded<'_>, writing: Box<Writing>, bytes: Vec<u8>, object: String) -> Turn {
-        match ended.reply().map(AskedAnswer::from_bytes) {
-            Some(Ok(AskedAnswer::Allowed { .. })) => Turn::Store(Storing { object, bytes, writing }),
-            Some(Ok(AskedAnswer::Refused { reason, .. })) => {
-                let unless = AskedMove {
-                    request: writing.asked.request.clone(),
-                    repeat_only: true,
-                };
-                let refusal = MoveReply::Refused { reason }.to_bytes(None);
-                match (unless.to_bytes(), refusal) {
-                    (Ok(body), Ok(refusal)) => {
-                        asking(writing.actor.clone(), body, At::UploadRefused { writing, refusal })
-                    }
-                    _ => done(unavailable()),
-                }
-            }
-            Some(Ok(AskedAnswer::Repeat(_) | AskedAnswer::NotARepeat) | Err(_)) | None => done(unavailable()),
-        }
-    }
-
-    fn heard_upload_refused(ended: CallEnded<'_>, writing: &Writing, refusal: &[u8]) -> Turn {
-        match ended.reply().map(AskedAnswer::from_bytes) {
-            Some(Ok(AskedAnswer::Repeat(first))) => {
-                let bytes = first.to_bytes(None).ok();
-                Self::heard_move(bytes.as_deref().into(), &writing.actor, &writing.served)
-            }
-            Some(Ok(AskedAnswer::NotARepeat)) => {
-                Self::heard_move(Some(refusal).into(), &writing.actor, &writing.served)
-            }
-            Some(Ok(AskedAnswer::Allowed { .. } | AskedAnswer::Refused { .. }) | Err(_)) | None => done(unavailable()),
-        }
+        let heard = match ended.reply().map(AskedAnswer::from_bytes) {
+            Some(Ok(AskedAnswer::Allowed { .. })) => return Turn::Store(Storing { object, bytes, writing }),
+            Some(Ok(AskedAnswer::Repeat(first))) => first.to_bytes(None),
+            Some(Ok(AskedAnswer::Refused { reason, .. })) => MoveReply::Refused { reason }.to_bytes(None),
+            Some(Ok(AskedAnswer::NotARepeat) | Err(_)) | None => return done(unavailable()),
+        };
+        Self::heard_move(heard.ok().as_deref().into(), &writing.actor, &writing.served)
     }
 
     /// The node has put an upload's bytes on the store, or could not: its write runs only once they are there.
@@ -3135,7 +3113,7 @@ impl Api {
                 &file.bundle,
             ));
         }
-        done(under_bundle(file_answer(bytes, &hex_of(&file.blob.hash)), &file.bundle))
+        done(under_bundle(file_answer(bytes, file.position), &file.bundle))
     }
 
     fn heard_of_task(ended: CallEnded<'_>, mut moving: MoveTask) -> Turn {
@@ -3303,7 +3281,7 @@ impl Api {
             ReadOutcome::Absent { reflects } if not_there_yet(reflects.position) => {
                 refused_naming(Status::Unavailable, "position_not_reached", &reflects.actor)
             }
-            ReadOutcome::Found { fields, .. } if ask.file => {
+            ReadOutcome::Found { fields, reflects } if ask.file => {
                 let held = self.held_of(&ask.actors, bundle);
                 let app = held.as_ref().map(|held| &held.app);
                 if let Some(turn) = app.and_then(|app| personal_file(app, &ask.set, bundle)) {
@@ -3316,10 +3294,14 @@ impl Api {
                 };
                 let bare = actor.strip_prefix(ask.actors.as_str()).unwrap_or(actor);
                 let names = [NAMED, UNNAMED].map(|under| file_object(&ask.actors, under, bare, blob));
+                let Some(position) = reflects.position else {
+                    return done(under_bundle(unavailable(), bundle));
+                };
                 let file = FileRead {
                     blob: blob.clone(),
                     names: names.to_vec(),
                     bundle: bundle.to_owned(),
+                    position,
                 };
                 return Self::fetch(file);
             }
