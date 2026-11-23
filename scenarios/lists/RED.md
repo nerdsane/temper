@@ -155,6 +155,27 @@ S-READ-02/a-pass-feeds-nothing still waits for all 200; planted by hand at 6f471
 12 of seeds 0-29 fail by the list never catching up (1, 3, 4, 6, 11, 14, 16, 19, 20, 21, 24, 29), where the clean tree
 passes all 30.
 
+Whoever clears that class puts this file back as plants/S-READ-02/a-pass-feeds-nothing.patch, rebuilt against
+node_task.rs at aac5fce6d0 (it was 9d1e30ba72, on the branch only), and runs `temper-v2 plant` on it:
+
+    check: lists_match_single_reads
+    line: the list never caught up with the single reads
+    why: 6f351c5805's own repair (DST-FINDINGS 238) taken back: a pass finds the records the index is behind on and asks them for their rows, but never feeds the index, so a live feed lost under the faults is never made again.
+
+    diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+    index 7346bd6d73..3c25123371 100644
+    --- a/crates/temper-host/src/node_task.rs
+    +++ b/crates/temper-host/src/node_task.rs
+    @@ -396,7 +396,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
+                     if let Some(feed) = pass_feed_of(&answers) {
+                         // A feed that did not get through is the next pass's to make again.
+                         feeds = feeds.saturating_add(1);
+    -                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
+    +                    drop(feed);
+                     }
+                 }
+             }
+
 scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
