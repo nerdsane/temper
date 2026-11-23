@@ -19,7 +19,7 @@ use temper_api::FindsBundles;
 use temper_check::gate::{bundle_hash, bundle_of_files};
 use temper_check::loader::{BundleFile, PARENT, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
-use temper_ir::encoding::{from_ir_bytes, value_to_ir_bytes};
+use temper_ir::encoding::value_to_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, RECURSION};
@@ -359,11 +359,8 @@ pub fn stored(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec
 pub struct FoundIn(pub String);
 
 impl FindsBundles for FoundIn {
-    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)> {
-        let records = verdicts_among(bundle, &journaled(&self.0, actors, bundle));
-        let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
-        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
-        Some((app, Some(verdict)))
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
+        verdicts_among(bundle, &journaled(&self.0, actors, bundle))
     }
 }
 

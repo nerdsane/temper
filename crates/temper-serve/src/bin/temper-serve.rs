@@ -48,13 +48,11 @@ use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
-use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
-use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
-    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
+    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -356,10 +354,8 @@ fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle
 struct AdmissionStores(String);
 
 impl FindsBundles for AdmissionStores {
-    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)> {
-        let verdict = verdict_in(&self.0, actors, bundle)?;
-        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
-        Some((app, Some(verdict)))
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
+        verdicts_on(bundle, &verdicts_of(&self.0, actors, bundle)).unwrap_or_default()
     }
 }
 

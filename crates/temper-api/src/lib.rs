@@ -15,7 +15,7 @@ mod status;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use temper_ir::encoding::write_u64;
+use temper_ir::encoding::{from_ir_bytes, write_u64};
 use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
@@ -29,7 +29,8 @@ use temper_ir::limits::{
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
-use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::serving_verdict;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
@@ -1275,8 +1276,11 @@ struct Held {
     verdict: Option<VerdictRecord>,
 }
 
+/// Where a node's store holds what admission wrote on a bundle: its verdict records, which the API reads a bundle's
+/// description from for an app deployed since the node started. It does I/O only; which verdict serves, and the app it
+/// holds, are the API's (`held_of`).
 pub trait FindsBundles: Send + Sync {
-    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)>;
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord>;
 }
 
 pub struct Api {
@@ -1302,8 +1306,13 @@ impl Api {
         if let Some(held) = self.held.get(bundle) {
             return Some(Cow::Borrowed(held));
         }
-        let (app, verdict) = self.finds.as_ref()?.found(actors, bundle)?;
-        Some(Cow::Owned(Held { app, verdict }))
+        let records = self.finds.as_ref()?.verdicts(actors, bundle);
+        let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
+        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+        Some(Cow::Owned(Held {
+            app,
+            verdict: Some(verdict),
+        }))
     }
 
     pub fn hold(&mut self, bundle: &str, app: App, verdict: Option<VerdictRecord>) {
