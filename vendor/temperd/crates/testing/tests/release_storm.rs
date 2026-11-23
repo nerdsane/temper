@@ -7,7 +7,9 @@ use temperd_testing::bank::Observed;
 use temperd_testing::storm::{self, request_probes};
 
 const STEPS: usize = 2_000;
-const SEEDS: u64 = 200;
+// 600 seeds (up from 200) reaches "messaging: refusal names this node" on seeds 451, 569 and 586
+// instead of leaving it unreached after the 989a29026d7f merge took upstream's NEVER_TAKEN list.
+const SEEDS: u64 = 600;
 /// Paths the storms must reach, or their passing audit is vacuous.
 const REACHED: [&str; 19] = [
     // A refusal for an unknown name.
@@ -37,27 +39,21 @@ const REACHED: [&str; 19] = [
     "a node with an empty disk found the same",
 ];
 /// The probes these seeds never take. The list is exact, so a probe that starts or stops being taken fails the test.
-const NEVER_TAKEN: [&str; 34] = [
+const NEVER_TAKEN: [&str; 27] = [
     "execution: commit failed",
     "execution: handler returned OK past its limit",
-    "execution: hook finished after its activation ended",
     "execution: hook ran past its limit",
-    "execution: load waited behind leftover work",
     "messaging: a lookup named a new address and closed the old connection",
-    "messaging: a wake found its actor's record naming another node",
-    "messaging: a wake found no node with room",
     "messaging: answer for another process",
     "messaging: answer that says nothing",
     "messaging: arrival refused at the limit",
     "messaging: arrival with no body",
     "messaging: owner's lease names another node",
-    "messaging: pick chose this node",
     "messaging: send ended at the peer's limit",
     "messaging: send too large",
     "ownership: epoch exhausted",
     "ownership: eviction refused, not idle",
     "ownership: give-up asked for an actor it holds",
-    "ownership: give-up write conflicted",
     "ownership: handler observed a regressing TXID",
     "ownership: lease record names another node",
     "ownership: peer lease names another node",
@@ -69,7 +65,6 @@ const NEVER_TAKEN: [&str; 34] = [
     "storage: a listed object was gone",
     "storage: conflicted upload read back missing",
     "storage: listing held an unknown name",
-    "timers: a rollback deleted the entry it took",
     "timers: a run planned after its actor left",
     "timers: a scanner record did not parse",
 ];
