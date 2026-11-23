@@ -2694,6 +2694,10 @@ impl Run {
         } else if set == ENTRY_SET {
             // An entry's amend, which its policy refuses once it is posted: an answer all the same.
             ("amend", vec![])
+        } else if set == RUNNER_SET {
+            // A runner's landing, which its guard refuses to a request: an answer all the same, from its own actor. An
+            // action of another set is refused at the front before any actor decides it.
+            ("run_landed", vec![])
         } else {
             ("open_desk", vec![])
         };
