@@ -39,9 +39,10 @@ debug = false
 opt-level = 3
 
 # An overflow panics in the simulator's profile, so it must not wrap silently here: the two would
-# differ on values an app controls (C-03).
+# differ on values an app controls (C-03). Keep symbol tables for ddprof while stripping DWARF debuginfo.
 [profile.release]
 overflow-checks = true
+strip = "debuginfo"
 
 # A draw from the machine through getrandom asks the determinism SDK first, so under the simulator it panics as a clock
 # read outside a node does; in production, where nothing is seeded, it draws as before (vendor/temperd/VENDORED.md).
