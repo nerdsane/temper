@@ -66,6 +66,16 @@ of them up).
 
 scenario=a_pass_after_a_restart_asks_only_what_moved seed=0 commit=a677750c2305fcad37cb89ba11c6e9452635c89f assertion=transition 22171: after start 1, with no move since the last, a pass took up 5 of the 5 waits again: rw-0-0 (epoch Some(3) to Some(5)), rw-0-1 (epoch Some(3) to Some(5)), rw-0-2 (epoch Some(2) to Some(4)), rw-0-3 (epoch Some(2) to Some(4)), rw-0-4 (epoch Some(2) to Some(4))
 
+23 November 2026, W-hotpath (v2-hotpath), Tensorlake box gj1h74bto35at6j47x8mo. Before a node whose start of an app's
+index ended well began that index's passes then (DST-FINDINGS 252), a list that took the index up after a late start
+waited for the next pass, five minutes on. Recorded at 252's red, 1ba33d0d28, whose restarts.rs is main's, seeds 0-7:
+0, 2, 4 and 5 passed.
+
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=1 commit=1ba33d0d28919ec3fe814db480c07c12525e0989 assertion=transition 21438: a list took the index up after the late start, and in 70000 ms no pass caught it up with rw-1-late's single read: rw-1-late listed at 0 as {"created":1417992,"lapses":0,"pokes":0,"status":"Waiting","updated":1417992}, read at 1 as {"created":1417992,"lapses":0,"pokes":0,"status":"Settled","updated":1418813}
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=3 commit=1ba33d0d28919ec3fe814db480c07c12525e0989 assertion=transition 23157: a list took the index up after the late start, and in 70000 ms no pass caught it up with rw-3-late's single read: rw-3-late listed at 0 as {"created":1525580,"lapses":0,"pokes":0,"status":"Waiting","updated":1525580}, read at 1 as {"created":1525580,"lapses":0,"pokes":0,"status":"Settled","updated":1525902}
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=6 commit=1ba33d0d28919ec3fe814db480c07c12525e0989 assertion=transition 15664: a list took the index up after the late start, and in 70000 ms no pass caught it up with rw-6-late's single read: rw-6-late listed at 0 as {"created":1569491,"lapses":0,"pokes":0,"status":"Waiting","updated":1569491}, read at 1 as {"created":1569491,"lapses":0,"pokes":0,"status":"Settled","updated":1569491}
+scenario=a_pass_after_a_restart_asks_only_what_moved seed=7 commit=1ba33d0d28919ec3fe814db480c07c12525e0989 assertion=transition 25497: a list took the index up after the late start, and in 70000 ms no pass caught it up with rw-7-late's single read: rw-7-late listed at 0 as {"created":1482854,"lapses":0,"pokes":0,"status":"Waiting","updated":1482854}, read at 1 as {"created":1482854,"lapses":0,"pokes":0,"status":"Settled","updated":1482854}
+
 21 November 2026, W-index (v2-index2), Tensorlake build sandbox. Before a commit of places counted toward the next
 checkpoint, five starts with a read of each wait wrote 64 entries of places after the index's first checkpoint, which
 held 16, and no checkpoint came. Seeds 0 to 3 all failed on this assertion at ced659e2 (DST-FINDINGS 249).
