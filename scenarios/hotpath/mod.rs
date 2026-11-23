@@ -49,6 +49,8 @@
 //! covers = ["S-POLICY-04"]
 //! route = "dst"
 
+mod listings;
+
 use std::collections::BTreeMap;
 
 use crate::client::To;
@@ -61,10 +63,16 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_sim::{Event, Failure, NodeView, Request};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "grants_kept_current_while_asked",
-    run: grants_kept_current_while_asked,
-}];
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "grants_kept_current_while_asked",
+        run: grants_kept_current_while_asked,
+    },
+    Entry {
+        name: "a_record_is_listed_once_by_its_node",
+        run: listings::a_record_is_listed_once_by_its_node,
+    },
+];
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";
