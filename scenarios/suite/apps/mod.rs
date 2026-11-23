@@ -56,7 +56,7 @@ const KEYED_SOURCE: &str = include_str!("keyed.rs");
 const KEYED_VERDICT: &str = include_str!("keyed.verdict");
 /// What admission compiles of the keyed app's module.
 const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
-/// The teller's text: moves that each ask one plain outside effect of one of four destinations, each declaring what a
+/// The teller's text: moves that each ask one plain outside effect of one of five destinations, each declaring what a
 /// destination may of its target (S-WORK-07, S-DOOR-12).
 const TELLER: &str = include_str!("teller.qnt");
 /// What the production admission program journals on the teller's bundle.

@@ -5,9 +5,10 @@
 //! an effect is read only from the commits it journaled; no label, key or bound is taken from production's code, and
 //! each destination's marks are read from the bundle the storm loaded (`Sees::app_served`).
 //!
-//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks five CallOutside effects of four
-//! destinations, one whose target keeps keys for ten seconds (first, and again last, so the last is first sent after
-//! its record's others), one with a status query, one at most once and one that honours no keys, each of whose targets
+//! The storm reaches plain effects through the teller (apps/teller.qnt): each tell asks six CallOutside effects of five
+//! destinations, one whose target keeps keys for ten seconds (first, and again fifth, so that one is first sent after
+//! the others before it), one with a status query, one at most once, one that honours no keys and one whose target
+//! redirects it to another host, each of whose targets
 //! follows its destination's script (storm.rs, `tell_turns`); the seed's faults come on top. A calling module's door calls are inv_modules.rs's: their resend and status query are not built
 //! (docs/NOT-WIRED.md), and the outside world's requests at a host that no app asking plain effects declares, other
 //! than one only its calling modules run through, are not read here, but one that carries a plain effect's key is. A
@@ -153,9 +154,17 @@
 //! November). The four plants above are filed against that storm (re-filed by v2-dst-claims), and each broke its own
 //! judge first on that storm's clean seed 0 at f53e94bf (`temper-v2 plant`, 21 November).
 //!
+//! [`EffectsRunAfterTheCommit`] also holds S-DOOR-08's "checks the address the socket really connects to ... repeats
+//! every check on each redirect hop", for a hop that leaves its destination's host: every request under an effect's key
+//! goes to its destination's host (`shape_of`), and the teller's `hop` target redirects each tell to
+//! `https://elsewhere.example/@hop.teller.example/...`, a host no app declares that the outside world names (storm.rs,
+//! `TELL_HOP_LOCATION`), so a door that checks a hand-parsed host and follows that hop is heard there under the tell's
+//! key. It doesn't judge a hop to an undeclared address under a declared name (it reads the far side's TLS name), nor a
+//! request that carries no effect's key.
+//!
 //! check = "outside_work_holds_through_a_storm"
 //! invariant = "effects_run_after_the_commit"
-//! covers = ["S-WORK-07"] owner = "inv_outside"
+//! covers = ["S-WORK-07", "S-DOOR-08"] owner = "inv_outside"
 //! route = "dst"
 //!
 //! check = "outside_work_holds_through_a_storm"
@@ -1203,7 +1212,7 @@ impl Invariant for EffectsRunAfterTheCommit {
         "effects_run_after_the_commit"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &["S-WORK-07"]
+        &["S-WORK-07", "S-DOOR-08"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         let name = self.name();
