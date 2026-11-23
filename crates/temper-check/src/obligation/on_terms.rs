@@ -4,7 +4,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, ImportedTime};
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
@@ -491,6 +491,10 @@ impl ValueSide for OnTerms {
     fn input(&mut self, key: &Name) -> Step<TermId> {
         let name = format!("input_{}", key.as_str());
         Ok(self.fact(&name, self.held, Fact::Input(key.clone())))
+    }
+
+    fn imported(&mut self, which: ImportedTime) -> Step<TermId> {
+        self.input(&which.input())
     }
 
     fn now(&mut self) -> Step<TermId> {

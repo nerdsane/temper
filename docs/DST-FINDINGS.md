@@ -2591,6 +2591,43 @@ Each entry's row is in audit G.
   fix at 77cb9bf23d green on all 200; each plant red on all of seeds 0-19 (the retry plant at b0af0ab4c8 on seed 17 by
   the first deploy's own line, its faults losing the answer as at main, and by its own line on the other 19).
 
+## 279. A V1 record brought in through its import action lost the times V1 kept of it
+
+- **Scenario:** `a_v1_record_comes_in_once_with_its_own_times` (`scenarios/migrate/imports.rs`, S-EVOLVE-05, S-COMMIT-03),
+  v2-migrator's import part adopted whole: twelve cards brought in through the cards' import action with the first move,
+  entry and last move times V1 kept, cut off by a node restart, five imports whose times V1 could not have kept, the
+  run resumed, then, with the run quiet, one more open card entered Open long ago, and the run a third time.
+- **Found at:** the red 47a89e40d5 on main 1d18b3197f, on all of seeds 0-19 (box n7smg79ciws3pk1wn4x7o):
+  `commit_time_moves_only_forward` (S-COMMIT-01) broke at the first import, its record stamped `created` and `updated`
+  at the commit's time where its ask carried first move 1000 and last move 5000.
+- **Cause:** the step stamped an import as any first move, at its commit's "now" (`blank_record` and `Writes.now` in
+  `temper-step` `transition`), and a timer on the record's status counted from that "now" too, so an overdue V1 card
+  became due a whole wait after it came in. Nothing refused an import whose times no V1 record has (an entry before
+  its first move, a last move after the move bringing it in).
+- **Wrong:** the step, and the kernel's boundary. SPEC's import default lets an import action alone set a record's
+  first and last move times, and its commit arms the timers its state declares as V1 would have them due.
+- **Fixed:** the step asks an import's three times of what it runs over (`Asked::Imported`, each side answering from
+  the import's inputs, so temper-check's model of the move follows): the record is created at `first_at`, written at
+  `last_at` (its `updated` and every write's stamp), and a status's timer counts from `entered_at`. Before the step,
+  `move_of` refuses an import whose `first_at`, `entered_at`, `last_at` and the move's own time are not in that order,
+  as `bad_input` naming the time (`InputRefusalReason::OutOfOrder`, `out_of_order`).
+- **Scenario fix on the way:** under the faults an ask could be told `not_ready` on all twenty tries (seeds 0-12 of 200
+  at 43d5120e22), and an overdue card's late was held back by a node down (seed 4: 140 s after it came in), which a
+  timer counted from now also gives. Both are liveness, so, as t-v2-dst-liveness asks, an ask goes on once the run is
+  quiet, and the card whose late is judged comes in with the run quiet: due at once, it must go late within half its
+  timer, where a timer counted from now takes the whole of it.
+- **Plants (caught by hand; the tool's verdict waits on the door_holds class):** on branch
+  `v2-host/imported-times-plants`, not on main, since `temper-v2 plant` answers error for each until the scenario
+  passes all 200 seeds: `plants/S-EVOLVE-05/`: `an-import-is-created-now`, `an-import-is-written-now`,
+  `an-imports-timer-counts-from-now` (each time dropped back to now), and `an-entry-before-the-first-move-comes-in`,
+  `an-entry-after-the-last-move-comes-in`, `an-import-after-now-comes-in` (each link of the refusal removed).
+- **Gate:** box n7smg79ciws3pk1wn4x7o: the head green on 198 of 200 seeds; seeds 76 and 110 red by `door_holds` at the
+  run's end (a log a disk I/O error left unread), the class scenarios/suite/RED.md holds for Sesh, so they are RED.md
+  lines here. Each plant applied by hand red on all of seeds 0-19 at 62c9e754cc: the timer plant by its own line, the
+  two entry plants by theirs on 17 and by `commit_time_moves_only_forward` on 3, the other three by that invariant. The
+  plant tool answers error for each, as a scenario outside the suite's storms must pass all 200 seeds without the plant
+  first, so they land once Sesh's door_holds ruling lets it. 60-dst at the head: no red that main's lacks.
+
 ## 280. A wake retried after a failed run comes a scan late, so an unloaded timer can be about two scans late against B-10's one
 
 - **Seen at:** fires seed 156 at b31ecaf413 (`a_retired_app_fires_and_calls_nothing`, trace c8d261e938cd0e33, v2-files'

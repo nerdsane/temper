@@ -7,6 +7,7 @@ use core::cmp::Ordering;
 
 use temper_ir::errors::InputError;
 use temper_ir::hash::sha256;
+use temper_ir::kinds::action::ImportedTime;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
@@ -1548,6 +1549,10 @@ impl ValueSide for OnValues<'_> {
             }
             None => Err(StepError::NoSuchInput(key.clone())),
         }
+    }
+
+    fn imported(&mut self, which: ImportedTime) -> Step<Value> {
+        self.input(&which.input())
     }
 
     fn now(&mut self) -> Step<Value> {
