@@ -2135,6 +2135,7 @@ dependencies = [
  "temper-io",
  "temper-ir",
  "temper-kernel",
+ "temper-step",
 ]
 
 [[package]]
