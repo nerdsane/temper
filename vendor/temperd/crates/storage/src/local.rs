@@ -193,7 +193,12 @@ impl Slot {
         let (log, seq, log_frames, in_handler) = {
             let writer = self.writer()?;
             let log = capturer.begin_read()?;
-            (log, writer.seq(), writer.log_frames(), writer.in_handler())
+            (
+                log,
+                writer.seq(),
+                (writer.log_frames(), writer.log_may_be_reset()),
+                writer.in_handler(),
+            )
         };
         capturer.note_log(&log);
         capturer.held_to(seq, log_frames, in_handler)
@@ -224,7 +229,10 @@ impl Slot {
         if writer.in_handler() {
             return Ok(false);
         }
-        capturer.compact(writer.seq(), writer.log_frames())
+        capturer.compact(
+            writer.seq(),
+            (writer.log_frames(), writer.log_may_be_reset()),
+        )
     }
     /// A passive checkpoint, which no commit may interleave with. Returns whether one ran.
     pub fn checkpoint(&self, now_ms: u64) -> Result<bool> {
