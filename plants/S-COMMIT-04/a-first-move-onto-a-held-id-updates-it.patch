@@ -5,7 +5,7 @@ why: S-COMMIT-04: SPEC says a move under an initial action onto an id a record a
 
 --- a/crates/temper-step/src/interpret.rs
 +++ b/crates/temper-step/src/interpret.rs
-@@ -2988,11 +2988,9 @@
+@@ -2993,11 +2993,9 @@
      let this = match &action.sources {
          Sources::Absent => {
              let absent = side.not(&exists)?;
@@ -17,5 +17,5 @@ why: S-COMMIT-04: SPEC says a move under an initial action onto an id a record a
 -            None
 +            held
          }
-         Sources::Statuses(from) => {
-             if !side.may_go_on(&exists)? {
+         Sources::Imported => {
+             let absent = side.not(&exists)?;

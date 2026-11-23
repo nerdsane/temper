@@ -3,12 +3,12 @@ line: FAILED: sends, on the step: an id tries each seat and one absent, and a fi
 why: S-WORK-12: an id sent to a first move is tried among those there and never a fresh one, so that move is never reached.
 
 diff --git a/crates/temper-admission/src/explore_app.rs b/crates/temper-admission/src/explore_app.rs
-index 10f1a91c8..af09eb43b 100644
+index de4cf8e6b9..1b25baa2c0 100644
 --- a/crates/temper-admission/src/explore_app.rs
 +++ b/crates/temper-admission/src/explore_app.rs
-@@ -1153,7 +1153,7 @@ fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
-         app.action(record, target)
-             .is_some_and(|target| matches!(target.sources, Sources::Absent | Sources::Opening(_)))
+@@ -1220,7 +1220,7 @@ fn names_a_first_move(app: &App, action: &Action, key: &Name) -> bool {
+             )
+         })
      };
 -    actions_it_sends_to_input(action, key).iter().any(is_first_move)
 +    actions_it_sends_to_input(action, key).iter().any(is_first_move) && false
