@@ -93,6 +93,7 @@ fn asked_input(app: &App, set: &str) -> Result<Value, String> {
         key: format!("inputs-{set}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     };
     let asked = request.to_bytes().map_err(|why| format!("{set}: {why:?}"))?;
     let body = AskedOfASet { set: name(set), asked }

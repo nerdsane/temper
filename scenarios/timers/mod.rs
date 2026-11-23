@@ -184,6 +184,7 @@ fn arm_move(record: &str, key: &str) -> Vec<u8> {
         key: key.to_owned(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     }
     .to_bytes()
     .expect("an alarm request encodes")

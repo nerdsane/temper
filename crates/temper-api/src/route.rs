@@ -88,6 +88,20 @@ pub enum Route {
         set: Name,
         action: Name,
     },
+    /// A blob field's upload: its bytes, for the one move of its record type that takes stored bytes (S-READ-08).
+    Upload {
+        app: AppId,
+        set: Name,
+        record: String,
+        actor: ActorId,
+    },
+    /// A record's file, through the read door (S-READ-08).
+    FileOf {
+        app: AppId,
+        set: Name,
+        record: String,
+        actor: ActorId,
+    },
     Described {
         app: AppId,
         what: Describing,
@@ -150,6 +164,8 @@ impl Route {
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
             | Self::Create { app, .. }
+            | Self::Upload { app, .. }
+            | Self::FileOf { app, .. }
             | Self::Read { app, .. }
             | Self::Commits { app, .. }
             | Self::History { app, .. }
@@ -252,9 +268,6 @@ const fn under_a_record(segment: &str) -> Option<&'static str> {
     if segment.eq_ignore_ascii_case(OFFERED) {
         return Some("a record's offered moves");
     }
-    if segment.eq_ignore_ascii_case(VALUE) {
-        return Some("a blob's bytes");
-    }
     None
 }
 
@@ -297,6 +310,16 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     let (set, id) = record_of(&decoded(record)?)?;
                     let actor = actor_of(&set, &id)?;
                     Some(Route::History {
+                        app,
+                        set,
+                        record: id,
+                        actor,
+                    })
+                }
+                [RECORDS, record, what] if what.eq_ignore_ascii_case(VALUE) => {
+                    let (set, id) = record_of(&decoded(record)?)?;
+                    let actor = actor_of(&set, &id)?;
+                    Some(Route::FileOf {
                         app,
                         set,
                         record: id,
@@ -410,10 +433,12 @@ pub fn route_of(method: &str, whole: &str) -> Option<Route> {
         POST => post_route(&segments),
         PUT => match segments.as_slice() {
             [APPS, id, RECORDS, record, VALUE] => {
-                record_of(&decoded(record)?)?;
-                Some(Route::NotServedYet {
+                let (set, id_of_record) = record_of(&decoded(record)?)?;
+                Some(Route::Upload {
                     app: app_named(id)?,
-                    what: "a blob's upload",
+                    actor: actor_of(&set, &id_of_record)?,
+                    set,
+                    record: id_of_record,
                 })
             }
             _ => None,

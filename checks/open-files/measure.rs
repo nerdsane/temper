@@ -143,6 +143,7 @@ fn a_move(id: &str) -> Vec<u8> {
         key: format!("{id}-{MOVE}"),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     };
     request.to_bytes().expect("a request of this app has a form")
 }

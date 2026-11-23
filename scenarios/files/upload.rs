@@ -9,13 +9,14 @@
 //! The run installs the storm's apps and the filer (scenarios/suite/apps/filer.qnt) through the front with the seed's
 //! faults held, and the faults then begin. Under the faults, the first tenant's first person files `DOCS` docs, each by
 //! uploading seeded bytes to its record's `$value` under its own key, sent again under that key while it is not
-//! answered; files one note the same way, whose file no statement lets anyone read; and sends the first doc's key
-//! again with other bytes. What it holds the run to, as callers at the fronts see it:
+//! answered; and files one note the same way, whose file no statement lets anyone read. What it holds the run to, as
+//! callers at the fronts see it:
 //! - an upload is answered done (200), or unavailable (503) or not at all under the faults, and nothing else;
-//! - the first doc's key sent again with other bytes is a typed conflict (409), never done, since a key names one
-//!   request: its digest covers the action and the bytes' hash and size;
 //! - once the faults have ended (`Sim::quiet`), an upload no try of which was answered is done when sent again under its
 //!   key, as the suite's liveness-after-quiet judge has it (Sesh and Rita, 22 Nov 16:55Z, Forum a Forum post);
+//! - then the first doc's key sent again with other bytes is a typed conflict (409), since a key names one request: its
+//!   digest covers the action and the bytes' hash and size. It is sent only once the first doc's upload is done, since
+//!   under its key whichever of the two commits first is the request the key names;
 //! - from every node up, each doc's `$value` reads back (200) byte for byte what went up, and its record names the
 //!   SHA-256 and the length of those bytes, which the kernel computed itself;
 //! - from every node up, the note's `$value` is refused (403) and holds none of its bytes: a read of a file goes
@@ -87,7 +88,7 @@ fn read_back(run: &mut Run) -> Result<(), Failure> {
     let seed = run.swarm.seed;
     let mut bytes = Schedule::stream(seed, "upload bytes");
     let mut upload = |set: &str, at: usize| {
-        let id = format!("u{}-{seed}-{at}", &set[..1].to_ascii_lowercase());
+        let id = format!("u{}-{seed}-{at}", set[..1].to_ascii_lowercase());
         Upload {
             path: value_path(&filer.app, set, &id),
             key: format!("{id}-up"),
@@ -119,10 +120,6 @@ fn read_back(run: &mut Run) -> Result<(), Failure> {
         }
     }
     eprintln!("uploads done under the faults: {done} of {}", DOCS + 1);
-    // The first doc's key again, with other bytes: a key names one request.
-    let first = &docs[0];
-    let again = told(run, &filer, ("PUT", &first.path), &first.key, &other)?;
-    conflict(run, first, again.as_ref(), true)?;
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
     for up in unanswered {
@@ -138,9 +135,19 @@ fn read_back(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    if again.as_ref().is_none_or(front::unavailable) {
-        let quiet = told(run, &filer, ("PUT", &first.path), &first.key, &other)?;
-        conflict(run, first, quiet.as_ref(), false)?;
+    // The first doc's key again, with other bytes: a key names one request.
+    let first = &docs[0];
+    let again = told(run, &filer, ("PUT", &first.path), &first.key, &other)?;
+    if !again.as_ref().is_some_and(|answer| answer.status == 409) {
+        return Err(failed(
+            run,
+            format!(
+                "the upload of {} sent again under its key {} with other bytes was answered {}",
+                first.id,
+                first.key,
+                said(again.as_ref())
+            ),
+        ));
     }
     run.drain()?;
     let nodes: Vec<u64> = run.swarm.nodes.clone();
@@ -202,24 +209,6 @@ fn reads_back(run: &mut Run, at: &AppAt, node: u64, doc: &Upload) -> Result<(), 
         ));
     }
     Ok(())
-}
-
-/// The first doc's key sent again with other bytes is a typed conflict (409); with `faulted`, it may instead have gone
-/// unanswered (503 or nothing), which judges nothing.
-fn conflict(run: &Run, first: &Upload, answer: Option<&ApiAnswer>, faulted: bool) -> Result<(), Failure> {
-    let unanswered = answer.is_none_or(front::unavailable);
-    if answer.is_some_and(|answer| answer.status == 409) || (faulted && unanswered) {
-        return Ok(());
-    }
-    Err(failed(
-        run,
-        format!(
-            "the upload of {} sent again under its key {} with other bytes was answered {}",
-            first.id,
-            first.key,
-            said(answer)
-        ),
-    ))
 }
 
 /// A record's file as its upload route names it.

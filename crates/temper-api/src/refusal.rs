@@ -65,6 +65,19 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     }
 }
 
+/// A record's file, as bytes of no type of their own, since what an upload said its type was is never kept (S-READ-08),
+/// under the hash of its bytes.
+pub fn file(bytes: Vec<u8>, hash: &str) -> ApiAnswer {
+    ApiAnswer {
+        status: Status::Done.http_status(),
+        headers: vec![
+            (CONTENT_TYPE.to_owned(), "application/octet-stream".to_owned()),
+            ("etag".to_owned(), format!("\"{hash}\"")),
+        ],
+        body: bytes,
+    }
+}
+
 pub fn document(kind: &str, body: String) -> ApiAnswer {
     ApiAnswer {
         status: Status::Done.http_status(),

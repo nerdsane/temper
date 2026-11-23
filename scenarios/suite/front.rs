@@ -44,7 +44,9 @@ use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, HeldPass, NodeVault, Schedule, Sim};
+use temper_sim::{
+    ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Begun, Event, Failure, HeldPass, NodeVault, OnTheStore, Schedule, Sim,
+};
 
 use super::apps;
 use super::invariant::{FrontTry, Heard};
@@ -92,7 +94,11 @@ impl Front {
     #[must_use]
     pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
         Self {
-            api: Rc::new(Api::new(KeyMaterial::from_bytes(root))),
+            api: Rc::new({
+                let mut api = Api::new(KeyMaterial::from_bytes(root));
+                api.find_others_in(Box::new(apps::FoundIn(store.to_owned())));
+                api
+            }),
             root,
             store: store.to_owned(),
             book: Rc::new(RefCell::new(Book::default())),
@@ -750,6 +756,24 @@ struct OnNode {
 }
 
 impl OnNode {
+    /// This work on the vault this node's life kept when the try began, polled while the run goes on, faults and all, for
+    /// as long as a node promises the caller of an ask (`ASK_WITHIN_MS`, and `ASK_HEAR_ITS_END_MS` to hear its end), or
+    /// until the run, asked for a transition, takes none. Not done if that life of the node ends meanwhile, since its
+    /// vault's work dies with it.
+    fn on_the_vault<T: Default>(&self, work: impl FnOnce(&NodeVault) -> OnTheStore<T>) -> Carrying<T> {
+        let book = self.book.borrow();
+        Carrying {
+            book: Rc::clone(&self.book),
+            node: self.node,
+            carrying: self.vault.as_ref().map(|vault| (vault.clone(), work(vault))),
+            until_ms: book
+                .elapsed_ms
+                .saturating_add(ASK_WITHIN_MS)
+                .saturating_add(ASK_HEAR_ITS_END_MS),
+            stalls: book.stalls,
+        }
+    }
+
     /// Its request begins at its node, once, in the life of the node it came to, as serve's listener hands it on and
     /// its shell asks its grants: the front begins it (`Front::send`), and this awaits how that ended.
     fn begun(&self) -> Beginning<'_> {
@@ -867,37 +891,35 @@ impl Future for Until {
     }
 }
 
-/// A vault's carry-out under way, as `NodeVault::carrying` gives it.
-type CarriedOut = Pin<Box<dyn Future<Output = bool>>>;
-
-/// A shell's carry-out on its node's vault, under way: over, not carried out, once the node's life that kept that
-/// vault has ended, the time a node promises an ask has passed, or the run, asked for a transition, took none.
-struct Carrying {
+/// A shell's work on its node's vault, under way: over, not done (what `T::default` says: not carried out, not stored,
+/// not read), once the node's life that kept that vault has ended, the time a node promises an ask has passed, or the
+/// run, asked for a transition, took none.
+struct Carrying<T> {
     book: Rc<RefCell<Book>>,
     node: u64,
-    carrying: Option<(NodeVault, CarriedOut)>,
+    carrying: Option<(NodeVault, OnTheStore<T>)>,
     until_ms: u64,
     stalls: u64,
 }
 
-impl Future for Carrying {
-    type Output = bool;
-    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<bool> {
+impl<T: Default> Future for Carrying<T> {
+    type Output = T;
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<T> {
         let this = self.get_mut();
         let Some((kept, carrying)) = this.carrying.as_mut() else {
-            return Poll::Ready(false);
+            return Poll::Ready(T::default());
         };
         // The life that kept the vault is looked at first: its work dies with it, whatever was under way.
         let book = this.book.borrow();
         let still = book.vaults.iter().any(|(node, now)| *node == this.node && now.is(kept));
         if !still {
-            return Poll::Ready(false);
+            return Poll::Ready(T::default());
         }
         if let Poll::Ready(carried) = carrying.as_mut().poll(context) {
             return Poll::Ready(carried);
         }
         if book.elapsed_ms >= this.until_ms || book.stalls > this.stalls {
-            return Poll::Ready(false);
+            return Poll::Ready(T::default());
         }
         Poll::Pending
     }
@@ -979,25 +1001,17 @@ impl ShellsNode for OnNode {
     fn keeps_a_vault(&self) -> bool {
         self.keeps_a_vault
     }
-    /// As serve's shell runs its vault's `carry_out` to its end: on the vault this node's life kept when the try began,
-    /// polled while the run goes on, faults and all, for as long as a node promises the caller of an ask (`ASK_WITHIN_MS`,
-    /// and `ASK_HEAR_ITS_END_MS` to hear its end), or until the run, asked for a transition, takes none. Not carried out
-    /// if that life of the node ends meanwhile, since its vault's work dies with it.
+    /// As serve's shell runs its vault's `carry_out` to its end (`on_the_vault`).
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool> {
-        let book = self.book.borrow();
-        Carrying {
-            book: Rc::clone(&self.book),
-            node: self.node,
-            carrying: self
-                .vault
-                .as_ref()
-                .map(|vault| (vault.clone(), vault.carrying(change, value.to_vec()))),
-            until_ms: book
-                .elapsed_ms
-                .saturating_add(ASK_WITHIN_MS)
-                .saturating_add(ASK_HEAR_ITS_END_MS),
-            stalls: book.stalls,
-        }
+        self.on_the_vault(|vault| vault.carrying(change, value.to_vec()))
+    }
+    /// As serve's shell runs its vault's `put_file`, polled as a carry-out is.
+    fn store_file(&self, object: &str, bytes: &[u8]) -> impl Future<Output = bool> {
+        self.on_the_vault(|vault| vault.storing(object.to_owned(), bytes.to_vec()))
+    }
+    /// As serve's shell runs its vault's `file`, polled as a carry-out is.
+    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
+        self.on_the_vault(|vault| vault.fetching(object.to_owned()))
     }
     /// What admission journaled on this bundle in this app's place in the storm's store, as temper-serve's program
     /// reads the records under its stores' directory.

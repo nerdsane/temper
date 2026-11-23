@@ -499,6 +499,7 @@ pub(crate) fn a_things_move(id: &str, key: &str, move_name: &str) -> Vec<u8> {
         key: key.to_owned(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     };
     request.to_bytes().expect("a request of this app has a form")
 }

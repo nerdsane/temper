@@ -180,6 +180,7 @@ impl Group {
             key: format!("move-{}", self.moves),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         };
         let reply = MoveReply::from_bytes(&self.machine.handle(&request.to_bytes()?, &mut self.seam)?)?;
         Ok(Ran {

@@ -934,6 +934,7 @@ impl CallerDoor {
             key: asked.key,
             trace_context: asked.trace_context,
             platform_positions: caller.read.clone(),
+            stored_bytes: None,
         })
     }
 }

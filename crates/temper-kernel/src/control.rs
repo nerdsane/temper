@@ -1437,6 +1437,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             key: String::from(key),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         })
     }
 

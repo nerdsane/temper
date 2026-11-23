@@ -42,6 +42,9 @@ impl Debug for VaultAt {
     }
 }
 
+/// A vault's work on the store under way, as the run's caller polls it while the run moves.
+pub type OnTheStore<T> = Pin<Box<dyn Future<Output = T>>>;
+
 /// A node's vault, as its program makes one from what it is told.
 pub(crate) type NodesVault = Vault<RootKey, VaultDraws>;
 
@@ -67,9 +70,21 @@ impl NodeVault {
     /// This vault carrying out what one commit changed outside every actor, with the value a request presented, as
     /// serve's shell runs `Vault::carry_out`: whether it was, once its steps on the store have ended. Its steps go over
     /// the run's outside world, so it goes on as the run's caller polls it while the run moves.
-    pub fn carrying(&self, change: Journaled, value: Vec<u8>) -> Pin<Box<dyn Future<Output = bool>>> {
+    pub fn carrying(&self, change: Journaled, value: Vec<u8>) -> OnTheStore<bool> {
         let vault = Arc::clone(&self.0);
         Box::pin(async move { vault.carry_out(&change, &value).await.is_ok() })
+    }
+
+    /// This vault putting a file's bytes on the store, as serve's shell runs `Vault::put_file`: whether they are there.
+    pub fn storing(&self, object: String, bytes: Vec<u8>) -> OnTheStore<bool> {
+        let vault = Arc::clone(&self.0);
+        Box::pin(async move { vault.put_file(&object, &bytes).await.is_ok() })
+    }
+
+    /// This vault reading a file off the store, as serve's shell runs `Vault::file`: none if the store could not be read.
+    pub fn fetching(&self, object: String) -> OnTheStore<Option<Option<Vec<u8>>>> {
+        let vault = Arc::clone(&self.0);
+        Box::pin(async move { vault.file(&object).await.ok() })
     }
 }
 

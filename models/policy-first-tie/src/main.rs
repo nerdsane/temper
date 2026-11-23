@@ -293,6 +293,7 @@ fn sent(r: &Request) -> MoveRequest {
         key: r.key.map_or_else(String::new, |key| format!("key-{key}")),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     }
 }
 

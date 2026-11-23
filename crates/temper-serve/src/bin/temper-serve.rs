@@ -616,6 +616,21 @@ impl ShellsNode for Shell {
             .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
     }
+    /// As its vault's changes run, to their end on this connection's thread: a node told of no store stores nothing.
+    fn store_file(&self, object: &str, bytes: &[u8]) -> impl Future<Output = bool> {
+        let stored = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.put_file(object, bytes)).is_ok());
+        core::future::ready(stored)
+    }
+    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
+        let read = self
+            .vault
+            .as_ref()
+            .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
+        core::future::ready(read)
+    }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {

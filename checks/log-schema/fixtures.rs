@@ -242,6 +242,7 @@ fn request(action: &str, record: &str) -> MoveRequest {
         key: format!("a fixture's key {}", NEXT_KEY.fetch_add(1, Ordering::Relaxed)),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     }
 }
 

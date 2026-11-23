@@ -134,6 +134,7 @@ impl Pending {
             key: String::new(),
             trace_context: self.trace_context.clone(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         }
     }
 

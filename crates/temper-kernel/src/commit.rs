@@ -73,7 +73,7 @@ use temper_ir::limits::{
     CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
-use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
     Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
@@ -176,6 +176,9 @@ pub struct MoveRequest {
     pub trace_context: Vec<u8>,
     /// How far the decision to let this request in read each platform log.
     pub platform_positions: Vec<PlatformPosition>,
+    /// On a blob field's upload route only, the hash and size the kernel computed from the bytes it stored, which the
+    /// action's stored-bytes key takes (S-READ-08). No caller gives it.
+    pub stored_bytes: Option<Blob>,
 }
 
 impl MoveRequest {
@@ -190,6 +193,10 @@ impl MoveRequest {
         PlatformPosition::put(&self.platform_positions, &mut out)?;
         // Last, so that what names a move's record after its kind and its action still does.
         write(&self.set, &mut out)?;
+        // Only an upload's request goes on past its set, so every other request's form is as it was.
+        if let Some(blob) = &self.stored_bytes {
+            write_value(&Value::Blob(blob.clone()), &mut out)?;
+        }
         Ok(out)
     }
 
@@ -209,6 +216,17 @@ impl MoveRequest {
         let trace_context = reader.bytes()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
         let set = reader.name()?;
+        let stored_bytes = if reader.finished().is_ok() {
+            None
+        } else {
+            let Value::Blob(blob) = read_value(&mut reader)? else {
+                return Err(InputError::Malformed {
+                    reading: "an upload's stored bytes",
+                }
+                .into());
+            };
+            Some(blob)
+        };
         reader.finished()?;
         Ok(Self {
             set,
@@ -219,6 +237,7 @@ impl MoveRequest {
             key,
             trace_context,
             platform_positions,
+            stored_bytes,
         })
     }
 
@@ -2169,7 +2188,7 @@ pub fn move_of(
     let server = ServerValues {
         principal: request.principal.clone(),
         commit_time: now.clone(),
-        stored_bytes: None,
+        stored_bytes: request.stored_bytes.clone(),
     };
     // A request's values come as their JSON forms from a route, which holds no table, and only what the kernel moves
     // itself is typed already.
@@ -2390,6 +2409,7 @@ impl MoveMachine {
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         })
     }
 
@@ -3155,6 +3175,7 @@ impl MoveMachine {
                 key: key.clone(),
                 trace_context: call.trace_context.clone(),
                 platform_positions: Vec::new(),
+                stored_bytes: None,
             }
         };
         // Whatever becomes of the candidate taken, refused by the policy or anything else, is what the outcome comes to,
@@ -3495,6 +3516,7 @@ impl MoveMachine {
             key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)?),
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         };
         let asked_by = Some(effect.position);
         self.commit_journaling(
@@ -4038,6 +4060,7 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
+        stored_bytes: None,
     })
 }
 

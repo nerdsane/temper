@@ -363,6 +363,7 @@ impl Run {
             key: format!("key-{}", self.next_key),
             trace_context: vec![],
             platform_positions: vec![],
+            stored_bytes: None,
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
         match self.ask(from, actor, &body)? {
@@ -734,6 +735,7 @@ fn kept_after(held: &HeldBundle, lines: u64) -> Done<u64> {
         key,
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     };
     let mut moves = vec![asked("Hold", "first".to_owned(), vec![])];
     for line in 0..lines {
@@ -963,6 +965,7 @@ fn pending_keeps_it_loaded(seed: u64, broken: &mut Vec<String>) -> Done<()> {
         key: "pay-1".to_owned(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     }
     .to_bytes()
     .map_err(|why| format!("{why:?}"))?;

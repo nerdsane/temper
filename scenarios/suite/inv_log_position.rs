@@ -643,6 +643,7 @@ impl Walks {
             key: fire_key(armed_at, timer),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         }))
     }
 

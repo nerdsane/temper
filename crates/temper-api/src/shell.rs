@@ -44,6 +44,11 @@ pub trait ShellsNode {
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded>;
     fn keeps_a_vault(&self) -> bool;
     fn carry_out(&self, change: Journaled, value: &[u8]) -> impl Future<Output = bool>;
+    /// Puts a file's bytes on the store under this name, through the node's one store client, the vault's: whether they
+    /// are there (S-READ-08).
+    fn store_file(&self, object: &str, bytes: &[u8]) -> impl Future<Output = bool>;
+    /// What the store holds under this file's name, through that client: none if the store could not be read.
+    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>>;
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
@@ -101,6 +106,14 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
             Turn::Admit(asked) => {
                 let verdict = verdict_for(node, &asked);
                 turn = api.admitted(asked, verdict.as_ref(), node.now_ms());
+            }
+            Turn::Store(storing) => {
+                let stored = node.store_file(&storing.object, &storing.bytes).await;
+                turn = api.stored(storing, stored, node.now_ms());
+            }
+            Turn::Fetch(fetching) => {
+                let got = node.file(&fetching.object).await;
+                turn = api.fetched(fetching, got);
             }
         }
     }

@@ -1957,6 +1957,7 @@ impl ActorMachine for PlatformMachine {
                     key,
                     trace_context: Vec::new(),
                     platform_positions: read.clone(),
+                    stored_bytes: None,
                 };
                 let time = commit_time_after(facts.last_time.as_ref(), txn.now());
                 // A platform log runs under no bundle and no control actor, so its commits name neither.
