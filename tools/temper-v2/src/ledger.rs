@@ -576,8 +576,8 @@ pub fn check_cmd() -> Result<bool> {
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
              count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
              runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
-             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers, {code_cases} of a \
-             scenario's code)",
+             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers, {code_cases} \
+             of a scenario's code)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -2446,7 +2446,13 @@ impl History {
         let (Some(at_from), Some(at_to)) = (blob(from), blob(to)) else {
             return false;
         };
-        at_from == at_to || matches!((self.code(name, &at_from), self.code(name, &at_to)), (Some(a), Some(b)) if a == b)
+        if at_from == at_to {
+            return true;
+        }
+        let (Some(code_from), Some(code_to)) = (self.code(name, &at_from), self.code(name, &at_to)) else {
+            return false;
+        };
+        code_from == code_to
     }
 
     /// The scenario `name`'s code in the file blob `blob`, read once.
@@ -2488,8 +2494,8 @@ impl History {
 
     /// A scenario's red as a plant (the rule of red's second form, docs/VERIFICATION.md "Red before green"): a plant
     /// in `plants/` at the tip whose check is the scenario, caught on its line by a run nothing it reads has changed
-    /// since, at a commit where the scenario's code (`scenario_code`) is the tip's. It shows the scenario fails on the bug it is there to
-    /// catch, on the code as it stands, which is what a `RED.md` line shows of the code before it.
+    /// since, at a commit where the scenario's code (`scenario_code`) is the tip's. It shows the scenario fails on the
+    /// bug it is there to catch, on the code as it stands, which is what a `RED.md` line shows of the code before it.
     fn plant_red(&self, name: &str, file: &str) -> Option<String> {
         let tip = self.commits.first()?;
         if self.tip_plants.borrow().as_ref().is_none_or(|(at, _)| at != tip) {
