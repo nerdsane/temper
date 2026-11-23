@@ -387,6 +387,14 @@ impl FindsBundles for FoundIn {
     }
 }
 
+/// The IR any store on this thread holds for this bundle of this app. A bundle is named by its bytes' hash, so every
+/// store holding a verdict that serves it holds the same bytes, whichever run's store it is.
+pub fn stored_anywhere(app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    let stores: std::collections::BTreeSet<String> =
+        JOURNALED.with_borrow(|journaled| journaled.iter().map(|file| file.at.clone()).collect());
+    stores.iter().find_map(|at| stored(at, app, bundle))
+}
+
 /// The `module` lines of the verdict that lets a node load this bundle of this app from the store at `at`, as
 /// temper-serve's program reads them there, or nothing.
 pub fn modules_named(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>> {
