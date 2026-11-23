@@ -12,7 +12,14 @@
 //!   platform log's and a registry's among them, the kernel's own commits too;
 //! - each record a commit writes, of a type the bundle it ran under declares, carries the commit's time as its
 //!   `updated` stamp; and, in a log that starts at position 0, as its `created` stamp where no earlier commit of that
-//!   log wrote it, and otherwise the time of the commit of that log that first wrote it.
+//!   log wrote it, and otherwise the time of the commit of that log that first wrote it;
+//! - but the record an import action brings in (S-EVOLVE-05's default: "an import action alone may set a record's first
+//!   and last move times from the export") carries, as its `created` and `updated` stamps, exactly the first and last
+//!   move times its import's ask carried (`first_at`, `last_at`), with the time it entered its status (`entered_at`)
+//!   between them and the last at or before the commit's own time, which still moves only forward; a later commit of
+//!   its log holds its `created` stamp to that first move time. Which commits are imports is read from the action the
+//!   bundle declares (`Sources::Imported`, which the one loader checks), never from a stamp or anything a caller sent.
+//!   An import's commit no finished ask carried times for breaks it at the run's end.
 //!
 //! The storm draws clock skew, which steps a node's wall clock back or forward within the stated skew
 //! (`FaultKind::ClockSkew`), and takeovers and crashes, which move an actor to a node whose clock may be behind, so a
@@ -41,6 +48,14 @@
 //! app declares a unique key. Nor does it judge the `now` of reads, who-holds, history and asked moves on these
 //! logs, which commit nothing.
 //! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "commit_time_moves_only_forward"
+//! covers = ["S-COMMIT-01"] owner = "suite-commit-log"
+//! route = "dst"
+//!
+//! Its import arm runs only where an app declares an import action, which no storm app does: the run that brings V1
+//! records in through one, scenarios/migrate/imports.rs, under the suite's judge at every step, is where a plant of it
+//! is caught.
+//! check = "a_v1_record_comes_in_once_with_its_own_times"
 //! invariant = "commit_time_moves_only_forward"
 //! covers = ["S-COMMIT-01"] owner = "suite-commit-log"
 //! route = "dst"
@@ -129,7 +144,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::Principal;
-use temper_ir::kinds::record::STAMP_NAMES;
+use temper_ir::kinds::record::{STAMP_NAMES, Stamp};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, WrittenRecord};
@@ -215,11 +230,18 @@ impl LogWalk {
                     before: &so_far,
                 })?;
                 so_far.last_time = Some(commit.commit_time.clone());
-                for record in &commit.written {
+                let imports = seen.app_of(&commit.bundle).is_some_and(|app| imports(app, &commit));
+                for (place, record) in commit.written.iter().enumerate() {
+                    // A record an import brought in was made when its import says: its created stamp, which
+                    // `CommitTimeMovesOnlyForward` holds to what the import's caller sent.
+                    let made = (imports && place == 0)
+                        .then(|| time_stamp(record, Stamp::Created))
+                        .flatten()
+                        .unwrap_or_else(|| commit.commit_time.clone());
                     so_far
                         .written
                         .entry((record.record.clone(), record.id.clone()))
-                        .or_insert_with(|| commit.commit_time.clone());
+                        .or_insert(made);
                 }
                 so_far.keys.entry(commit.key.clone()).or_insert(commit.position);
             }
@@ -251,6 +273,16 @@ struct TimesJudged {
     stamped: BTreeSet<(CommitAt, RecordAt)>,
     /// Each commit that wrote records under a bundle the storm did not load, whose stamps were not judged.
     unknown_bundle: BTreeSet<CommitAt>,
+    /// How many of the client's finished asks it has read, from the first.
+    heard: usize,
+    /// What each finished ask of an import carried, by its actor and key: its first move time, the time it entered its
+    /// status and its last move time.
+    carried: BTreeMap<(String, String), (Value, Value, Value)>,
+    /// Each import's commit not yet held to what its ask carried, by its actor and key: where it is, the record it
+    /// brought in and its created and updated stamps.
+    importing: BTreeMap<(String, String), (CommitAt, RecordAt, Option<Time>, Option<Time>)>,
+    /// Each import's commit held to what its ask carried.
+    imported: BTreeSet<CommitAt>,
 }
 
 impl Invariant for CommitTimeMovesOnlyForward {
@@ -268,6 +300,15 @@ impl Invariant for CommitTimeMovesOnlyForward {
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.look(None, seen)?;
+        let judged = self.judged.try_borrow().map_err(|_| self.broken(in_use()))?;
+        if let Some(((actor, key), ((_, position), (set, id), ..))) = judged.importing.iter().next() {
+            return Err(self.broken(format!(
+                "{actor}: the import of {} {id:?} at {position} under the key {key:?}, which no ask the client finished \
+                 carried",
+                set.as_str()
+            )));
+        }
+        drop(judged);
         self.walked.none_left().map_err(|what| self.broken(what))
     }
     fn counted(&self) -> Option<String> {
@@ -290,6 +331,10 @@ impl Invariant for CommitTimeMovesOnlyForward {
             (
                 "records' stamps held to their commit's time",
                 count(judged.stamped.len()),
+            ),
+            (
+                "imports' stamps held to the times their asks carried",
+                count(judged.imported.len()),
             ),
         ]
     }
@@ -328,7 +373,39 @@ impl CommitTimeMovesOnlyForward {
                     }
                     return Ok(());
                 };
-                for record in commit.written.iter().filter(|record| declares(app, &record.record)) {
+                let imports = imports(app, commit);
+                for (place, record) in commit.written.iter().enumerate() {
+                    if !declares(app, &record.record) {
+                        continue;
+                    }
+                    let named = (record.record.clone(), record.id.clone());
+                    if imports && place == 0 && !one.before.written.contains_key(&named) {
+                        // An import's own record carries the times its caller sent, none after the commit's own:
+                        // first move, then last, at or before the commit. Which times those were, its ask says.
+                        let (created, updated) =
+                            (time_stamp(record, Stamp::Created), time_stamp(record, Stamp::Updated));
+                        let in_order = matches!((&created, &updated), (Some(created), Some(updated))
+                            if created <= updated && *updated <= commit.commit_time);
+                        if !in_order {
+                            return Err(format!(
+                                "{} on node {}: the import at {} at time {} ms wrote {} {:?} with created {created:?} \
+                                 and updated {updated:?}",
+                                one.actor,
+                                one.node,
+                                commit.position,
+                                commit.commit_time.0.to_decimal(),
+                                record.record.as_str(),
+                                record.id
+                            ));
+                        }
+                        if let CommitKey::Caller(key) = &commit.key {
+                            judged
+                                .importing
+                                .entry((one.actor.to_owned(), key.clone()))
+                                .or_insert_with(|| (at.clone(), named, created, updated));
+                        }
+                        continue;
+                    }
                     // Where the log starts at position 0, it holds when the record was made: by this commit, or by the
                     // first earlier one that wrote it.
                     let made = one.before.from_the_start.then(|| {
@@ -352,8 +429,96 @@ impl CommitTimeMovesOnlyForward {
                 }
                 Ok(())
             })
-            .map_err(|what| self.broken(what))
+            .map_err(|what| self.broken(what))?;
+        // What each import's ask carried, from the asks finished since the last look, and each import's commit held to
+        // it exactly: its created stamp the first move time it was sent, its updated stamp the last.
+        let heard = seen.heard();
+        for one in heard.get(judged.heard..).unwrap_or_default() {
+            let Some(asked) = request_of(&one.body) else {
+                continue;
+            };
+            let input = |name: &str| {
+                asked
+                    .input
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value.clone())
+            };
+            if let (Some(first), Some(entered), Some(last)) =
+                (input(IMPORT_FIRST_AT), input(IMPORT_ENTERED_AT), input(IMPORT_LAST_AT))
+            {
+                judged
+                    .carried
+                    .insert((one.actor.clone(), asked.key), (first, entered, last));
+            }
+        }
+        judged.heard = heard.len();
+        let held: Vec<(String, String)> = judged
+            .importing
+            .keys()
+            .filter(|at| judged.carried.contains_key(*at))
+            .cloned()
+            .collect();
+        for at in held {
+            let (Some((commit, (set, id), created, updated)), Some((first, entered, last))) =
+                (judged.importing.remove(&at), judged.carried.get(&at).cloned())
+            else {
+                continue;
+            };
+            let carried = |stamp: &Option<Time>, sent: &Value| matches!((stamp, sent_time(sent)), (Some(stamp), Some(sent)) if *stamp == sent);
+            // Its status was entered between its first move and its last (the stamps' own order, and the last at or
+            // before the commit's time, held when the log showed the commit).
+            let entered_between = matches!((sent_time(&entered), &created, &updated), (Some(entered), Some(created), Some(updated))
+                if *created <= entered && entered <= *updated);
+            if !carried(&created, &first) || !carried(&updated, &last) || !entered_between {
+                return Err(self.broken(format!(
+                    "{}: the import at {} under the key {:?} brought in {} {id:?} with created {created:?} and updated \
+                     {updated:?}, where its ask carried first move {first:?}, entry {entered:?} and last move {last:?}",
+                    at.0,
+                    commit.1,
+                    at.1,
+                    set.as_str()
+                )));
+            }
+            judged.imported.insert(commit);
+        }
+        Ok(())
     }
+}
+
+/// The inputs an import action carries its record's first and last move times in (S-EVOLVE-05), as the one loader
+/// requires every import action to declare them.
+/// A time as an ask's body carried it: a request's JSON holds a time as its number of milliseconds, which reads back as
+/// a whole number before its schema types it.
+fn sent_time(sent: &Value) -> Option<Time> {
+    match sent {
+        Value::Time(time) => Some(time.clone()),
+        Value::Int(millis) => Some(Time(millis.clone())),
+        _ => None,
+    }
+}
+
+const IMPORT_FIRST_AT: &str = "first_at";
+const IMPORT_LAST_AT: &str = "last_at";
+const IMPORT_ENTERED_AT: &str = "entered_at";
+
+/// The commit's action is its record's import action, by the bundle it ran under.
+fn imports(app: &App, commit: &CommitRecord) -> bool {
+    let own = commit.written.first();
+    app.actions.iter().any(|action| {
+        action.name == commit.action
+            && own.is_some_and(|own| own.record == action.record)
+            && matches!(action.sources, Sources::Imported)
+    })
+}
+
+/// The time a record a commit wrote holds as this stamp, if it holds one.
+fn time_stamp(record: &WrittenRecord, which: Stamp) -> Option<Time> {
+    let name = which.name();
+    record.fields.iter().find_map(|(field, value)| match value {
+        Value::Time(time) if *field == name => Some(time.clone()),
+        _ => None,
+    })
 }
 
 /// A record a commit wrote carries the commit's time as its `updated` stamp, and, where its log shows when it was made,
@@ -502,7 +667,10 @@ impl RecordsBeginWithTheirFirstMove {
                     let held = one.before.written.contains_key(&named);
                     let own = place == 0;
                     if held {
-                        if own && action.is_some_and(|action| matches!(action.sources, Sources::Absent)) {
+                        if own
+                            && action
+                                .is_some_and(|action| matches!(action.sources, Sources::Absent | Sources::Imported))
+                        {
                             return Err(said(format!(
                                 "an initial action of {}, committed onto {:?}, which an earlier commit of this log \
                                  already wrote",
@@ -513,8 +681,10 @@ impl RecordsBeginWithTheirFirstMove {
                         continue;
                     }
                     let begins = action.is_some_and(|action| {
-                        (own && matches!(action.sources, Sources::Absent | Sources::Opening(_)))
-                            || spawns(action, &record.record)
+                        (own && matches!(
+                            action.sources,
+                            Sources::Absent | Sources::Imported | Sources::Opening(_)
+                        )) || spawns(action, &record.record)
                     });
                     if !begins {
                         let how = match (action, own) {
@@ -529,7 +699,8 @@ impl RecordsBeginWithTheirFirstMove {
                         )));
                     }
                     judged.begun.insert((at.clone(), named));
-                    if own && action.is_some_and(|action| matches!(action.sources, Sources::Absent)) {
+                    if own && action.is_some_and(|action| matches!(action.sources, Sources::Absent | Sources::Imported))
+                    {
                         judged.initial.insert(at.clone());
                     }
                 }
