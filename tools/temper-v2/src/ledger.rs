@@ -8,6 +8,7 @@ use crate::dst::{self, DstLine, twice_first_in};
 use crate::json::quote;
 use crate::plant::{self, PlantLine};
 use crate::push;
+use crate::scenario_code::{self, scenario_code};
 use crate::source::{attributes, is_plain_name, scan, source_files};
 use crate::structure;
 use crate::{
@@ -191,8 +192,9 @@ impl Red {
 
 /// The rule of red, at the push (focus, t-v2-red-rule-at-push): a scenario outside the suite claims only by its own
 /// red, a `RED.md` line or a plant (docs/VERIFICATION.md, "Red before green"), and a `RED.md` line counts only while
-/// the scenario's file is byte for byte what it was at the red's commit (`red_before`). A scenario whose every `RED.md`
-/// line names a commit where its file was other than it is now, or held no such file, and that no plant at the tip
+/// the scenario's code in its file (`scenario_code`: its function and what of that file it reaches) is what it was at
+/// the red's commit (`red_before`). A scenario whose every `RED.md` line names a commit where its code was other than
+/// it is now, or where its file was not, and that no plant at the tip
 /// stands against, has a row that stays unmet whatever its seeds say, which until now nothing said. Each is a broken
 /// rule here, naming the file, the reds' commits and the tip, so the change that moved the file records the red again
 /// at a commit where the file is what it is now, or adds a plant that turns it red. A scenario none of whose IDs is
@@ -230,12 +232,11 @@ fn reds_that_count_for_nothing(root: &Path, tree: &Tree, decls: &[Decl]) -> Vec<
         {
             continue;
         }
-        let now = tree.read(root, &decl.file);
-        // A read at a commit comes through `git`, which trims what it prints, and the work tree's does not, so both
-        // are compared trimmed: a file that ends in a newline is otherwise never what it was at any commit.
+        let code = |text: Option<String>| text.map(|text| scenario_code(&text, &decl.check));
+        let now = code(tree.read(root, &decl.file));
         let as_it_is = |red: &Red| {
-            let then = Tree::At(red.commit.clone()).read(root, &decl.file);
-            then.is_some() && then.as_deref().map(str::trim) == now.as_deref().map(str::trim)
+            let then = code(Tree::At(red.commit.clone()).read(root, &decl.file));
+            then.is_some() && then == now
         };
         if of_it.iter().any(as_it_is) {
             continue;
@@ -245,9 +246,9 @@ fn reds_that_count_for_nothing(root: &Path, tree: &Tree, decls: &[Decl]) -> Vec<
             .map(|red| &red.commit[..red.commit.len().min(10)])
             .collect();
         broken.push(format!(
-            "{}: no red of {} counts: the file at the tip, {tip}, is not what it was at any red's commit ({}), so its \
-             row stays unmet; record its red again at a commit whose {} is the tip's, or add a plant that turns it \
-             red",
+            "{}: no red of {} counts: its code at the tip, {tip}, the function and what of its file it reaches, is not \
+             what it was at any red's commit ({}), so its row stays unmet; record its red again at a commit where {} \
+             holds the tip's code of it, or add a plant that turns it red",
             decl.file,
             decl.check,
             commits.join(", "),
@@ -564,6 +565,8 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(findings_numbered_twice(&tree.read(&root, FINDINGS).unwrap_or_default()));
     let (number_cases, broken_numbers) = finding_number_cases();
     broken.extend(broken_numbers);
+    let (code_cases, broken_code) = scenario_code::cases();
+    broken.extend(broken_code);
 
     for line in &broken {
         println!("ledger-check: {line}");
@@ -573,7 +576,8 @@ pub fn check_cmd() -> Result<bool> {
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
              count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
              runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
-             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers)",
+             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers, {code_cases} of a \
+             scenario's code)",
             ids.len(),
             decls.len(),
             red_cases.ran
@@ -815,6 +819,31 @@ const JUDGING_LIST: &str = "scenarios/suite/mod.rs";
 const DEEPER_RUST: &str = "scenarios/area/deeper/helper.rs";
 const CODE_FILE: &str = "crates/code/src/lib.rs";
 const EDITED: &str = "fn scenario() { edited(); }\n";
+/// The scenario `it` in its own file, with a helper it calls and a sibling it does not.
+const WITH_IT: &str = "fn helper() { thing(); }\npub fn it() { helper(); }\npub fn sibling() { other(); }\n";
+/// Edits of `WITH_IT` after its red, each (what, (from, to)) and whether its red still counts.
+const OWN_CODE_EDITS: [(&str, (&str, &str), bool); 4] = [
+    (
+        "a sibling scenario in its file changes",
+        ("other();", "other(1);"),
+        true,
+    ),
+    (
+        "a function is added to its file",
+        ("pub fn sibling", "fn added() {}\npub fn sibling"),
+        true,
+    ),
+    (
+        "its own function's body changes",
+        ("pub fn it() { helper(); }", "pub fn it() { helper(); helper(); }"),
+        false,
+    ),
+    (
+        "a helper of its file it calls changes",
+        ("thing();", "thing(1);"),
+        false,
+    ),
+];
 const EDITED_AGAIN: &str = "fn scenario() { edited(); again(); }\n";
 const RUST: &str = "fn one() {}\nfn two() {}\n";
 const WORDS: &str = "some words\nmore words\n";
@@ -1052,6 +1081,7 @@ impl RedCases {
                 twice_first: None,
                 stale: RefCell::new(HashMap::new()),
                 tip_plants: RefCell::new(None),
+                codes: RefCell::new(HashMap::new()),
             },
             made: 0,
             ran: 0,
@@ -1819,7 +1849,7 @@ fn red_cases() -> Result<RedCases> {
     cases.expect("an edit's new red is no ancestor of its green", false)?;
 
     // The rule's second form (`History::plant_red`): with no RED.md line, a plant at the tip caught against the
-    // scenario at a commit where its file is the tip's is its red; a miss, or a catch on another form of its file, is
+    // scenario at a commit where its code is the tip's is its red; a miss, or a catch on another form of its code, is
     // none.
     cases.back_to(&said_red)?;
     let plant = "check: it\nline: it failed\n\ndiff --git a/x b/x\n";
@@ -1865,6 +1895,20 @@ fn red_cases() -> Result<RedCases> {
         "its file changed after its red, and its plant was deleted",
         (true, false),
     )?;
+
+    // A scenario is judged by its code in its file (`scenario_code`, W-ledger-file-granularity), not the whole file:
+    // with `fn it` in it, a change to a sibling scenario keeps its red counting and unnamed by the push rule, and a
+    // change to its own body, or to a helper of its file it calls, voids its red as a change to the file did.
+    for (what, edit, counts) in OWN_CODE_EDITS {
+        cases.back_to(&said_red)?;
+        cases.commit(&[("promises/routes.txt", "S-X-01 dst\n")])?;
+        cases.red(&[(OWN_FILE, WITH_IT)])?;
+        cases.builds()?;
+        cases.expect("its function is in its file and nothing changes", true)?;
+        cases.passes(&[(OWN_FILE, &WITH_IT.replacen(edit.0, edit.1, 1))])?;
+        cases.expect(what, counts)?;
+        cases.expect_named(what, (!counts, false))?;
+    }
 
     cases.history.seeds_needed = 200;
     for (what, asked, ran, counts, twice_only_on) in SAMPLE_AT_GREEN {
@@ -2009,6 +2053,8 @@ struct History {
     stale: RefCell<HashMap<String, bool>>,
     /// The plants in `plants/` at the tip they were read at, for `plant_red`.
     tip_plants: RefCell<Option<(String, Vec<plant::Plant>)>>,
+    /// Each scenario's code (`scenario_code`) by its name and the blob of its file it was read from, for `same_code`.
+    codes: RefCell<HashMap<(String, String), String>>,
 }
 
 fn records_by_commit(state: &Path) -> HashMap<String, Vec<Record>> {
@@ -2136,6 +2182,7 @@ impl History {
             twice_first: at_main.read(root, "checks/60-dst").as_deref().and_then(twice_first_in),
             stale: RefCell::new(HashMap::new()),
             tip_plants: RefCell::new(None),
+            codes: RefCell::new(HashMap::new()),
         })
     }
 
@@ -2259,7 +2306,7 @@ impl History {
         let as_it_stands = |c: &String| {
             self.commits
                 .first()
-                .is_some_and(|tip| self.same_file(&decl.file, c, tip))
+                .is_some_and(|tip| self.same_code(name, &decl.file, c, tip))
         };
         let mut passes = self.commits.iter().rev().filter(|c| self.passed_at(name, c));
         let green = passes.find(|c| as_it_stands(c));
@@ -2307,14 +2354,15 @@ impl History {
         let mut reds = reds.filter(|red| red.scenario == name && self.seen_failing(red) && passes_now(red.seed));
         reds.find_map(|red| {
             let before = red.commit != green && is_ancestor(&self.root, &red.commit, green);
-            let same =
-                before && self.same_scenario(name, file, &red.commit, green) && self.same_file(file, &red.commit, tip);
+            let same = before
+                && self.same_scenario(name, file, &red.commit, green)
+                && self.same_code(name, file, &red.commit, tip);
             (same && self.code_changed(&red.commit, green)).then(|| red.commit.clone())
         })
     }
 
     fn same_scenario(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
-        if !self.same_file(file, from, to) {
+        if !self.same_code(name, file, from, to) {
             return false;
         }
         let args = ["diff", "--name-status", "--no-renames", from, to, "--"];
@@ -2333,6 +2381,9 @@ impl History {
         };
         changed.chunks(2).all(|change| {
             let [status, path] = change else { return false };
+            if path == file {
+                return true;
+            }
             let manifest = path.ends_with("/Cargo.toml");
             let elsewhere = !in_folder(path, &own) && !path.starts_with(SCENARIO_CRATE);
             status == "A"
@@ -2383,14 +2434,31 @@ impl History {
         Some(reached)
     }
 
-    fn same_file(&self, file: &str, from: &str, to: &str) -> bool {
+    /// Whether the scenario `name`'s code in its file (`scenario_code`) is the same at `from` and `to`, the file being
+    /// at both: the rule of red's test of a scenario unchanged (W-ledger-file-granularity).
+    fn same_code(&self, name: &str, file: &str, from: &str, to: &str) -> bool {
         let blob = |commit: &str| {
             git_opt(
                 &self.root,
                 &["rev-parse", "--verify", "--quiet", &format!("{commit}:{file}")],
             )
         };
-        blob(from).is_some() && blob(from) == blob(to)
+        let (Some(at_from), Some(at_to)) = (blob(from), blob(to)) else {
+            return false;
+        };
+        at_from == at_to || matches!((self.code(name, &at_from), self.code(name, &at_to)), (Some(a), Some(b)) if a == b)
+    }
+
+    /// The scenario `name`'s code in the file blob `blob`, read once.
+    fn code(&self, name: &str, blob: &str) -> Option<String> {
+        let key = (name.to_string(), blob.to_string());
+        if let Some(code) = self.codes.borrow().get(&key) {
+            return Some(code.clone());
+        }
+        let text = git_raw(&self.root, &["cat-file", "blob", blob]).ok()?;
+        let code = scenario_code(&text, name);
+        self.codes.borrow_mut().insert(key, code.clone());
+        Some(code)
     }
 
     fn speaks_for_another(&self, name: &str, path: &str, commit: &str) -> bool {
@@ -2420,7 +2488,7 @@ impl History {
 
     /// A scenario's red as a plant (the rule of red's second form, docs/VERIFICATION.md "Red before green"): a plant
     /// in `plants/` at the tip whose check is the scenario, caught on its line by a run nothing it reads has changed
-    /// since, at a commit where the scenario's file is the tip's. It shows the scenario fails on the bug it is there to
+    /// since, at a commit where the scenario's code (`scenario_code`) is the tip's. It shows the scenario fails on the bug it is there to
     /// catch, on the code as it stands, which is what a `RED.md` line shows of the code before it.
     fn plant_red(&self, name: &str, file: &str) -> Option<String> {
         let tip = self.commits.first()?;
@@ -2434,7 +2502,7 @@ impl History {
         of_it.find_map(|p| {
             let state = self.plant(p);
             let at = state.commit.as_deref().filter(|_| state.caught())?;
-            self.same_file(file, at, tip)
+            self.same_code(name, file, at, tip)
                 .then(|| format!("plants/{}/{}", p.id, p.name))
         })
     }

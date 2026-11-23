@@ -5,6 +5,7 @@ mod kept;
 mod ledger;
 mod plant;
 mod push;
+mod scenario_code;
 mod source;
 mod structure;
 mod toml;
