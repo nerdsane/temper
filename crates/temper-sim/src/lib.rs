@@ -2698,13 +2698,18 @@ impl<M: MakesMachine> Sim<M> {
         for (key, bytes) in &sim.options.preloaded {
             sim.cluster.preload(key, bytes);
         }
-        for step in recording::preloaded(&sim.cluster) {
+        for (step, rows) in recording::preloaded(&sim.cluster) {
             if sim.options.keep_log {
                 sim.log.push(protocol_log::line_of(&step));
             }
             sim.protocol
                 .take_step(&step)
                 .map_err(|illegal| sim.failure(illegal.to_string()))?;
+            if let ProtocolStep::Preloaded { actor, .. } = &step {
+                sim.assertions
+                    .hear_preloaded(actor, &rows)
+                    .map_err(|broken| sim.failure(broken))?;
+            }
         }
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();

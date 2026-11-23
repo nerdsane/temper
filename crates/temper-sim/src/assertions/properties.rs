@@ -22,6 +22,9 @@ pub enum Sighting<'a> {
         writes: &'a [&'a str],
         pairs: &'a [&'a str],
     },
+    /// Before any node booted, this actor's stored database held these writes: a run before this one's
+    /// commits made them, so a restore may give them back.
+    Preloaded { actor: &'a str, writes: &'a [&'a str] },
     /// A caller sent this request. A rig shows this before any handler starts on it.
     Called { actor: &'a str, request: &'a [u8] },
     /// A run's transaction is about to commit on a node. The actor's database will then hold `writes`, of
@@ -229,6 +232,9 @@ impl Shown {
             }
             Sighting::Called { actor, request } => {
                 self.called.insert((actor.to_owned(), request.to_vec()));
+            }
+            Sighting::Preloaded { actor, writes } => {
+                self.made.entry(actor.to_owned()).or_default().extend(owned(writes));
             }
             Sighting::Committing {
                 node,
