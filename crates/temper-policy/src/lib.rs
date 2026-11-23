@@ -154,6 +154,13 @@ fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
     of_each.collect()
 }
 
+/// Counts of Cedar authorizer calls and policy evaluations made while answering a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EvalCount {
+    pub authorizer_calls: u64,
+    pub statement_evaluations: u64,
+}
+
 #[derive(Debug)]
 pub struct CedarDoor {
     compiled: Result<Compiled, Undecided>,
@@ -297,6 +304,16 @@ impl CedarDoor {
         }
     }
 
+    /// Same answer as [`PolicyDoor::readable`], paired with the Cedar evaluation counts it took.
+    pub fn readable_counted(&self, request: &ReadRequest) -> (ReadAnswer, EvalCount) {
+        let mut count = EvalCount::default();
+        let answer = match self.fields_readable(request, &mut count) {
+            Ok(fields) => ReadAnswer::Fields(fields),
+            Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
+        };
+        (answer, count)
+    }
+
     fn afford(&self, work: u64) -> Result<(), Undecided> {
         POLICY_WORK.within(Count(work))?;
         if work > self.budget.0 {
@@ -324,7 +341,8 @@ impl CedarDoor {
         let (action, resource) = entities(&compiled.types);
         self.afford(compiled.work(&action, values))?;
         let (principal, context, held) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        reached(compiled, (principal, action, resource), context, &held)
+        let mut count = EvalCount::default();
+        reached(compiled, (principal, action, resource), context, &held, &mut count)
     }
 
     fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
@@ -360,8 +378,8 @@ impl CedarDoor {
         Ok(reached.allowed || (own_key && compiled.decided_by(&reached) == DecidedBy::NoStatement))
     }
 
-    fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {
-        let each = self.reach_each_field(request)?;
+    fn fields_readable(&self, request: &ReadRequest, count: &mut EvalCount) -> Result<Vec<Name>, Undecided> {
+        let each = self.reach_each_field(request, count)?;
         Ok(each
             .into_iter()
             .filter(|(_, reached)| reached.allowed)
@@ -369,7 +387,11 @@ impl CedarDoor {
             .collect())
     }
 
-    fn reach_each_field(&self, request: &ReadRequest) -> Result<Vec<(Name, Reached)>, Undecided> {
+    fn reach_each_field(
+        &self,
+        request: &ReadRequest,
+        count: &mut EvalCount,
+    ) -> Result<Vec<(Name, Reached)>, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             resource: Some(&request.resource),
@@ -394,14 +416,18 @@ impl CedarDoor {
         let mut each = Vec::new();
         for (field, read) in reads {
             let parts = (principal.clone(), read, resource.clone());
-            each.push((field.clone(), reached(compiled, parts, context.clone(), &entities)?));
+            each.push((
+                field.clone(),
+                reached(compiled, parts, context.clone(), &entities, count)?,
+            ));
         }
         Ok(each)
     }
 
     fn read_decision(&self, request: &ReadRequest) -> Result<DecidedBy, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
-        let each = self.reach_each_field(request)?;
+        let mut count = EvalCount::default();
+        let each = self.reach_each_field(request, &mut count)?;
         if each.iter().any(|(_, reached)| reached.allowed) {
             return Ok(DecidedBy::Permit);
         }
@@ -423,10 +449,14 @@ fn reached(
     (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
     context: cedar::Context,
     entities: &Entities,
+    count: &mut EvalCount,
 ) -> Result<Reached, Undecided> {
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
+    let set_size = u64::try_from(compiled.set.policies().count()).unwrap_or(u64::MAX);
+    count.authorizer_calls = count.authorizer_calls.saturating_add(1);
+    count.statement_evaluations = count.statement_evaluations.saturating_add(set_size);
     let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
     let failed = response
         .diagnostics
@@ -443,6 +473,8 @@ fn reached(
             forbids: Vec::new(),
         },
         Decision::Deny => {
+            count.authorizer_calls = count.authorizer_calls.saturating_add(1);
+            count.statement_evaluations = count.statement_evaluations.saturating_add(set_size);
             let core = authorizer.is_authorized_core(request, &compiled.set, entities);
             let holds_a_permit = core
                 .definitely_satisfied()
@@ -507,10 +539,7 @@ impl PolicyDoor for CedarDoor {
     }
 
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
-        match self.fields_readable(request) {
-            Ok(fields) => ReadAnswer::Fields(fields),
-            Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
-        }
+        self.readable_counted(request).0
     }
 
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
