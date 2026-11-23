@@ -1253,6 +1253,136 @@ fn an_entry_found_again_backs_off_doubling_to_its_cap_and_does_not_count_against
 }
 
 #[test]
+fn a_failed_first_wake_retries_on_the_next_scan_even_when_that_listing_answers_faster() {
+    let mut r = Rig::scanner();
+    let start = r.now;
+    let stuck = other_key("stuck", start);
+    let renew_at = |r: &mut Rig, at: u64| -> Vec<(RequestId, Operation)> {
+        let effects = r.at(at);
+        let mut listed = vec![];
+        for (id, op) in sends(&effects) {
+            if op.key() == SCANNER_KEY {
+                let record = ScannerRecord {
+                    holder: ME,
+                    expires_ms: at + 1,
+                };
+                let bytes = serde_json::to_vec(&record).unwrap();
+                let write = r.answer(
+                    id,
+                    Response::Found {
+                        etag: "\"t\"".into(),
+                        bytes,
+                    },
+                );
+                let write = sends(&write)[0].0;
+                assert!(r.answer(write, stored()).is_empty());
+            } else {
+                listed.push((id, op));
+            }
+        }
+        listed
+    };
+    let step_to_scan = |r: &mut Rig, from: u64, scan_at: u64| -> RequestId {
+        let mut t = from + 20_000;
+        while t < scan_at {
+            assert!(renew_at(r, t).is_empty(), "no scan at {t}");
+            t += 20_000;
+        }
+        let listed = renew_at(r, scan_at);
+        assert_eq!(listed.len(), 1, "expected one scan at {scan_at}");
+        listed[0].0
+    };
+
+    // Scan 1 starts at start + 60s and its listing answers 350 ms later (simulating bucket latency).
+    let s1 = start + 60_000;
+    let list1 = step_to_scan(&mut r, start, s1);
+    r.now = s1 + 350;
+    assert_eq!(
+        wakes(&r.answer(list1, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck.clone()],
+        "first scan sends the first wake"
+    );
+
+    // Scan 2 starts one scan period later (s1 + 60s) and its listing answers 300 ms sooner (50 ms).
+    // The failed first wake must be retried on this scan, not skipped for a whole extra scan.
+    let s2 = s1 + 60_000;
+    let list2 = step_to_scan(&mut r, s1, s2);
+    r.now = s2 + 50;
+    assert_eq!(
+        wakes(&r.answer(list2, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck.clone()],
+        "failed first wake must retry on the next scan even when its listing answers faster"
+    );
+
+    // Repeated failures still back off exponentially (120s, 240s, 480s, capped at 600s) with no busy loop.
+    let s3 = s2 + 60_000;
+    let list3 = step_to_scan(&mut r, s2, s3);
+    r.now = s3 + 50;
+    assert!(
+        wakes(&r.answer(list3, listing(std::slice::from_ref(&stuck)))).is_empty(),
+        "second failure must back off to 120 s (skip scan 3)"
+    );
+
+    let s4 = s2 + 120_000;
+    let list4 = step_to_scan(&mut r, s3, s4);
+    r.now = s4 + 10;
+    assert_eq!(
+        wakes(&r.answer(list4, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck.clone()],
+        "retry lands after 120 s even when listing answers faster"
+    );
+
+    for skip in 1..4 {
+        let sk = s4 + skip * 60_000;
+        let list = step_to_scan(&mut r, s4 + (skip - 1) * 60_000, sk);
+        r.now = sk + 10;
+        assert!(
+            wakes(&r.answer(list, listing(std::slice::from_ref(&stuck)))).is_empty(),
+            "must stay backed off during 240 s wait (skip {skip})"
+        );
+    }
+    let s8 = s4 + 240_000;
+    let list8 = step_to_scan(&mut r, s4 + 180_000, s8);
+    r.now = s8 + 5;
+    assert_eq!(
+        wakes(&r.answer(list8, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck],
+        "retry lands after 240 s"
+    );
+    assert!(r.core.validate().is_ok());
+}
+
+#[test]
+fn a_listing_past_its_scan_period_does_not_immediately_rewake() {
+    let mut r = Rig::scanner();
+    let start = r.now;
+    let stuck = other_key("stuck", start);
+    let list1 = sends(&r.step(Event::ScanNow))[0].0;
+    // The listing takes 65 s, past its 60 s scan period, so the next scan is due at once.
+    r.now = start + 65_000;
+    assert_eq!(
+        wakes(&r.answer(list1, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck.clone()]
+    );
+    // An immediate next scan 10 ms later must not re-wake an entry that was just woken.
+    let list2 = sends(&r.step(Event::ScanNow))[0].0;
+    r.now = start + 65_010;
+    assert!(
+        wakes(&r.answer(list2, listing(std::slice::from_ref(&stuck)))).is_empty(),
+        "an entry just woken by a slow listing must not immediately re-wake"
+    );
+    // One full scan period later (125 s), it retries.
+    r.now = start + 125_000;
+    let list3 = sends(&r.step(Event::ScanNow))[0].0;
+    r.now = start + 125_005;
+    assert_eq!(
+        wakes(&r.answer(list3, listing(std::slice::from_ref(&stuck)))),
+        vec![stuck]
+    );
+    assert!(r.core.validate().is_ok());
+}
+
+#[test]
 fn an_entry_gone_from_the_bucket_is_forgotten() {
     let mut r = Rig::scanner();
     r.now = NINE;

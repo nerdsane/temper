@@ -234,3 +234,76 @@ fn a_load_that_fails_ends_the_wake_and_answers_its_sender() {
     assert!(!c.wake_entries().is_empty(), "the entry stays");
     no_step_carried_a_wake(&c);
 }
+
+/// Finding 280: when the first due scan's listing takes longer than the next scan's, a failed
+/// first wake must still be retried on the next scan (within one scan period, not two).
+#[test]
+fn a_failed_first_wake_fires_within_one_scan_even_when_its_listing_was_slow() {
+    let tuning = ExecTuning {
+        idle_ms: 2_000,
+        ..ExecTuning::default()
+    };
+    let mut c = cluster(&[1, 2], tuning);
+    send_routed(&mut c, 2, A, 1, vec![set_timer("t", 5 * MINUTE_MS, 0, 11)]).unwrap();
+    settle(&mut c).unwrap();
+    pass(&mut c, 10_000).unwrap();
+    assert!(c.activation(2, A).is_none(), "idle, so unloaded");
+    let wake_list_ids = |c: &Cluster| -> Vec<temperd_dst::IoId> {
+        c.operations()
+            .filter_map(|(id, op, answered)| {
+                (!answered
+                    && matches!(
+                        op,
+                        temperd_ownership::store::Operation::List { prefix, .. } if prefix == "wake/"
+                    ))
+                .then_some(id)
+            })
+            .collect()
+    };
+    let mut lost = false;
+    for _ in 0..500 {
+        c.step(Step::Advance(1_000)).unwrap();
+        for node in [1, 2] {
+            c.step(Step::Timer(node)).unwrap();
+        }
+        // Hold every wake/ listing before it is answered so the first due scan takes 350 ms,
+        // longer than the next scan's listing (0 ms).
+        let lists = wake_list_ids(&c);
+        if !lists.is_empty() {
+            settle_with(&mut c, |_, s| {
+                !matches!(s, Step::Apply(id) if lists.contains(id))
+                    && !matches!(s, Step::NetCarry(_))
+            })
+            .unwrap();
+            c.step(Step::Advance(350)).unwrap();
+        }
+        settle_with(&mut c, |_, s| !matches!(s, Step::NetCarry(_))).unwrap();
+        if !c.net.frames.is_empty() {
+            c.step(Step::NetBreak(1, 2)).unwrap();
+            for step in c.net_fault_steps() {
+                if matches!(step, Step::NetLose(_)) {
+                    c.step(step).unwrap();
+                }
+            }
+            lost = true;
+            break;
+        }
+        settle(&mut c).unwrap();
+    }
+    assert!(lost, "no wake went out");
+    assert!(
+        c.coverage
+            .contains("a wake sent through the router was lost")
+    );
+    // Align back to the 1 s tick grid so `pass` (which steps in 1 s ticks) wakes the scanner
+    // right at `s1 + 60_000` (as production's `next_wakeup_ms()` does), rather than 350 ms late.
+    c.step(Step::Advance(1_000 - 350)).unwrap();
+    // One scan period (60 s) plus 10 s margin, well under two scans (120 s).
+    pass(&mut c, MINUTE_MS + 10_000).unwrap();
+    assert_eq!(
+        fired_on(&c, A, 11),
+        vec![2],
+        "failed first wake did not retry and fire within one scan"
+    );
+    no_step_carried_a_wake(&c);
+}
