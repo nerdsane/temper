@@ -3811,9 +3811,12 @@ impl<M: MakesMachine> Sim<M> {
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
         // A destination armed to answer late answers on time from here, as quiet draws no fault: an answer already
-        // late on its way still comes when it was due.
+        // late on its way still comes when it was due. The outside world's own seeded failures end with the rest: left
+        // on, one step in 96 still failed, so a reply of a few KiB, read in pieces of up to 64 bytes, failed about half
+        // the time, and nothing that crossed it could be seen to end.
         if let Some(outside) = &self.options.outside {
             outside.world.answer_late(None);
+            outside.world.end_seeded_faults();
         }
         for (_, step) in std::mem::take(&mut self.later) {
             self.take(step, scenario)?;

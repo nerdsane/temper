@@ -288,7 +288,6 @@ impl Outside {
         }
     }
 
-    /// Steps stop failing by the seed, so what a far side does is only what a scenario scripted.
     /// The next answer any destination gives comes this many ms late, or none does from now on.
     pub fn answer_late(&self, late: Option<u64>) {
         let mut state = self.state();
@@ -308,6 +307,8 @@ impl Outside {
         self.state().late_answers.clone()
     }
 
+    /// Steps stop failing by the seed, so what a far side does is only what a scenario scripted: a held start's, until
+    /// its faults begin, and a quiet run's from then on.
     pub fn end_seeded_faults(&self) {
         self.state().seeded_faults = false;
     }
