@@ -152,7 +152,15 @@ be caught up (seed 118: the index fed and folded each lapse; box c70p1zcu4irup1z
 m9suprsykx6adctdfdz4f, `lists_match_single_reads` passes 198 of the 200 seeds (main 8ac7f5c1a6: 191; seeds 54, 76, 97,
 100, 107, 118, 121, 126 and 186 now pass) and fails 38 and 154, each by `door_holds` at the run's end: a judge's read of a
 wait's log on node 2 met a disk I/O error and that copy was never read again, the class scenarios/suite/RED.md holds for
-Sesh (commits storm seeds 30, 48, 50 and 116), which this scenario's new schedule moved those seeds onto. The plant
+Sesh (commits storm seeds 30, 48, 50 and 116), which this scenario's new schedule moved those seeds onto. With the unread guard (v2-host/dst-suite-unread-guard 74d02e4fa2) merged
+on 3b6ce42536, seed 38 passes and 154 still fails by the same line; the guard alone passes 154 (box jr2g9q92qp15wc8crqkb1,
+23 Nov, owner-effect probes on a scratch build). Seed 154's Wait-lw-154-0 on node 2: restored at epoch 5 (step 25394),
+unloaded "deadline elapsed" (28855), a read of node 2's disk failed (29649), restored at epoch 6 (32817), the node
+stopped "lease expired" (35132), failed its start probe three times, and was lost with its disk (35685), with no lease or
+move of node 2 after that to the run's end (72048); node 4 holds the actor from epoch 7 (37368) to epoch 10. Node 2
+never unloaded the copy as "storage failed", so the guard keeps it: the lease-lapse class of commits storm 116, which
+needs-sesh asks of Sesh ("Unread rule, second class"), and the rule proposed there (a copy whose node stopped and whose
+actor another node then holds at a later epoch) would clear it. The plant
 S-READ-02/a-pass-feeds-nothing still waits for all 200; planted by hand at 6f471ca59a's tree (box m9suprsykx6adctdfdz4f),
 12 of seeds 0-29 fail by the list never catching up (1, 3, 4, 6, 11, 14, 16, 19, 20, 21, 24, 29), where the clean tree
 passes all 30.
