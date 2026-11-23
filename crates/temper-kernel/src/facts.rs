@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use temper_ir::errors::InputError;
 use temper_ir::hash::Hash;
 use temper_ir::kinds::policy::AppChange;
-use temper_ir::limits::IDEMPOTENCY_KEY;
+use temper_ir::limits::{IDEMPOTENCY_KEY, is_a_whole_commit_id};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
@@ -307,15 +307,15 @@ pub(crate) struct PinnedSource {
     commit: CommitId,
 }
 
-/// A commit's whole id as git names it, 40 or 64 lower-case hex digits: never a branch, a tag or a short id, which can
-/// move or name more than one commit.
+/// A commit's whole id as git names it, in lower-case hex (`is_a_whole_commit_id`): never a branch, a tag or a short
+/// id, which can move or name more than one commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CommitId(OpaqueId);
 
 impl CommitId {
     fn parse(text: &str) -> Option<Self> {
         let hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
-        if !matches!(text.len(), 40 | 64) || !text.bytes().all(hex) {
+        if !u64::try_from(text.len()).is_ok_and(is_a_whole_commit_id) || !text.bytes().all(hex) {
             return None;
         }
         OpaqueId::parse(text).ok().map(Self)

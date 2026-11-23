@@ -191,22 +191,16 @@ pub struct IndexAsk {
     pub next_before: String,
 }
 
-/// The bytes a cursor names, written as lower-case hex.
+/// The bytes a cursor names, written as lower-case hex, two digits a byte.
 fn cursor_bytes(text: &str) -> Option<Vec<u8>> {
-    if text.is_empty() || text.len().checked_rem(2) != Some(0) {
+    let (pairs, odd) = text.as_bytes().as_chunks::<{ size_of::<u16>() }>();
+    let lower_hex = |letter: u8| letter.is_ascii_digit() || (b'a'..=b'f').contains(&letter);
+    if pairs.is_empty() || !odd.is_empty() || !text.bytes().all(lower_hex) {
         return None;
     }
-    let digit = |letter: u8| match letter {
-        b'0'..=b'9' => letter.checked_sub(b'0'),
-        b'a'..=b'f' => letter.checked_sub(b'a').and_then(|at| at.checked_add(10)),
-        _ => None,
-    };
-    text.as_bytes()
-        .chunks(2)
-        .map(|pair| match pair {
-            [high, low] => Some(digit(*high)?.checked_mul(16)?.checked_add(digit(*low)?)?),
-            _ => None,
-        })
+    pairs
+        .iter()
+        .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).ok()?, 16).ok())
         .collect()
 }
 

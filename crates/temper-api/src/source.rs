@@ -1,4 +1,5 @@
 use temper_ir::hash::bundle_hash;
+use temper_ir::limits::is_a_whole_commit_id;
 
 pub const CLAIMED_BUNDLE_HEADER: &str = "x-temper-claimed-bundle";
 pub const CLAIMED_HASH_DIFFERS: &str = "claimed_hash_differs";
@@ -23,7 +24,7 @@ pub fn names_a_pin(source: &str) -> bool {
         && kind.bytes().all(kind_letter)
         && !locator.is_empty()
         && !path.is_empty()
-        && matches!(id.len(), 40 | 64)
+        && u64::try_from(id.len()).is_ok_and(is_a_whole_commit_id)
         && id.bytes().all(lower_hex)
         && source.bytes().all(|byte| byte.is_ascii_graphic() || byte == b' ')
 }

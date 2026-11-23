@@ -1319,3 +1319,25 @@ const _: [(); 1] = [(); if MESSAGE_COPY_WAIT.value().0 < ACTOR_IDLE_PERIOD.value
 } else {
     0
 }];
+
+/// How long a commit's whole id is as git writes it in SHA-1, its first object format: lower-case hex, two digits
+/// for each byte of the digest. An id cut short, or a branch or a tag, can name more than one commit or move
+/// (decision 190).
+pub const GIT_SHA1_ID: Limit<Bytes> = Limit::new(
+    "the hex id git names a commit by in SHA-1",
+    Bytes(40),
+    Reason::Resource("git writes a SHA-1 object id as forty hex digits, and nothing shorter names one commit for good"),
+);
+
+/// The same in SHA-256, git's other object format.
+pub const GIT_SHA256_ID: Limit<Bytes> = Limit::new(
+    "the hex id git names a commit by in SHA-256",
+    Bytes(64),
+    Reason::Resource("git writes a SHA-256 object id as sixty-four hex digits, and nothing shorter names one commit"),
+);
+
+/// Whether a text this many bytes long can be a commit's whole id, in either of git's object formats.
+#[must_use]
+pub const fn is_a_whole_commit_id(length: u64) -> bool {
+    length == GIT_SHA1_ID.value().0 || length == GIT_SHA256_ID.value().0
+}
