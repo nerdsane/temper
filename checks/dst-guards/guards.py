@@ -131,12 +131,18 @@ QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults"
 # from ready actors, and such a schedule sets up its apps first, as temperd's scripted scenarios set up their actors),
 # and each one's row in fault-free.txt names why.
 HELD_CALLS = {"start_with_faults_held": "faults-held"}
-HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")}
+HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults"),
+           # A cluster the release before left, up again with nothing installed (W-ir17-upgrade-red, 22 November).
+           (f"{SUITE}/storm.rs", "start_upgraded")}
 # Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
 # faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
 # that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
-             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults")},
+             "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults"),
+                              (f"{SUITE}/storm.rs", "start_upgraded")},
+             # The upgrade scenario's (W-ir17-upgrade-red, Sesh and Rita, hub chat, 22 November).
+             "start_upgraded": {("scenarios/upgrade/mod.rs",
+                                 "a_cluster_upgraded_from_the_release_before_serves_its_apps")},
              # Every written schedule's, task t-v2-dst-setup-first (Sesh and Rita, hub chat, 21 November: every
              # schedule sets up before its faults; the install path under faults is the installs storm's).
              "start_set_up_before_the_faults": {(f"{SUITE}/grants_cut_off.rs", "scheduled"),
@@ -186,7 +192,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
 # begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
 HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
-              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"]}
+              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"],
+              (f"{SUITE}/storm.rs", "start_upgraded"): ["start_with_faults_held", "begin_faults"]}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",

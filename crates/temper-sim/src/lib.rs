@@ -533,6 +533,9 @@ pub struct Options {
     pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// Where each node's program finds a bundle it was not started with.
     pub store: Option<BundleStore>,
+    /// What the bucket holds before any node boots, by key: what a cluster an earlier release ran left there, as a
+    /// cluster upgraded in place finds it (S-EVOLVE-04). Empty by default.
+    pub preloaded: Vec<(String, Vec<u8>)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The names this cluster's own API answers under, as its operator gives each node them (serve's `--api-name`), each
@@ -655,6 +658,7 @@ impl Default for Options {
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
+            preloaded: vec![],
             store: None,
             operator: OperatorConfig::default(),
             api_names: vec![],
@@ -2692,6 +2696,9 @@ impl<M: MakesMachine> Sim<M> {
             drawn_now: None,
             switched_off: None,
         };
+        for (key, bytes) in &sim.options.preloaded {
+            sim.cluster.preload(key, bytes);
+        }
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);

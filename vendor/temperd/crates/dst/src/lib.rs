@@ -1126,6 +1126,13 @@ impl<A: SimActor> Cluster<A> {
         self.bucket
             .rot(&prefix, |key| replay::parse_file_key(key).is_some())
     }
+    /// The bucket holds this object before any node boots, as one an earlier run of the cluster left there, landed at
+    /// time zero.
+    pub fn preload(&mut self, key: &str, bytes: &[u8]) {
+        self.bucket.preload(key, bytes);
+        self.landed_at.insert(key.to_owned(), 0);
+        self.landed_ms.insert(key.to_owned(), 0);
+    }
     /// Every object in the bucket under this prefix, as stored.
     pub fn stored_objects<'a>(
         &'a self,

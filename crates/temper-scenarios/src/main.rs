@@ -30,6 +30,8 @@ mod status;
 mod suite;
 #[path = "../../../scenarios/timers/mod.rs"]
 mod timers;
+#[path = "../../../scenarios/upgrade/mod.rs"]
+mod upgrade;
 
 /// A scenario's ending: its trace hash, and what failed if something did.
 pub struct Ending {
@@ -64,6 +66,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(draws::SCENARIOS)
         .chain(timers::SCENARIOS)
         .chain(migrate::SCENARIOS)
+        .chain(upgrade::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

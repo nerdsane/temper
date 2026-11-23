@@ -343,6 +343,20 @@ pub fn admit(at: &str, place: &str, loaded: &Loaded) {
     });
 }
 
+/// A file an earlier release's run of admission journaled in this app's place on this bundle, held in the store at `at`
+/// as it held it, for a cluster upgraded in place.
+pub fn journal_as(at: &str, place: &str, bundle: &str, (name, text): (&str, &str)) {
+    JOURNALED.with_borrow_mut(|journaled| {
+        journaled.push(Journal {
+            at: at.to_owned(),
+            place: place.to_owned(),
+            bundle: bundle.to_owned(),
+            name: name.to_owned(),
+            text: text.to_owned(),
+        });
+    });
+}
+
 /// Every file admission journaled on this bundle in this app's place in the store at `at`, each its name and its text.
 #[must_use]
 pub fn journaled(at: &str, place: &str, bundle: &str) -> Vec<(String, String)> {
