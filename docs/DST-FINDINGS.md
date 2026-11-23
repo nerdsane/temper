@@ -2614,3 +2614,20 @@ Each entry's row is in audit G.
   still backs off from `now.mono_ms` so it cannot busy-loop.
 - **Plant:** `plants/S-WORK-03/a-failed-first-wake-retries-a-scan-late.patch` restores `now.mono_ms.saturating_add(wait)`
   in `Timers::listed` and is caught by `a_failed_first_wake_fires_within_one_scan`.
+
+## 284. Admission refused every app with an upload move, since its explorer handed no move stored bytes
+
+- **Scenario:** `a_file_reads_back_as_it_went_in` (`scenarios/files/upload.rs`, S-READ-08, task t-v2-value-splice): the
+  filer (`scenarios/suite/apps/filer.qnt`), whose two record types are each made by one move that takes a file's stored
+  bytes (`KeyStoredBytes`), installed through the front.
+- **Found at:** the scenario's red at fcb726c784 on main f4f52ac3b0, all of seeds 0-15 on box W1: admission refused the
+  filer, "action attach has no enabling state within the explorer's bounds, and no witness was given ... 1 states, 2
+  moves tried, 0 generated", so the run never reached its uploads.
+- **Wrong:** admission. The explorer gives each move it tries the server values a request's kernel would, and its
+  `server_values` gave no stored bytes, which only an upload route's kernel has. A key a move takes from them
+  (`ServerSource::StoredBytes`) then had no value (`InputRefusalReason::NoServerValue`), so no such move was ever
+  enabled and the vacuity check refused the bundle. No app with a file could be admitted at all.
+- **Fixed:** the explorer hands every move it tries the stored bytes of an empty file, as an upload route's kernel hands
+  what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
+  this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
+  the next unit serves.

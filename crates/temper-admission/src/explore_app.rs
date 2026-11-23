@@ -40,7 +40,7 @@ use std::sync::Arc;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
-use temper_ir::hash::{bytes_of_hex, hex_of};
+use temper_ir::hash::{bytes_of_hex, hex_of, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, ModulePaths, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
@@ -1575,11 +1575,18 @@ impl AppOnTheStep {
         }
     }
 
+    /// What the kernel hands a move in. Every move is given the stored bytes of an empty file, as an upload route's
+    /// kernel gives what it stored: a move that takes stored bytes is then explored as any other, and one that takes none
+    /// never reads them (DST findings 284: with none, no move that takes them was ever enabled, so admission refused every
+    /// app with an upload).
     fn server_values(&self) -> ServerValues {
         ServerValues {
             principal: self.principal.clone(),
             commit_time: self.now.clone(),
-            stored_bytes: None,
+            stored_bytes: Some(Blob {
+                hash: sha256(&[]).0.to_vec(),
+                size: Bytes(0),
+            }),
         }
     }
 
