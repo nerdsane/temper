@@ -16,7 +16,7 @@ use temperd_execution::{
     Message, MessageId, Outcome, RefuseReason, actor::Release, parse_entry_key_of,
 };
 use temperd_ownership::{
-    GiveUpResult, Lease, Now, Owner, Process, Request, RequestId, lease_key, owner_key,
+    GiveUpResult, Lease, Now, Owner, OwnerRead, Process, Request, RequestId, lease_key, owner_key,
     store::{Operation, Response},
 };
 use temperd_probe::Reached;
@@ -200,6 +200,9 @@ enum Found {
     Free {
         own: Option<OwnRecord>,
     },
+    /// No owner record exists, so this node may claim the actor, and the claim may start from
+    /// this read. A record whose holder lapsed or gave it up is `Free`, not this.
+    Absent,
     Failed,
 }
 
@@ -256,6 +259,8 @@ struct Send {
     may_wait: bool,
     /// The record the last lookup found naming this node.
     own: Option<OwnRecord>,
+    /// What the last lookup read of the owner record, for a claim to start from.
+    known_owner: Option<OwnerRead>,
     /// A lookup has just said this node may claim the actor, so an attempt here needs no other.
     looked: bool,
     /// Execution has a slot for the actor, so the message needs no lookup.
@@ -311,6 +316,8 @@ struct Arrival {
     /// This carries a wake, and `body` holds the entry's key.
     wake: bool,
     stage: ArrivalStage,
+    /// What its lookup read of the owner record, for Execution's claim to start from.
+    known_owner: Option<OwnerRead>,
 }
 
 /// The frames this process has read from one sending process, each by its sequence and attempt.
@@ -722,6 +729,7 @@ impl Messaging {
             failed_at: None,
             may_wait: false,
             own: None,
+            known_owner: None,
             looked: false,
             held_here: local.holds,
             skipped_here: false,
@@ -768,6 +776,7 @@ impl Messaging {
             failed_at: None,
             may_wait: false,
             own: None,
+            known_owner: None,
             looked: false,
             held_here: local.holds,
             skipped_here: false,
@@ -919,6 +928,7 @@ impl Messaging {
         let held_here = std::mem::take(&mut y.held_here);
         let looked = std::mem::take(&mut y.looked);
         let own = y.own.take();
+        let known_owner = y.known_owner.take();
         let (actor, body, limit_ms, may_wait, wake) = (
             y.actor.clone(),
             y.body.clone(),
@@ -945,6 +955,7 @@ impl Messaging {
             may_wait,
             wake,
             stage: ArrivalStage::Held,
+            known_owner,
         });
         let lacks = self
             .arrivals
@@ -1061,7 +1072,7 @@ impl Messaging {
         };
         match read {
             Read::Owner { actor } => match response.object::<Owner>() {
-                Ok(None) => self.found(now, &actor, Found::Free { own: None }),
+                Ok(None) => self.found(now, &actor, Found::Absent),
                 Ok(Some((owner, etag))) => match owner.holder {
                     Some(holder) if holder.node != self.process.node => {
                         self.counts.lookup_reads += 1;
@@ -1131,7 +1142,7 @@ impl Messaging {
         };
         let target = match found {
             // Nothing names this node, so it has nothing to give up and no reason to spend a refusal on itself.
-            Found::Free { own: None } if !runs_here || y.leaving => {
+            Found::Free { own: None } | Found::Absent if !runs_here || y.leaving => {
                 self.reached.hit(if y.leaving {
                     Probe::LeftStoppingNode
                 } else {
@@ -1171,6 +1182,13 @@ impl Messaging {
             },
             Found::Free { own } => {
                 y.own.clone_from(own);
+                y.known_owner = None;
+                y.looked = true;
+                Target::Here
+            }
+            Found::Absent => {
+                y.own = None;
+                y.known_owner = Some(OwnerRead::Absent);
                 y.looked = true;
                 Target::Here
             }
@@ -1717,6 +1735,7 @@ impl Messaging {
             may_wait: envelope.may_wait_for_room,
             wake,
             stage: ArrivalStage::Held,
+            known_owner: None,
         });
         if writing {
             self.hold_behind_write(now, &actor, id);
@@ -1811,6 +1830,12 @@ impl Messaging {
                 self.refuse_arrival(now, id, &reason);
             }
             Found::Free { own } => self.ask_local(&actor, id, own.clone()),
+            Found::Absent => {
+                if let Some(a) = self.arrivals.get_mut(&id) {
+                    a.known_owner = Some(OwnerRead::Absent);
+                }
+                self.ask_local(&actor, id, None);
+            }
             Found::Failed => self.refuse_arrival(now, id, &RefuseReason::Fenced),
         }
     }
@@ -1952,6 +1977,7 @@ impl Messaging {
             body: std::mem::take(&mut a.body),
             limit_ms: a.limit_ms,
             may_wait_for_room: a.may_wait,
+            known_owner: a.known_owner,
         };
         self.out.push(Effect::Receive(message));
     }

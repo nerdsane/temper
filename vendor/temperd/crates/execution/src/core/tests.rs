@@ -10,6 +10,13 @@ const fn at(mono_ms: u64) -> Now {
         mono_ms,
     }
 }
+/// A claim with no read of the owner record to start from.
+fn claim(actor: &str) -> Effect {
+    Effect::Claim {
+        actor: actor.into(),
+        known: None,
+    }
+}
 fn activation(actor: &str) -> Activation {
     Activation {
         actor: actor.into(),
@@ -24,6 +31,7 @@ fn message(id: u64, actor: &str) -> Message {
         body: vec![],
         limit_ms: None,
         may_wait_for_room: true,
+        known_owner: None,
     }
 }
 fn config() -> Config {
@@ -66,7 +74,7 @@ impl Bed {
     }
     /// Take `actor` through a load to `Ready`, with the first effect a `Claim`.
     fn load(&mut self, id: u64, actor: &str) {
-        assert_eq!(self.receive(id, actor), [Effect::Claim(actor.into())]);
+        assert_eq!(self.receive(id, actor), [claim(actor)]);
         self.finish_load(actor);
     }
     fn finish_load(&mut self, actor: &str) {
@@ -197,7 +205,7 @@ fn a_message_during_closing_waits_and_starts_the_next_load() {
     );
     assert_eq!(
         b.step(Event::Gone(activation("a"))),
-        [Effect::DropInstance("a".into()), Effect::Claim("a".into())]
+        [Effect::DropInstance("a".into()), claim("a")]
     );
     assert_eq!(b.view("a").mailbox, [2]);
 }
@@ -207,7 +215,7 @@ fn a_message_during_closing_waits_and_starts_the_next_load() {
 #[test]
 fn loads_wait_for_a_load_place() {
     let mut b = Bed::new(config());
-    assert_eq!(b.receive(1, "a"), [Effect::Claim("a".into())]);
+    assert_eq!(b.receive(1, "a"), [claim("a")]);
     assert!(b.receive(2, "b").is_empty(), "one load place");
     assert_eq!(b.e.loading_count(), 1);
     b.step(Event::ClaimWon(activation("a")));
@@ -218,7 +226,7 @@ fn loads_wait_for_a_load_place() {
             activation: activation("a"),
             error: "no".into()
         })[1..],
-        [Effect::Close(activation("a")), Effect::Claim("b".into())],
+        [Effect::Close(activation("a")), claim("b")],
         "a failed hook frees its load place"
     );
 }
@@ -244,7 +252,7 @@ fn a_full_node_unloads_the_least_recently_used_idle_actor() {
     b.step(Event::FinalStored(activation("x")));
     assert_eq!(
         b.step(Event::Gone(activation("x"))),
-        [Effect::DropInstance("x".into()), Effect::Claim("z".into())],
+        [Effect::DropInstance("x".into()), claim("z")],
         "a wait for room can end in a load"
     );
 }
@@ -271,6 +279,7 @@ fn a_full_node_refuses_a_message_with_no_flag_at_once_and_it_does_not_wait() {
     b.load(2, "y");
     let m = Message {
         may_wait_for_room: false,
+        known_owner: None,
         ..message(3, "z")
     };
     assert_eq!(
@@ -394,6 +403,7 @@ fn a_deadline_cancels_a_running_handler_and_only_once() {
     b.step(Event::Receive(Message {
         limit_ms: Some(50),
         may_wait_for_room: true,
+        known_owner: None,
         ..message(1, "a")
     }));
     b.finish_load("a");
@@ -413,6 +423,7 @@ fn a_deadline_after_the_return_does_nothing() {
     b.step(Event::Receive(Message {
         limit_ms: Some(50),
         may_wait_for_room: true,
+        known_owner: None,
         ..message(1, "a")
     }));
     b.finish_load("a");
@@ -430,6 +441,7 @@ fn ok_past_the_limit_rolls_back() {
     b.step(Event::Receive(Message {
         limit_ms: Some(50),
         may_wait_for_room: true,
+        known_owner: None,
         ..message(1, "a")
     }));
     b.finish_load("a");
@@ -682,7 +694,7 @@ fn a_hook_past_its_limit_stays_as_leftover_work_and_frees_its_place() {
             Effect::Cancel { work },
             refused(1, RefuseReason::LoadFailed),
             Effect::Close(activation("a")),
-            Effect::Claim("b".into())
+            claim("b")
         ]
     );
     assert_eq!(b.view("a").in_flight, 1);
@@ -802,10 +814,7 @@ fn a_reload_waits_for_leftover_work() {
         reason: "check".into(),
     });
     assert!(b.receive(2, "a").is_empty(), "the old handler still runs");
-    assert_eq!(
-        b.step(Event::Ended { work: w }),
-        [Effect::Claim("a".into())]
-    );
+    assert_eq!(b.step(Event::Ended { work: w }), [claim("a")]);
 }
 
 #[test]
@@ -968,9 +977,10 @@ fn a_deadline_after_the_return_asks_for_no_timer() {
         b.step(Event::Receive(Message {
             limit_ms: Some(100),
             may_wait_for_room: true,
+            known_owner: None,
             ..message(1, "a")
         })),
-        [Effect::Claim("a".into())]
+        [claim("a")]
     );
     b.finish_load("a");
     let w = b.started(1);
@@ -1153,7 +1163,7 @@ fn work_the_engine_tracks_holds_a_reload_back() {
         reason: "failed".into(),
     });
     assert!(b.receive(2, "a").is_empty());
-    assert_eq!(b.step(Event::Ended { work }), [Effect::Claim("a".into())]);
+    assert_eq!(b.step(Event::Ended { work }), [claim("a")]);
 }
 
 #[test]
@@ -1162,6 +1172,7 @@ fn next_wakeup_names_the_soonest_timer() {
     b.step(Event::Receive(Message {
         limit_ms: Some(50),
         may_wait_for_room: true,
+        known_owner: None,
         ..message(1, "a")
     }));
     b.finish_load("a");
@@ -1544,6 +1555,7 @@ fn a_limit_ends_the_wait_for_an_entry() {
         body: vec![],
         limit_ms: Some(10),
         may_wait_for_room: true,
+        known_owner: None,
     }));
     b.step(Event::Returned {
         work: w,
@@ -1647,10 +1659,7 @@ fn an_actor_with_timer_work_waiting_is_not_idle() {
 #[test]
 fn a_wake_loads_an_actor_with_no_message_and_takes_no_mailbox_place() {
     let mut b = Bed::new(config());
-    assert_eq!(
-        b.step(Event::WakeLoad("a".into())),
-        [Effect::Claim("a".into())]
-    );
+    assert_eq!(b.step(Event::WakeLoad("a".into())), [claim("a")]);
     assert!(b.view("a").mailbox.is_empty());
     assert!(b.view("a").woken);
     b.finish_load("a");

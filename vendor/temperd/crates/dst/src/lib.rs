@@ -1837,7 +1837,13 @@ impl<A: SimActor> Cluster<A> {
                     _ => Ok(()),
                 }
             }
-            Step::Claim(n, a) => self.dispatch(n, Input::Owner(Event::Claim(a))),
+            Step::Claim(n, a) => self.dispatch(
+                n,
+                Input::Owner(Event::Claim {
+                    actor: a,
+                    known: None,
+                }),
+            ),
             Step::Handoff(n, actor) => {
                 let (h, a, now) = self.unpaused(n, &actor)?;
                 let out = h.node.plain()?.hand_off(now, &a)?;

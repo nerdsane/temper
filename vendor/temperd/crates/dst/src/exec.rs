@@ -838,6 +838,7 @@ impl<A: SimActor> Cluster<A> {
                 body: A::program_body(id, program),
                 limit_ms,
                 may_wait_for_room: true,
+                known_owner: None,
             }),
         )
     }

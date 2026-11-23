@@ -72,7 +72,13 @@ impl Ownership {
             }
         }
     }
-    fn propose_owner(&mut self, now: Now, actor: String, old_epoch: u64, condition: Condition) {
+    pub(super) fn propose_owner(
+        &mut self,
+        now: Now,
+        actor: String,
+        old_epoch: u64,
+        condition: Condition,
+    ) {
         let Some(epoch) = old_epoch.checked_add(1) else {
             self.hit(P::EpochExhausted);
             self.unload(actor, "epoch exhausted");

@@ -25,6 +25,7 @@ pub const READ_POINTER: &[u8] = b"temperd:read-pointer";
 /// The row of an app's control actor that holds the app's pointer.
 pub const POINTER_KEY: &[u8] = b"pointer";
 
+pub use temperd_ownership::OwnerRead;
 pub use temperd_storage::db::{GAVE_UP_PREFIX, GiveUp as GiveUpRecord};
 pub use temperd_storage::failure::{Failure, FailureKind};
 pub use temperd_timers::TimerChange;
@@ -82,6 +83,10 @@ pub struct Message {
     /// A full node may hold this message for the wait for room. Messaging clears this until no
     /// node shows room. Anything else that reaches Execution sets it and keeps the wait.
     pub may_wait_for_room: bool,
+    /// What Messaging's lookup read of the owner record, so a claim this message starts may
+    /// begin from that read instead of reading the record again. The claim's write stays
+    /// conditional, so a read gone stale costs one more request, never a second owner.
+    pub known_owner: Option<OwnerRead>,
 }
 
 /// A message a handler sent, which leaves with the changes that produced it.

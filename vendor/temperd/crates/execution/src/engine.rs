@@ -569,7 +569,9 @@ impl Engine {
 
     fn effect(&mut self, now: Now, effect: Effect) {
         match effect {
-            Effect::Claim(actor) => self.tell_node(NodeInput::Owner(OwnerEvent::Claim(actor))),
+            Effect::Claim { actor, known } => {
+                self.tell_node(NodeInput::Owner(OwnerEvent::Claim { actor, known }));
+            }
             Effect::Close(a) => {
                 if self.capturer.contains_key(&a.actor) {
                     self.closes.insert(a.actor.clone(), a);

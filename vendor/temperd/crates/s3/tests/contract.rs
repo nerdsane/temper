@@ -483,7 +483,10 @@ async fn startup_probe_claim_check_and_routing_run_through_the_store<S: ObjectSt
     settle(store, &mut first, Event::Start).await;
     assert!(first.is_live(), "the probe must pass");
 
-    let claim = Event::Claim("account/42".into());
+    let claim = Event::Claim {
+        actor: "account/42".into(),
+        known: None,
+    };
     let notices = settle(store, &mut first, claim.clone()).await;
     let Some(Effect::Restore(activation)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");
