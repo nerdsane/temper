@@ -5,7 +5,7 @@
 
 use temper_ir::hash::{hex_of, sha256};
 
-use crate::client::{Method, Target};
+use crate::client::Method;
 
 /// An S3 store's keys and region, from the operator. It does not print, since it holds the secret.
 pub struct StoreKeys {
@@ -29,13 +29,19 @@ impl StoreKeys {
     }
 
     /// The headers that sign this request, made at this time, in seconds since 1970: its time, its body's hash and
-    /// the authorization. The request carries no query.
+    /// the authorization. `host` is its `Host` header and `path_and_query` its first line's target, both as the client
+    /// sends them. The request carries no query.
     #[must_use]
-    pub fn headers(&self, method: Method, target: &Target, body: &[u8], seconds: u64) -> [(&'static str, String); 3] {
+    pub fn headers(
+        &self,
+        method: Method,
+        (host, path_and_query): (&str, &str),
+        body: &[u8],
+        seconds: u64,
+    ) -> [(&'static str, String); 3] {
         let (day, time) = utc_of(seconds);
         let body_hash = sha256(body).hex();
-        let path = target.path_and_query().split('?').next().unwrap_or("/");
-        let host = target.authority();
+        let path = path_and_query.split('?').next().unwrap_or("/");
         let signed = "host;x-amz-content-sha256;x-amz-date";
         let canonical = format!(
             "{}\n{}\n\nhost:{host}\nx-amz-content-sha256:{body_hash}\nx-amz-date:{time}\n\n{signed}\n{body_hash}",
