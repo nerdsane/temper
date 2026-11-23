@@ -108,8 +108,11 @@ checks/dst-seeds' seeds on the clean tree (box 8m9cqv9bauiahzuobwec7, 22 Nov), a
 54, 76, 81, 86, 100 and 138, each with the list never catching up with the single reads after the faults end: the class
 6f351c5805 (finding 238) fixed for seeds 0-7, DST-FINDINGS 262, owner v2-index2. Its file changed in the merge of main
 0bd69c0a28, so its lines were recorded again at that merge, ed139a40e7 (box pdpaul1od0otn8xtlqksu, 22 Nov), where it
-fails seeds 54, 76, 100, 121, 126, 136, 138 and 186 of the 200, by the same assertion. a_pinned_ref_names_one_commit failed
-seed 180 only there, where a pinned ref naming a commit's id cut short was answered 503 by the runtime instead of being
+fails seeds 54, 76, 100, 121, 126, 136, 138 and 186 of the 200, by the same assertion. The file changed again in
+88c73c810a, so 50-ledger counted none of those lines, and they were recorded again at main 1d18b3197f (box
+kqm5r0yac3e1rxtskqg7i, 22 Nov), where `temper-v2 dst lists_match_single_reads --seed <n>` fails seeds 54, 76 and 100
+by the same assertions and passes 0, 1, 3, 4 and 6. a_pinned_ref_names_one_commit failed seed 180 only there, where a
+pinned ref naming a commit's id cut short was answered 503 by the runtime instead of being
 refused malformed_source: DST-FINDINGS 261, which v2-kernel's combo (77e1f89be6) closed. That combo also gave the
 scenario a new assertion, which failed 27 of the 200 seeds at dstc-combo 80ac4f485d (main 77e1f89be6's code), a
 deploy asked again under its own key not told its proposal and its ref: DST-FINDINGS 277, owner v2-kernel, closed by its
@@ -120,11 +123,11 @@ seeds, which puts it back (focus-temper-v2, a Forum post):
 plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
 plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
 
-scenario=lists_match_single_reads seed=54 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
+scenario=lists_match_single_reads seed=54 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
 
-scenario=lists_match_single_reads seed=76 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 603003: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-59", ""), ("lw-76-60", ""), ("lw-76-61", "")] behind after round 23
+scenario=lists_match_single_reads seed=76 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 603003: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-59", ""), ("lw-76-60", ""), ("lw-76-61", "")] behind after round 23
 
-scenario=lists_match_single_reads seed=100 commit=ed139a40e789f8b5c721ce296c7d0b58b679224b owner=v2-index2 assertion=transition 252204: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-100-35", ""), ("lw-100-55", ""), ("lw-100-57", ""), ("lw-100-63", ""), ("lw-100-64", ""), ("lw-100-66", "")] behind after round 23
+scenario=lists_match_single_reads seed=100 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 252204: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-100-35", ""), ("lw-100-55", ""), ("lw-100-57", ""), ("lw-100-63", ""), ("lw-100-64", ""), ("lw-100-66", "")] behind after round 23
 
 scenario=a_wait_answers_the_move_it_waits_for seed=52 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 34781: the wait on ww-52-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-52-quiet","position":1,"chain_head":"261b0218b19824f5c24bfeb8dfa6496f45328c329d26b6a11c7156fd449301a0","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":2243069,"lapses":1,"pokes":0,"status":"Lapsed","updated":2273969}}
 
