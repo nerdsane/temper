@@ -6,7 +6,7 @@ module ownership {
   pure val OPS = Set(1, 2)
   pure val EPOCHS = 0.to(MAX_EPOCH)
   type Node = { mode: int, lease: int, phase: int, seenEpoch: int,
-    seenVersion: int, canClaim: bool, epoch: int, local: List[int],
+    seenVersion: int, canClaim: bool, epoch: int, local: List[int], absentSeen: bool,
     checkPhase: int, checkEpoch: int, checkView: List[int], checkOps: Set[int], checkOK: bool }
   type Epoch = { snapshot: bool, history: List[int], pending: bool, upload: List[int] }
   type Op = { status: int, node: int, epoch: int, write: bool,
@@ -17,7 +17,7 @@ module ownership {
   var s: State
 
   pure val emptyNode: Node = { mode: 0, lease: 0, phase: 0, seenEpoch: 0,
-    seenVersion: 0, canClaim: false, epoch: 0, local: [],
+    seenVersion: 0, canClaim: false, epoch: 0, local: [], absentSeen: false,
     checkPhase: 0, checkEpoch: 0, checkView: [], checkOps: Set(), checkOK: false }
   pure val emptyEpoch: Epoch = { snapshot: false, history: [], pending: false, upload: [] }
   pure val emptyOp: Op = { status: 0, node: 0, epoch: 0, write: false,
@@ -74,6 +74,23 @@ module ownership {
       canClaim: s.owner == 0 or s.owner == n or
         (if (s.owner == 0) true else s.nodes.get(s.owner).lease == 0) }), event: "readClaim" }
   }
+  // Messaging's lookup found no owner record at all (a 404: nothing ever wrote one). The node keeps
+  // that read, and a later claim starts from it instead of reading the record again. The read can be
+  // stale by the time the claim starts, as readClaim's can by the time of its CAS.
+  action lookupAbsent(n) = all { running(n), s.version == 0, not(s.nodes.get(n).absentSeen),
+    s' = { ...s, nodes: s.nodes.setBy(n, x => { ...x, absentSeen: true }), event: "lookupAbsent" } }
+  // A claim from that read: readClaim's outcome for a record that does not exist, with no GET.
+  action claimFromLookup(n) = all {
+    running(n), s.nodes.get(n).lease > 0, s.nodes.get(n).phase == 0, s.nodes.get(n).absentSeen,
+    s' = { ...s, nodes: s.nodes.setBy(n, x => { ...x, phase: 1, seenEpoch: 0, seenVersion: 0,
+      canClaim: true, absentSeen: false }), event: "claimFromLookup" } }
+  // The switch: a claim from the lookup that writes epoch 1 without the condition that the record
+  // still does not exist. A stale lookup then gives epoch 1 a second owner.
+  action unconditionalClaimFromLookup(n) = all {
+    running(n), s.nodes.get(n).lease > 0, s.nodes.get(n).phase == 0, s.nodes.get(n).absentSeen,
+    s' = { ...s, owner: n, epoch: 1, version: s.version + 1, claims: s.claims.union(Set((1, n))),
+      nodes: s.nodes.setBy(n, x => { ...x, phase: 2, epoch: 1, absentSeen: false }),
+      event: "unconditionalClaimFromLookup" } }
   // S3 linearization point. Success does NOT yet establish the local claim.
   action claimCAS(n) = all {
     running(n), s.nodes.get(n).phase == 1, s.nodes.get(n).canClaim,
@@ -208,6 +225,7 @@ module ownership {
     nondet w = Bool.oneOf()
     any { start(n), renew(n), tick, pause(n), resume(n), crash(n), noticeExpiry(n),
       readClaim(n), claimCAS(n), retryClaim(n), claimResponse(n), resolveClaim(n),
+      lookupAbsent(n), claimFromLookup(n),
       restore(n), uploadComplete(e), uploadStart(n), invoke(n, i, w), handle(n, i),
       checkStart(n), checkRead(n), checkResponse(n), release(n, i, unsafeReuse),
       finishCheck(n), handoff(n) }
@@ -222,11 +240,16 @@ module ownership {
     nondet w = Bool.oneOf()
     if (choice == 0) step else any {
       start(n), renew(n), readClaim(n), claimCAS(n), claimResponse(n), resolveClaim(n),
-      restore(n), uploadComplete(e), uploadStart(n), invoke(n, i, w), handle(n, i),
+      lookupAbsent(n), claimFromLookup(n), restore(n), uploadComplete(e), uploadStart(n), invoke(n, i, w), handle(n, i),
       checkStart(n), checkRead(n), checkResponse(n), release(n, i, false), finishCheck(n)
     }
   }
   action unsafeStep = transition(true)
+  // The claim-from-lookup switch, from init, where no record exists yet.
+  action unconditionalLookupStep = {
+    nondet n = NODES.oneOf()
+    any { step, unconditionalClaimFromLookup(n) }
+  }
   // The same bias with the two steps Messaging adds.
   action simulationStepWithGiveUp = {
     nondet n = NODES.oneOf()
@@ -266,6 +289,8 @@ module ownership {
   val safety = uniqueEpochOwner and claimBeforeServing and eligibleReplies and
     durableReplies and acknowledgedHistorySurvives and linearizable
   val takeover = s.epoch >= 2
+  // A witness, violated when a claim started from Messaging's lookup reaches the store.
+  val noClaimFromLookup = not(s.event == "claimFromLookup")
   val replied = replies.size() > 0
   val overlappingInstances = NODES.forall(n => s.nodes.get(n).phase == 4)
 }
