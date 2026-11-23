@@ -142,3 +142,19 @@ scenario=lists_match_single_reads seed=100 commit=1d18b3197f9288e691a1a1915f30fb
 scenario=a_wait_answers_the_move_it_waits_for seed=52 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 34781: the wait on ww-52-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-52-quiet","position":1,"chain_head":"261b0218b19824f5c24bfeb8dfa6496f45328c329d26b6a11c7156fd449301a0","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":2243069,"lapses":1,"pokes":0,"status":"Lapsed","updated":2273969}}
 
 scenario=a_wait_answers_the_move_it_waits_for seed=115 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 32766: the wait on ww-115-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-115-quiet","position":1,"chain_head":"f05dddc579a996ef2d1642eeea1dbdbafc45285515aac6f94d35ffaacdc0815d","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":748714,"lapses":1,"pokes":0,"status":"Lapsed","updated":778933}}
+
+At 6f471ca59a (on main aac5fce6d0) a wait a read found lapsed or closed is judged on that read in later rounds, so a
+round's reads stay within a wait's 30 s timer: at main a round after the faults read every wait the run had opened and
+took 45-60 s of the run's clock, so every wait it kept waiting lapsed between its list and its read and no round could
+be caught up (seed 118: the index fed and folded each lapse; box c70p1zcu4irup1zeh9u44). There, on box
+m9suprsykx6adctdfdz4f, `lists_match_single_reads` passes 198 of the 200 seeds (main 8ac7f5c1a6: 191; seeds 54, 76, 97,
+100, 107, 118, 121, 126 and 186 now pass) and fails 38 and 154, each by `door_holds` at the run's end: a judge's read of a
+wait's log on node 2 met a disk I/O error and that copy was never read again, the class scenarios/suite/RED.md holds for
+Sesh (commits storm seeds 30, 48, 50 and 116), which this scenario's new schedule moved those seeds onto. The plant
+S-READ-02/a-pass-feeds-nothing still waits for all 200; planted by hand at 6f471ca59a's tree (box m9suprsykx6adctdfdz4f),
+12 of seeds 0-29 fail by the list never catching up (1, 3, 4, 6, 11, 14, 16, 19, 20, 21, 24, 29), where the clean tree
+passes all 30.
+
+scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
+scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
