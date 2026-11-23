@@ -2412,7 +2412,11 @@ impl Run {
         if !told && keyed {
             self.told_nothing.push((to, request.clone()));
         }
-        let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
+        // Its writes only: an ask about a move (`AskedMove`) changes nothing, and its reply is no write's, so a front that
+        // asks whether a move it refuses repeats a committed key, and hears that it does not, has written nothing.
+        let its_own = |heard: &Heard| {
+            heard.front_request == Some(caller) && heard.actor == request.actor && heard.is != Asks::Nothing
+        };
         if let Some(reach) = self.reach.as_mut().filter(|_| keyed) {
             reach.writes = reach.writes.saturating_add(1);
             reach.reached = reach
