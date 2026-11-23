@@ -141,10 +141,6 @@ impl NodeIo for DeskIo {
         work
     }
 
-    /// What a node says for whoever runs it, kept for the run to read, as serve writes it to its log.
-    fn say(&self, said: &str) {
-        self.desk().said.push(said.to_owned());
-    }
     /// What a node tells its telemetry, kept for the run to read as the one line serve's log writer shows of it.
     fn tell(&self, view: &View<'_>) {
         self.desk().said.push(view.to_string());

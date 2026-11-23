@@ -35,8 +35,6 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
     fn ask(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
     /// This work, going on where waiting holds up nothing else of the node's.
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T>;
-    /// Says this, for whoever runs the node.
-    fn say(&self, said: &str);
     /// Tells this record of the node's own work to its telemetry (S-OBSERVE-01): a typed view, whose fields are names and
     /// numbers only (S-DOOR-09), written by a view writer and by nothing else.
     fn tell(&self, view: &View<'_>);

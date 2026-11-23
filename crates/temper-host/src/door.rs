@@ -8,6 +8,7 @@
 //! what came, on an S3 bucket or on the simulator's, so what a node makes of the answer is one piece of code.
 
 use temper_api::shell::AskEnded;
+use temper_ir::views::{Shown, View};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
@@ -15,6 +16,7 @@ use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
 use crate::grants::{GrantsAsk, NodeGrants};
 use crate::node_io::{DoorIo, NodeIo};
+use crate::node_task::named_app;
 use crate::pointers::board_key;
 use crate::{AtItsTime, Given, told_what_it_serves};
 
@@ -99,16 +101,24 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,
         AtTheDoor::Answered(reply) => AskEnded::Replied(reply),
         AtTheDoor::ListingFailed => {
-            io.say(&format!("a listing of {actor} failed"));
+            tell_of(io, "door: a listing of an actor's files failed", actor);
             AskEnded::NeverRan
         }
-        AtTheDoor::Unreadable(why) => {
-            io.say(&format!(
-                "the door of {actor} could not read what it was asked: {why:?}"
-            ));
+        AtTheDoor::Unreadable(_) => {
+            tell_of(io, "door: what an actor was asked reads as nothing it takes", actor);
             AskEnded::HandlerFailed
         }
     }
+}
+
+/// Tells the node's telemetry this of the actor's app, as a view: its tenant and app, and no text of the ask (S-DOOR-09).
+fn tell_of<N: NodeIo>(io: &N, what: &'static str, actor: &str) {
+    let named = named_app(actor);
+    let fields: Vec<_> = named
+        .iter()
+        .flat_map(|(tenant, app)| [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))])
+        .collect();
+    io.tell(&View { what, fields: &fields });
 }
 
 /// What a node's shell asks before it answers a request (S-POLICY-04): each ask `NodeGrants::before_a_request` says,

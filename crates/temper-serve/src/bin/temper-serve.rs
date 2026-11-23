@@ -1141,9 +1141,6 @@ impl NodeIo for ServeIo {
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T> {
         Box::pin(on_a_thread(move || run_here(work)))
     }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
-    }
     /// A typed view of the node's own work, said in its own text, `what label=value…`, the one form a view takes in
     /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it.
     fn tell(&self, view: &View<'_>) {
