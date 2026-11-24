@@ -1,0 +1,19 @@
+check: 63-temperd-storm
+line: a_log_that_lost_frames_nothing_copied_after_a_rollback_is_damage failed
+why: the review of 38570b342f (P1): held_to takes any new log with a valid header and no frame committed as SQLite's reset after a rollback, without asking that the log before it was copied to the writer's last commit, so a commit nothing copied is lost and not called damage; storm seed 115's honest reset still passes, and only the storage case catches it.
+
+diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
+index e0a4babda5..203eb3a075 100644
+--- a/vendor/temperd/crates/storage/src/db.rs
++++ b/vendor/temperd/crates/storage/src/db.rs
+@@ -663,9 +663,7 @@ impl Capturer {
+         // read saw (same salts), where committed frames only ever grow.
+         let reset = may_be_reset
+             && self.mark == 0
+-            && self
+-                .copied_before
+-                .is_some_and(|copied| copied as u64 >= log_frames);
++            && self.copied_before.is_some();
+         if (!in_handler || self.same_log) && self.mark as u64 != log_frames && !reset {
+             return Err(self.damage.found(format!(
+                 "the log reads as {} committed frames, and SQLite wrote {log_frames}",
