@@ -206,9 +206,10 @@ pub struct Capturer {
     damage: Damage,
     /// The log `note_log` last read is the one the read before it saw: no reset between them.
     same_log: bool,
-    /// This log began after the one before it was copied whole, as SQLite resets the log only once every frame is
-    /// checkpointed, and the capturer lets only frames it copied be checkpointed.
-    began_copied: bool,
+    /// How many frames of the log before this one were copied, when this one is a new log with a valid header. SQLite
+    /// resets the log only once every frame is checkpointed, and the capturer lets only frames it copied be
+    /// checkpointed, so a reset is SQLite's only once that count reaches the writer's last commit.
+    copied_before: Option<usize>,
     /// The page of the database file the next scrub starts at (`Capturer::scrub`).
     scrub_next: u32,
 }
@@ -351,7 +352,7 @@ impl ActorDb {
                 sums: None,
                 damage: damage.clone(),
                 same_log: false,
-                began_copied: false,
+                copied_before: None,
                 scrub_next: 1,
             },
             writer: Writer {
@@ -642,8 +643,9 @@ impl Capturer {
     /// What `acquire` saw, held to what the writer, under the same lock, knows it committed: the commit number in the
     /// database, and, with no handler's transaction open, the log's committed frames, which SQLite counted at the last
     /// commit. A log or a commit number that reads otherwise was changed where it lay. A handler that wrote and then
-    /// rolled back may have had SQLite reset the log for the frames it spilled (`may_be_reset`): a log begun after the
-    /// one before it was copied whole, with no frame committed, is then the reset's (storm seed 115).
+    /// rolled back may have had SQLite reset the log for the frames it spilled (`may_be_reset`): a new log with a valid
+    /// header and no frame committed is then the reset's only when the log before it was copied up to the writer's
+    /// last commit (storm seed 115); a log that lost frames nothing copied was changed where it lay.
     pub fn held_to(
         &self,
         seq: u64,
@@ -659,7 +661,11 @@ impl Capturer {
         // A handler's transaction can spill frames past the last commit, which no count of committed frames sees, and
         // SQLite may reset the log for them: so with one open the count is held only while the log is the one the last
         // read saw (same salts), where committed frames only ever grow.
-        let reset = may_be_reset && self.mark == 0 && self.began_copied;
+        let reset = may_be_reset
+            && self.mark == 0
+            && self
+                .copied_before
+                .is_some_and(|copied| copied as u64 >= log_frames);
         if (!in_handler || self.same_log) && self.mark as u64 != log_frames && !reset {
             return Err(self.damage.found(format!(
                 "the log reads as {} committed frames, and SQLite wrote {log_frames}",
@@ -673,7 +679,7 @@ impl Capturer {
         let wal = Wal::parse(log);
         self.same_log = wal.salts.is_some() && wal.salts == self.salts;
         if wal.salts != self.salts {
-            self.began_copied = self.captured >= self.mark;
+            self.copied_before = wal.salts.is_some().then_some(self.captured);
             self.captured = 0;
         }
         self.salts = wal.salts;
