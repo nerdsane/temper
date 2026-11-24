@@ -4768,22 +4768,28 @@ impl<M: MakesMachine> Sim<M> {
             self.fire(kind);
         }
     }
+    /// No fault has made this node late (`woke_late`), as of this transition.
+    fn on_time(&self, node: u64) -> bool {
+        self.woke_late.get(&node).is_none_or(|until| *until <= self.transitions)
+    }
+    /// A timer of this node is due and has not run at this time on the run's clock: what goes before its other waits.
+    fn its_timer_waits(&self, node: u64) -> bool {
+        self.cluster.next_wakeup_ms(node) == Some(0) && self.timer_ran_at.get(&node) != Some(&self.cluster.elapsed_ms())
+    }
     /// Each up node's delay to its next timer, of the nodes no fault has made late.
     fn wakeups(&self) -> Vec<(u64, u64)> {
-        let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
         self.up()
             .into_iter()
-            .filter(on_time)
+            .filter(|n| self.on_time(*n))
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
             .collect()
     }
     /// A node's timer is due and has not run at this time on the run's clock. The other clock waits end at the step
     /// their time comes, as a node's turn looks at them after each, so only a timer needs a step of its own.
     fn a_due_timer_waits(&self) -> bool {
-        let now = self.cluster.elapsed_ms();
         self.clock_waits()
             .iter()
-            .any(|(kind, n, ms)| *kind == WaitKind::Timer && *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
+            .any(|(kind, n, ms)| *kind == WaitKind::Timer && *ms == 0 && self.its_timer_waits(*n))
     }
     /// `by`, or less, so that the clock stops at the next clock wait of an up node (`clock_waits`), which then ends when
     /// it is due. Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
@@ -4828,17 +4834,19 @@ impl<M: MakesMachine> Sim<M> {
         );
         waits
     }
-    /// Notes each clock wait an ordinary move of `by` goes past: one due sooner than that, and not yet due. A node a
-    /// fault made late (`woke_late`) has its waits end late by that fault, so none of its waits is noted.
+    /// Notes each clock wait but a timer that an ordinary move of `by` goes past: one due sooner than that, or due now
+    /// and not ended, which any move passes. A node a fault made late (`woke_late`) has its waits end late by that
+    /// fault, so none of its waits is noted; and the time a slow trip owed, which the cluster pays on top of `by`
+    /// (`conditions.rs:53`), is the slow fault's own lateness, so it is not counted.
     fn note_passed_waits(&mut self, by: u64) {
         let transition = self.transitions;
-        let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
         let waits: Vec<(WaitKind, u64, u64)> = self
             .clock_waits()
             .into_iter()
-            .filter(|(kind, node, left)| on_time(node) && *left > 0 && *kind != WaitKind::Timer)
+            .filter(|(kind, node, _)| self.on_time(*node) && *kind != WaitKind::Timer)
             .collect();
-        self.waits_met = self.waits_met.saturating_add(waits.len() as u64);
+        let met = waits.iter().filter(|(_, _, left)| *left > 0).count();
+        self.waits_met = self.waits_met.saturating_add(met as u64);
         let passed: Vec<PassedWait> = waits
             .into_iter()
             .filter(|(_, _, left)| *left < by)
@@ -6377,7 +6385,7 @@ impl<M: MakesMachine> Sim<M> {
         self.asked_of.retain(|call, _| asks_out.contains_key(call));
         self.asks_broken.retain(|call| asks_out.contains_key(call));
         let out_of_time = |out: &AskOut| {
-            cluster.next_wakeup_ms(out.node) != Some(0) && waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
+            !self.its_timer_waits(out.node) && waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node))
         };
         let due: Vec<(u64, AskOut)> = self
             .asks_out
