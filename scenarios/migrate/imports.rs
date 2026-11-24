@@ -97,7 +97,7 @@ fn card(n: u64) -> (String, u64, u64, u64) {
 
 /// Even cards come in open, odd ones done.
 const fn open(n: u64) -> bool {
-    n % 2 == 0
+    n.is_multiple_of(2)
 }
 
 fn import_body(into: &str, note: &str, (first, entered, last): (u64, u64, u64)) -> String {

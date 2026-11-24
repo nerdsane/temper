@@ -99,10 +99,11 @@ fn asked(
                 .map(|(issuer, subject)| issuer.signed(&Claims::of(AUDIENCE, subject, now_ms)));
             request(credential.as_deref())
         });
-        if let Some(answer) = run.at_a_front(To::Any, None, signed)? {
-            if !front::unavailable(&answer) && !front::under_way(&answer) {
-                return Ok(Some(answer));
-            }
+        if let Some(answer) = run.at_a_front(To::Any, None, signed)?
+            && !front::unavailable(&answer)
+            && !front::under_way(&answer)
+        {
+            return Ok(Some(answer));
         }
     }
     Ok(None)
