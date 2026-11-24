@@ -1230,7 +1230,28 @@ impl<'p, 'a> Checker<'p, 'a> {
                         self.unsettled_orders.push((module, span, left.clone(), Unsettled::Sum));
                         return Ok(left.clone());
                     }
-                    _ => {}
+                    Ty::Int
+                    | Ty::Bool
+                    | Ty::Str
+                    | Ty::Named(_)
+                    | Ty::Constant(_)
+                    | Ty::Set(_)
+                    | Ty::List(_)
+                    | Ty::Map(..)
+                    | Ty::Tuple(_)
+                    | Ty::Record(_)
+                    | Ty::Sum(_)
+                    | Ty::Oper(..)
+                    | Ty::Nominal(
+                        Nominal::Time
+                        | Nominal::Id
+                        | Nominal::ForeignId
+                        | Nominal::User
+                        | Nominal::Principal
+                        | Nominal::Cause
+                        | Nominal::Blob,
+                        _,
+                    ) => {}
                 }
                 self.unify(module, span, &Ty::Int, left, below)?;
                 Ok(Ty::Int)
@@ -1245,7 +1266,27 @@ impl<'p, 'a> Checker<'p, 'a> {
                     Ty::Var(_) => self
                         .unsettled_orders
                         .push((module, span, left.clone(), Unsettled::Order)),
-                    _ => self.unify(module, span, &Ty::Int, left, below)?,
+                    Ty::Int
+                    | Ty::Bool
+                    | Ty::Str
+                    | Ty::Named(_)
+                    | Ty::Constant(_)
+                    | Ty::Set(_)
+                    | Ty::List(_)
+                    | Ty::Map(..)
+                    | Ty::Tuple(_)
+                    | Ty::Record(_)
+                    | Ty::Sum(_)
+                    | Ty::Oper(..)
+                    | Ty::Nominal(
+                        Nominal::Id
+                        | Nominal::ForeignId
+                        | Nominal::User
+                        | Nominal::Principal
+                        | Nominal::Cause
+                        | Nominal::Blob,
+                        _,
+                    ) => self.unify(module, span, &Ty::Int, left, below)?,
                 }
                 Ok(Ty::Bool)
             }

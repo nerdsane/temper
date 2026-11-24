@@ -1446,8 +1446,11 @@ pub struct Upgraded {
     /// Each file journaled: its app's place in the store, its bundle, its name and its text.
     pub journaled: Vec<(String, String, String, String)>,
     /// Each tenant its setup made: its id, its apps by their places in it, and the id its person goes by.
-    pub made: Vec<(String, Vec<(usize, String)>, Option<String>)>,
+    pub made: Vec<MadeBefore>,
 }
+
+/// A tenant an earlier release's setup made: its id, its apps by their places in it, and the id its person goes by.
+pub type MadeBefore = (String, Vec<(usize, String)>, Option<String>);
 
 impl Run {
     /// The seed's cluster up for a storm (`EVERY_INVARIANT`, or a focused storm of decision 208), holding its apps,
@@ -1765,11 +1768,7 @@ impl Run {
 
     /// What an earlier release's setup made, as this run's own: each tenant, its issuer as the setup bound it, its
     /// person, and each of its apps at its place, as the install path records them once adopted.
-    fn made_as_before(
-        &mut self,
-        identity: u64,
-        made: Vec<(String, Vec<(usize, String)>, Option<String>)>,
-    ) -> Result<(), Failure> {
+    fn made_as_before(&mut self, identity: u64, made: Vec<MadeBefore>) -> Result<(), Failure> {
         for (tenant, apps, person) in made {
             let issuer = Issuer::drawn(identity, &format!("https://t{tenant}.example/site"), 1);
             let at = self.made.len();

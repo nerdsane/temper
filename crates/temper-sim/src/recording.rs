@@ -288,7 +288,7 @@ pub fn preloaded<A: SimActor>(cluster: &Cluster<A>) -> Vec<(ProtocolStep, Vec<Ro
             let actor = actor_named(&prefix, None, cluster)?;
             let record = found_of(cluster.owner_of(&actor).as_ref()?);
             let held = areas.remove(&prefix).unwrap_or_default();
-            let newest = held.values().filter(|files| files.contains_key(&1)).next_back();
+            let newest = held.values().rfind(|files| files.contains_key(&1));
             let image = newest.and_then(|files| rebuild_image(files).ok().flatten());
             let rows = image.and_then(|image| read_rows_apart(image).ok()).unwrap_or_default();
             let areas = held.iter().map(|(epoch, files)| (*epoch, files.len() as u64)).collect();
