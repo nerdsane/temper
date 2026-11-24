@@ -59,6 +59,9 @@
 #   (decision 202), and it is refused naming that kind and the seeds that ran. If a seed of 1 to 16 comes to fail its
 #   call, this says so: the fixture then checks nothing of the seeds past the set, and needs a shape that still misses
 #   one.
+#   Open: it misses OutsideStepFailed only by the seed schedule's luck, not by its shape. 56abae8d7a's schedule failed
+#   its call within seeds 1 to 16, and 849629d2ba's missed it again, so a change to the schedule can turn this red
+#   with no regression. A shape that misses it by design needs a door the simulator never faults, which none is.
 #
 # Not checked here: a bundle admitted on seeds past the set, one whose eight miss a kind that a seed of 9 to 16 then
 # reaches. Of 23 small shapes tried (one to eight record types, guarded or door-refused moves, outside calls at rates
