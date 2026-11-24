@@ -1,0 +1,34 @@
+check: 44-secret-type
+line: crates/temper-ir/src/views.rs: `pub fn of_bytes (` is public and not on this check's list for that file
+why: S-DOOR-09: a trace's id gains a public maker that keeps any bytes as they are, and a move's span with no traceparent takes its trace id from its actor's name unhashed, so a field's value can become a span's id past the only makers views allows.
+
+diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
+index 505cec97d2..6248d21529 100644
+--- a/crates/temper-host/src/told.rs
++++ b/crates/temper-host/src/told.rs
+@@ -31,7 +31,7 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
+         named.extend_from_slice(&told.position.to_be_bytes());
+         let (trace, parent) = match TraceId::of_traceparent(&told.trace_context) {
+             Some((trace, parent)) => (trace, Some(parent)),
+-            None => (TraceId::drawn(&named), None),
++            None => (TraceId::of_bytes(&named), None),
+         };
+         let start = told.commit_ms.saturating_mul(1_000_000);
+         let end = now_ms.saturating_mul(1_000_000).max(start);
+diff --git a/crates/temper-ir/src/views.rs b/crates/temper-ir/src/views.rs
+index b67f1a5fbb..9ecfe48abc 100644
+--- a/crates/temper-ir/src/views.rs
++++ b/crates/temper-ir/src/views.rs
+@@ -73,6 +73,12 @@ impl TraceId {
+                 .map_or(0, |bytes| u128::from_be_bytes(*bytes)),
+         )
+     }
++
++    /// The first 16 of these bytes as they are, for work whose own name is already unique, with no hash to draw from.
++    #[must_use]
++    pub fn of_bytes(bytes: &[u8]) -> Self {
++        Self(bytes.first_chunk().map_or(0, |first| u128::from_be_bytes(*first)))
++    }
+ }
+ 
+ impl PartId {
