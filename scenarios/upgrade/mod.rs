@@ -124,12 +124,10 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         Ok(frozen) => frozen,
         Err(why) => return Ending::failed(String::new(), format!("the freeze does not read: {why}")),
     };
-    if let Err(why) = each_bundle_reads_as_its_text(&frozen.upgraded) {
-        return Ending::failed(String::new(), format!("(v) {why}"));
-    }
-    if let Err(why) = an_update_over_its_ir17_version(&frozen.upgraded) {
-        return Ending::failed(String::new(), format!("(iv) {why}"));
-    }
+    // Read before any node boots, and told once the run is up, so a failure here names the run's trace as any other.
+    let read = each_bundle_reads_as_its_text(&frozen.upgraded)
+        .map_err(|why| format!("(v) {why}"))
+        .and_then(|()| an_update_over_its_ir17_version(&frozen.upgraded).map_err(|why| format!("(iv) {why}")));
     let answers = frozen.answers;
     if answers.is_empty() {
         return Ending::failed(String::new(), "nothing tested: the freeze holds no delivery".to_owned());
@@ -142,6 +140,10 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         Ok(run) => run,
         Err(ending) => return ending,
     };
+    if let Err(why) = read {
+        let failure = failed(&run, why);
+        return run.ended(Some(failure));
+    }
     let failure = each_delivery_answered_as_at_ir17(&mut run, answers)
         .and_then(|unanswered| {
             each_counter_starts_a_record(&mut run)?;
