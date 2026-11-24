@@ -1,8 +1,9 @@
 // Cards brought in from a V1 app whose last move the kernel stamps with the commit's time (KeyCommitTime), and whose
 // import nothing but the kernel refuses: a card brought in again, under an id a card already holds, is refused because
 // that record is there. Such a refusal is compared at the time of the records it was decided on, before the kernel's,
-// so the stamped time is not what the kernel stamped, and the step must not ask the import's order of it there: its
-// refusal is the record's being there. For checks/85-vacuity-and-seeds.
+// so the stamped time is not what the kernel stamped, and the step does not ask the import's order of it there. This
+// does not show that: no refusal of it is decided on an empty log, so its records' time is never before an entry the
+// workload draws. For checks/85-vacuity-and-seeds.
 module card_record {
   import temper.* from "./temper"
 

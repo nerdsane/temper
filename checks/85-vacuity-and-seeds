@@ -34,7 +34,8 @@
 #   a guard refuses unless it comes in open or done: admitted, each seed comparing a refusal only where it does not hang
 #   on the kernel's now, which the seed check never hears.
 # - stamped-reimport.qnt, the same with no guard, so a card brought in again under a held id is refused for its record
-#   being there: admitted, the step asking no import's order at a time before the kernel's.
+#   being there: admitted. It does not tell the step asking a stamped import's order at a refusal's earlier time from
+#   one that does not, since no refusal of it is decided on an empty log.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each child of the space's slots and
 #   each seat the state names, since a child's id is made of its parent's and no slot names one.
@@ -250,8 +251,9 @@ case "$first" in
 esac
 
 # The same import with no guard, so what refuses one is the kernel's own step: a card brought in again under an id one
-# already holds, whose refusal the step must not ask the import's order of at an earlier time than the kernel's (review
-# of stamped-import, finding 1).
+# already holds. Coverage, not a red: it was admitted before the step stopped asking a stamped import's order at a
+# refusal's earlier time too, since no refusal of it is decided on an empty log, where that time is 0, and the
+# workload's times are 0, 1, 1000 and 60000.
 said="$(admit stamped-reimport.qnt)" || exit 2
 first="${said%%$'\n'*}"
 case "$first" in

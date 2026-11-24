@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ImportedTime, Sources};
 use temper_ir::kinds::principal::Cause;
-use temper_ir::schema::{InputRefusal, InputRefusalReason, InputSource, ServerSource, ServerValues};
+use temper_ir::schema::{CheckedInput, InputRefusal, InputRefusalReason, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
@@ -239,14 +239,18 @@ impl Watching {
             Some(Value::Time(at)) if !now_is_the_kernels => at,
             _ => now,
         };
-        // A stamped time at a refusal's records is not the kernel's, so the order is not asked there: the kernel's
-        // refusal for it is left uncompared (`past_a_stamped_schema`), and any other is the door's or the step's.
-        if declared.sources == Sources::Imported && (now_is_the_kernels || !self.stamped.contains(&request.action)) {
-            input
-                .imported_times_in_order(against)
-                .map_err(|why| RefusedFor::BadInput {
-                    why: format!("{why:?}"),
-                })?;
+        // A stamped time at a refusal's records is not the kernel's, so there only the order of the two times its caller
+        // gives is asked, a first move after its entry: the kernel's refusal for one that reads the stamped time is left
+        // uncompared (`past_a_stamped_schema`).
+        if declared.sources == Sources::Imported {
+            let in_order = if now_is_the_kernels || !self.stamped.contains(&request.action) {
+                input.imported_times_in_order(against)
+            } else {
+                callers_times_in_order(declared, &input)
+            };
+            in_order.map_err(|why| RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            })?;
         }
         let one = Move {
             set: declared.record.clone(),
@@ -662,13 +666,26 @@ impl Watching {
         let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return false;
         };
-        let out_of_order = [ImportedTime::First, ImportedTime::Entered, ImportedTime::Last].map(|time| {
-            let refused = InputRefusal {
-                key: String::from(time.input().as_str()),
-                reason: InputRefusalReason::OutOfOrder,
-            };
-            format!("{refused:?}")
-        });
+        // The kernel names the later time of the pair out of order: its last move for a pair with that or with its now,
+        // and its entry for a first move after it, which reads the stamped time only if one of those two is stamped.
+        let mut read_the_stamp = vec![ImportedTime::Last];
+        let stamped = stamped_keys(declared);
+        if [ImportedTime::First, ImportedTime::Entered]
+            .iter()
+            .any(|time| stamped.contains(&time.input()))
+        {
+            read_the_stamp.push(ImportedTime::Entered);
+        }
+        let out_of_order: Vec<String> = read_the_stamp
+            .into_iter()
+            .map(|time| {
+                let refused = InputRefusal {
+                    key: String::from(time.input().as_str()),
+                    reason: InputRefusalReason::OutOfOrder,
+                };
+                format!("{refused:?}")
+            })
+            .collect();
         if declared.sources != Sources::Imported || !out_of_order.contains(why) {
             return false;
         }
@@ -755,6 +772,33 @@ impl Watching {
             }
         }
         Ok(())
+    }
+}
+
+/// The keys of an action's input the kernel stamps with the commit's time.
+fn stamped_keys(declared: &temper_ir::kinds::action::Action) -> Vec<Name> {
+    let keys = declared.input.keys.iter();
+    let stamped = keys.filter(|key| key.source == InputSource::Server(ServerSource::CommitTime));
+    stamped.map(|key| key.name.clone()).collect()
+}
+
+/// An import's first move no later than its entry, where its caller gives both: the one pair of the kernel's order check
+/// (`CheckedInput::imported_times_in_order`) that reads no time the kernel stamps, asked as the kernel asks it.
+fn callers_times_in_order(
+    declared: &temper_ir::kinds::action::Action,
+    input: &CheckedInput,
+) -> Result<(), InputRefusal> {
+    let (first, entered) = (ImportedTime::First.input(), ImportedTime::Entered.input());
+    let stamped = stamped_keys(declared);
+    if stamped.contains(&first) || stamped.contains(&entered) {
+        return Ok(());
+    }
+    match (input.get(&first), input.get(&entered)) {
+        (Some(Value::Time(first)), Some(Value::Time(entered_at))) if entered_at < first => Err(InputRefusal {
+            key: String::from(entered.as_str()),
+            reason: InputRefusalReason::OutOfOrder,
+        }),
+        _ => Ok(()),
     }
 }
 
