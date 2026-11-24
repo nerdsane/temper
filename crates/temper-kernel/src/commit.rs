@@ -2365,7 +2365,7 @@ impl MoveMachine {
     pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
         if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
             let app = actor.scope().app_scope().app();
-            let table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            let table = (bundle_of.0)(app).map_err(BundleUnreadable::start_failure)?;
             self.table = share_bundle(table, None);
         }
         Ok(())

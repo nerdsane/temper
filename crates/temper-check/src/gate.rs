@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use temper_ir::bundle::bundle_of_files;
-use temper_ir::encoding::value_to_ir_bytes;
+use temper_ir::encoding::{IrVersion, READS, value_to_ir_bytes};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
@@ -176,8 +176,11 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
         }
         (Some(named), Some(replaced)) => (named, replaced),
     };
-    let given = temper_ir::hash::bundle_hash(replaced);
-    if given != named {
+    // The version it replaces was hashed by the release that admitted it: this one or, on a cluster upgraded in place,
+    // the one before (S-EVOLVE-04), each at its own encoding version.
+    let hashed = |version: &IrVersion| temper_ir::hash::bundle_hash_under(*version, replaced);
+    if !READS.iter().any(|version| hashed(version) == named) {
+        let given = temper_ir::hash::bundle_hash(replaced);
         return Err(NotOverStored(format!(
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
         )));

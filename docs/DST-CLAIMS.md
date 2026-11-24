@@ -116,7 +116,7 @@ No covers line named these, in the retired scenarios or in the suite.
 | S-DOOR-04 | Connection services sit behind the door | nothing |
 | S-DOOR-05 | Webhooks are verified, deduplicated and answered with the outcome | nothing |
 | S-DOOR-13 | A stream goes straight to the client, and only its final result commits | nothing |
-| S-EVOLVE-04 | Kernel, IR and verifier releases are versioned and rollback-safe | nothing |
+| S-EVOLVE-04 | Kernel, IR and verifier releases are versioned and rollback-safe | `a_cluster_upgraded_from_the_release_before_serves_its_apps` (`scenarios/upgrade/mod.rs`, W-ir17-upgrade-red, 22 Nov) names it: a cluster 0bd69c0a28 (IR 17) left, upgraded in place, serves its apps, reads each stored bundle as today's loader makes its text, answers its routes as IR 17 did and admits an update over an IR 17 version. Red at main (IR 17 bundles do not read), so not covered yet until the reader fix lands with its three plants. Rollback is judged by nothing |
 | S-EVOLVE-10 | Each move runs under one version; in-flight work crosses a deploy through the converter | nothing |
 | S-EVOLVE-11 | Undo and rollback go through admission and never change a record's values | nothing |
 | S-EVOLVE-12 | After a verifier change, apps are re-admitted in the background and keep serving | nothing |

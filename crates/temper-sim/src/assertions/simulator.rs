@@ -62,6 +62,15 @@ impl Library<Simulator> {
         show_world(self, world);
         self.backend().verdict()
     }
+    /// What a stored bucket's database held for this actor before any node booted.
+    pub(crate) fn hear_preloaded(&mut self, actor: &str, rows: &[Row]) -> Result<(), String> {
+        let writes = write_names(rows.iter().map(|(key, _)| key));
+        self.see(&Sighting::Preloaded {
+            actor,
+            writes: &words(&writes),
+        });
+        self.backend().verdict()
+    }
 }
 
 /// What an event of a simulated run shows: a holder's work after the record that allowed it, and what
