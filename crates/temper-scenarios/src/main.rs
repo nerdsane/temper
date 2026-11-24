@@ -22,6 +22,8 @@ mod draws;
 mod files;
 #[path = "../../../scenarios/hotpath/mod.rs"]
 mod hotpath;
+#[path = "../../../scenarios/issuers/mod.rs"]
+mod issuers;
 #[path = "../../../scenarios/leases/mod.rs"]
 mod leases;
 #[path = "../../../scenarios/lists/mod.rs"]
@@ -96,6 +98,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(migrate::SCENARIOS)
         .chain(upgrade::SCENARIOS)
         .chain(taken_up::SCENARIOS)
+        .chain(issuers::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
