@@ -5,27 +5,31 @@
 //! the pair is refused `already_recorded`, and no route changed the list, so an operator who gave an app a new kind of
 //! agent had to bind a new pair for it (Arni Ops on staging, 24 November).
 //!
-//! The run installs the storm's apps and a kinds counter (the suite's guarded counter whose `stop` is also permitted to
+//! The run installs the storm's apps and a kinds counter (the suite's guarded counter whose `start` is also permitted to
 //! an agent of the kind `fixer`, its agent kinds `finder` and `fixer`) through the front, with the seed's faults held,
-//! and the faults then begin. The first tenant's person starts two counters. The platform binds an issuer of agents to
-//! that tenant for an audience of its own, its list `finder` alone, with no mark that it signs people in, so each of its
-//! credentials is an agent acting for its subject. One of its credentials claims the kind `fixer`, for the tenant's
-//! person. What it holds the run to, as callers at the fronts see it:
-//! - the `fixer` credential's stop of the first counter is refused (403): `fixer` is not on the list, so the agent has
-//!   no kind, and the counter's policy permits its stop to no one else it could be;
-//! - the platform's `POST /tenants/<id>/issuers/agent-kinds` naming the pair and the list `finder`, `fixer` is done;
-//! - the same credential's stop of the first counter is then done (200);
-//! - the platform names the list `finder` alone again, which is done, and the same credential's stop of the second
-//!   counter is refused (403): the list is written whole, so it narrows as it widens.
+//! and the faults then begin. The platform binds an issuer of agents to the first tenant for an audience of its own, its
+//! list `finder` alone, with no mark that it signs people in, so each of its credentials is an agent acting for its
+//! subject. One of its credentials claims the kind `fixer`, for the tenant's person. That agent asks the front whether
+//! it may start a counter (`POST /api/authorize`), which the counter's actor decides as it would decide the move, under
+//! the agent's principal and its kind, and commits nothing. What it holds the run to, as callers at the fronts see it:
+//! - before any change the agent is told it may not: `fixer` is not on the list, so the agent has no kind, and the
+//!   counter permits its start to a person and a `fixer` alone;
+//! - the platform's `POST /tenants/<id>/issuers/agent-kinds` naming the pair and the list `finder`, `fixer` is done, and
+//!   the agent is then told it may;
+//! - the platform names the list `finder` alone again, which is done, and the agent is told it may not: the list is
+//!   written whole, so it narrows as it widens.
+//!
+//! The kinds counter commits nothing in the run: inv_policy's tables hold the suite's own apps, and none permits by an
+//! agent's kind, so a move committed under the kinds counter's bundle is one no table there could judge.
 //!
 //! A node's door answers a read of a binding from what it last heard for up to `GRANTS_ASK_AGAIN` on its own clock
 //! (decision 200's window, the one a key rotation has), and only the node that heard the set answered forgets what it
 //! held at once. So after each set is done the run lets `GRANTS_ASK_AGAIN` and twice the widest skew pass on its clock,
 //! under the faults while they are on, before the agent asks again, as grants_cut_off.rs waits out the same window.
 //!
-//! Each request is sent again under its key while it is told 503 or nothing, `ATTEMPTS` times under the faults; one
-//! that is still not ended there is sent again `ATTEMPTS` times more once the faults stop (`Sim::quiet`), and must end
-//! there: an answer that ends a request is judged at once, faults or not.
+//! Each request is sent again while it is told 503 or nothing, or, for the agent's ask, while its actor's answer is not
+//! known, `ATTEMPTS` times under the faults; one that is still not ended there is sent again `ATTEMPTS` times more once
+//! the faults stop (`Sim::quiet`), and must end there: an answer that ends a request is judged at once, faults or not.
 //!
 //! check = "agent_kinds_follow_the_binding"
 //! covers = ["S-AUTH-08"]
@@ -41,7 +45,7 @@ use crate::client::To;
 use crate::suite::apps::{self, Loaded, Place};
 use crate::suite::caller::Claims;
 use crate::suite::front;
-use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
+use crate::suite::storm::{Made, Run, person_of};
 use crate::{Ending, Entry};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
@@ -54,19 +58,18 @@ const GUARDED: &str = include_str!("../suite/apps/guarded.qnt");
 /// The line of the guarded counter's policy that declares its roles, and the line of its statement for the stopper.
 const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
 const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
-/// What the kinds counter adds after each: its agent kinds, and its stop permitted to an agent of the kind `fixer`.
+/// What the kinds counter adds after each: its agent kinds, and its start permitted to an agent of the kind `fixer`.
 const KINDS: &str = r#"
   pure val agent_kinds: List[str] = ["finder", "fixer"]"#;
-const FIXER_STOPS: &str = r#"
-    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
+const FIXER_STARTS: &str = r#"
+    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },"#;
 /// The kind the binding lists from the start, and the one the agent claims.
 const FINDER: &str = "finder";
 const FIXER: &str = "fixer";
 /// The agents' issuer, and the audience its pair is bound for: a program outside v2 that signs its agents' credentials.
 const AGENTS_ISSUER: &str = "https://agents.example/";
 const AGENTS_AUDIENCE: &str = "runs";
-/// How many times a request is sent under its key while it is told 503 or nothing, under the faults and again once
-/// quiet.
+/// How many times a request is sent while it is not ended, under the faults and again once quiet.
 const ATTEMPTS: usize = 8;
 /// How long a credential the agents' issuer signs is good for, in seconds: the issuer's own choice, outside v2.
 const CREDENTIAL_LIFE_S: u64 = 3_600;
@@ -83,12 +86,15 @@ pub fn agent_kinds_follow_the_binding(seed: u64) -> Ending {
     run.ended(judged.err())
 }
 
-/// The guarded counter, its agent kinds declared and its stop permitted to a `fixer` too.
+/// The guarded counter, its agent kinds declared and its start permitted to a `fixer` too.
 fn kinds_counter() -> Result<Loaded, String> {
     apps::edited(("guarded.qnt", GUARDED, &apps::guarded()?), |text| {
         (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
-            text.replacen(ROLES, &format!("{ROLES}{KINDS}"), 1)
-                .replacen(STOPPER, &format!("{STOPPER}{FIXER_STOPS}"), 1)
+            text.replacen(ROLES, &format!("{ROLES}{KINDS}"), 1).replacen(
+                STOPPER,
+                &format!("{STOPPER}{FIXER_STARTS}"),
+                1,
+            )
         })
     })
 }
@@ -96,6 +102,20 @@ fn kinds_counter() -> Result<Loaded, String> {
 /// Where a request is: under the faults, or once they stopped.
 struct Asking {
     quiet: bool,
+}
+
+/// What ends a request: an answer not 503, and for the agent's ask one whose actor's answer is known.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    Answered,
+    Known,
+}
+
+impl Ends {
+    fn by(self, answer: &ApiAnswer) -> bool {
+        !front::unavailable(answer)
+            && (self == Self::Answered || !String::from_utf8_lossy(&answer.body).contains(r#""unknown":true"#))
+    }
 }
 
 fn followed(run: &mut Run) -> Result<(), Failure> {
@@ -108,123 +128,60 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
     };
     let seed = run.swarm.seed;
     let agents = AgentsIssuer::drawn(seed);
-    let person = person_of(0, &made.tenant);
+    let fixer = By::Agent(agents.clone(), person_of(0, &made.tenant));
     let mut asking = Asking { quiet: false };
-    let counters = [format!("k1-{seed}"), format!("k2-{seed}")];
-    for counter in &counters {
-        let path = apps::move_path(&app, "Counter", counter, "start");
-        let by = By::Person(made.clone(), person.clone());
-        let answer = ended(
-            run,
-            &mut asking,
-            &by,
-            ("POST", &path),
-            &format!("{counter}-start"),
-            r#"{"from_count":0}"#,
-        )?;
-        expect(run, answer.as_ref(), 200, &format!("the person's start of {counter}"))?;
-    }
+    let ask = format!(
+        r#"{{"app":"{app}","moves":[{{"set":"Counter","id":"k-{seed}","action":"start","input":{{"from_count":0}}}}]}}"#
+    );
     let bind = format!("/tenants/{}/issuers", made.tenant);
     let body = agents.binding(&[FINDER]);
-    let answer = ended(
-        run,
-        &mut asking,
-        &By::Platform,
-        ("POST", &bind),
-        &format!("bind-{seed}"),
-        &body,
-    )?;
+    let sent = (&By::Platform, Ends::Answered);
+    let answer = ended(run, &mut asking, sent, (&bind, &format!("bind-{seed}")), &body)?;
     expect(
         run,
         answer.as_ref(),
-        200,
+        "",
         &format!("the platform's binding of {AGENTS_ISSUER} listing {FINDER}"),
     )?;
-    let fixer = By::Agent(agents.clone(), person.clone());
-    let stop = |counter: &str| apps::move_path(&app, "Counter", counter, "stop");
-    let answer = ended(
-        run,
-        &mut asking,
-        &fixer,
-        ("POST", &stop(&counters[0])),
-        &format!("{seed}-stop-1"),
-        "{}",
-    )?;
+    let answer = ended(run, &mut asking, (&fixer, Ends::Known), ("/api/authorize", ""), &ask)?;
     expect(
         run,
         answer.as_ref(),
-        403,
-        &format!(
-            "a {FIXER} agent's stop of {}, its binding listing {FINDER} alone",
-            counters[0]
-        ),
+        r#""allowed":false"#,
+        &format!("a {FIXER} agent's ask to start a counter, its binding listing {FINDER} alone,"),
     )?;
     let kinds = format!("/tenants/{}/issuers/agent-kinds", made.tenant);
     let widened = agents.kinds(&[FINDER, FIXER]);
-    let answer = ended(
-        run,
-        &mut asking,
-        &By::Platform,
-        ("POST", &kinds),
-        &format!("widen-{seed}"),
-        &widened,
-    )?;
+    let answer = ended(run, &mut asking, sent, (&kinds, &format!("widen-{seed}")), &widened)?;
     expect(
         run,
         answer.as_ref(),
-        200,
+        "",
         &format!("the platform's set_agent_kinds of {FINDER}, {FIXER}"),
     )?;
     wait_out_the_window(run)?;
-    let answer = ended(
-        run,
-        &mut asking,
-        &fixer,
-        ("POST", &stop(&counters[0])),
-        &format!("{seed}-stop-2"),
-        "{}",
-    )?;
+    let answer = ended(run, &mut asking, (&fixer, Ends::Known), ("/api/authorize", ""), &ask)?;
     expect(
         run,
         answer.as_ref(),
-        200,
-        &format!(
-            "a {FIXER} agent's stop of {}, once its binding lists {FINDER} and {FIXER}",
-            counters[0]
-        ),
+        r#""allowed":true"#,
+        &format!("a {FIXER} agent's ask to start a counter, once its binding lists {FINDER} and {FIXER},"),
     )?;
     let narrowed = agents.kinds(&[FINDER]);
-    let answer = ended(
-        run,
-        &mut asking,
-        &By::Platform,
-        ("POST", &kinds),
-        &format!("narrow-{seed}"),
-        &narrowed,
-    )?;
+    let answer = ended(run, &mut asking, sent, (&kinds, &format!("narrow-{seed}")), &narrowed)?;
     expect(
         run,
         answer.as_ref(),
-        200,
+        "",
         &format!("the platform's set_agent_kinds of {FINDER} alone"),
     )?;
     wait_out_the_window(run)?;
-    let answer = ended(
-        run,
-        &mut asking,
-        &fixer,
-        ("POST", &stop(&counters[1])),
-        &format!("{seed}-stop-3"),
-        "{}",
-    )?;
+    let answer = ended(run, &mut asking, (&fixer, Ends::Known), ("/api/authorize", ""), &ask)?;
     expect(
         run,
         answer.as_ref(),
-        403,
-        &format!(
-            "a {FIXER} agent's stop of {}, once its binding lists {FINDER} alone again",
-            counters[1]
-        ),
+        r#""allowed":false"#,
+        &format!("a {FIXER} agent's ask to start a counter, once its binding lists {FINDER} alone again,"),
     )
 }
 
@@ -240,47 +197,43 @@ fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
     run.sim.pass(window, &every, &mut run.judge)
 }
 
-/// Who signs a request: the platform, the tenant's person, or an agent of the agents' issuer acting for that person.
+/// Who signs a request: the platform, or an agent of the agents' issuer acting for this subject.
 #[derive(Clone)]
 enum By {
     Platform,
-    Person(Made, String),
     Agent(AgentsIssuer, String),
 }
 
-/// A request sent under its key while it is told 503 or nothing, `ATTEMPTS` times under the faults and, if none of
-/// those ended it, `ATTEMPTS` times more once the faults stop: its last answer.
+/// A request sent while it is not ended, `ATTEMPTS` times under the faults and, if none of those ended it, `ATTEMPTS`
+/// times more once the faults stop: its last answer.
 fn ended(
     run: &mut Run,
     asking: &mut Asking,
-    by: &By,
-    (method, path): (&str, &str),
-    key: &str,
+    (by, ends): (&By, Ends),
+    (path, key): (&str, &str),
     body: &str,
 ) -> Result<Option<ApiAnswer>, Failure> {
-    let mut last = told(run, by, (method, path), key, body)?;
-    if last.as_ref().is_none_or(front::unavailable) && !asking.quiet {
+    let mut last = told(run, (by, ends), (path, key), body)?;
+    if !last.as_ref().is_some_and(|answer| ends.by(answer)) && !asking.quiet {
         run.sim.quiet(&mut run.judge)?;
         run.drain()?;
         asking.quiet = true;
-        last = told(run, by, (method, path), key, body)?;
+        last = told(run, (by, ends), (path, key), body)?;
     }
     Ok(last)
 }
 
-/// A request at whichever front its tries reach, sent again under its key while no try is answered or it is told 503,
-/// at most `ATTEMPTS` times: its last answer.
+/// A request at whichever front its tries reach, sent again, under its key if it has one, while no try is answered or
+/// its answer does not end it, at most `ATTEMPTS` times: its last answer.
 fn told(
     run: &mut Run,
-    by: &By,
-    (method, path): (&str, &str),
-    key: &str,
+    (by, ends): (&By, Ends),
+    (path, key): (&str, &str),
     body: &str,
 ) -> Result<Option<ApiAnswer>, Failure> {
     let mut last = None;
     for _ in 0..ATTEMPTS {
-        let (method, path, key, body, by, platform) = (
-            method.to_owned(),
+        let (path, key, body, by, platform) = (
             path.to_owned(),
             key.to_owned(),
             body.to_owned(),
@@ -290,26 +243,31 @@ fn told(
         let request = Box::new(move |now_ms: u64| {
             let credential = match &by {
                 By::Platform => platform.signed(&Claims::of("platform", "operator", now_ms)),
-                By::Person(made, subject) => made.issuer.signed(&Claims::of(AUDIENCE, subject, now_ms)),
                 By::Agent(agents, subject) => agents.signed(subject, FIXER, now_ms),
             };
-            front::request(&method, &path, &key, Some(&credential), &body)
+            front::post(&path, &key, Some(&credential), &body)
         });
         last = run.at_a_front(To::Any, None, request)?;
-        if last.as_ref().is_some_and(|answer| !front::unavailable(answer)) {
+        if last.as_ref().is_some_and(|answer| ends.by(answer)) {
             break;
         }
     }
     Ok(last)
 }
 
-fn expect(run: &Run, answer: Option<&ApiAnswer>, status: u16, what: &str) -> Result<(), Failure> {
-    if answer.is_some_and(|answer| answer.status == status) {
+/// That an answer is done (200), and says this.
+fn expect(run: &Run, answer: Option<&ApiAnswer>, says: &str, what: &str) -> Result<(), Failure> {
+    if answer.is_some_and(|answer| front::done(answer) && String::from_utf8_lossy(&answer.body).contains(says)) {
         return Ok(());
     }
+    let wanted = if says.is_empty() {
+        "done".to_owned()
+    } else {
+        format!("done saying {says}")
+    };
     Err(failed(
         run,
-        format!("{what} was answered {}, not {status}", said(answer)),
+        format!("{what} was told {}, where it should be {wanted}", said(answer)),
     ))
 }
 
