@@ -99,7 +99,7 @@ fn record_named(named: &str) -> Result<(Name, OpaqueId), WillNotRun> {
     let (set, rest) = named.split_once("('").ok_or_else(refused)?;
     let id = rest.strip_suffix("')").ok_or_else(refused)?;
     let set = Name::parse(set).map_err(|_| refused())?;
-    Ok((set, OpaqueId::new(id)))
+    Ok((set, OpaqueId::new(id.to_owned())))
 }
 
 fn record_name(set: &Name, id: &OpaqueId) -> String {
