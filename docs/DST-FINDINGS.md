@@ -2650,10 +2650,8 @@ Each entry's row is in audit G.
 - **Wrong:** the kernel. S-COMMIT-02 tells a write failed only when nothing of its move was committed.
 - **Fixed:** a keyed call whose handler failed is told `Unknown`, as a keyed one that never ran is; an unkeyed one is
   still told `Failed { code: Store }`. The `write_is_told` spec block says the same.
-- **Plant:** written and measured, not yet landed:
-  `plants/S-COMMIT-02/handler-failed-under-a-committed-key-told-failed.patch` removes the keyed arm. The audit catches
-  it on `commits_and_logs_hold_through_a_storm` seed 2 (box p1k), which passes without it; under
-  `a_storm_holds_every_invariant`, the one check that declares S-COMMIT-02 with no invariant, it is caught on none of
-  the 200 seeds of `checks/dst-seeds` (boxes p1t and p1u). It lands with a declaration of the audit's S-COMMIT-02 on the
-  commits storm (owner suite-commit-log), which waits on Rita's words for scenarios/suite/ (branch
-  `v2-host/hotpath-291-plant`).
+- **Plant:** `plants/S-COMMIT-02/handler-failed-under-a-committed-key-told-failed.patch` removes the keyed arm. The
+  audit catches it on `commits_and_logs_hold_through_a_storm` seed 2 (box p1k), which passes without it; under
+  `a_storm_holds_every_invariant` it is caught on none of the 200 seeds of `checks/dst-seeds` (boxes p1t and p1u). So
+  the audit declares S-COMMIT-02 on the commits storm too (scenarios/suite/audit.rs, owner suite-commit-log, Rita's yes
+  in hub chat, 24 Nov 2026 04:35Z), and the plant counts there.
