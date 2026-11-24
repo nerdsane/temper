@@ -37,7 +37,7 @@ use temper_host::modules::{
     self, BesideABundle, BundleOutcome, FoundBundles, FoundIn, ModulesStore, NamedBytes, StoreBundles,
 };
 use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
-use temper_host::node_task::files_for_the_index;
+use temper_host::node_task::{TakenUp, apps_served_here, files_for_the_index, index_of};
 use temper_host::outside::{self, OutsideBegins, outside_work};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait};
 use temper_host::program::{ProgramSeam, node_program};
@@ -473,39 +473,6 @@ impl Scoped for ActorEnded {
 /// How the latest start of each actor here ended, each under its own scope.
 type StartsHere = Latest<ScopedMap<ActorEnded>>;
 
-/// The actors this node's starts took up, each under its epoch, as each start that ended well tells it, kept for the
-/// work off its handlers (`OutsideWork::took_up`) until that work's next turn, with that work's waker, which each one told
-/// wakes. One told before that work's first turn is told to no one, as a commit then is (`Node::run_off_handlers`).
-#[derive(Clone, Default)]
-struct TakenUp(Latest<(TakenActors, Option<core::task::Waker>)>);
-
-/// Each actor a start here took up, with the epoch it took it up under.
-type TakenActors = Vec<(String, u64)>;
-
-impl TakenUp {
-    /// A start of this actor here under this epoch ended well.
-    fn told(&self, actor: String, epoch: u64) {
-        let waker = self.0.with(|(taken, waker)| {
-            let waker = waker.clone()?;
-            taken.push((actor, epoch));
-            Some(waker)
-        });
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// What was taken up since the work's last turn, which this turn is: its waker is the one told from now on.
-    fn heard(&self, turn: &core::task::Context<'_>) -> Vec<(String, u64)> {
-        self.0.with(|(taken, waker)| {
-            if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
-                *waker = Some(turn.waker().clone());
-            }
-            core::mem::take(taken)
-        })
-    }
-}
-
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
 fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
     match mint_running(actor) {
@@ -739,9 +706,13 @@ fn reply_of(asked: Asked) -> Option<Vec<u8>> {
 
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
-fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHearing>) -> Result<(), WillNotServe> {
+fn keep_the_pointers(
+    node: &Node<Hosted<PlatformMachine>>,
+    status: &Arc<StatusHearing>,
+    taken_up: &TakenUp,
+) -> Result<(), WillNotServe> {
     let mut turns = PointerTurns::default();
-    let status = status.clone();
+    let (status, taken_up) = (status.clone(), taken_up.clone());
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
@@ -769,6 +740,8 @@ fn keep_the_pointers(node: &Node<Hosted<PlatformMachine>>, status: &Arc<StatusHe
             for moved in newly_served(&served, &now) {
                 status.tell(moved);
             }
+            let indexes: Vec<_> = now.iter().filter_map(|app| actor_of(&index_of(&app.actors))).collect();
+            taken_up.now_served(&indexes);
             served = now;
         }
     })
@@ -799,7 +772,7 @@ impl<T: Unpin> core::future::Future for Done<T> {
 
 /// What this node's program meets of its node as it starts (`temper_host::program`): this host's I/O, each call holding
 /// its thread as the node's own calls do, and its long-running parts begun on threads of their own.
-struct ServeSeam(ServeIo, NodeGrants, Arc<StatusHearing>);
+struct ServeSeam(ServeIo, NodeGrants, Arc<StatusHearing>, TakenUp);
 
 impl ProgramSeam for ServeSeam {
     type Parts = ServeBegins;
@@ -860,7 +833,7 @@ impl ProgramSeam for ServeSeam {
     }
     fn keep_the_pointers(&self) -> Result<(), WillNotServe> {
         keep_asking_what_is_wanted(&self.0, &self.1)?;
-        keep_the_pointers(&self.0.node, &self.2)
+        keep_the_pointers(&self.0.node, &self.2, &self.3)
     }
     fn run_off_handlers(&self, begins: ServeBegins) -> Result<(), WillNotServe> {
         let ServeBegins {
@@ -871,13 +844,17 @@ impl ProgramSeam for ServeSeam {
         } = begins;
         let mut hear_grants = hear_grants(&io, grants);
         let status = self.2.clone();
+        // The apps it was started with that it holds, which it serves whether or not a pointer on its board names them.
+        let started_with: Vec<String> = outside.apps.iter().map(|app| app.prefix.clone()).collect();
         let (mut works, mut ticking) = outside_work(&io, outside);
         self.0
             .node
             .run_off_handlers(move |commit: Option<Confirmed>, turn: &mut core::task::Context<'_>| {
                 let _started = ticking.as_mut().poll(turn).is_ready();
-                works.serves(served_on_board(&io.node.board_rows()).into_iter().map(|app| app.actors));
-                for (actor, epoch) in taken_up.heard(turn) {
+                let served = apps_served_here(&io.node.board_rows(), &started_with);
+                works.serves(served.iter().cloned());
+                let indexes: Vec<_> = served.iter().filter_map(|prefix| actor_of(&index_of(prefix))).collect();
+                for (actor, epoch) in taken_up.heard(turn, &indexes) {
                     works.took_up(&actor, epoch);
                 }
                 if let Some(commit) = commit {
@@ -949,7 +926,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             ended: Ok(_),
         } = &heard
         {
-            taking_up.told(actor.clone(), *epoch);
+            if let Some(actor) = actor_of(actor) {
+                taking_up.told(&actor, *epoch);
+            }
         }
         let actor = match &heard {
             StartHeard::Ended { actor, .. }
@@ -1074,7 +1053,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     say(&format!("serve: listening on {}", settings.listen));
     // What each effect's jitter draws from: this node and this life, under what only this operator's root key says.
     let jitter = temper_host::Jitter::of_a_life(&seed, node_number, boot);
-    let seam = ServeSeam(io.clone(), grants.clone(), status);
+    let seam = ServeSeam(io.clone(), grants.clone(), status, taken_up.clone());
     let parts = ServeBegins {
         io,
         outside: OutsideBegins {

@@ -14,6 +14,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::errors::LimitReached;
+use crate::kinds::action::ImportedTime;
 use crate::kinds::principal::Principal;
 use crate::limits::{Below, DepthLeft, RECURSION};
 use crate::values::{Blob, Name, Time, Type, Value};
@@ -108,6 +109,32 @@ impl CheckedInput {
 
     pub fn keys(&self) -> impl Iterator<Item = &Name> {
         self.values.keys()
+    }
+
+    /// An import's times as V1 kept them, each no later than the next: its first move, its entry into its status, its
+    /// last move, and the move bringing it in now (S-EVOLVE-05). The step stamps and times the record by them, so one out
+    /// of that order would be a history no record had. The kernel refuses such a move before its step, and admission's
+    /// explorer tries none, so the explorer meets only the imports production takes. The loader holds that the three
+    /// are declared Times.
+    pub fn imported_times_in_order(&self, now: &Time) -> Result<(), InputRefusal> {
+        let [first, last, entered] =
+            [ImportedTime::First, ImportedTime::Last, ImportedTime::Entered].map(ImportedTime::input);
+        let refused = |name: &Name, reason| InputRefusal {
+            key: String::from(name.as_str()),
+            reason,
+        };
+        let mut times = Vec::new();
+        for name in [&first, &entered, &last] {
+            match self.get(name) {
+                Some(Value::Time(time)) => times.push((name, time)),
+                Some(_) | None => return Err(refused(name, InputRefusalReason::WrongType)),
+            }
+        }
+        times.push((&last, now));
+        match times.windows(2).find(|pair| pair[1].1 < pair[0].1) {
+            Some(pair) => Err(refused(pair[1].0, InputRefusalReason::OutOfOrder)),
+            None => Ok(()),
+        }
     }
 }
 

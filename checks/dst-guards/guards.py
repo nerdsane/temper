@@ -155,9 +155,16 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 (f"{SUITE}/verdict_end.rs", "run_of"),
+                                                # A start that fails on its bundle, asked under the faults (DST-FINDINGS
+                                                # 281, task t-v2-hotpath).
+                                                (f"{SUITE}/failed_starts.rs", "run_of"),
                                                 # The V1 import's (S-EVOLVE-05, task t-v2-imported-times).
                                                 ("scenarios/migrate/imports.rs",
                                                  "a_v1_record_comes_in_once_with_its_own_times"),
+                                                # The pre-epoch import's (review rv-8de92c4e32, task
+                                                # t-v2-imported-times-review).
+                                                ("scenarios/migrate/before_the_epoch.rs",
+                                                 "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
@@ -186,7 +193,11 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                  "a_held_version_waits_for_its_approver"),
                                                 # A file read back as it went in, its uploads under the faults (task
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
-                                                ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in")},
+                                                ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
+                                                # A record's node lists its files once (finding 286 P1(d),
+                                                # focus-temper-v2, Forum a Forum post, 23 November).
+                                                ("scenarios/hotpath/listings.rs",
+                                                 "a_record_is_listed_once_by_its_node")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

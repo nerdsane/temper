@@ -29,6 +29,11 @@ impl WithFiles {
         self.0.contains(actor)
     }
 
+    /// This node confirmed a commit of this actor, so a file of it is stored: the door needs no listing of it either.
+    pub fn confirmed(&mut self, actor: &str) {
+        self.listed(actor, true);
+    }
+
     /// A listing of this actor ended, and found a file of it or none.
     pub fn listed(&mut self, actor: &str, any: bool) {
         if any {

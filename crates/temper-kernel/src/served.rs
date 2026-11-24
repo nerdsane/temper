@@ -232,6 +232,28 @@ pub fn table_of_stored(stored: &[u8]) -> Result<TransitionTable, BundleUnreadabl
     read_stored(stored).map(TransitionTable::new)
 }
 
+/// What a request of an actor of an app is told when what its node holds of the app reads as no bundle.
+const NO_BUNDLE_HELD: &str = "what this node holds of this actor's app is no bundle";
+
+/// Why this actor's start fails on this node whatever it is asked, by what the node holds and the pointer row on its
+/// board alone, as `serves`, `follow_the_pointer` and `recovered` decide it: the bundle the node holds of the app reads
+/// as no bundle, and the actor would serve under that one, as its control actor does, an actor of an app whose pointer
+/// the node does not follow, and one whose pointer row names that bundle. With no row, what a read of the pointer will
+/// name is not known, so nothing is said (DST-FINDINGS 281).
+pub fn fails_at_its_start(
+    given: &impl FindsTables,
+    actor: &ScopeHandle<ActorScope>,
+    pointer: Option<&[u8]>,
+) -> Option<MachineError> {
+    let app = actor.app();
+    let held = given.held(&app).filter(|held| held.table.is_err())?;
+    let running = RunningScope::Actor(actor.clone());
+    let under_it = is_control_actor(Some(&running))
+        || !given.follows(&app)
+        || pointer.is_some_and(|row| serving_of_row(row).is_ok_and(|serving| serving.bundle == held.serving.bundle));
+    under_it.then(|| MachineError(String::from(NO_BUNDLE_HELD)))
+}
+
 /// What one node is started with: the bundles it holds, one for each app it serves, each reached only through the handle
 /// of its app.
 #[derive(Default)]
@@ -428,7 +450,7 @@ impl ServedMachine {
         let unreadable = self.unreadable;
         self.moves.as_mut().ok_or_else(|| {
             MachineError(match unreadable {
-                Some(BundleUnreadable::Malformed) => String::from("what this node holds of this actor's app is no bundle"),
+                Some(BundleUnreadable::Malformed) => String::from(NO_BUNDLE_HELD),
                 Some(BundleUnreadable::Version(version)) => alloc::format!(
                     "what this node holds of this actor's app is written at IR {version}, which this release does not read"
                 ),
