@@ -152,6 +152,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The V1 import's (S-EVOLVE-05, task t-v2-imported-times).
                                                 ("scenarios/migrate/imports.rs",
                                                  "a_v1_record_comes_in_once_with_its_own_times"),
+                                                # The pre-epoch import's (review rv-8de92c4e32, task
+                                                # t-v2-imported-times-review).
+                                                ("scenarios/migrate/before_the_epoch.rs",
+                                                 "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
