@@ -50,11 +50,14 @@ fn may_hold_row(expr: &Expr, env: &mut Vec<(Name, bool)>, depth: DepthLeft) -> b
         | Expr::Calendar { .. } => false,
         Expr::Unary(op, inner) => match op {
             UnaryOp::Head | UnaryOp::Tail => may_hold_row(inner, env, below.child()),
+            UnaryOp::Keys => {
+                !matches!(inner.as_ref(), Expr::Table(_) | Expr::NextTable(_))
+                    && may_hold_row(inner, env, below.child())
+            }
             UnaryOp::Not
             | UnaryOp::Negate
             | UnaryOp::Size
             | UnaryOp::Length
-            | UnaryOp::Keys
             | UnaryOp::PersonOf
             | UnaryOp::ParentOf => false,
         },
@@ -155,6 +158,7 @@ fn may_hold_row(expr: &Expr, env: &mut Vec<(Name, bool)>, depth: DepthLeft) -> b
 
 fn collect_reads(expr: &Expr, env: &mut Vec<(Name, bool)>, reads: &mut Reads, depth: DepthLeft) {
     let Ok(below) = depth.deeper() else {
+        // Unreachable on any loaded app: loader_checks.rs:341, 356-360 refuses expressions deeper than RECURSION.
         reads.bound_whole = true;
         return;
     };

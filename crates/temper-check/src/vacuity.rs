@@ -8,15 +8,13 @@ use temper_ir::kinds::action::Sources;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
-use temper_step::explore::{
-    AppFacts, ExploreStep, FollowOn, Instance, PendingRow, Renaming, RuleAt, RuleFacts, RuleKind, Taken,
-};
+use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
 use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_literal};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
 use crate::explorer::report::{BudgetKind, Ending};
-use crate::explorer::search::{SearchLimits, Shortcut, search};
+use crate::explorer::search::{SearchLimits, Shortcut, action_assignments, search};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writes {
@@ -228,11 +226,14 @@ pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name, Name)> {
             if read_here.inputs.contains(key) {
                 continue;
             }
-            let copied_where_read = parts
-                .sets
-                .iter()
-                .any(|((record, field), value)| Reads::of([*value]).inputs.contains(key) && read_later(record, field));
-            if !copied_where_read {
+            let used_or_read = parts.sets.iter().any(|((record, field), value)| {
+                if matches!(value, Expr::Input(input) if input == key) {
+                    read_later(record, field)
+                } else {
+                    Reads::of([*value]).inputs.contains(key)
+                }
+            });
+            if !used_or_read {
                 unread.insert((action.record.clone(), action.name.clone(), key.clone()));
             }
         }
@@ -283,89 +284,6 @@ fn sets_with_actions(record_types: usize, messages: &[(usize, usize)], moved: &[
     sets
 }
 
-fn action_assignments<V>(facts: &AppFacts<V>, instance: &Instance<V>, action: usize) -> Option<u64> {
-    let mut product = Some(1_u64);
-    for &(of, input) in &facts.action_inputs {
-        if of == action {
-            product = product.and_then(|total| {
-                u64::try_from(instance.how_many_values_of(input))
-                    .ok()
-                    .and_then(|values| total.checked_mul(values))
-            });
-        }
-    }
-    product
-}
-
-struct WithoutActions<'s, S> {
-    inner: &'s S,
-    skip: &'s BTreeSet<usize>,
-}
-
-impl<S: ExploreStep> ExploreStep for WithoutActions<'_, S> {
-    type State = S::State;
-    type Move = S::Move;
-    type Value = S::Value;
-
-    fn facts(&self) -> AppFacts<Self::Value> {
-        self.inner.facts()
-    }
-
-    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State> {
-        self.inner.start(instance)
-    }
-
-    fn app_moves(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>) {
-        let start = moves.len();
-        self.inner.app_moves(instance, state, moves);
-        let mut added = moves.split_off(start);
-        added.retain(|one| !self.skip.contains(&self.inner.action_of(one)));
-        moves.extend(added);
-    }
-
-    fn pending(&self, instance: &Instance<Self::Value>, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>) {
-        let start = rows.len();
-        self.inner.pending(instance, state, rows);
-        let mut added = rows.split_off(start);
-        added.retain(|row| {
-            !matches!(row.follow_on, FollowOn::Answer) || !self.skip.contains(&self.inner.action_of(&row.delivers))
-        });
-        rows.extend(added);
-    }
-
-    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State> {
-        self.inner.step(state, one_move, taken)
-    }
-
-    fn action_runs_in(&self, action: usize, instance: &Instance<Self::Value>) -> bool {
-        !self.skip.contains(&action) && self.inner.action_runs_in(action, instance)
-    }
-
-    fn action_name(&self, action: usize) -> Option<Name> {
-        self.inner.action_name(action)
-    }
-
-    fn action_of(&self, one_move: &Self::Move) -> usize {
-        self.inner.action_of(one_move)
-    }
-
-    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt {
-        self.inner.rule_at(rule, state)
-    }
-
-    fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>) {
-        self.inner.encode(state, renaming, bytes);
-    }
-
-    fn decode(&self, bytes: &[u8]) -> Option<Self::State> {
-        self.inner.decode(bytes)
-    }
-
-    fn rename_move(&self, one_move: &Self::Move, renaming: &Renaming) -> Self::Move {
-        self.inner.rename_move(one_move, renaming)
-    }
-}
-
 pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &[usize]) -> Enabling {
     let facts = step.facts();
     let sets = sets_with_actions(facts.record_types.len(), &facts.messages, moves);
@@ -406,13 +324,12 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
                 }
             }
         }
-        let skip: BTreeSet<usize> = skipped.keys().copied().collect();
         let mut trimmed = instance.clone();
-        if !skip.is_empty() {
+        if !skipped.is_empty() {
             let mut skipped_inputs: BTreeSet<usize> = BTreeSet::new();
             let mut kept_inputs: BTreeSet<usize> = BTreeSet::new();
             for &(action, input) in &facts.action_inputs {
-                if skip.contains(&action) {
+                if skipped.contains_key(&action) {
                     skipped_inputs.insert(input);
                 } else {
                     kept_inputs.insert(input);
@@ -424,11 +341,7 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
                 }
             }
         }
-        let filtered = WithoutActions {
-            inner: step,
-            skip: &skip,
-        };
-        let mut report = search(&filtered, &trimmed, None, Shortcut::Renaming, &limits).report;
+        let mut report = search(step, &trimmed, None, Shortcut::Renaming, &limits).report;
         report.rule = Some(name.clone());
         left = left.saturating_sub(report.spent());
         let printed = format!("{report}");
@@ -436,7 +349,7 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
         enabling.searched.push(lines.join("; "));
         let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound) && skipped.is_empty();
         for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
-            if set.contains(record_type) && report.never_enabled.contains(action) {
+            if set.contains(record_type) && (skipped.contains_key(&at) || report.never_enabled.contains(action)) {
                 let search = if let Some(product) = skipped.get(&at) {
                     let count = match product {
                         Some(total) => format!("{total} assignments"),
