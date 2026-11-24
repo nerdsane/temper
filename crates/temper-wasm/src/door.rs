@@ -177,7 +177,7 @@ fn is_request(ty: &Type, destinations: &[String]) -> bool {
     };
     [KEYS, KEY]
         .into_iter()
-        .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], &of))
+        .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], of))
 }
 
 fn is_reply(ty: &Type) -> Option<ReplyForm> {

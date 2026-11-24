@@ -65,7 +65,8 @@ pub async fn send_with_keys(
         body: &body,
     };
     let reply = client.send(&sent, bounds).await?;
-    Ok(keys.iter().fold(reply, |reply, (_, key)| scrubbed(reply, key)))
+    let keys: Vec<&Secret> = keys.iter().map(|(_, key)| *key).collect();
+    Ok(scrubbed(reply, &keys))
 }
 
 /// A request with a key in its place: the headers to add, the ones that replaces, and a new body if it has one.
@@ -295,11 +296,24 @@ fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
     left
 }
 
-/// A reply with nothing of this key in it.
-fn scrubbed(reply: Reply, key: &Secret) -> Reply {
-    let forms = forms_of(key.open());
-    let handle = key.handle().as_str().as_bytes();
-    let clean = |text: &str| String::from_utf8_lossy(&without(text.as_bytes(), &forms, handle)).into_owned();
+/// A reply with nothing of these keys in it: every form of every key, longest first across them all, so a key whose
+/// value holds another's is read as its own handle whole and not broken up by the shorter one first.
+fn scrubbed(reply: Reply, keys: &[&Secret]) -> Reply {
+    let mut forms: Vec<(Form, &[u8])> = keys
+        .iter()
+        .flat_map(|key| {
+            forms_of(key.open())
+                .into_iter()
+                .map(|form| (form, key.handle().as_str().as_bytes()))
+        })
+        .collect();
+    forms.sort_by_key(|(form, _)| core::cmp::Reverse(form.bytes.len()));
+    let without_all = |text: &[u8]| {
+        forms.iter().fold(text.to_vec(), |left, (form, handle)| {
+            without(&left, core::slice::from_ref(form), handle)
+        })
+    };
+    let clean = |text: &str| String::from_utf8_lossy(&without_all(text.as_bytes())).into_owned();
     Reply {
         status: reply.status,
         headers: reply
@@ -307,6 +321,6 @@ fn scrubbed(reply: Reply, key: &Secret) -> Reply {
             .iter()
             .map(|(name, value)| (clean(name), clean(value)))
             .collect(),
-        body: without(&reply.body, &forms, handle),
+        body: without_all(&reply.body),
     }
 }

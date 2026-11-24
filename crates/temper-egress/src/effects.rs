@@ -220,6 +220,18 @@ impl DoorCall {
         if self.keys_asked.is_empty() {
             return door.call(&descriptor).await;
         }
+        // One key twice is two keys in one place, refused as the door refuses any two, before any is missed.
+        let twice = self
+            .keys_asked
+            .iter()
+            .enumerate()
+            .any(|(at, (handle, _))| self.keys_asked.iter().take(at).any(|(earlier, _)| earlier == handle));
+        if twice {
+            return Outcome::Refused(Refused {
+                hop: 0,
+                cause: RefusedFor::KeysSharePlace,
+            });
+        }
         let handed: Option<Vec<&Secret>> = self.keys_asked.iter().map(|(_, secret)| secret.as_ref()).collect();
         match handed {
             Some(keys) => door.call_with_keys(&descriptor, &keys).await,
