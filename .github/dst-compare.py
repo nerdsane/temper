@@ -30,6 +30,10 @@ FORMS = {
         "s seed 3 trace 6bc6",
         "  s seed 3: receipts 4 under faults, 2 after healing",
     ],
+    "an empty trace, as an ending with no run of its own printed before 82d53b9dc7": [
+        "s seed 2 trace  FAILED: transition 3: a (S-X) broke: y",
+        "s seed 3 trace ",
+    ],
 }
 READ_AS = {("s", 2): (False, "transition 3: a (S-X) broke: y"), ("s", 3): (True, "")}
 
