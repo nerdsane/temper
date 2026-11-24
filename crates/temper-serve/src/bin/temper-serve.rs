@@ -23,9 +23,7 @@ use std::time::Duration;
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{
-    Admitting, Api, ApiAnswer, ApiRequest, FindsBundles, NodeHeard, StatusHeard, StatusMoved, newly_served,
-};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
@@ -35,7 +33,9 @@ use temper_egress::sign::StoreKeys;
 use temper_egress::vault::Vault;
 use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
-use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
+use temper_host::modules::{
+    self, BesideABundle, BundleOutcome, FoundBundles, FoundIn, ModulesStore, NamedBytes, StoreBundles,
+};
 use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
 use temper_host::node_task::{TakenUp, files_for_the_index, index_of};
 use temper_host::outside::{self, OutsideBegins, outside_work};
@@ -71,6 +71,7 @@ use temper_kernel::scope::{
     ActorScope, AppScope, InputError, RunningScope, ScopeHandle, Scoped, ScopedMap, mint_running,
 };
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
+use temper_kernel::served::{share_bundle, table_of_stored};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
 use temper_wasm::{ModuleHost, NamedArtefact};
@@ -337,6 +338,18 @@ fn stored_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<
     verdict_in(stores, &app.app_key_prefix(), bundle)?.stored
 }
 
+/// Loads one stored bundle and its serving verdict from `--stores` once so its table and verdict are cached together.
+fn load_from_stores(store: &BundleStore, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<BundleOutcome> {
+    let verdict = verdict_in(&store.at, &app.app_key_prefix(), bundle)?;
+    let stored = verdict.stored.as_ref()?;
+    Some(table_of_stored(stored).map(|table| share_bundle(table, Some(verdict))))
+}
+
+/// The app scope handle for an app's actor key prefix, via its control actor's runtime name.
+fn app_of_actors(actors: &str) -> Option<ScopeHandle<AppScope>> {
+    actor_of(&format!("{actors}{CONTROL_ACTOR}")).map(|actor| actor.app())
+}
+
 /// The module lines of the verdict that lets this node load a bundle it was not started with.
 fn modules_in(stores: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>> {
     Some(verdict_in(stores, &app.app_key_prefix(), bundle)?.modules)
@@ -348,15 +361,6 @@ fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle
     read_text(&file_under(&held, &[&beside.file]))
         .ok()
         .map(String::into_bytes)
-}
-
-/// Where the API finds the description of a bundle deployed since this program started.
-struct AdmissionStores(String);
-
-impl FindsBundles for AdmissionStores {
-    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
-        verdicts_on(bundle, &verdicts_of(&self.0, actors, bundle)).unwrap_or_default()
-    }
 }
 
 /// What a machine left wanting of its app's grants, asked something with none adopted (DST-FINDINGS 161), looked at a
@@ -897,12 +901,12 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             read_modules: modules_in,
             read_artefact: artefact_in,
         };
-        let found = FoundBundles::default();
+        let found = FoundBundles::loading_with(load_from_stores);
         given = given
             .finding_others_in(store.clone())
             .keeping_what_it_finds_in(found.clone());
+        api.find_others_in(Box::new(StoreBundles::new(found.clone(), store.clone(), app_of_actors)));
         finding = Some((found, FoundIn { store, modules }));
-        api.find_others_in(Box::new(AdmissionStores(stores.clone())));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
     let starts = StartsHere::default();

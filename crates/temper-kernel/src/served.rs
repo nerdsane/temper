@@ -16,6 +16,7 @@
 //! bytes a verdict holds of it, read through the IR's one decoder (S-EVOLVE-08).
 
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -23,6 +24,7 @@ use temper_ir::encoding::from_ir_bytes;
 use temper_ir::kinds::App;
 use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
+use temper_ir::verdict_record::VerdictRecord;
 use temper_step::TransitionTable;
 
 use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
@@ -33,6 +35,58 @@ use crate::policy::MakesDoors;
 use crate::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Txn};
+
+#[derive(Clone, Debug)]
+struct ScopedLoaded {
+    table: TransitionTable,
+    verdict: Option<VerdictRecord>,
+}
+
+/// An immutable decoded bundle (and optional serving verdict) shared by reference count across actors of one node life.
+#[derive(Clone)]
+pub struct LoadedBundle {
+    loaded: Arc<ScopedLoaded>,
+}
+
+impl core::fmt::Debug for LoadedBundle {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LoadedBundle").finish_non_exhaustive()
+    }
+}
+
+impl LoadedBundle {
+    /// The decoded transition table of this bundle.
+    #[must_use]
+    pub fn table(&self) -> &TransitionTable {
+        &self.loaded.table
+    }
+
+    /// The decoded `App` IR of this bundle.
+    #[must_use]
+    pub fn app(&self) -> &App {
+        self.loaded.table.app()
+    }
+
+    /// The serving verdict of this bundle, when loaded alongside its verdict record.
+    #[must_use]
+    pub fn verdict(&self) -> Option<&VerdictRecord> {
+        self.loaded.verdict.as_ref()
+    }
+}
+
+/// Wraps one decoded [`TransitionTable`] and optional [`VerdictRecord`] in a shared immutable [`LoadedBundle`].
+#[must_use]
+pub fn share_bundle(table: TransitionTable, verdict: Option<VerdictRecord>) -> LoadedBundle {
+    LoadedBundle {
+        loaded: Arc::new(ScopedLoaded { table, verdict }),
+    }
+}
+
+/// Wraps one decoded [`App`] and optional [`VerdictRecord`] in a shared immutable [`LoadedBundle`].
+#[must_use]
+pub fn share_app(app: App, verdict: Option<VerdictRecord>) -> LoadedBundle {
+    share_bundle(TransitionTable::new(app), verdict)
+}
 
 /// One app's bundle as a node holds it: its table, or why what its store holds is none, and what its moves run under.
 #[derive(Clone, Debug)]
@@ -147,6 +201,11 @@ pub trait FindsTables {
     fn follows(&self, app: &ScopeHandle<AppScope>) -> bool;
     /// The table of this bundle of this app, if this node can find it, or why what it found is none.
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>>;
+    /// A shared immutable handle to this bundle of this app, avoiding a `TransitionTable` clone when the host caches it.
+    fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
+        self.table_of(app, bundle)
+            .map(|res| res.map(|table| share_bundle(table, None)))
+    }
     /// What this life of the node holds by now of this app's grants, if it follows them (S-POLICY-04): `Some(None)` until
     /// it has adopted any. A machine asks before each run, so what it decides under is what its node held as the run
     /// began, a value and no handle (decision 157 (13)); its node keeps where, and when to ask the control actor again.
@@ -467,20 +526,20 @@ impl ActorMachine for ServedMachine {
             moves.serve_under(serving, None, (doors, running));
             return Ok(());
         }
-        let found = given.table_of(&actor.app(), &serving.bundle);
+        let found = given.loaded_of(&actor.app(), &serving.bundle);
         // A bundle found as the node ran decides under the grants its node follows for it, as one it was started with does.
-        if let Some(Ok(table)) = &found
+        if let Some(Ok(loaded)) = &found
             && self.grants.is_none()
-            && reads_grants(&table.app().policy)
+            && reads_grants(&loaded.app().policy)
         {
             self.past_window = !given.grants_in_their_window(&actor.app());
             self.grants = given.grants_of(&actor.app(), !self.starting);
         }
         match (found, &mut self.moves) {
-            (Some(Ok(table)), Some(moves)) => moves.serve_under(serving, Some(table), (doors, running)),
-            (Some(Ok(table)), None) => {
+            (Some(Ok(loaded)), Some(moves)) => moves.serve_under(serving, Some(loaded), (doors, running)),
+            (Some(Ok(loaded)), None) => {
                 self.unreadable = None;
-                self.moves = Some(MoveMachine::new(table, serving));
+                self.moves = Some(MoveMachine::of_loaded(loaded, serving));
             }
             (Some(Err(why)), _) => {
                 self.unreadable = Some(why);

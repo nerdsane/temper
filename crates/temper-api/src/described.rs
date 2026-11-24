@@ -7,6 +7,7 @@ use temper_ir::limits::{DepthLeft, RECURSION};
 use temper_ir::schema::{InputKey, InputSource};
 use temper_ir::values::{Int, Name, Type};
 
+use crate::file_field;
 use crate::json::written;
 use crate::kernel_routes::{KERNEL_ROUTES, RouteBody};
 use crate::query;
@@ -14,6 +15,8 @@ use crate::source::SOURCE_HEADER;
 
 const NAMESPACE_ALIAS: &str = "App";
 pub const UNDER_THE_ALIAS: &str = "App.";
+/// What a file's bytes are served and taken as, since an upload's type is never kept (S-READ-08).
+pub const OCTETS: &str = "application/octet-stream";
 pub const BUNDLE_HEADER: &str = "x-temper-bundle";
 pub const PIN_HEADER: &str = "x-temper-pinned-version";
 pub const IF_MATCH_HEADER: &str = "if-match";
@@ -303,6 +306,19 @@ fn integer_schema() -> Json {
     object(vec![("type", text("integer"))])
 }
 
+/// A body of this content type, of this schema.
+fn content(kind: &str, schema: Json) -> Json {
+    object(vec![(kind, object(vec![("schema", schema)]))])
+}
+
+/// A file's bytes, of no type of their own (S-READ-08).
+fn octets() -> Json {
+    content(
+        OCTETS,
+        object(vec![("type", text("string")), ("format", text("binary"))]),
+    )
+}
+
 fn responses(right: Json) -> Json {
     let refusal = object(vec![
         ("type", text("object")),
@@ -316,8 +332,8 @@ fn responses(right: Json) -> Json {
             ]),
         ),
     ]);
-    let body = |schema: Json| object(vec![(JSON_TYPE, object(vec![("schema", schema)]))]);
-    let answered = object(vec![("description", text("It went through")), ("content", body(right))]);
+    let body = |schema: Json| content(JSON_TYPE, schema);
+    let answered = object(vec![("description", text("It went through")), ("content", right)]);
     let refused = object(vec![
         ("description", text("A typed refusal that names what it refused")),
         ("content", body(refusal)),
@@ -326,13 +342,18 @@ fn responses(right: Json) -> Json {
 }
 
 fn operation(id: &str, parameters: Vec<Json>, body: Option<Json>, right: Json) -> Json {
+    let body = body.map(|schema| content(JSON_TYPE, schema));
+    operation_of(id, parameters, body, content(JSON_TYPE, right))
+}
+
+/// An operation whose request body and answer are these contents, of whatever type.
+fn operation_of(id: &str, parameters: Vec<Json>, body: Option<Json>, right: Json) -> Json {
     let mut fields = vec![
         ("operationId", text(id)),
         ("parameters", Json::Array(parameters)),
         ("responses", responses(right)),
     ];
-    if let Some(schema) = body {
-        let content = object(vec![(JSON_TYPE, object(vec![("schema", schema)]))]);
+    if let Some(content) = body {
         fields.push(("requestBody", object(vec![("content", content)])));
     }
     object(fields)
@@ -405,6 +426,35 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
             ]),
         ),
     ]);
+    if file_field(app, &record.name).is_some() {
+        // Its one blob field's file (S-READ-08): GET answers the bytes under the read's position as their ETag, and PUT
+        // stores bytes as the one move of the type that takes them, answering its receipt.
+        let read = operation_of(
+            &format!("{set}_value_get"),
+            vec![
+                id_parameter(),
+                pin_parameter(),
+                parameter(MIN_POSITION_HEADER, "header", false, integer_schema()),
+            ],
+            None,
+            octets(),
+        );
+        let upload = operation_of(
+            &format!("{set}_value_put"),
+            vec![
+                id_parameter(),
+                parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()),
+                parameter(IF_MATCH_HEADER, "header", false, integer_schema()),
+                pin_parameter(),
+            ],
+            Some(octets()),
+            content(JSON_TYPE, receipt.clone()),
+        );
+        paths.push((
+            format!("/tdata/{set}('{{id}}')/$value"),
+            object(vec![("get", read), ("put", upload)]),
+        ));
+    }
     for action in requestable(app).filter(|action| action.record == record.name) {
         let name = action.name.as_str();
         let moved = operation(

@@ -3,7 +3,12 @@
 //! given as its bucket's are, and no app, module or caller reaches them. Only the headers a request needs are signed:
 //! its host, the hash of its body and its time.
 
-use temper_ir::hash::{hex_of, sha256};
+use std::time::Duration;
+
+use temper_ir::hash::{hmac_sha256, sha256};
+use temper_ir::kinds::expr::CalendarPart;
+use temper_ir::values::Int;
+use temper_step::calendar::part_of;
 
 use crate::client::Method;
 
@@ -29,7 +34,7 @@ impl StoreKeys {
     }
 
     /// The headers that sign this request, made at this time, in seconds since 1970: its time, its body's hash and
-    /// the authorization. `host` is its `Host` header and `path_and_query` its first line's target, both as the client
+    /// the authorization; none for a time past the calendar. `host` is its `Host` header and `path_and_query` its first line's target, both as the client
     /// sends them. The request carries no query.
     #[must_use]
     pub fn headers(
@@ -38,8 +43,8 @@ impl StoreKeys {
         (host, path_and_query): (&str, &str),
         body: &[u8],
         seconds: u64,
-    ) -> [(&'static str, String); 3] {
-        let (day, time) = utc_of(seconds);
+    ) -> Option<Vec<(&'static str, String)>> {
+        let (day, time) = utc_of(seconds)?;
         let body_hash = sha256(body).hex();
         let path = path_and_query.split('?').next().unwrap_or("/");
         let signed = "host;x-amz-content-sha256;x-amz-date";
@@ -55,40 +60,19 @@ impl StoreKeys {
         );
         let mut key = format!("AWS4{}", self.secret).into_bytes();
         for part in [day.as_str(), self.region.as_str(), "s3", "aws4_request"] {
-            key = hmac(&key, part.as_bytes()).to_vec();
+            key = hmac_sha256(&key, part.as_bytes()).0.to_vec();
         }
-        let signature = hex_of(&hmac(&key, to_sign.as_bytes()));
+        let signature = hmac_sha256(&key, to_sign.as_bytes()).hex();
         let authorization = format!(
             "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={signature}",
             self.access
         );
-        [
+        Some(vec![
             ("x-amz-date", time),
             ("x-amz-content-sha256", body_hash),
             ("authorization", authorization),
-        ]
+        ])
     }
-}
-
-/// HMAC-SHA256 of these bytes under this key (RFC 2104).
-fn hmac(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    let hashed;
-    let key = if key.len() > block.len() {
-        hashed = sha256(key).0;
-        hashed.as_slice()
-    } else {
-        key
-    };
-    for (place, byte) in block.iter_mut().zip(key) {
-        *place = *byte;
-    }
-    let padded = |pad: u8| block.iter().map(|byte| byte ^ pad).collect::<Vec<u8>>();
-    let mut inner = padded(0x36);
-    inner.extend_from_slice(message);
-    let mut outer = padded(0x5c);
-    outer.extend_from_slice(&sha256(&inner).0);
-    sha256(&outer).0
 }
 
 /// A path as S3 reads it to sign: each byte but a letter, a digit, `-._~` and `/` written `%XX`.
@@ -105,42 +89,22 @@ fn escaped(path: &str) -> String {
         .collect()
 }
 
-/// The day (`YYYYMMDD`) and the time (`YYYYMMDDTHHMMSSZ`) in UTC of this many seconds since 1970, by the civil calendar
-/// (Howard Hinnant's `civil_from_days`).
-fn utc_of(seconds: u64) -> (String, String) {
-    let (days, of_day) = (seconds.wrapping_div(86_400), seconds.wrapping_rem(86_400));
-    let z = days.wrapping_add(719_468);
-    let era = z.wrapping_div(146_097);
-    let of_era = z.wrapping_sub(era.wrapping_mul(146_097));
-    let year_of_era = of_era
-        .wrapping_sub(of_era.wrapping_div(1_460))
-        .wrapping_add(of_era.wrapping_div(36_524))
-        .wrapping_sub(of_era.wrapping_div(146_096))
-        .wrapping_div(365);
-    let of_year = of_era.wrapping_sub(
-        year_of_era
-            .wrapping_mul(365)
-            .wrapping_add(year_of_era.wrapping_div(4))
-            .wrapping_sub(year_of_era.wrapping_div(100)),
+/// The day (`YYYYMMDD`) and the time (`YYYYMMDDTHHMMSSZ`) in UTC of this many seconds since 1970, read off the
+/// calendar a step reads a time's parts by; none for a time past it.
+fn utc_of(seconds: u64) -> Option<(String, String)> {
+    let moment = Int::of_count(u64::try_from(Duration::from_secs(seconds).as_millis()).ok()?);
+    let part = |part| part_of(part, &moment).ok();
+    let (year, month, day) = (
+        part(CalendarPart::Year)?,
+        part(CalendarPart::Month)?,
+        part(CalendarPart::Day)?,
     );
-    let shifted = of_year.wrapping_mul(5).wrapping_add(2).wrapping_div(153);
-    let day = of_year
-        .wrapping_sub(shifted.wrapping_mul(153).wrapping_add(2).wrapping_div(5))
-        .wrapping_add(1);
-    let month = if shifted < 10 {
-        shifted.wrapping_add(3)
-    } else {
-        shifted.wrapping_sub(9)
-    };
-    let year = year_of_era
-        .wrapping_add(era.wrapping_mul(400))
-        .wrapping_add(u64::from(month <= 2));
-    let day = format!("{year:04}{month:02}{day:02}");
     let (hour, minute, second) = (
-        of_day.wrapping_div(3_600),
-        of_day.wrapping_rem(3_600).wrapping_div(60),
-        of_day.wrapping_rem(60),
+        part(CalendarPart::Hour)?,
+        part(CalendarPart::Minute)?,
+        part(CalendarPart::Second)?,
     );
+    let day = format!("{year:04}{month:02}{day:02}");
     let time = format!("{day}T{hour:02}{minute:02}{second:02}Z");
-    (day, time)
+    Some((day, time))
 }

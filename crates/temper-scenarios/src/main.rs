@@ -22,6 +22,8 @@ mod files;
 mod hotpath;
 #[path = "../../../scenarios/lists/mod.rs"]
 mod lists;
+#[path = "../../../scenarios/migrate/mod.rs"]
+mod migrate;
 #[path = "../../../scenarios/status/mod.rs"]
 mod status;
 #[path = "../../../scenarios/suite/mod.rs"]
@@ -63,6 +65,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(status::SCENARIOS)
         .chain(draws::SCENARIOS)
         .chain(timers::SCENARIOS)
+        .chain(migrate::SCENARIOS)
         .chain(taken_up::SCENARIOS)
 }
 

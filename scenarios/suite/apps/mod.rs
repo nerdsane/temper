@@ -80,6 +80,10 @@ const WAITS_VERDICT: &str = include_str!("waits.verdict");
 const HELD_FIRST: &str = include_str!("held-first.qnt");
 /// What the production admission program journals on the first version's bundle.
 const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
+/// The cards a V1 app's records come in as through its import action (scenarios/migrate, S-EVOLVE-05).
+const CARRIED: &str = include_str!("carried.qnt");
+/// What the production admission program journals on the cards' bundle.
+const CARRIED_VERDICT: &str = include_str!("carried.verdict");
 /// Its second version, over the first, which removes a permit, so admission holds it for the app's approver.
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
@@ -106,6 +110,11 @@ pub struct Loaded {
 /// The counter, through the one generator and the one loader.
 pub fn counter() -> Result<Loaded, String> {
     loaded(("counter.qnt", COUNTER), &[], (COUNTER_VERDICT, &[]))
+}
+
+/// The cards, through the one generator and the one loader.
+pub fn carried() -> Result<Loaded, String> {
+    loaded(("carried.qnt", CARRIED), &[], (CARRIED_VERDICT, &[]))
 }
 
 /// The relay, through the one generator and the one loader.

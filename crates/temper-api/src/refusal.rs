@@ -12,6 +12,7 @@ use temper_kernel::refusal::{
 };
 
 use crate::ApiAnswer;
+use crate::described::OCTETS;
 use crate::json::{object, quoted, written_list, written_object};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,13 +67,13 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
 }
 
 /// A record's file, as bytes of no type of their own, since what an upload said its type was is never kept (S-READ-08),
-/// under the hash of its bytes.
-pub fn file(bytes: Vec<u8>, hash: &str) -> ApiAnswer {
+/// under the position of the read that let it through, which an upload's If-Match names.
+pub fn file(bytes: Vec<u8>, position: u64) -> ApiAnswer {
     ApiAnswer {
         status: Status::Done.http_status(),
         headers: vec![
-            (CONTENT_TYPE.to_owned(), "application/octet-stream".to_owned()),
-            ("etag".to_owned(), format!("\"{hash}\"")),
+            (CONTENT_TYPE.to_owned(), OCTETS.to_owned()),
+            ("etag".to_owned(), format!("\"{position}\"")),
         ],
         body: bytes,
     }
@@ -258,6 +259,7 @@ const fn input_problem(problem: &InputProblem) -> &'static str {
         InputProblem::Repeated => "repeated",
         InputProblem::NoServerValue => "no_server_value",
         InputProblem::PastALimit { .. } => "past_a_limit",
+        InputProblem::OutOfOrder => "out_of_order",
     }
 }
 
