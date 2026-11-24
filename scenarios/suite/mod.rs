@@ -7,7 +7,6 @@ pub mod apps;
 mod audit;
 pub mod caller;
 mod callers_across;
-pub(crate) mod clock_waits;
 mod failed_starts;
 pub mod front;
 mod grants_cut_off;
@@ -132,7 +131,7 @@ pub const SCENARIOS: &[Entry] = &[
 /// their order, so that storm.rs never names one, and every storm takes the same ones. Every storm's quiet phase asks
 /// again every storm move whose caller was told nothing (`Storm::asks_again_in_the_quiet`), and the audit's floor is
 /// held after it.
-pub(crate) fn a_storm(seed: u64, shape: &'static storm::Storm) -> Ending {
+fn a_storm(seed: u64, shape: &'static storm::Storm) -> Ending {
     match storm::Run::start_for_the_storm(seed, shape) {
         // The audit holds what the client heard to the bucket as the storm left it (audit.rs), before the quiet phase.
         Ok(run) => then_quiet(run, |run| run.storm().and_then(|()| audit::after_the_storm(run))),

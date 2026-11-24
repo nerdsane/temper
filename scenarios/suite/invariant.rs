@@ -324,6 +324,44 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
     ]
 }
 
+/// The tenants storm's judges: every invariant, and at its end that no ordinary move of the run's clock went past a
+/// node's clock wait (storm.rs's `TENANTS_AND_SIGN_IN`; C-09, scenarios/clock's `a_clock_wait_ends_when_it_is_due`, which runs this storm). The quiet
+/// phase restarts its nodes, whose programs sleep in their starts and whose listeners hold requests, so its run meets
+/// each kind of clock wait.
+pub fn tenants_judges() -> Vec<Box<dyn Invariant>> {
+    let mut judges = every();
+    judges.push(Box::new(OnTime));
+    judges
+}
+
+/// No ordinary move of the run's clock went past a node's clock wait, judged once, at the run's end.
+struct OnTime;
+
+impl Invariant for OnTime {
+    fn name(&self) -> &'static str {
+        "a_clock_wait_ends_when_it_is_due"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &["C-09"]
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        match seen.clock_waits() {
+            (_, Some(passed)) => Err(Broken {
+                invariant: self.name(),
+                what: passed.to_owned(),
+            }),
+            (0, None) => Err(Broken {
+                invariant: self.name(),
+                what: "nothing tested: no ordinary move of the clock met a node's clock wait".to_owned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:
 /// nothing was heard of it).
 #[derive(Clone, Debug)]

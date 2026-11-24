@@ -13,8 +13,8 @@
 //! The suite's cluster goes through a storm of tenants and sign-ins under the seed's faults
 //! (`storm::TENANTS_AND_SIGN_IN`), and then its quiet phase: its nodes restart and their programs sleep in their
 //! starts, requests wait at a starting node's listener, and asks wait for their ends. The storm runs as every storm does,
-//! from the suite's entry (`suite::a_storm`, decision 207), judged by every invariant and, at its end, by this one look
-//! over the run's snapshot: no ordinary move of the clock (`Move::Advance`) may have gone past a node's clock wait
+//! from the suite's entry (decision 207): this runs the suite's tenants storm, whose judges are every invariant and, at
+//! its end, this one look over the run's snapshot (storm.rs `tenants_judges`): no ordinary move of the clock (`Move::Advance`) may have gone past a node's clock wait
 //! (`World::passed_waits`), and a run whose ordinary moves met no such wait tested nothing. The ticks a drive takes
 //! (`Sim::pass`) are not ordinary moves, and this does not judge them.
 //!
@@ -22,7 +22,7 @@
 //! covers = ["C-09"]
 //! route = "dst"
 
-use crate::suite::{self, clock_waits};
+use crate::suite;
 use crate::{Ending, Entry};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
@@ -30,6 +30,13 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: a_clock_wait_ends_when_it_is_due,
 }];
 
+/// The storm of tenants and sign-ins, as the suite's entry runs it (`tenants_and_sign_in_hold_through_a_storm`), whose
+/// judges hold this at its end (storm.rs `tenants_judges`).
+const STORM: &str = "tenants_and_sign_in_hold_through_a_storm";
+
 pub fn a_clock_wait_ends_when_it_is_due(seed: u64) -> Ending {
-    suite::a_storm(seed, &clock_waits::CLOCK_WAITS)
+    match suite::SCENARIOS.iter().find(|entry| entry.name == STORM) {
+        Some(entry) => (entry.run)(seed),
+        None => Ending::failed(String::new(), format!("the suite lists no {STORM}")),
+    }
 }
