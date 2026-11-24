@@ -61,7 +61,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
-use temper_ir::kinds::action::{Action, ImportedTime, Sources};
+use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::module::ModuleForm;
@@ -72,9 +72,7 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{
     CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
-use temper_ir::schema::{
-    CheckedInput, InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues,
-};
+use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
@@ -1276,6 +1274,16 @@ enum TimerChange<'a> {
 
 /*@ verus! { @*/
 
+/// When the seam fires a timer due at this time: at that time, or at once for one due before the seam's first
+/// millisecond, as an import's timer counted from a status V1 says it entered before 1970 is overdue (S-EVOLVE-05).
+/// Its row keeps the time it was due, so the history stays V1's.
+fn seam_deadline(due: &Time) -> Option<u64> {
+    if due.0.is_negative() {
+        return Some(u64::MIN);
+    }
+    seam_ms(due)
+}
+
 /// A time in the seam's milliseconds, if the seam can say it.
 pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
 /*@ ensures ms matches Some(ms) ==> time.0.number() == ms as int, @*/
@@ -1416,7 +1424,7 @@ fn timer_changes(follow_ons: &[Planned<Value>]) -> Result<Vec<TimerChange<'_>>, 
             changes.push(TimerChange::Set {
                 timer,
                 due,
-                deadline_ms: seam_ms(due).ok_or(timer)?,
+                deadline_ms: seam_deadline(due).ok_or(timer)?,
                 input,
             });
         } else if let Planned::CancelTimer { timer } = follow_on {
@@ -2236,7 +2244,7 @@ pub fn move_of(
     };
     let input = declared.input.check_request(given, &server)?;
     if declared.sources == Sources::Imported {
-        in_order(&input, now)?;
+        input.imported_times_in_order(now)?;
     }
     Ok(Move {
         set: request.set.clone(),
@@ -2247,30 +2255,6 @@ pub fn move_of(
         principal: request.principal.clone(),
         cause,
     })
-}
-
-/// An import's times as V1 kept them, each no later than the next: its first move, its entry into its status, its last
-/// move, and the move bringing it in now (S-EVOLVE-05). The step stamps and times the record by them, so one out of
-/// that order would be a history no record had. The loader holds that the three are declared Times.
-fn in_order(input: &CheckedInput, now: &Time) -> Result<(), InputRefusal> {
-    let [first, last, entered] =
-        [ImportedTime::First, ImportedTime::Last, ImportedTime::Entered].map(ImportedTime::input);
-    let refused = |name: &Name, reason| InputRefusal {
-        key: String::from(name.as_str()),
-        reason,
-    };
-    let mut times = Vec::new();
-    for name in [&first, &entered, &last] {
-        match input.get(name) {
-            Some(Value::Time(time)) => times.push((name, time)),
-            Some(_) | None => return Err(refused(name, InputRefusalReason::WrongType)),
-        }
-    }
-    times.push((&last, now));
-    match times.windows(2).find(|pair| pair[1].1 < pair[0].1) {
-        Some(pair) => Err(refused(pair[1].0, InputRefusalReason::OutOfOrder)),
-        None => Ok(()),
-    }
 }
 
 impl MoveMachine {

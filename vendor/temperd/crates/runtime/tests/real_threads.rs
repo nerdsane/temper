@@ -344,6 +344,7 @@ impl Node {
             body: serde_json::to_vec(ask).unwrap(),
             limit_ms,
             may_wait_for_room: true,
+            known_owner: None,
         });
         self.next_id
     }
@@ -1046,6 +1047,7 @@ fn killed_node_process() {
                 body: serde_json::to_vec(&put(key, &id.to_be_bytes())).unwrap(),
                 limit_ms: None,
                 may_wait_for_room: true,
+                known_owner: None,
             });
         }
         while let Ok(event) = events.recv_timeout(Duration::from_millis(10)) {

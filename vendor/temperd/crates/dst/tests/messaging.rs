@@ -28,6 +28,8 @@ struct Run {
     /// A schedule says when no node has room. Until then, no frame may ask to wait for it.
     all_full: bool,
     loaded_limit: usize,
+    /// Every request any node sent to the bucket, in the order they were sent.
+    asked: Vec<(IoId, Operation)>,
 }
 
 impl Run {
@@ -44,6 +46,7 @@ impl Run {
             held_io: BTreeSet::new(),
             all_full: false,
             loaded_limit: execution.loaded_limit,
+            asked: Vec::new(),
         };
         run.step(Step::UseEngine(execution));
         run.step(Step::UseRouter(Some(messaging)));
@@ -56,6 +59,11 @@ impl Run {
     fn step(&mut self, step: Step) {
         let drained = self.drained_send(&step);
         self.c.step(step).unwrap();
+        for (id, op, _) in self.c.operations() {
+            if !self.asked.iter().any(|(seen, _)| *seen == id) {
+                self.asked.push((id, op.clone()));
+            }
+        }
         if let Some(id) = drained {
             assert!(
                 self.c.sends.sent[&id].result.is_some(),
@@ -380,6 +388,24 @@ fn a_message_crosses_two_engines_and_comes_back() {
     assert!(run.result_of(3).is_ok());
     assert_eq!(run.c.messaging_counts(1).unwrap().lookup_reads, reads);
     assert_eq!(run.reply_of(3), Some(vec![1, 2, 3]));
+}
+
+/// A first message to an actor no record names reads the owner record once before the claim
+/// writes it: Messaging's lookup found no record, and the claim starts from that read.
+#[test]
+fn a_first_claim_reads_the_owner_record_once() {
+    let mut run = Run::new(&[1, 2, 3]);
+    run.send(1, ACTOR, 1, vec![Op::Write]);
+    run.settle();
+    assert!(run.result_of(1).is_ok(), "{:?}", run.c.sends.sent[&1]);
+    let key = owner_key(ACTOR);
+    let before_the_claim: Vec<_> = run
+        .asked
+        .iter()
+        .take_while(|(_, op)| !matches!(op, Operation::Put { key: k, .. } if *k == key))
+        .filter(|(_, op)| matches!(op, Operation::Get { key: k } if *k == key))
+        .collect();
+    assert_eq!(before_the_claim.len(), 1, "{before_the_claim:?}");
 }
 
 /// F1. A route goes stale. The sender hears one refusal, sends once more, and the handler runs once.

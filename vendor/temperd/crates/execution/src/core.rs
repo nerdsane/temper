@@ -8,7 +8,7 @@ use crate::{
     RunResult, TimerChange, TimerReport,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use temperd_ownership::{Activation, Now};
+use temperd_ownership::{Activation, Now, OwnerRead};
 use temperd_probe::Reached;
 
 mod probe;
@@ -126,7 +126,11 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
     // To Node.
-    Claim(String),
+    /// `known` is a read of the owner record the claim may start from; `None` reads it first.
+    Claim {
+        actor: String,
+        known: Option<OwnerRead>,
+    },
     Close(Activation),
     Evict(Activation),
     Handoff(Activation),
@@ -1060,8 +1064,10 @@ impl Execution {
             }
             Self::unqueue(s, &mut self.room_waiting);
             s.stage = Stage::Claiming;
+            // The newest message's lookup is the freshest read of the record this node has.
+            let known = s.mailbox.back().and_then(|m| m.known_owner);
             self.queue.remove(i);
-            self.out.push(Effect::Claim(actor));
+            self.out.push(Effect::Claim { actor, known });
             loading += 1;
             loaded = Some(count + 1);
         }

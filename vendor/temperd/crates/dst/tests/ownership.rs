@@ -342,7 +342,10 @@ fn with_one_answer(key: &str, nth: usize, answer: &Response) -> (Vec<String>, bo
         trace: vec![],
     };
     run.step(Event::Start);
-    let notices = run.step(Event::Claim(A.into()));
+    let notices = run.step(Event::Claim {
+        actor: A.into(),
+        known: None,
+    });
     if let Some(Effect::Restore(activation)) = notices.first().cloned() {
         run.step(Event::Restored {
             activation: activation.clone(),
@@ -408,7 +411,15 @@ fn a_give_up_for_an_actor_this_node_holds_writes_nothing() {
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
     settle(&mut bucket, &mut core, now, Event::Start);
-    let notices = settle(&mut bucket, &mut core, now, Event::Claim(A.into()));
+    let notices = settle(
+        &mut bucket,
+        &mut core,
+        now,
+        Event::Claim {
+            actor: A.into(),
+            known: None,
+        },
+    );
     let Some(Effect::Restore(activation)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");
     };
@@ -446,7 +457,15 @@ fn handoff_waits_for_durability_and_for_held_replies() {
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
     settle(&mut bucket, &mut core, now, Event::Start);
-    let notices = settle(&mut bucket, &mut core, now, Event::Claim(A.into()));
+    let notices = settle(
+        &mut bucket,
+        &mut core,
+        now,
+        Event::Claim {
+            actor: A.into(),
+            known: None,
+        },
+    );
     let Some(Effect::Restore(activation)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");
     };
@@ -493,7 +512,10 @@ fn eviction_waits_for_held_replies_and_keeps_the_owner_record() {
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
     settle(&mut bucket, &mut core, now, Event::Start);
-    let claim = Event::Claim(A.into());
+    let claim = Event::Claim {
+        actor: A.into(),
+        known: None,
+    };
     let notices = settle(&mut bucket, &mut core, now, claim.clone());
     let Some(Effect::Restore(activation)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");
@@ -553,7 +575,15 @@ fn eviction_is_ignored_during_a_handoff() {
     let now = Now::default();
     let mut core = Ownership::new(Process { node: 1, boot: 1 }, "a");
     settle(&mut bucket, &mut core, now, Event::Start);
-    let notices = settle(&mut bucket, &mut core, now, Event::Claim(A.into()));
+    let notices = settle(
+        &mut bucket,
+        &mut core,
+        now,
+        Event::Claim {
+            actor: A.into(),
+            known: None,
+        },
+    );
     let Some(Effect::Restore(activation)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");
     };
@@ -586,7 +616,10 @@ fn second_process_under_one_name_stops_the_first() {
     let mut new = Ownership::new(Process { node: 1, boot: 2 }, "b");
     settle(&mut bucket, &mut old, at(0), Event::Start);
     assert!(old.is_live());
-    let claim = Event::Claim(A.into());
+    let claim = Event::Claim {
+        actor: A.into(),
+        known: None,
+    };
     let notices = settle(&mut bucket, &mut old, at(0), claim.clone());
     let Some(Effect::Restore(first)) = notices.first().cloned() else {
         panic!("no restore: {notices:?}");

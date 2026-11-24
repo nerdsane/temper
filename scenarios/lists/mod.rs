@@ -46,6 +46,7 @@ use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 use temper_sim::Failure;
 
+mod adopted;
 mod after_reads;
 mod approver;
 mod checkpoints;
@@ -53,11 +54,20 @@ mod converges;
 mod passes;
 mod restarts;
 mod sources;
+mod started_with;
 mod starting;
 mod trims;
 mod waits;
 
 pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "an_index_of_an_app_started_with_is_heard_with_no_pointer",
+        run: started_with::an_index_of_an_app_started_with_is_heard_with_no_pointer,
+    },
+    Entry {
+        name: "a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass",
+        run: adopted::a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass,
+    },
     Entry {
         name: "lists_match_single_reads",
         run: lists_match_single_reads,

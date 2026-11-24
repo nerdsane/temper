@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Admission judges an imported app as production runs it (review rv-8de92c4e32): the kernel refuses an import whose
+# times are out of order before its step, so admission's explorer tries none and its prover assumes their order. On a
+# small imported app whose one rule holds of every import production takes (checks/explorer-imported-times), the rule
+# must be proven: not rejected on a run with out-of-order times, nor left to run time.
+# Exit 1 means a promise is broken, and exit 2 means this could not run, as it can't where the pinned tools are not.
+# covers = ["S-VERIFY-04"]
+# route = "budget"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/explorer-imported-times", "crate:temper-admission", "crate:temper-check", "crate:temper-step", "crate:temper-ir", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+# Kept between runs, in a directory of this check's own, so that only what changed builds again.
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" && ln -s "$(cd "$libs" && pwd)" "$built/target" || exit 2
+solvers="${TEMPER_V2_SOLVERS:-}"
+for tool in "$solvers/z3" "$solvers/cvc5" "$solvers/ethos" "$solvers/logos"; do
+    if [ ! -x "$tool" ]; then
+        echo "explorer-imported-times: no ${tool##*/} where TEMPER_V2_SOLVERS says"
+        exit 2
+    fi
+done
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-admission -p temper-check -p temper-ir || exit 2
+debug="$built/target/debug"
+rustc --edition 2024 -o "$built/judged" -L "dependency=$shared/debug/deps" \
+    --extern "temper_admission=$debug/libtemper_admission.rlib" \
+    --extern "temper_check=$debug/libtemper_check.rlib" \
+    --extern "temper_ir=$debug/libtemper_ir.rlib" \
+    checks/explorer-imported-times/judged.rs || exit 2
+"$built/judged" "$PWD/checks/explorer-imported-times" "$built" "$solvers"
