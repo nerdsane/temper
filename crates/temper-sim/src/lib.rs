@@ -1665,12 +1665,32 @@ pub struct GrantsHeard {
     pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
-    /// A front polls its callers' work now, or has stopped (`Outside::fronts_polling`): what that work begins in the run's
-    /// outside world waits the front's turns.
-    pub fn fronts_polling(&self, polling: bool) {
-        for world in [self.outside, self.vault.map(|at| &at.world)].into_iter().flatten() {
-            world.fronts_polling(polling);
+    /// A front polls its callers' work (`Outside::fronts_polling`): what `poll` begins in the run's outside world is the
+    /// front's, and waits the front's turns. The front stops polling when `poll` ends, even one that panics.
+    pub fn as_the_front<T>(&self, poll: impl FnOnce() -> T) -> T {
+        /// The worlds a front polls in, which it stops polling in once this is dropped.
+        struct Polling<'a>(Vec<&'a outside::Outside>);
+        impl Drop for Polling<'_> {
+            fn drop(&mut self) {
+                for world in &self.0 {
+                    world.fronts_polling(false);
+                }
+            }
         }
+        let polling = Polling(self.outside_worlds().collect());
+        for world in &polling.0 {
+            world.fronts_polling(true);
+        }
+        poll()
+    }
+    /// Whether a step a front began in the run's outside world is on the wire, waiting the front's next turn.
+    #[must_use]
+    pub fn on_a_fronts_wire(&self) -> bool {
+        self.outside_worlds().any(outside::Outside::on_a_fronts_wire)
+    }
+    /// The run's outside world and its vault's, as it tells its nodes of each.
+    fn outside_worlds(&self) -> impl Iterator<Item = &outside::Outside> {
+        [self.outside, self.vault.map(|at| &at.world)].into_iter().flatten()
     }
     /// Each clock wait an ordinary move of the run's clock went past, in the order passed ([`PassedWait`]).
     #[must_use]

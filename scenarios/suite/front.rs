@@ -440,9 +440,7 @@ impl Front {
         loop {
             if let Some(shell) = calling.shell.as_mut() {
                 // What the shell begins in the run's outside world is the front's, and waits for the front's turns.
-                world.fronts_polling(true);
-                let polled = shell.as_mut().poll(&mut context);
-                world.fronts_polling(false);
+                let polled = world.as_the_front(|| shell.as_mut().poll(&mut context));
                 let Poll::Ready(answer) = polled else {
                     // A held status wait whose node's life ended ends with it, and its caller hears nothing, as a
                     // dropped connection tells it nothing.

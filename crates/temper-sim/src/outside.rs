@@ -298,7 +298,7 @@ impl Outside {
 
     /// A front polls its callers' work now, or has stopped: a step begun while it does is the front's, and waits for the
     /// front's turns, not a node's.
-    pub fn fronts_polling(&self, polling: bool) {
+    pub(crate) fn fronts_polling(&self, polling: bool) {
         self.state().fronts_polling = polling;
     }
 

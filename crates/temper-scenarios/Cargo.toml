@@ -12,6 +12,7 @@ temper-api = { path = "../temper-api" }
 temper-check = { path = "../temper-check" }
 temper-egress = { path = "../temper-egress" }
 temper-host = { path = "../temper-host" }
+temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-policy = { path = "../temper-policy" }
