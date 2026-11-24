@@ -8,7 +8,9 @@ use temper_ir::kinds::action::Sources;
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
-use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
+use temper_step::explore::{
+    AppFacts, ExploreStep, FollowOn, Instance, PendingRow, Renaming, RuleAt, RuleFacts, RuleKind, Taken,
+};
 use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_literal};
 
 use crate::explorer::Budget;
@@ -281,6 +283,89 @@ fn sets_with_actions(record_types: usize, messages: &[(usize, usize)], moved: &[
     sets
 }
 
+fn action_assignments<V>(facts: &AppFacts<V>, instance: &Instance<V>, action: usize) -> Option<u64> {
+    let mut product = Some(1_u64);
+    for &(of, input) in &facts.action_inputs {
+        if of == action {
+            product = product.and_then(|total| {
+                u64::try_from(instance.how_many_values_of(input))
+                    .ok()
+                    .and_then(|values| total.checked_mul(values))
+            });
+        }
+    }
+    product
+}
+
+struct WithoutActions<'s, S> {
+    inner: &'s S,
+    skip: &'s BTreeSet<usize>,
+}
+
+impl<S: ExploreStep> ExploreStep for WithoutActions<'_, S> {
+    type State = S::State;
+    type Move = S::Move;
+    type Value = S::Value;
+
+    fn facts(&self) -> AppFacts<Self::Value> {
+        self.inner.facts()
+    }
+
+    fn start(&self, instance: &Instance<Self::Value>) -> Vec<Self::State> {
+        self.inner.start(instance)
+    }
+
+    fn app_moves(&self, instance: &Instance<Self::Value>, state: &Self::State, moves: &mut Vec<Self::Move>) {
+        let start = moves.len();
+        self.inner.app_moves(instance, state, moves);
+        let mut added = moves.split_off(start);
+        added.retain(|one| !self.skip.contains(&self.inner.action_of(one)));
+        moves.extend(added);
+    }
+
+    fn pending(&self, instance: &Instance<Self::Value>, state: &Self::State, rows: &mut Vec<PendingRow<Self::Move>>) {
+        let start = rows.len();
+        self.inner.pending(instance, state, rows);
+        let mut added = rows.split_off(start);
+        added.retain(|row| {
+            !matches!(row.follow_on, FollowOn::Answer) || !self.skip.contains(&self.inner.action_of(&row.delivers))
+        });
+        rows.extend(added);
+    }
+
+    fn step(&self, state: &Self::State, one_move: &Self::Move, taken: &mut Taken) -> Option<Self::State> {
+        self.inner.step(state, one_move, taken)
+    }
+
+    fn action_runs_in(&self, action: usize, instance: &Instance<Self::Value>) -> bool {
+        !self.skip.contains(&action) && self.inner.action_runs_in(action, instance)
+    }
+
+    fn action_name(&self, action: usize) -> Option<Name> {
+        self.inner.action_name(action)
+    }
+
+    fn action_of(&self, one_move: &Self::Move) -> usize {
+        self.inner.action_of(one_move)
+    }
+
+    fn rule_at(&self, rule: usize, state: &Self::State) -> RuleAt {
+        self.inner.rule_at(rule, state)
+    }
+
+    fn encode(&self, state: &Self::State, renaming: &Renaming, bytes: &mut Vec<u8>) {
+        self.inner.encode(state, renaming, bytes);
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Option<Self::State> {
+        self.inner.decode(bytes)
+    }
+
+    fn rename_move(&self, one_move: &Self::Move, renaming: &Renaming) -> Self::Move {
+        self.inner.rename_move(one_move, renaming)
+    }
+}
+
 pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &[usize]) -> Enabling {
     let facts = step.facts();
     let sets = sets_with_actions(facts.record_types.len(), &facts.messages, moves);
@@ -312,19 +397,76 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
             states_budget,
             bytes_per_state: budget.bytes_per_state,
         };
-        let mut report = search(step, &instance, None, Shortcut::Renaming, &limits).report;
-        report.rule = Some(name);
+        let mut skipped: BTreeMap<usize, Option<u64>> = BTreeMap::new();
+        for action in 0..facts.actions.len() {
+            if step.action_runs_in(action, &instance) {
+                let product = action_assignments(&facts, &instance, action);
+                if !product.is_some_and(|total| total <= limits.max_states.0) {
+                    skipped.insert(action, product);
+                }
+            }
+        }
+        let skip: BTreeSet<usize> = skipped.keys().copied().collect();
+        let mut trimmed = instance.clone();
+        if !skip.is_empty() {
+            let mut skipped_inputs: BTreeSet<usize> = BTreeSet::new();
+            let mut kept_inputs: BTreeSet<usize> = BTreeSet::new();
+            for &(action, input) in &facts.action_inputs {
+                if skip.contains(&action) {
+                    skipped_inputs.insert(input);
+                } else {
+                    kept_inputs.insert(input);
+                }
+            }
+            for input_values in &mut trimmed.inputs {
+                if skipped_inputs.contains(&input_values.input) && !kept_inputs.contains(&input_values.input) {
+                    input_values.values.clear();
+                }
+            }
+        }
+        let filtered = WithoutActions {
+            inner: step,
+            skip: &skip,
+        };
+        let mut report = search(&filtered, &trimmed, None, Shortcut::Renaming, &limits).report;
+        report.rule = Some(name.clone());
         left = left.saturating_sub(report.spent());
         let printed = format!("{report}");
         let lines: Vec<String> = printed.lines().map(|line| line.trim().to_string()).collect();
         enabling.searched.push(lines.join("; "));
-        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound);
+        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound) && skipped.is_empty();
         for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
             if set.contains(record_type) && report.never_enabled.contains(action) {
-                let found = NeverEnabled {
-                    at,
-                    search: lines.clone(),
+                let search = if let Some(product) = skipped.get(&at) {
+                    let count = match product {
+                        Some(total) => format!("{total} assignments"),
+                        None => "more than 64 bits can count assignments".to_string(),
+                    };
+                    let head = format!(
+                        "{name}: action {action} has {count} of its inputs, past its {}",
+                        limits.states_budget
+                    );
+                    let mut detail = Vec::with_capacity(lines.len().saturating_add(1));
+                    detail.push(head);
+                    detail.extend(lines.iter().cloned());
+                    detail
+                } else if !skipped.is_empty() {
+                    let skipped_names: Vec<&str> = skipped
+                        .keys()
+                        .filter_map(|idx| facts.actions.get(*idx).map(String::as_str))
+                        .collect();
+                    let head = format!(
+                        "{name}: skipped over-budget action(s) {}; could not show {action} dead",
+                        skipped_names.join(", ")
+                    );
+                    let mut detail = Vec::with_capacity(lines.len().saturating_add(1));
+                    detail.push(head);
+                    detail.extend(lines.iter().cloned());
+                    detail
+                } else {
+                    lines.clone()
                 };
+                let found = NeverEnabled { at, search };
                 if finished {
                     enabling.never_enabled.push(found);
                 } else {
