@@ -92,15 +92,21 @@ fn record_name(set: &Name, id: &OpaqueId) -> String {
     format!("{}('{}')", set.as_str(), id.as_str().replace('\'', "''"))
 }
 
-/// A person, by the subject the request names. A node names a person by a keyed digest of its issuer and subject, which
-/// this program holds no key for, so the subject stands for that id here, in the grants too.
-fn person(principal: &Json) -> Result<Principal, WillNotRun> {
-    let subject = text(principal, "subject")?;
-    Ok(Principal::verified(
-        CallerKind::Person,
-        OpaqueId::new(subject.to_string()),
-        None,
-    ))
+/// Who a move runs as: the person the subject names, or with a `client_id` that program as an agent acting for them, of
+/// the `agent_kind` named, as a node's door makes a caller (`caller.rs`, `found`). A node names a person by a keyed digest
+/// of its issuer and subject, and an agent by one of its issuer and client id, which this program holds no key for, so
+/// the subject and the client id stand for those ids here, in the grants too. The kind is the one the request names: on a
+/// node, the binding the agent signs in under lists it.
+fn principal_of(principal: &Json) -> Result<Principal, WillNotRun> {
+    let person = OpaqueId::new(text(principal, "subject")?.to_string());
+    let Some(Json::Text(client)) = member(principal, "client_id") else {
+        return Ok(Principal::verified(CallerKind::Person, person, None));
+    };
+    let kind = match member(principal, "agent_kind") {
+        Some(Json::Text(kind)) => Some(Name::parse(kind).map_err(|_| will_not(format!("{kind} is no agent kind")))?),
+        Some(_) | None => None,
+    };
+    Ok(Principal::verified_agent(OpaqueId::new(client.clone()), person, kind))
 }
 
 fn time_of(ms: u64) -> Time {
@@ -636,7 +642,7 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
     for one in list(&request, "moves") {
         let (set, record) = record_named(text(one, "record")?)?;
         let action = Name::parse(text(one, "action")?).map_err(|_| will_not("a move names no action"))?;
-        let principal = person(member(one, "principal").unwrap_or(&Json::Null))?;
+        let principal = principal_of(member(one, "principal").unwrap_or(&Json::Null))?;
         let at_ms = number(one, "at_ms")?.unwrap_or(world.now_ms);
         // The body as a route reads it, which the action's schema then reads (`input_of`, `move_of`).
         let input = match member(one, "input") {
