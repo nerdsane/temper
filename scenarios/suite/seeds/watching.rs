@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ImportedTime, Sources};
 use temper_ir::kinds::principal::Cause;
-use temper_ir::schema::{InputRefusal, InputRefusalReason, ServerValues};
+use temper_ir::schema::{InputRefusal, InputRefusalReason, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
@@ -108,6 +108,11 @@ pub struct Watching {
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
     rules_read_the_clock: bool,
+    /// The actions an input key of which the kernel stamps with the commit's time. A refusal's records are compared at a
+    /// time at or before the kernel's, which the seed check never hears, so what reads the stamped time can't be asked
+    /// of the step: its guard, and an import's order check, a bad input its schema passes. Its schema reads no time, so
+    /// a refusal by it is compared as any other (review rv-8f26784eaf3cd2b90c9999587e819138f2429e7d).
+    stamped: BTreeSet<Name>,
     /// What a client may name, which only a commit says.
     records_seen: RecordsSeen,
     /// Each request sent, by its key.
@@ -141,7 +146,22 @@ impl Watching {
                 action.guard, action.effects, action.follow_ons
             ))
         });
-        let clocked = clocked.map(|action| action.name.clone()).collect();
+        let stamped: BTreeSet<Name> = app
+            .actions
+            .iter()
+            .filter(|action| {
+                action
+                    .input
+                    .keys
+                    .iter()
+                    .any(|key| key.source == InputSource::Server(ServerSource::CommitTime))
+            })
+            .map(|action| action.name.clone())
+            .collect();
+        let clocked = clocked
+            .map(|action| action.name.clone())
+            .chain(stamped.iter().cloned())
+            .collect();
         let rules_read_the_clock = says_the_clock(format!("{:?}", app.rules));
         Self {
             doors: BTreeMap::new(),
@@ -149,6 +169,7 @@ impl Watching {
             table: TransitionTable::new(app.clone()),
             clocked,
             rules_read_the_clock,
+            stamped,
             records_seen,
             sent: BTreeMap::new(),
             seen: Seen::default(),
@@ -626,6 +647,24 @@ impl Watching {
         reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
     }
 
+    /// Whether this is a bad input of an action with a stamped key that its schema passes, so the kernel refused it after
+    /// it stamped the commit's time in: an import's order check, which reads that time.
+    fn past_a_stamped_schema(&self, request: &MoveRequest, reason: &RefusedFor) -> bool {
+        if !matches!(reason, RefusedFor::BadInput { .. }) || !self.stamped.contains(&request.action) {
+            return false;
+        }
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
+            return false;
+        };
+        // The schema gives a stamped key whatever time it is handed, so any time asks it what the kernel's did.
+        let server = ServerValues {
+            principal: request.principal.clone(),
+            commit_time: Time(temper_ir::values::Int::from_i128(0)),
+            stored_bytes: request.stored_bytes.clone(),
+        };
+        declared.input.check_request(&request.input, &server).is_ok()
+    }
+
     /// Whether this is the refusal of an import whose last move is after the kernel's now, which the seed check never
     /// hears (`step_says`): it holds if that last move is after this state's time, at or before the kernel's, and the
     /// step, asked only the order of its times, finds its input sound.
@@ -667,7 +706,9 @@ impl Watching {
                 self.refusals.push(one);
                 continue;
             };
-            if self.hangs_on_the_clock(&one.asked.action, &one.reason) {
+            if self.hangs_on_the_clock(&one.asked.action, &one.reason)
+                || self.past_a_stamped_schema(&one.asked, &one.reason)
+            {
                 continue;
             }
             // The read door decides a guard's reads before the guard runs, on rows the step does not ask about.
