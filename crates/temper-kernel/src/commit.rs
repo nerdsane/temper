@@ -1279,7 +1279,7 @@ enum TimerChange<'a> {
 /// Its row keeps the time it was due, so the history stays V1's.
 fn seam_deadline(due: &Time) -> Option<u64> {
     if due.0.is_negative() {
-        return Some(u64::MIN);
+        return Some(0);
     }
     seam_ms(due)
 }
