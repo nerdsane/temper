@@ -353,8 +353,12 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<Stri
 /// the app's actors as the store names their files, each with its newest file; asks the index, a page at a time, which
 /// of them it has not caught up with since their newest file; asks those, a batch at a time and each beside the others,
 /// for their records as they stand; and feeds each batch's answers with where their files stood, so the index asks
-/// again only an actor that has a newer file. What a pass has fed stays fed when its node ends; an ask or a feed that
-/// failed is left for the next pass.
+/// again only an actor that has a newer file. What a pass has fed stays fed when its node ends. An actor whose ask failed,
+/// or a batch whose feed did not get through, is asked again on the feed's rule (`fed`): after `INDEX_FEED_AGAIN_AFTER`,
+/// until it gets through or the next pass, which lists every actor afresh, is due. A final record, which no move feeds
+/// again, so waits no longer than its holder takes to answer (lists_match_single_reads seed 76, 24 November: three
+/// lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed stale for the 300 s to
+/// the next pass).
 ///
 /// Each round that listed any actor is told as a view (S-OBSERVE-01, DST-FINDINGS 258): how many it listed, how many of
 /// those the index was behind on and were asked for their rows, and how many feeds it made and got through, under the
@@ -366,6 +370,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     seam.after(INDEX_PASS_AFTER_START.value()).await;
     let (named, mut round) = (named_app(&prefix), 0_u64);
     loop {
+        let next_pass_ms = seam.mono_ms().saturating_add(INDEX_PASS_EVERY.value().0);
         // The index names an actor as its own machine does, by what follows its app's prefix.
         let Some(listing) = seam.files_for_the_index(&prefix).await else {
             seam.after(INDEX_PASS_RELIST.value()).await;
@@ -377,6 +382,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
             .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
             .collect();
         let (mut behind_on, mut feeds, mut through) = (0_usize, 0_u64, 0_u64);
+        let mut again: Vec<(String, StoredAt)> = Vec::new();
         for listed in listed.chunks(page.max(1)) {
             let Ok(body) = behind_ask(listed) else {
                 continue;
@@ -385,21 +391,17 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                 continue;
             };
             let behind: BTreeSet<String> = behind.into_iter().collect();
-            let to_ask: Vec<&(String, StoredAt)> = listed.iter().filter(|(actor, _)| behind.contains(actor)).collect();
+            let to_ask: Vec<(String, StoredAt)> = listed
+                .iter()
+                .filter(|(actor, _)| behind.contains(actor))
+                .cloned()
+                .collect();
             behind_on = behind_on.saturating_add(to_ask.len());
             for asked in to_ask.chunks(batch.max(1)) {
-                let names: Vec<String> = asked.iter().map(|(actor, _)| format!("{prefix}{actor}")).collect();
-                let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
-                let answers: Vec<(String, StoredAt, Vec<u8>)> = asked
-                    .iter()
-                    .zip(all_of(asks).await)
-                    .filter_map(|((actor, at), said)| said.ok().map(|answer| (actor.clone(), *at, answer)))
-                    .collect();
-                if let Some(feed) = pass_feed_of(&answers) {
-                    // A feed that did not get through is the next pass's to make again.
-                    feeds = feeds.saturating_add(1);
-                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
-                }
+                let (failed, fed) = pass_fed(&seam, &prefix, &index, asked).await;
+                feeds = feeds.saturating_add(u64::from(fed.is_some()));
+                through = through.saturating_add(u64::from(fed == Some(true)));
+                again.extend(failed);
             }
         }
         // A pass over an index this node does not hold lists nothing (`files_for_the_index`), and tells nothing.
@@ -421,8 +423,54 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                 fields: &fields,
             });
         }
-        seam.after(INDEX_PASS_EVERY.value()).await;
+        // What did not get through is asked again on the feed's rule, each try after the wait `pass_fed` made, until
+        // it does or the next pass is due.
+        while !again.is_empty() && seam.mono_ms() < next_pass_ms {
+            let mut still = Vec::new();
+            for asked in again.chunks(batch.max(1)) {
+                still.extend(pass_fed(&seam, &prefix, &index, asked).await.0);
+            }
+            again = still;
+        }
+        let left = next_pass_ms.saturating_sub(seam.mono_ms());
+        if left > 0 {
+            seam.after(Milliseconds(left)).await;
+        }
     }
+}
+
+/// One batch of a pass's asks: each actor asked for its rows at once, and what they answered fed to the index with where
+/// its files stood. Comes to the actors to ask again, after the feed's wait (`fed`, `INDEX_FEED_AGAIN_AFTER`): those
+/// whose ask found no answer, or every one of them if the feed did not get through; and whether a feed was made, and
+/// got through. An answer that is neither rows nor its log's word that it holds none is no feed's, and is not asked
+/// again before the next pass.
+async fn pass_fed<S: NodeSeam>(
+    seam: &S,
+    prefix: &str,
+    index: &str,
+    asked: &[(String, StoredAt)],
+) -> (Vec<(String, StoredAt)>, Option<bool>) {
+    let names: Vec<String> = asked.iter().map(|(actor, _)| format!("{prefix}{actor}")).collect();
+    let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
+    let mut answers: Vec<(String, StoredAt, Vec<u8>)> = Vec::new();
+    let mut again: Vec<(String, StoredAt)> = Vec::new();
+    for ((actor, at), said) in asked.iter().zip(all_of(asks).await) {
+        match said {
+            Ok(answer) => answers.push((actor.clone(), *at, answer)),
+            Err(AskFailed) => again.push((actor.clone(), *at)),
+        }
+    }
+    let fed = match pass_feed_of(&answers) {
+        Some(feed) => Some(seam.ask(index, feed).await.is_ok()),
+        None => None,
+    };
+    if fed == Some(false) {
+        again = asked.to_vec();
+    }
+    if !again.is_empty() {
+        seam.after(INDEX_FEED_AGAIN_AFTER.value()).await;
+    }
+    (again, fed)
 }
 
 /// The tenant and the app of a key that starts with an app's prefix (`t<tenant>-a<app>-`), an actor's key too, each a
