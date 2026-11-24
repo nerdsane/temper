@@ -8,8 +8,8 @@
 //! The run installs the storm's apps and a kinds counter (the suite's guarded counter whose `start` is also permitted to
 //! an agent of the kind `fixer`, its agent kinds `finder` and `fixer`) through the front, with the seed's faults held,
 //! and the faults then begin. The platform binds an issuer of agents to the first tenant for an audience of its own, its
-//! list `finder` alone, with no mark that it signs people in, so each of its credentials is an agent acting for its
-//! subject. One of its credentials claims the kind `fixer`, for the tenant's person. That agent asks the front whether
+//! list `finder` alone, with no mark that it signs people in, and gives its credentials to a program of its own, so each
+//! is an agent acting for its subject. One of its credentials claims the kind `fixer`, for the tenant's person. That agent asks the front whether
 //! it may start a counter (`POST /api/authorize`), which the counter's actor decides as it would decide the move, under
 //! the agent's principal and its kind, and commits nothing. What it holds the run to, as callers at the fronts see it:
 //! - before any change the agent is told it may not: `fixer` is not on the list, so the agent has no kind, and the
@@ -69,6 +69,8 @@ const FIXER: &str = "fixer";
 /// The agents' issuer, and the audience its pair is bound for: a program outside v2 that signs its agents' credentials.
 const AGENTS_ISSUER: &str = "https://agents.example/";
 const AGENTS_AUDIENCE: &str = "runs";
+/// The program its credentials are given to, which makes each holder an agent acting for its subject (S-AUTH-01).
+const AGENTS_PROGRAM: &str = "fixer-runner";
 /// How many times a request is sent while it is not ended, under the faults and again once quiet.
 const ATTEMPTS: usize = 8;
 /// How long a credential the agents' issuer signs is good for, in seconds: the issuer's own choice, outside v2.
@@ -316,12 +318,13 @@ impl AgentsIssuer {
         )
     }
 
-    /// A credential for an agent of this kind acting for this subject, good for the issuer's credential life.
+    /// A credential given to its program for an agent of this kind acting for this subject, good for the issuer's
+    /// credential life.
     fn signed(&self, subject: &str, kind: &str, now_ms: u64) -> String {
         let expires = (now_ms / 1_000).saturating_add(CREDENTIAL_LIFE_S);
         let header = r#"{"alg":"ES256","kid":"k1"}"#;
         let payload = format!(
-            r#"{{"iss":"{AGENTS_ISSUER}","aud":"{AGENTS_AUDIENCE}","sub":"{subject}","exp":{expires},"agent_kind":"{kind}"}}"#
+            r#"{{"iss":"{AGENTS_ISSUER}","aud":"{AGENTS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"{AGENTS_PROGRAM}","agent_kind":"{kind}"}}"#
         );
         let signing_input = format!("{}.{}", base64url(header.as_bytes()), base64url(payload.as_bytes()));
         let signature: Signature = self.signing.sign(signing_input.as_bytes());
