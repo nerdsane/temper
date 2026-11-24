@@ -80,6 +80,7 @@ pub fn typecheck<'a>(program: &Program<'a>, builtins: usize, nominal: bool) -> T
         aliases: BTreeMap::new(),
         expanding: Vec::new(),
         effects: Effects::default(),
+        unsettled_orders: Vec::new(),
     };
     let order = reading_order(program);
     let mut definitions = Vec::new();
@@ -260,6 +261,11 @@ struct Checker<'p, 'a> {
     aliases: BTreeMap<(usize, &'a str), Ty>,
     expanding: Vec<(usize, &'a str)>,
     effects: Effects,
+    /// Each ordering (`<`, `<=`, `>`, `>=`) in the definition being checked whose operands' type was not yet known
+    /// where it was met, with where it was: a lambda's parameter is typed by the call it is passed to only after its
+    /// body, so `every(rows, r => r.said_at <= r.heard_at)` learns its fields are times later. Each is settled when
+    /// the definition's body is typed: a time or a duration orders as it is, anything else is an integer as before.
+    unsettled_orders: Vec<(usize, Span, Ty)>,
 }
 
 type Types<T> = Result<T, Refusal>;
@@ -513,14 +519,31 @@ impl<'p, 'a> Checker<'p, 'a> {
         self.declared_type(behind, name.last().text, arguments, span, below.child())
     }
 
+    /// Settles each ordering the definition just typed left open ([`Checker::unsettled_orders`]): one between times
+    /// or durations stands, and any other is between integers, or refused where it was written.
+    fn settle_orders(&mut self) -> Types<()> {
+        for (module, span, ty) in core::mem::take(&mut self.unsettled_orders) {
+            if !matches!(
+                self.unifier.shallow(&ty),
+                Ty::Nominal(Nominal::Time | Nominal::Millis, _)
+            ) {
+                let below = self.below(module, span, DepthLeft::of(RECURSION).deeper())?;
+                self.unify(module, span, &Ty::Int, &ty, &below)?;
+            }
+        }
+        Ok(())
+    }
+
     fn check_definition(&mut self, module: usize, definition: &'a OperatorDefinition<'a>) -> Verdict {
         self.effects = Effects::default();
+        self.unsettled_orders.clear();
         let span = definition.span;
         let checked = if self.nominal && self.program.is_from_library(module) {
             self.signature_type(module, definition, DepthLeft::of(RECURSION))
         } else {
             self.definition_type(module, definition, Vec::new(), DepthLeft::of(RECURSION))
         };
+        let checked = checked.and_then(|ty| self.settle_orders().map(|()| ty));
         let ty = match checked {
             Ok(ty) => ty,
             Err(refusal) if refusal.reason == Reason::DependsOnARefusedDefinition => {
@@ -1195,12 +1218,10 @@ impl<'p, 'a> Checker<'p, 'a> {
             | BinaryOperator::GreaterOrEqual
             | BinaryOperator::LessOrEqual => {
                 self.unify(module, span, left, right, below)?;
-                let is_a_moment = matches!(
-                    self.unifier.shallow(left),
-                    Ty::Nominal(Nominal::Time | Nominal::Millis, _)
-                );
-                if !is_a_moment {
-                    self.unify(module, span, &Ty::Int, left, below)?;
+                match self.unifier.shallow(left) {
+                    Ty::Nominal(Nominal::Time | Nominal::Millis, _) => {}
+                    Ty::Var(_) => self.unsettled_orders.push((module, span, left.clone())),
+                    _ => self.unify(module, span, &Ty::Int, left, below)?,
                 }
                 Ok(Ty::Bool)
             }

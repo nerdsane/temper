@@ -613,7 +613,7 @@ pub(crate) fn write_follow_on(follow_on: &Planned<Value>, out: &mut Vec<u8>) -> 
                 &outcomes.unknown,
                 &outcomes.refused,
             ] {
-                put_list(candidates, out, |candidate, out| write(candidate, out))?;
+                put_list(candidates, out, write)?;
             }
         }
         Planned::Grant {
