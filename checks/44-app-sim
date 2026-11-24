@@ -73,14 +73,17 @@ mkdir -p "$work/secrets"
 read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
 [ -n "${listen:-}" ] || { echo "app-sim: no ports here are free, so this can't run"; exit 2; }
 mkdir -p "$work/data"
+# Each app's bucket is a SeaweedFS collection of its own, which grows 7 volumes at a time and has grown 14 for one app's
+# run, so the cap is 16 a bucket, the ready bucket's too. A volume holds what is written to it, so the cap reserves nothing.
+volumes=$(( (${#apps[@]} + 1) * 16 ))
 if [ -n "$weed" ]; then
     "$weed" server -dir="$work/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.config="$work/secrets/s3.json" \
-        -s3.port="$port" -volume.max=40 -master.volumeSizeLimitMB=128 >"$work/weed.log" 2>&1 &
+        -s3.port="$port" -volume.max="$volumes" -master.volumeSizeLimitMB=128 >"$work/weed.log" 2>&1 &
     weed_pid=$!
 else
     docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
         -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
-        -volume.max=40 -master.volumeSizeLimitMB=128 >/dev/null || { echo "app-sim: the bucket did not start"; exit 2; }
+        -volume.max="$volumes" -master.volumeSizeLimitMB=128 >/dev/null || { echo "app-sim: the bucket did not start"; exit 2; }
 fi
 endpoint=http://127.0.0.1:$port
 s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
