@@ -8,9 +8,12 @@ is a program outside the node, as admission is (C-15): it runs on no serving nod
 A module call runs as a node runs it, by temper-wasm's own module runner on what admission compiled (the same engine,
 fuel and inputs), and its answer comes to the move its spec names for that outcome, the first whose guard holds.
 
-Nothing leaves: an outside call, and a calling module's door call, is refused unless the request names its destination
-in `oracles`. An
-oracle's answer is journaled as an input, so `replay` with the journal gives the same `trace_hash` with no call.
+Nothing leaves but a calling module's door call to a destination the request names in `oracles`: the runner makes that
+call itself, at the oracle's `url` (by default where the app declares the destination) with the key in its `key_file`
+where the app's key handle places it, never a vault's, at most `budget` times, and hears it as a node's door tells a
+module. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
+`trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
+call, is refused. `checks/44-app-sim-replay` holds this.
 
 `checks/44-app-sim` holds it to a real node: the same verdict and the same moves must reach the same records and
 the same refusals.
@@ -26,7 +29,7 @@ the same refusals.
   "moves": [{"action": "write", "record": "Note('first')", "input": {"says": "hi"},
              "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}],
   "run_until_ms": 1764000030000,
-  "oracles": {"<destination>": {"budget": 0}},
+  "oracles": {"<destination>": {"budget": 2, "url": "https://...", "key_file": "<a file holding the key>"}},
   "limits": {"steps": 1000, "oracle_cost": 0}
 }
 ```

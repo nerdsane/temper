@@ -8,19 +8,27 @@
 //! with the sender's record as its sender and how it ended back on the sender by the path it names, and a timer's fire at
 //! its due time, an arming replacing the actor's earlier one of that name. A module call runs as the node runs it, by
 //! temper-wasm's [`AppModules::run`] on what admission compiled, and its answer comes to the move its spec names for that
-//! outcome, the first whose guard holds ([`guard_holds`]). Nothing leaves: a calling module's every door call is refused,
-//! as is an outside call, and a grant and a message to another app are left pending, named.
+//! outcome, the first whose guard holds ([`guard_holds`]). Nothing leaves but a calling module's door call to a destination
+//! the request names an oracle: this program makes that call itself, with the request's key and never a vault's, within
+//! the oracle's budget, and journals its reply, so `replay` answers it from the journal and calls nothing. Any other door
+//! call is refused, as is an outside call, and a grant and a message to another app are left pending, named.
 //!
-//! What it doesn't do yet: the read door's check of what a guard reads of other records, minted ids, oracles and their
-//! journal (unit 3) and a snapshot read from a node (unit 4).
+//! What it doesn't do yet: the read door's check of what a guard reads of other records, minted ids, an outside call to
+//! an oracle, and a snapshot read from a node (unit 4).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::future::{pending, ready};
 use std::pin::pin;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
+use temper_egress::authorities::Authorities;
+use temper_egress::client::{Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target};
+use temper_egress::door::Outcome;
+use temper_egress::effects::DoorCall;
 use temper_host::modules::artefacts_named;
 use temper_io::{arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
@@ -28,15 +36,16 @@ use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
+use temper_ir::kinds::door::{Door as Declared, KeyPlace, Reach, Scheme};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
-use temper_ir::limits::{DepthLeft, POLICY_WORK, RECURSION};
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION, REPLY_THROUGH_THE_DOOR};
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::actor_at_the_door;
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
-use temper_kernel::module_call::{DoorReply, ModuleEnded, answer_as_input};
+use temper_kernel::module_call::{DoorHeard, DoorReply, DoorRequest, ModuleEnded, answer_as_input};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
 use temper_step::authorized::{Authorized, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door};
@@ -159,6 +168,221 @@ fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), Wi
     Ok((app, artefacts))
 }
 
+// ---- oracles ----
+
+/// A destination the request names an oracle: this program calls it itself at `url`, with `key` where the app's key handle
+/// for it places one, at most `budget` times.
+struct Oracle {
+    url: String,
+    budget: u64,
+    asked: u64,
+    key: Option<String>,
+}
+
+/// Where an oracle's replies come from: the oracles themselves, through this program's own client, or a journal's
+/// answers, in their order, which a replay holds to.
+enum Replies {
+    Asked(Client),
+    Journaled(VecDeque<Json>),
+}
+
+struct Oracles {
+    named: BTreeMap<Name, Oracle>,
+    replies: Replies,
+    /// The app's doors, for where a key goes.
+    doors: Vec<Declared>,
+    /// Each reply since the last module call ended, as its journal line.
+    heard: Vec<Json>,
+    /// Why a replay can't go on: it asked for a reply its journal does not hold.
+    lost: Option<String>,
+}
+
+/// A future none of whose waits are pending here, run to its end: what this program polls (a module's call, and a
+/// door call over this host's network, whose every step is ready when asked).
+fn at_once<F: Future>(future: F) -> F::Output {
+    let mut running = pin!(future);
+    let mut turn = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(output) = running.as_mut().poll(&mut turn) {
+            return output;
+        }
+    }
+}
+
+fn reply_json(reply: &DoorReply) -> Json {
+    let status = |status: &u16| Json::Number(Int::from_i128(i128::from(*status)));
+    match reply {
+        DoorReply::Answered { status: code, body } => texts(&[(
+            "answered",
+            texts(&[("status", status(code)), ("body", said_text(body))]),
+        )]),
+        DoorReply::Failed { status: code } => texts(&[("failed", texts(&[("status", status(code))]))]),
+        DoorReply::Refused => said_text("refused"),
+        DoorReply::Unknown => said_text("unknown"),
+    }
+}
+
+fn reply_of(json: &Json) -> Option<DoorReply> {
+    let status = |of: &Json| {
+        number(of, "status")
+            .ok()
+            .flatten()
+            .and_then(|status| u16::try_from(status).ok())
+    };
+    match json {
+        Json::Text(word) if word == "refused" => Some(DoorReply::Refused),
+        Json::Text(word) if word == "unknown" => Some(DoorReply::Unknown),
+        Json::Object(_) => {
+            if let Some(answered) = member(json, "answered") {
+                let Some(Json::Text(body)) = member(answered, "body") else {
+                    return None;
+                };
+                Some(DoorReply::Answered {
+                    status: status(answered)?,
+                    body: body.clone(),
+                })
+            } else {
+                Some(DoorReply::Failed {
+                    status: status(member(json, "failed")?)?,
+                })
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => None,
+    }
+}
+
+/// Where the app declares a destination, as a URL below its path prefix: an oracle's default.
+fn declared_url(doors: &[Declared], destination: &Name) -> Option<String> {
+    doors.iter().find_map(|door| match door {
+        Declared::Destination(declared) if declared.name == *destination => match &declared.reach {
+            Reach::Endpoint(at) => {
+                let scheme = match at.scheme {
+                    Scheme::Http => "http",
+                    Scheme::Https => "https",
+                };
+                Some(format!(
+                    "{scheme}://{}:{}{}",
+                    at.host.as_str(),
+                    at.port,
+                    at.path_prefix.as_str()
+                ))
+            }
+            Reach::ConnectionService { .. } => None,
+        },
+        Declared::Destination(_) | Declared::Route(_) | Declared::KeyHandle(_) | Declared::Mark(_) => None,
+    })
+}
+
+impl Oracles {
+    /// The reply to one door call of a calling module's run, journaled when an oracle gave it or a journal held it. A
+    /// destination no oracle names is refused, as the door refuses what it may not send.
+    fn reply(&mut self, place: u32, request: &DoorRequest) -> DoorReply {
+        let Some(oracle) = self.named.get_mut(&request.destination) else {
+            return DoorReply::Refused;
+        };
+        let digest = hex_of(&request.digest());
+        let reply = match &mut self.replies {
+            Replies::Journaled(answers) => {
+                let next = answers.pop_front();
+                let holds = next.as_ref().is_some_and(|line| {
+                    member(line, "oracle") == Some(&said_text(request.destination.as_str()))
+                        && member(line, "request_digest") == Some(&said_text(&digest))
+                });
+                match next.as_ref().and_then(|line| member(line, "reply")).and_then(reply_of) {
+                    Some(reply) if holds => reply,
+                    Some(_) | None => {
+                        self.lost.get_or_insert_with(|| {
+                            format!(
+                                "the replay asked the oracle {} for a reply its journal does not hold, and calls none",
+                                request.destination.as_str()
+                            )
+                        });
+                        return DoorReply::Refused;
+                    }
+                }
+            }
+            Replies::Asked(client) => {
+                if oracle.asked >= oracle.budget {
+                    DoorReply::Refused
+                } else {
+                    oracle.asked = oracle.asked.saturating_add(1);
+                    sent(client, oracle, &self.doors, request)
+                }
+            }
+        };
+        self.heard.push(texts(&[
+            ("oracle", said_text(request.destination.as_str())),
+            ("place", Json::Number(Int::from_i128(i128::from(place)))),
+            ("request_digest", said_text(&digest)),
+            ("reply", reply_json(&reply)),
+        ]));
+        reply
+    }
+}
+
+/// One door call sent to its oracle by this program's own client, and how it ended as the node's door tells a module
+/// ([`DoorCall::heard_by_a_module`]). The oracle is the request's own endpoint, so any address may be reached.
+fn sent(client: &Client, oracle: &Oracle, doors: &[Declared], request: &DoorRequest) -> DoorReply {
+    let url = format!("{}{}", oracle.url, request.path.trim_start_matches('/'));
+    let Ok(target) = Target::parse(&url) else {
+        return DoorReply::Refused;
+    };
+    // The key goes where the app's handle places it for this destination; a place this program can't fill sends nothing.
+    let key = match (&request.key, &oracle.key) {
+        (Some(handle), Some(key)) => {
+            let place = doors.iter().find_map(|door| match door {
+                Declared::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
+                Declared::KeyHandle(_) | Declared::Route(_) | Declared::Destination(_) | Declared::Mark(_) => None,
+            });
+            match place {
+                Some(KeyPlace::HeaderOf {
+                    destination,
+                    header,
+                    prefix,
+                }) if *destination == request.destination => {
+                    Some((header.as_str().to_string(), format!("{}{key}", prefix.as_str())))
+                }
+                Some(
+                    KeyPlace::Header(_)
+                    | KeyPlace::QueryParameter(_)
+                    | KeyPlace::HeaderOf { .. }
+                    | KeyPlace::BasicPasswordOf { .. }
+                    | KeyPlace::JsonFieldOf { .. }
+                    | KeyPlace::FormFieldOf { .. },
+                )
+                | None => return DoorReply::Failed { status: 0 },
+            }
+        }
+        (Some(_), None) | (None, Some(_)) | (None, None) => None,
+    };
+    let headers: Vec<(&str, &str)> = request
+        .headers
+        .iter()
+        .chain(key.iter())
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let asked = Request {
+        method: request.method,
+        target: &target,
+        headers: &headers,
+        body: request.body.as_bytes(),
+    };
+    let bounds = Bounds {
+        reply: REPLY_THROUGH_THE_DOOR,
+        step: DESTINATION_DEADLINE_CEILING,
+        addresses: Addresses::Any,
+    };
+    let outcome = match at_once(client.send(&asked, bounds)) {
+        Ok(reply) => Outcome::Answered(reply),
+        Err(lost @ (ClientError::Lost(_) | ClientError::Reply(_))) => Outcome::Unknown(lost),
+        Err(failed @ (ClientError::Header | ClientError::Connect(_) | ClientError::NotConnected(_))) => {
+            Outcome::Failed(failed)
+        }
+    };
+    let heard: DoorHeard = at_once(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
+    heard.as_the_module_reads_it()
+}
+
 // ---- the policy, as a node's door asks it ----
 
 /// The app's Cedar door under the request's grants, as the kernel's `UnderPolicy` asks it of each record a move wrote.
@@ -207,6 +431,7 @@ struct World {
     table: TransitionTable,
     door: Door,
     modules: AppModules,
+    oracles: Arc<Mutex<Oracles>>,
     /// Each actor's records, by the name a node's door gives the actor.
     actors: BTreeMap<String, ActorRecords>,
     positions: BTreeMap<String, u64>,
@@ -524,7 +749,7 @@ impl World {
                     }
                 }
                 Planned::ModuleCall { module, input, paths } => {
-                    let ended = self.run_module(module, input);
+                    let ended = self.run_module(module, input)?;
                     let candidates: Vec<MoveRequest> = Self::candidates(paths, ended.as_ref())
                         .iter()
                         .map(|action| {
@@ -581,16 +806,29 @@ impl World {
     /// contract's inputs gathered from that input, a pure module called with its fuel, and a calling module's run waiting on
     /// each door call, every one of which is refused here, since nothing leaves. None is a run told not to go on, which
     /// comes to nothing.
-    fn run_module(&self, module: &Name, input: &Value) -> Option<ModuleEnded> {
-        let door: ModuleDoor = Box::new(|_place, _request, _ran| Box::pin(async { Ok(DoorReply::Refused) }));
-        let mut running = pin!(self.modules.run(module, input, door));
-        let mut turn = Context::from_waker(Waker::noop());
-        // Nothing it waits on is pending here: each door call is answered at once.
-        loop {
-            if let Poll::Ready(ran) = running.as_mut().poll(&mut turn) {
-                return ran.ok().map(|(ended, _ran)| ended);
-            }
+    fn run_module(&mut self, module: &Name, input: &Value) -> Result<Option<ModuleEnded>, WillNotRun> {
+        let oracles = Arc::clone(&self.oracles);
+        let door: ModuleDoor = Box::new(move |place, request, _ran| {
+            let reply = oracles
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .reply(place, &request);
+            Box::pin(ready(Ok(reply)))
+        });
+        // Nothing it waits on is pending here: each door call is answered as it is asked.
+        let ended = at_once(self.modules.run(module, input, door))
+            .ok()
+            .map(|(ended, _ran)| ended);
+        let mut oracles = self.oracles.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(lost) = oracles.lost.take() {
+            return Err(will_not(lost));
         }
+        for line in oracles.heard.drain(..) {
+            let text = written(&line, DepthLeft::of(RECURSION))
+                .ok_or_else(|| will_not("an oracle's reply too deep to write"))?;
+            self.journal.push(text);
+        }
+        Ok(ended)
     }
 
     /// The moves a module's spec names for how its call ended (S-MODULE-06): none for no answer or a run that stopped.
@@ -728,12 +966,84 @@ impl World {
     }
 }
 
-fn run(request_path: &str) -> Result<String, WillNotRun> {
+/// The oracles the request names, each `{"budget": n, "url": "...", "key_file": "..."}` or just its budget, answered by
+/// themselves or, for a replay, by `journal`'s oracle lines in their order. A run with oracles reaches https ones under the
+/// authorities in the request's `authorities` file, or this host's usual bundle.
+fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracles, WillNotRun> {
+    let mut named = BTreeMap::new();
+    if let Some(Json::Object(oracles)) = member(request, "oracles") {
+        for (destination, said) in oracles {
+            let name = Name::parse(destination).map_err(|_| will_not(format!("{destination} names no destination")))?;
+            let budget = match said {
+                Json::Number(budget) => budget.to_decimal().parse().ok(),
+                Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => {
+                    number(said, "budget")?
+                }
+            }
+            .unwrap_or(0);
+            let url = match member(said, "url") {
+                Some(Json::Text(url)) => url.clone(),
+                Some(_) | None => declared_url(&app.doors, &name).ok_or_else(|| {
+                    will_not(format!("the oracle {destination} has no url and the app declares none"))
+                })?,
+            };
+            let key = match member(said, "key_file") {
+                Some(Json::Text(file)) => Some(
+                    read_text(file)
+                        .map_err(|_| will_not(format!("the oracle {destination}'s key file can't be read")))?
+                        .trim()
+                        .to_string(),
+                ),
+                Some(_) | None => None,
+            };
+            named.insert(
+                name,
+                Oracle {
+                    url,
+                    budget,
+                    asked: 0,
+                    key,
+                },
+            );
+        }
+    }
+    let replies = match journal {
+        Some(path) => {
+            let text = read_text(path).map_err(|failure| will_not(format!("the journal: {failure:?}")))?;
+            let answers = text
+                .lines()
+                .filter_map(|line| parse(line.as_bytes()))
+                .filter(|line| member(line, "oracle").is_some())
+                .collect();
+            Replies::Journaled(answers)
+        }
+        None => {
+            let pem = match member(request, "authorities") {
+                Some(Json::Text(file)) => read_text(file).ok(),
+                Some(_) | None => read_text("/etc/ssl/certs/ca-certificates.crt").ok(),
+            };
+            let trusted = pem
+                .and_then(|pem| Authorities::from_pem(&pem).ok())
+                .unwrap_or_else(Authorities::none);
+            Replies::Asked(Client::on_this_host(&trusted, &OutsideConnections::default()))
+        }
+    };
+    Ok(Oracles {
+        named,
+        replies,
+        doors: app.doors.clone(),
+        heard: Vec::new(),
+        lost: None,
+    })
+}
+
+fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> {
     let request_text = read_text(request_path).map_err(|failure| will_not(format!("the request: {failure:?}")))?;
     let request = parse(request_text.as_bytes()).ok_or_else(|| will_not("the request is no JSON"))?;
     let bundle = text(&request, "bundle_hash")?;
     let (app, artefacts) = app_of(bundle, text(&request, "bundle")?)?;
     let host = ModuleHost::new().map_err(|why| will_not(format!("no module engine: {why:?}")))?;
+    let oracles = Arc::new(Mutex::new(oracles_of(&request, &app, journal)?));
     let modules = AppModules::load(&host, &app, &artefacts).map_err(|refused| {
         will_not(format!(
             "the module {} does not load: {:?}",
@@ -759,6 +1069,7 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
         app,
         door,
         modules,
+        oracles,
         actors: BTreeMap::new(),
         positions: BTreeMap::new(),
         timers: BTreeMap::new(),
@@ -823,8 +1134,11 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
 fn main() -> ExitCode {
     let args = arguments();
     let ran = match args.as_slice() {
-        [command, request] if command == "run" => run(request),
-        _ => Err(will_not("usage: temper-sim-app run <request.json>")),
+        [command, request] if command == "run" => run(request, None),
+        [command, request, journal] if command == "replay" => run(request, Some(journal)),
+        _ => Err(will_not(
+            "usage: temper-sim-app run <request.json> | temper-sim-app replay <request.json> <journal.jsonl>",
+        )),
     };
     match ran {
         Ok(response) => {

@@ -3591,6 +3591,7 @@ name = "temper-sim-app"
 version = "0.1.0"
 dependencies = [
  "temper-api",
+ "temper-egress",
  "temper-host",
  "temper-io",
  "temper-ir",
