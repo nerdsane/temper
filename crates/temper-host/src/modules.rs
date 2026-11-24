@@ -14,12 +14,21 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use temper_ir::encoding::from_ir_bytes;
+use temper_api::FindsBundles;
 use temper_ir::hash::{Hash, bytes_of_hex};
 use temper_ir::kinds::App;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::POLICY_WORK;
 use temper_ir::values::Name;
+use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::commit::DoorOfNothing;
+use temper_kernel::policy::{
+    ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
+};
 use temper_kernel::scope::{AppScope, ScopeHandle, Scoped, ScopedMap};
+use temper_kernel::served::{LoadedBundle, share_bundle, table_of_stored};
+use temper_kernel::start::BundleUnreadable;
+use temper_policy::CedarDoor;
+use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 
 use crate::BundleStore;
 
@@ -58,24 +67,138 @@ pub fn artefacts_named(
     Ok(artefacts)
 }
 
-/// The bundle a machine of one app this life found in its store last read there.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Outcome of loading one stored bundle into a shared immutable [`LoadedBundle`].
+pub type BundleOutcome = Result<LoadedBundle, BundleUnreadable>;
+
+fn load_table_only(store: &BundleStore, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<BundleOutcome> {
+    let stored = (store.read)(&store.at, app, bundle)?;
+    Some(table_of_stored(&stored).map(|table| share_bundle(table, None)))
+}
+
+#[derive(Debug)]
+struct ScopedDoor(CedarDoor);
+
+impl Scoped for ScopedDoor {
+    type Scope = AppScope;
+}
+
+/// A compiled [`CedarDoor`] shared by reference count across actors of one `(app, bundle)` in this node life.
+#[derive(Clone)]
+pub struct CachedDoor {
+    app: ScopeHandle<AppScope>,
+    kept: Arc<ScopedMap<ScopedDoor>>,
+}
+
+impl core::fmt::Debug for CachedDoor {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CachedDoor").finish_non_exhaustive()
+    }
+}
+
+/// Wraps one compiled [`CedarDoor`] under its app scope so clones share the compiled policy by reference count.
+#[must_use]
+pub fn cached_door(app: &ScopeHandle<AppScope>, door: CedarDoor) -> CachedDoor {
+    let mut kept = ScopedMap::new();
+    kept.insert(app, ScopedDoor(door));
+    CachedDoor {
+        app: app.clone(),
+        kept: Arc::new(kept),
+    }
+}
+
+impl CachedDoor {
+    fn door(&self) -> Option<&CedarDoor> {
+        self.kept.get(&self.app).map(|scoped| &scoped.0)
+    }
+
+    /// Whether both handles point to the exact same compiled Cedar policy allocation.
+    #[must_use]
+    pub fn same_compiled(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.kept, &other.kept)
+    }
+}
+
+const MISSING_DOOR: &str = "cached policy door missing for its app scope";
+
+impl PolicyDoor for CachedDoor {
+    fn decide(&self, request: &PolicyRequest) -> PolicyAnswer {
+        self.door().map_or_else(
+            || PolicyAnswer::EngineError {
+                why: MISSING_DOOR.into(),
+            },
+            |d| d.decide(request),
+        )
+    }
+    fn authorize(&self, request: &PolicyRequest, position: u64) -> Result<Authorized<WriteRecord>, NotAuthorized> {
+        self.door().map_or_else(
+            || {
+                Err(NotAuthorized::Undecided {
+                    why: MISSING_DOOR.into(),
+                })
+            },
+            |d| d.authorize(request, position),
+        )
+    }
+    fn decided_by(&self, request: &PolicyRequest) -> DecidedBy {
+        self.door().map_or(DecidedBy::Undecided, |d| d.decided_by(request))
+    }
+    fn readable(&self, request: &ReadRequest) -> ReadAnswer {
+        self.door().map_or_else(
+            || ReadAnswer::EngineError {
+                why: MISSING_DOOR.into(),
+            },
+            |d| d.readable(request),
+        )
+    }
+    fn read_decided_by(&self, request: &ReadRequest) -> DecidedBy {
+        self.door().map_or(DecidedBy::Undecided, |d| d.read_decided_by(request))
+    }
+    fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {
+        self.door().map_or_else(
+            || PolicyAnswer::EngineError {
+                why: MISSING_DOOR.into(),
+            },
+            |d| d.part_readable(request),
+        )
+    }
+    fn change_permitted(&self, request: &ChangeRequest) -> PolicyAnswer {
+        self.door().map_or_else(
+            || PolicyAnswer::EngineError {
+                why: MISSING_DOOR.into(),
+            },
+            |d| d.change_permitted(request),
+        )
+    }
+    fn of_nothing(&self) -> DoorOfNothing<'_> {
+        self.door()
+            .map_or_else(|| DoorOfNothing::new(self), PolicyDoor::of_nothing)
+    }
+}
+
+#[derive(Default)]
 struct Found {
-    bundle: String,
+    last: Option<String>,
+    bundles: Vec<(String, BundleOutcome)>,
+    doors: Vec<(String, CachedDoor)>,
 }
 
 impl Scoped for Found {
     type Scope = AppScope;
 }
 
-/// What one life of a node has found in its store of each app it was not started with, kept by the app's handle, so no
-/// app's entry is reached by another's name. Every copy is the same life's.
-#[derive(Clone, Default)]
+/// What one life of a node has cached for each app found in its store, kept by the app's handle.
+#[derive(Clone)]
 pub struct FoundBundles {
     kept: Arc<Mutex<ScopedMap<Found>>>,
+    load: fn(&BundleStore, &ScopeHandle<AppScope>, &str) -> Option<BundleOutcome>,
 }
 
-/// It prints that it is one, as what it holds is each app's by its handle.
+impl Default for FoundBundles {
+    fn default() -> Self {
+        Self::loading_with(load_table_only)
+    }
+}
+
 impl core::fmt::Debug for FoundBundles {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FoundBundles").finish_non_exhaustive()
@@ -83,22 +206,136 @@ impl core::fmt::Debug for FoundBundles {
 }
 
 impl FoundBundles {
+    #[must_use]
+    pub fn loading_with(load: fn(&BundleStore, &ScopeHandle<AppScope>, &str) -> Option<BundleOutcome>) -> Self {
+        Self {
+            kept: Arc::new(Mutex::new(ScopedMap::new())),
+            load,
+        }
+    }
+
     fn locked(&self) -> MutexGuard<'_, ScopedMap<Found>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A machine of this app read this bundle of it in the store.
-    pub fn found(&self, app: &ScopeHandle<AppScope>, bundle: &str) {
-        let found = Found {
-            bundle: bundle.to_owned(),
-        };
-        self.locked().insert(app, found);
+    fn with_app<R>(&self, app: &ScopeHandle<AppScope>, f: impl FnOnce(&mut Found) -> R) -> R {
+        let mut guard = self.locked();
+        if guard.get(app).is_none() {
+            guard.insert(app, Found::default());
+        }
+        match guard.get_mut(app) {
+            Some(entry) => f(entry),
+            None => f(&mut Found::default()),
+        }
     }
 
-    /// The bundle of this app this life last found in its store, if it found one.
+    fn load_cached(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+        store: &BundleStore,
+        record_last: bool,
+    ) -> Option<BundleOutcome> {
+        {
+            let mut guard = self.locked();
+            if let Some(entry) = guard.get_mut(app)
+                && let Some((_, cached)) = entry.bundles.iter().find(|(h, _)| h == bundle)
+            {
+                let hit = cached.clone();
+                if record_last {
+                    entry.last = Some(bundle.to_owned());
+                }
+                return Some(hit);
+            }
+        }
+        let loaded = (self.load)(store, app, bundle)?;
+        Some(self.with_app(app, |entry| {
+            if record_last {
+                entry.last = Some(bundle.to_owned());
+            }
+            if let Some((_, existing)) = entry.bundles.iter().find(|(h, _)| h == bundle) {
+                return existing.clone();
+            }
+            entry.bundles.push((bundle.to_owned(), loaded.clone()));
+            loaded
+        }))
+    }
+
+    /// Actor-path lookup: caches per `(app, bundle)` and updates `last` on hits and misses (handles A -> B -> A).
+    pub fn table_or_load(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+        store: &BundleStore,
+    ) -> Option<BundleOutcome> {
+        self.load_cached(app, bundle, store, true)
+    }
+
+    /// API-path lookup: caches per `(app, bundle)` without updating actor-path `last`.
+    pub fn peek_or_load(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+        store: &BundleStore,
+    ) -> Option<BundleOutcome> {
+        self.load_cached(app, bundle, store, false)
+    }
+
+    /// Returns the cached compiled [`CachedDoor`] for `(app, bundle)`, compiling once outside the lock on miss.
+    pub fn door_of(&self, app: &ScopeHandle<AppScope>, bundle: &str, ir: &App) -> CachedDoor {
+        if let Some(hit) = self
+            .locked()
+            .get(app)
+            .and_then(|entry| entry.doors.iter().find(|(h, _)| h == bundle).map(|(_, d)| d.clone()))
+        {
+            return hit;
+        }
+        let door = cached_door(app, CedarDoor::serving(ir, POLICY_WORK.value(), app));
+        self.with_app(app, |entry| {
+            if let Some((_, existing)) = entry.doors.iter().find(|(h, _)| h == bundle) {
+                return existing.clone();
+            }
+            entry.doors.push((bundle.to_owned(), door.clone()));
+            door
+        })
+    }
+
+    /// The bundle name and cached [`LoadedBundle`] last loaded on the actor path for `app`, if readable.
     #[must_use]
-    pub fn bundle_of(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
-        self.locked().get(app).map(|found| found.bundle.clone())
+    pub fn last_of(&self, app: &ScopeHandle<AppScope>) -> Option<(String, LoadedBundle)> {
+        let guard = self.locked();
+        let entry = guard.get(app)?;
+        let bundle = entry.last.as_ref()?;
+        let (_, loaded) = entry.bundles.iter().find(|(h, _)| h == bundle)?;
+        Some((bundle.clone(), loaded.as_ref().ok()?.clone()))
+    }
+}
+
+/// Adapts a node's [`FoundBundles`] cache to [`FindsBundles`] so the HTTP API shares one cache per life.
+pub struct StoreBundles {
+    found: FoundBundles,
+    store: BundleStore,
+    app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+}
+
+impl StoreBundles {
+    pub const fn new(
+        found: FoundBundles,
+        store: BundleStore,
+        app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
+    ) -> Self {
+        Self { found, store, app_of }
+    }
+}
+
+impl FindsBundles for StoreBundles {
+    fn verdicts(&self, _actors: &str, _bundle: &str) -> Vec<VerdictRecord> {
+        Vec::new()
+    }
+
+    fn loaded(&self, actors: &str, bundle: &str) -> Option<LoadedBundle> {
+        let app = (self.app_of)(actors)?;
+        self.found.peek_or_load(&app, bundle, &self.store)?.ok()
     }
 }
 
@@ -148,17 +385,19 @@ pub struct FoundIn {
     pub modules: ModulesStore,
 }
 
-/// This bundle of this app as the store holds it, if a verdict there lets this node load it, its IR reads, its module
-/// lines name modules, and it has outside work. One that has none can ask nothing, so its commits cost nothing here.
+/// This bundle of this app from its already-loaded [`LoadedBundle`], reading module artefacts beside its verdict.
 #[must_use]
 pub fn found_app(
     (store, modules): (&BundleStore, &ModulesStore),
     app: &ScopeHandle<AppScope>,
     bundle: &str,
+    loaded: &LoadedBundle,
 ) -> Option<FoundApp> {
-    let stored = (store.read)(&store.at, app, bundle)?;
-    let ir: App = from_ir_bytes(&stored, DepthLeft::of(RECURSION)).ok()?;
-    let lines = (modules.read_modules)(&store.at, app, bundle).unwrap_or_default();
+    let ir = loaded.app().clone();
+    let lines = match loaded.verdict() {
+        Some(verdict) => verdict.modules.clone(),
+        None => (modules.read_modules)(&store.at, app, bundle).unwrap_or_default(),
+    };
     let read_file = |file: &str| {
         let beside = BesideABundle {
             bundle: bundle.to_owned(),

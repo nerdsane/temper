@@ -120,6 +120,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
+use crate::served::{LoadedBundle, share_bundle};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -1926,7 +1927,7 @@ fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
-    table: TransitionTable,
+    table: LoadedBundle,
     serving: Serving,
     door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
@@ -1949,7 +1950,11 @@ impl PolicySide for UnderPolicy {
 }
 
 impl MoveMachine {
-    pub const fn new(table: TransitionTable, serving: Serving) -> Self {
+    pub fn new(table: TransitionTable, serving: Serving) -> Self {
+        Self::of_loaded(share_bundle(table, None), serving)
+    }
+
+    pub const fn of_loaded(table: LoadedBundle, serving: Serving) -> Self {
         Self {
             table,
             serving,
@@ -2004,7 +2009,7 @@ impl MoveMachine {
         let stands = log.stored(&declared.record, &one.record);
         let fields = stands.as_ref().map(|stored| &stored.fields);
         asked_first(
-            &self.table,
+            self.table.table(),
             (under.door.as_ref(), &under.authority),
             (declared, one, &log.records, fields),
             ask,
@@ -2225,7 +2230,7 @@ impl MoveMachine {
         &self.serving
     }
 
-    pub(crate) const fn table(&self) -> &TransitionTable {
+    pub(crate) const fn loaded(&self) -> &LoadedBundle {
         &self.table
     }
 
@@ -2235,7 +2240,7 @@ impl MoveMachine {
     pub(crate) fn serve_under(
         &mut self,
         serving: Serving,
-        table: Option<TransitionTable>,
+        table: Option<LoadedBundle>,
         (doors, running): (&impl MakesDoors, &RunningScope),
     ) {
         if let Some(table) = table {
@@ -2243,7 +2248,7 @@ impl MoveMachine {
             // What its host would load at its start is what it was started with, and the node has read past that.
             self.bundle_of = None;
             if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
-                under.door = Box::new(doors.door_of(self.table.app(), &actor.app()));
+                under.door = Box::new(doors.door_of_bundle(&serving.bundle, self.table.app(), &actor.app()));
             }
         }
         self.serving = serving;
@@ -2347,7 +2352,8 @@ impl MoveMachine {
     pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
         if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
             let app = actor.scope().app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            let table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            self.table = share_bundle(table, None);
         }
         Ok(())
     }
@@ -2390,8 +2396,8 @@ impl MoveMachine {
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
         let outcome = match sender {
-            Some(sender) => step_on_message(&self.table, records, &one, sender),
-            None => step(&self.table, records, &one),
+            Some(sender) => step_on_message(self.table.table(), records, &one, sender),
+            None => step(self.table.table(), records, &one),
         };
         if let Some(watch) = &mut self.watch {
             watch.decided(records, (&one, sender), &outcome);
@@ -3240,7 +3246,7 @@ impl MoveMachine {
         let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
             return false;
         };
-        match step(&self.table, &log.records, &one) {
+        match step(self.table.table(), &log.records, &one) {
             StepOutcome::Refused(refused) => !matches!(
                 refused.refusal,
                 Refusal::UndeclaredAction
@@ -3712,7 +3718,7 @@ impl MoveMachine {
         if first != DecidedBy::Permit {
             return Some(first);
         }
-        Some(match step(&self.table, &log.records, one) {
+        Some(match step(self.table.table(), &log.records, one) {
             StepOutcome::Applied(moved) => under.door.decided_by(&PolicyRequest::for_move(
                 one,
                 declared,
@@ -4124,7 +4130,12 @@ impl ActorMachine for MoveMachine {
             return;
         }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
-            self.door = Some(UnderPolicy::of_the_host(doors, self.table.app(), &actor.app()));
+            self.door = Some(UnderPolicy::of_the_host_bundle(
+                doors,
+                &self.serving.bundle,
+                self.table.app(),
+                &actor.app(),
+            ));
         }
     }
 

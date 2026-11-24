@@ -43,6 +43,18 @@ impl UnderPolicy {
         }
     }
 
+    pub fn of_the_host_bundle(
+        doors: &impl MakesDoors,
+        bundle: &str,
+        app: &App,
+        serving_in: &ScopeHandle<AppScope>,
+    ) -> Self {
+        Self {
+            door: alloc::boxed::Box::new(doors.door_of_bundle(bundle, app, serving_in)),
+            authority: Authority::default(),
+        }
+    }
+
     /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
     /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
     /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.

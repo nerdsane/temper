@@ -210,8 +210,8 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         }
     }
 
-    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String> {
-        self.modules.found.as_ref()?.bundle_of(app)
+    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)> {
+        self.modules.found.as_ref()?.last_of(app)
     }
 
     /// The node's store, listed as its own reads list it.

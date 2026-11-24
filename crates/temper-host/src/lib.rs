@@ -13,7 +13,9 @@ use core::task::{Context, Poll, Waker};
 
 use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
-use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN};
+use temper_ir::kinds::App;
+use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
+use temper_kernel::policy::MakesDoors;
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
 use temperd_execution::FirePace;
@@ -24,12 +26,13 @@ use temperd_ownership::Now;
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::overdue::{OverduePace, StatedOverdue};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, ScopeHandle};
-use temper_kernel::served::{FindsTables, HeldBundle, NodeBundles, table_of_stored};
+use temper_kernel::served::{FindsTables, HeldBundle, LoadedBundle, NodeBundles, share_bundle, table_of_stored};
 use temper_kernel::start::{BundleUnreadable, StartFailure, StartRead, StoreSaid, said_at_start};
+use temper_policy::CedarDoor;
 use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
-use crate::modules::FoundBundles;
+use crate::modules::{CachedDoor, FoundBundles, cached_door};
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
@@ -151,20 +154,37 @@ impl Given {
     }
 }
 
-/// The table in this store of this bundle of this app, if it holds one, or why what it holds is none. A bundle it holds is
-/// kept as found, whether or not it reads.
-fn table_in(
+/// The shared loaded bundle in this store for `(app, bundle)`, cached once per node life when `found` is present.
+fn loaded_in(
     store: Option<&BundleStore>,
     found: Option<&FoundBundles>,
     app: &ScopeHandle<AppScope>,
     bundle: &str,
-) -> Option<Result<TransitionTable, BundleUnreadable>> {
+) -> Option<Result<LoadedBundle, BundleUnreadable>> {
     let store = store?;
-    let stored = (store.read)(&store.at, app, bundle)?;
     if let Some(found) = found {
-        found.found(app, bundle);
+        return found.table_or_load(app, bundle, store);
     }
-    Some(table_of_stored(&stored))
+    let stored = (store.read)(&store.at, app, bundle)?;
+    Some(table_of_stored(&stored).map(|table| share_bundle(table, None)))
+}
+
+/// Makes doors for one node life, reusing one compiled [`CachedDoor`] per `(app, bundle)` when `FoundBundles` is present.
+pub struct CachedDoors<'a>(pub &'a Given);
+
+impl MakesDoors for CachedDoors<'_> {
+    type Door = CachedDoor;
+
+    fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
+        cached_door(serving_in, CedarDoor::serving(app, POLICY_WORK.value(), serving_in))
+    }
+
+    fn door_of_bundle(&self, bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
+        match &self.0.found {
+            Some(found) if !bundle.is_empty() => found.door_of(serving_in, bundle, app),
+            _ => self.door_of(app, serving_in),
+        }
+    }
 }
 
 /// What a node's program started its actors' code with, at one reading of its node's monotonic clock, which the window
@@ -183,7 +203,17 @@ impl FindsTables for AtItsTime<'_> {
 
     fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
         let held = self.0.bundles.table_held(app, bundle);
-        held.or_else(|| table_in(self.0.store.as_ref(), self.0.found.as_ref(), app, bundle))
+        held.or_else(|| {
+            loaded_in(self.0.store.as_ref(), self.0.found.as_ref(), app, bundle)
+                .map(|res| res.map(|loaded| loaded.table().clone()))
+        })
+    }
+
+    fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
+        if let Some(held) = self.0.bundles.table_held(app, bundle) {
+            return Some(held.map(|table| share_bundle(table, None)));
+        }
+        loaded_in(self.0.store.as_ref(), self.0.found.as_ref(), app, bundle)
     }
 
     fn grants_of(&self, app: &ScopeHandle<AppScope>, wants: bool) -> Option<Option<AdoptedGrants>> {
@@ -485,11 +515,11 @@ impl OnNode for HandlerTxn<'_> {
 /// Runs under what its node has adopted of its app's pointer, before this transaction decides anything.
 fn following_the_pointer(
     machine: &mut impl ActorMachine,
-    given: &impl FindsTables,
+    given: &AtItsTime<'_>,
     txn: &HandlerTxn<'_>,
 ) -> Result<(), MachineError> {
     let row = txn.on_node(NodeRow::Pointer);
-    machine.follow_the_pointer(row.as_deref(), given, &temper_policy::CedarDoors, txn.running())
+    machine.follow_the_pointer(row.as_deref(), given, &CachedDoors(given.0), txn.running())
 }
 
 /// The transaction a start runs in: it reads what a move's does, counts what it read, and writes nothing, which a start
@@ -583,7 +613,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
         }
         .await;
         if let Ok(running) = &txn.scope {
-            machine.answers_through(&temper_policy::CedarDoors, running);
+            machine.answers_through(&CachedDoors(given.0), running);
         }
         let running = txn.scope.clone().ok();
         let mut starting = StartTxn {
@@ -640,9 +670,7 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
         }
         let given = &AtItsTime(given, txn.now.mono_ms);
-        let on_node = self
-            .0
-            .handle_on_node(&message, given, &temper_policy::CedarDoors, &mut txn);
+        let on_node = self.0.handle_on_node(&message, given, &CachedDoors(given.0), &mut txn);
         let replied = match on_node {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),

@@ -211,6 +211,18 @@ const PLAIN_TEXT_BY_COUNT: [(&str, &str, &str); 2] = [
 /// serves every connection. An `Arc` over anything else there, or over it anywhere else, is refused as before, and
 /// `the_rustls_clock_alone` holds that this line lets nothing else by.
 const RUSTLS_CLOCK: (&str, &str) = ("crates/temper-egress/src/client.rs", "dyn TimeProvider");
+/// The kernel's immutable loaded bundle value, which holds an `Arc` over `ScopedLoaded` only so that actors of one app
+/// share one decoded `TransitionTable` and optional `VerdictRecord` by count without cloning ~5 MB per actor (finding
+/// 286, P0). It is exempted only while `ScopedLoaded` itself holds no holder (`!types.is_holder`), and
+/// `Arc<ScopedLoaded>` / `Arc::new(ScopedLoaded { .. })` is exempted only in `crates/temper-kernel/src/served.rs`.
+/// `the_scoped_bundle_alone` holds that nothing else — including a `ScopedLoaded` holding a `Mutex` — gets by.
+const SCOPED_BUNDLE_BY_COUNT: (&str, &str, &str) = (
+    "temper-kernel",
+    "LoadedBundle",
+    "{ loaded : Arc < ScopedLoaded > , }",
+);
+const SCOPED_BUNDLE_FILE: &str = "crates/temper-kernel/src/served.rs";
+const SCOPED_BUNDLE_INNER: &str = "ScopedLoaded";
 /// What a `ScopedMap` in a static may sit behind.
 const LOCKS: [&str; 4] = ["Mutex", "RwLock", "OnceLock", "LazyLock"];
 /// What makes a static more than a constant. Any `Atomic` type or collection counts too.
@@ -642,6 +654,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
     }
     broken.extend(definitions_in_place(&sources));
     broken.extend(the_rustls_clock_alone(&types));
+    broken.extend(the_scoped_bundle_alone());
     broken.extend(the_cluster_scope_alone(&sources));
     broken.extend(the_claim_ask_held(&sources, &on_the_api));
     for (file, keyed) in NODE_CATALOG_SCOPES {
@@ -990,7 +1003,9 @@ impl Types {
                 for (name, bodies) in names {
                     let by_count = |body: &&Vec<String>| {
                         let body = body.join(" ");
-                        PLAIN_TEXT_BY_COUNT.iter().any(|row| (row.0, row.1, row.2) == (krate.as_str(), name.as_str(), body.as_str()))
+                        let entry = (krate.as_str(), name.as_str(), body.as_str());
+                        (entry == SCOPED_BUNDLE_BY_COUNT && !types.is_holder(krate, SCOPED_BUNDLE_INNER))
+                            || PLAIN_TEXT_BY_COUNT.iter().any(|row| *row == entry)
                     };
                     let mut held = bodies.iter().filter(|body| !by_count(body)).flatten();
                     if held.any(|token| types.is_holder(krate, token)) {
@@ -1051,6 +1066,10 @@ impl Types {
             let name = tokens[at].as_str();
             if name == MAP {
                 at = past_generics(tokens, at + 1);
+                continue;
+            }
+            if name == SCOPED_BUNDLE_BY_COUNT.1 && !self.is_holder(SCOPED_BUNDLE_BY_COUNT.0, SCOPED_BUNDLE_BY_COUNT.1) {
+                at += 1;
                 continue;
             }
             if name == "dyn" {
@@ -1320,6 +1339,12 @@ fn shared_holders(source: &Source, types: &Types) -> Vec<String> {
         if (source.file.as_str(), spaced(held).as_str()) == RUSTLS_CLOCK {
             continue;
         }
+        let is_scoped_bundle = source.file == SCOPED_BUNDLE_FILE
+            && !types.is_holder(&source.krate, SCOPED_BUNDLE_INNER)
+            && (held == [SCOPED_BUNDLE_INNER] || (word(held, 0) == SCOPED_BUNDLE_INNER && word(held, 1) == "{"));
+        if is_scoped_bundle {
+            continue;
+        }
         let what = types
             .unkeyed(&source.krate, held, &mut BTreeSet::new())
             .or_else(|| {
@@ -1370,6 +1395,114 @@ fn the_rustls_clock_alone(types: &Types) -> Vec<String> {
         if !found(file, &text) {
             broken.push(format!(
                 "{file}: `{text}` gets by: the line for rustls's clock lets by more than {clock} in {client}"
+            ));
+        }
+    }
+    broken
+}
+
+/// `SCOPED_BUNDLE_BY_COUNT` lets by only `LoadedBundle` in `temper-kernel` when `ScopedLoaded` itself holds no holder,
+/// and `shared_holders` lets by `Arc<ScopedLoaded>` / `Arc::new(ScopedLoaded { .. })` only in `served.rs`. A
+/// `ScopedLoaded` containing a `Mutex` must still make both `LoadedBundle` and `MoveMachine` holders, and any wrong
+/// crate, name, body, or file is refused as before.
+fn the_scoped_bundle_alone() -> Vec<String> {
+    let read_types = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        let mut below = BTreeMap::new();
+        below.insert("temper-host".to_string(), BTreeSet::from(["temper-kernel".to_string()]));
+        Types::read(&[source], below)
+    };
+    let good = "struct ScopedLoaded { table: BTreeMap<u8, u8>, } \
+                pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, } \
+                pub struct MoveMachine { table: LoadedBundle, }";
+    let mut broken = Vec::new();
+    let good_types = read_types("temper-kernel", SCOPED_BUNDLE_FILE, good);
+    if good_types.is_holder("temper-kernel", "LoadedBundle") || good_types.is_holder("temper-kernel", "MoveMachine") {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: LoadedBundle over plain ScopedLoaded is still marked a holder"
+        ));
+    }
+    let bad_inner = "struct ScopedLoaded { m: Mutex<u8>, } \
+                     pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, } \
+                     pub struct MoveMachine { table: LoadedBundle, }";
+    let bad_inner_types = read_types("temper-kernel", SCOPED_BUNDLE_FILE, bad_inner);
+    if !bad_inner_types.is_holder("temper-kernel", "LoadedBundle")
+        || !bad_inner_types.is_holder("temper-kernel", "MoveMachine")
+    {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: `struct ScopedLoaded {{ m: Mutex<u8> }}` gets by without making MoveMachine a holder"
+        ));
+    }
+    for (krate, name, text) in [
+        ("temper-host", "LoadedBundle", good),
+        ("temper-serve", "LoadedBundle", good),
+        (
+            "temper-kernel",
+            "OtherBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct OtherBundle { loaded: Arc<ScopedLoaded>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "pub struct LoadedBundle { loaded: Arc<Vec<u8>>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct LoadedBundle { loaded: Arc<Mutex<ScopedLoaded>>, }",
+        ),
+        (
+            "temper-kernel",
+            "LoadedBundle",
+            "struct ScopedLoaded { table: BTreeMap<u8, u8>, } pub struct LoadedBundle { loaded: Arc<ScopedLoaded>, extra: u8, }",
+        ),
+    ] {
+        let types = read_types(krate, SCOPED_BUNDLE_FILE, text);
+        if !types.is_holder(krate, name) {
+            broken.push(format!(
+                "{krate}: `{text}` gets by: SCOPED_BUNDLE_BY_COUNT lets by more than LoadedBundle in temper-kernel"
+            ));
+        }
+    }
+    let check_shared = |krate: &str, file: &str, text: &str| {
+        let source = Source {
+            file: file.to_string(),
+            krate: krate.to_string(),
+            spells_no_path: false,
+            tokens: scan(text).tokens,
+            text: text.to_string(),
+        };
+        !shared_holders(&source, &good_types).is_empty()
+    };
+    if check_shared(
+        "temper-kernel",
+        SCOPED_BUNDLE_FILE,
+        "fn f(loaded: Arc<ScopedLoaded>) { let _ = Arc::new(ScopedLoaded { table: BTreeMap::new() }); }",
+    ) {
+        broken.push(format!(
+            "{SCOPED_BUNDLE_FILE}: Arc<ScopedLoaded> in served.rs is refused"
+        ));
+    }
+    for (krate, file, text) in [
+        ("temper-kernel", "crates/temper-kernel/src/commit.rs", "fn f(loaded: Arc<ScopedLoaded>) {}"),
+        (
+            "temper-kernel",
+            "crates/temper-kernel/src/commit.rs",
+            "fn f() { let _ = Arc::new(ScopedLoaded { table: BTreeMap::new() }); }",
+        ),
+        ("temper-host", "crates/temper-host/src/modules.rs", "fn f(loaded: Arc<ScopedLoaded>) {}"),
+        ("temper-host", "crates/temper-host/src/modules.rs", "fn f(loaded: Arc<Vec<LoadedBundle>>) {}"),
+        ("temper-kernel", SCOPED_BUNDLE_FILE, "fn f(loaded: Arc<Vec<String>>) {}"),
+    ] {
+        if !check_shared(krate, file, text) {
+            broken.push(format!(
+                "{file}: `{text}` gets by: SCOPED_BUNDLE_FILE lets by more than Arc<ScopedLoaded> in {SCOPED_BUNDLE_FILE}"
             ));
         }
     }
