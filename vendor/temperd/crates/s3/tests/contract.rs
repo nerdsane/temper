@@ -761,10 +761,51 @@ async fn control_a_store_whose_tags_are_not_from_the_content_fails_the_condition
     every_conditional_outcome_matches_the_simulated_bucket(&mut pair).await;
 }
 
+/// A store with no key-length limit, for the key-limit script's negative control.
+/// `MemoryBucket` enforces S3's 1,024-byte `KEY_MOST` limit (`8f8ea75904`, kept in `e68b70aa06`),
+/// so `Simulated` no longer accepts a 1,025-byte key.
+#[derive(Debug, Default)]
+struct NoKeyLimit(Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl ObjectStore for NoKeyLimit {
+    fn execute<'a>(&'a self, op: &'a Operation) -> Answer<'a> {
+        let mut objects = self.0.lock().unwrap();
+        let answer = match op {
+            Operation::Put { key, bytes, .. } => {
+                objects.insert(key.clone(), bytes.clone());
+                Response::Stored {
+                    etag: format!("\"{}\"", bytes.len()),
+                }
+            }
+            Operation::Get { key } => {
+                objects
+                    .get(key)
+                    .map_or(Response::Missing, |bytes| Response::Found {
+                        etag: format!("\"{}\"", bytes.len()),
+                        bytes: bytes.clone(),
+                    })
+            }
+            Operation::List { prefix, .. } => Response::Listed {
+                keys: objects
+                    .keys()
+                    .filter(|k| k.starts_with(prefix))
+                    .cloned()
+                    .collect(),
+                next: None,
+            },
+            Operation::Delete { key } => {
+                objects.remove(key);
+                Response::Deleted
+            }
+        };
+        Box::pin(async move { answer })
+    }
+}
+
 #[tokio::test]
 #[should_panic(expected = "a key of 1,025 bytes")]
 async fn control_a_store_with_no_key_limit_fails_the_key_limit_script() {
-    a_key_past_1024_bytes_is_refused_and_stores_nothing(&Simulated::default()).await;
+    a_key_past_1024_bytes_is_refused_and_stores_nothing(&NoKeyLimit::default()).await;
 }
 
 // ---- The S3 adapter's own answers ----

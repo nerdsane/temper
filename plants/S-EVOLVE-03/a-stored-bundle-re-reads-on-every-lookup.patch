@@ -1,0 +1,27 @@
+check: a_stored_bundle_loads_once_per_life
+line: stored bundle was read
+by: neon-286-p0
+why: S-EVOLVE-03 / DST finding 286 (P0): a node's life must load and decode each immutable stored bundle of an app at most once. This patch skips the cache lookup at the top of FoundBundles::load_cached so every actor start, door check, and API lookup re-reads and re-decodes the stored bundle from the store; all moves, reads, and API describe routes still succeed identically, while the scenario catches stored reads exceeding live node lives.
+
+diff --git a/crates/temper-host/src/modules.rs b/crates/temper-host/src/modules.rs
+--- a/crates/temper-host/src/modules.rs
++++ b/crates/temper-host/src/modules.rs
+@@ -236,18 +236,6 @@
+         store: &BundleStore,
+         record_last: bool,
+     ) -> Option<BundleOutcome> {
+-        {
+-            let mut guard = self.locked();
+-            if let Some(entry) = guard.get_mut(app)
+-                && let Some((_, cached)) = entry.bundles.iter().find(|(h, _)| h == bundle)
+-            {
+-                let hit = cached.clone();
+-                if record_last {
+-                    entry.last = Some(bundle.to_owned());
+-                }
+-                return Some(hit);
+-            }
+-        }
+         let loaded = (self.load)(store, app, bundle)?;
+         Some(self.with_app(app, |entry| {
+             if record_last {

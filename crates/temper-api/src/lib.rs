@@ -12,7 +12,6 @@ pub mod shell;
 pub mod source;
 mod status;
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use temper_ir::encoding::{from_ir_bytes, write_u64};
@@ -59,6 +58,7 @@ use temper_kernel::platform::{
 use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
+use temper_kernel::served::{LoadedBundle, share_app};
 use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
@@ -544,10 +544,6 @@ enum At {
         bytes: Vec<u8>,
         object: String,
     },
-    UploadRefused {
-        writing: Box<Writing>,
-        refusal: Vec<u8>,
-    },
     AppToServe {
         serving: Box<Serving>,
     },
@@ -629,6 +625,8 @@ struct FileRead {
     blob: Blob,
     names: Vec<String>,
     bundle: String,
+    /// The position of the read that let it through, its answer's ETag, which an upload's If-Match names.
+    position: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -826,6 +824,16 @@ fn position_in(text: &str) -> Option<u64> {
         .ok()
 }
 
+/// The position a read waits for its record's actor to reach (`x-temper-min-position`), if its caller names one.
+fn least_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
+    one_header(request, MIN_POSITION_HEADER)?
+        .map(|text| {
+            position_in(text)
+                .ok_or_else(|| refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER))
+        })
+        .transpose()
+}
+
 fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
     let if_match = one_header(request, IF_MATCH_HEADER)?
         .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
@@ -925,7 +933,7 @@ fn upload_of(app: &App, set: &Name) -> Option<(Name, Bytes)> {
 }
 
 /// The one blob field of this record type, which its `$value` reads.
-fn file_field<'a>(app: &'a App, set: &Name) -> Option<&'a Field> {
+pub(crate) fn file_field<'a>(app: &'a App, set: &Name) -> Option<&'a Field> {
     let record = app.records.iter().find(|one| one.name == *set)?;
     let mut blobs = record.fields.iter().filter(|field| field.ty == Type::Blob);
     let (Some(one), None) = (blobs.next(), blobs.next()) else {
@@ -1270,22 +1278,20 @@ fn page_answer(page: &HistoryPage, bundle: &str, app: Option<&App>, record: &Nam
     ))
 }
 
-#[derive(Clone)]
-struct Held {
-    app: App,
-    verdict: Option<VerdictRecord>,
-}
-
 /// Where a node's store holds what admission wrote on a bundle: its verdict records, which the API reads a bundle's
 /// description from for an app deployed since the node started. It does I/O only; which verdict serves, and the app it
-/// holds, are the API's (`held_of`).
+/// holds, are the API's (`held_of`). A host that shares a per-life bundle cache may also hand back its cached
+/// [`LoadedBundle`] via [`Self::loaded`].
 pub trait FindsBundles: Send + Sync {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord>;
+    fn loaded(&self, _actors: &str, _bundle: &str) -> Option<LoadedBundle> {
+        None
+    }
 }
 
 pub struct Api {
     door: CallerDoor,
-    held: BTreeMap<String, Held>,
+    held: BTreeMap<String, LoadedBundle>,
     finds: Option<Box<dyn FindsBundles>>,
 }
 
@@ -1302,21 +1308,22 @@ impl Api {
         self.finds = Some(finds);
     }
 
-    fn held_of(&self, actors: &str, bundle: &str) -> Option<Cow<'_, Held>> {
+    fn held_of(&self, actors: &str, bundle: &str) -> Option<LoadedBundle> {
         if let Some(held) = self.held.get(bundle) {
-            return Some(Cow::Borrowed(held));
+            return Some(held.clone());
         }
-        let records = self.finds.as_ref()?.verdicts(actors, bundle);
+        let finds = self.finds.as_ref()?;
+        if let Some(loaded) = finds.loaded(actors, bundle) {
+            return Some(loaded);
+        }
+        let records = finds.verdicts(actors, bundle);
         let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
         let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
-        Some(Cow::Owned(Held {
-            app,
-            verdict: Some(verdict),
-        }))
+        Some(share_app(app, Some(verdict)))
     }
 
     pub fn hold(&mut self, bundle: &str, app: App, verdict: Option<VerdictRecord>) {
-        self.held.insert(bundle.to_owned(), Held { app, verdict });
+        self.held.insert(bundle.to_owned(), share_app(app, verdict));
     }
 
     pub fn begin(&self, request: &ApiRequest, now_ms: u64, nonce: &Nonce) -> Turn {
@@ -1422,13 +1429,7 @@ impl Api {
                 options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
-                let least = one_header(request, MIN_POSITION_HEADER)?
-                    .map(|text| {
-                        position_in(text).ok_or_else(|| {
-                            refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER)
-                        })
-                    })
-                    .transpose()?;
+                let least = least_of(request)?;
                 Ok(Read::Job(Job::Read {
                     app,
                     actor,
@@ -1456,7 +1457,7 @@ impl Api {
                     record,
                     ask: ListAsk::default(),
                     pinned: pin_of(request)?,
-                    least: None,
+                    least: least_of(request)?,
                     page: None,
                     file: true,
                 }))
@@ -2250,7 +2251,6 @@ impl Api {
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
             At::UploadDecided { writing, bytes, object } => Self::heard_upload_decided(ended, writing, bytes, object),
-            At::UploadRefused { writing, refusal } => Self::heard_upload_refused(ended, &writing, &refusal),
             At::AppToRead { reading } => {
                 Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfRead { reading, actors })
             }
@@ -2898,9 +2898,8 @@ impl Api {
         }
     }
 
-    fn refused_by_version(&self, actors: &str, bundle: &str, (set, action): (&Name, &Name)) -> Option<&'static str> {
-        let held = self.held_of(actors, bundle)?;
-        let app = &held.app;
+    fn refused_by_version(held: Option<&LoadedBundle>, (set, action): (&Name, &Name)) -> Option<&'static str> {
+        let app = held?.app();
         if app.action(set, action).is_none() {
             let elsewhere = app.actions.iter().any(|one| one.name == *action);
             return elsewhere.then_some("action_of_another_set");
@@ -2908,15 +2907,8 @@ impl Api {
         is_internal(&app.policy, (set, action)).then_some("internal_action")
     }
 
-    fn actor_serving(
-        &self,
-        (actors, bundle): (&str, &str),
-        set: &Name,
-        record: &str,
-        by_its_path: &ActorId,
-    ) -> ActorId {
-        self.held_of(actors, bundle)
-            .and_then(|held| ActorId::new(&actor_at_the_door(&held.app, set, &OpaqueId::new(record.to_owned()))).ok())
+    fn actor_serving(held: Option<&LoadedBundle>, set: &Name, record: &str, by_its_path: &ActorId) -> ActorId {
+        held.and_then(|held| ActorId::new(&actor_at_the_door(held.app(), set, &OpaqueId::new(record.to_owned()))).ok())
             .unwrap_or_else(|| by_its_path.clone())
     }
 
@@ -2931,13 +2923,13 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let bare = self.actor_serving((actors, &bundle), &moving.set, &moving.record, &moving.actor);
+        let held = self.held_of(actors, &bundle);
+        let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let (action, upload) = match &moving.action {
             MoveOf::Action(action) => (action.clone(), None),
             MoveOf::Upload(bytes) => {
-                let held = self.held_of(actors, &bundle);
-                let app = held.as_ref().map(|held| &held.app);
+                let app = held.as_ref().map(LoadedBundle::app);
                 if let Some(turn) = app.and_then(|app| personal_file(app, &moving.set, &bundle)) {
                     return turn;
                 }
@@ -2951,7 +2943,7 @@ impl Api {
                 }
             }
         };
-        let by_version = self.refused_by_version(actors, &bundle, (&moving.set, &action));
+        let by_version = Self::refused_by_version(held.as_ref(), (&moving.set, &action));
         let Moving {
             principal,
             read,
@@ -3056,40 +3048,17 @@ impl Api {
         asking(actor, body, at)
     }
 
-    /// An upload its actor allows has its bytes stored under their unnamed name, and then its write runs. One it refuses
-    /// is asked once more whether its key repeats a committed upload, whose bytes went on the store before it committed:
-    /// a repeat hears its first receipt, and anything else that refusal.
+    /// An upload its actor allows has its bytes stored under their unnamed name, and then its write runs. One whose key
+    /// a commit already took hears that commit's receipt, its bytes on the store before it committed, so a retry needs
+    /// no store; and one it refuses hears that refusal.
     fn heard_upload_decided(ended: CallEnded<'_>, writing: Box<Writing>, bytes: Vec<u8>, object: String) -> Turn {
-        match ended.reply().map(AskedAnswer::from_bytes) {
-            Some(Ok(AskedAnswer::Allowed { .. })) => Turn::Store(Storing { object, bytes, writing }),
-            Some(Ok(AskedAnswer::Refused { reason, .. })) => {
-                let unless = AskedMove {
-                    request: writing.asked.request.clone(),
-                    repeat_only: true,
-                };
-                let refusal = MoveReply::Refused { reason }.to_bytes(None);
-                match (unless.to_bytes(), refusal) {
-                    (Ok(body), Ok(refusal)) => {
-                        asking(writing.actor.clone(), body, At::UploadRefused { writing, refusal })
-                    }
-                    _ => done(unavailable()),
-                }
-            }
-            Some(Ok(AskedAnswer::Repeat(_) | AskedAnswer::NotARepeat) | Err(_)) | None => done(unavailable()),
-        }
-    }
-
-    fn heard_upload_refused(ended: CallEnded<'_>, writing: &Writing, refusal: &[u8]) -> Turn {
-        match ended.reply().map(AskedAnswer::from_bytes) {
-            Some(Ok(AskedAnswer::Repeat(first))) => {
-                let bytes = first.to_bytes(None).ok();
-                Self::heard_move(bytes.as_deref().into(), &writing.actor, &writing.served)
-            }
-            Some(Ok(AskedAnswer::NotARepeat)) => {
-                Self::heard_move(Some(refusal).into(), &writing.actor, &writing.served)
-            }
-            Some(Ok(AskedAnswer::Allowed { .. } | AskedAnswer::Refused { .. }) | Err(_)) | None => done(unavailable()),
-        }
+        let heard = match ended.reply().map(AskedAnswer::from_bytes) {
+            Some(Ok(AskedAnswer::Allowed { .. })) => return Turn::Store(Storing { object, bytes, writing }),
+            Some(Ok(AskedAnswer::Repeat(first))) => first.to_bytes(None),
+            Some(Ok(AskedAnswer::Refused { reason, .. })) => MoveReply::Refused { reason }.to_bytes(None),
+            Some(Ok(AskedAnswer::NotARepeat) | Err(_)) | None => return done(unavailable()),
+        };
+        Self::heard_move(heard.ok().as_deref().into(), &writing.actor, &writing.served)
     }
 
     /// The node has put an upload's bytes on the store, or could not: its write runs only once they are there.
@@ -3135,7 +3104,7 @@ impl Api {
                 &file.bundle,
             ));
         }
-        done(under_bundle(file_answer(bytes, &hex_of(&file.blob.hash)), &file.bundle))
+        done(under_bundle(file_answer(bytes, file.position), &file.bundle))
     }
 
     fn heard_of_task(ended: CallEnded<'_>, mut moving: MoveTask) -> Turn {
@@ -3176,12 +3145,13 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        let refused_here = self.read_refused_by_version(actors, &bundle, &reading);
+        let held = self.held_of(actors, &bundle);
+        let refused_here = Self::read_refused_by_version(held.as_ref(), &reading);
         if let Some(refusal) = refused_here {
             let answered = Self::of_a_read(refusal, reading.pinned.as_deref(), &bundle);
             return done(under_bundle(answered, &bundle));
         }
-        let bare = self.actor_serving((actors, &bundle), &reading.set, &reading.record, &reading.actor);
+        let bare = Self::actor_serving(held.as_ref(), &reading.set, &reading.record, &reading.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let Reading {
             principal,
@@ -3235,14 +3205,14 @@ impl Api {
         asking(actor.clone(), body, At::Reading { actor, bundle, ask })
     }
 
-    fn read_refused_by_version(&self, actors: &str, bundle: &str, reading: &Reading) -> Option<ApiAnswer> {
-        let Some(held) = self.held_of(actors, bundle) else {
+    fn read_refused_by_version(held: Option<&LoadedBundle>, reading: &Reading) -> Option<ApiAnswer> {
+        let Some(held) = held else {
             return (!reading.ask.is_plain()).then(|| refused(Status::Refused, "description_not_held"));
         };
-        let Some(record) = held.app.record(&reading.set) else {
+        let Some(record) = held.app().record(&reading.set) else {
             return Some(refused_naming(Status::NotFound, "undeclared_set", reading.set.as_str()));
         };
-        match reading.ask.held_to(&held.app, record) {
+        match reading.ask.held_to(held.app(), record) {
             Err(refusal) => Some(refusal),
             Ok(()) if reading.ask.expands() => Some(refused_naming(Status::Unavailable, "not_served_yet", EXPAND)),
             Ok(()) => None,
@@ -3261,7 +3231,7 @@ impl Api {
 
     fn heard_history(&self, ended: CallEnded<'_>, actor: &str, bundle: &str, actors: &str, set: &Name) -> Turn {
         let held = self.held_of(actors, bundle);
-        let app = held.as_ref().map(|held| &held.app);
+        let app = held.as_ref().map(LoadedBundle::app);
         let answered = match history_outcome(actor, ended) {
             HistoryOutcome::Page(page) => page_answer(&page, bundle, app, set).unwrap_or_else(unavailable),
             HistoryOutcome::Absent { .. } => refused(Status::NotFound, "no_such_record"),
@@ -3303,9 +3273,9 @@ impl Api {
             ReadOutcome::Absent { reflects } if not_there_yet(reflects.position) => {
                 refused_naming(Status::Unavailable, "position_not_reached", &reflects.actor)
             }
-            ReadOutcome::Found { fields, .. } if ask.file => {
+            ReadOutcome::Found { fields, reflects } if ask.file => {
                 let held = self.held_of(&ask.actors, bundle);
-                let app = held.as_ref().map(|held| &held.app);
+                let app = held.as_ref().map(LoadedBundle::app);
                 if let Some(turn) = app.and_then(|app| personal_file(app, &ask.set, bundle)) {
                     return turn;
                 }
@@ -3316,10 +3286,14 @@ impl Api {
                 };
                 let bare = actor.strip_prefix(ask.actors.as_str()).unwrap_or(actor);
                 let names = [NAMED, UNNAMED].map(|under| file_object(&ask.actors, under, bare, blob));
+                let Some(position) = reflects.position else {
+                    return done(under_bundle(unavailable(), bundle));
+                };
                 let file = FileRead {
                     blob: blob.clone(),
                     names: names.to_vec(),
                     bundle: bundle.to_owned(),
+                    position,
                 };
                 return Self::fetch(file);
             }
@@ -3328,7 +3302,7 @@ impl Api {
                     fields.retain(|name, _| ask.select.iter().any(|one| one == name.as_str()));
                 }
                 let held = self.held_of(&ask.actors, bundle);
-                let form = fields_form(held.as_ref().map(|held| &held.app), &ask.set, &fields);
+                let form = fields_form(held.as_ref().map(LoadedBundle::app), &ask.set, &fields);
                 match (form, reflects.position) {
                     (Some(form), Some(position)) => answer(
                         Status::Done,
@@ -3470,13 +3444,13 @@ impl Api {
         };
         let id = serving.app.as_value_text();
         match &serving.asked {
-            OfApp::Described(Describing::Metadata) => document_or_unavailable(XML_TYPE, metadata(&held.app, &id)),
+            OfApp::Described(Describing::Metadata) => document_or_unavailable(XML_TYPE, metadata(held.app(), &id)),
             OfApp::Described(Describing::OpenApi) => {
-                let document = openapi(&held.app, &id, bundle);
+                let document = openapi(held.app(), &id, bundle);
                 document_or_unavailable(JSON_TYPE, document.as_ref().and_then(document_text))
             }
             OfApp::Described(Describing::Client) => {
-                let document = openapi(&held.app, &id, bundle);
+                let document = openapi(held.app(), &id, bundle);
                 document_or_unavailable(PYTHON_TYPE, document.as_ref().and_then(client_from))
             }
             OfApp::Described(Describing::Sheet) => Self::sheet_answer(&held, serving),
@@ -3486,8 +3460,8 @@ impl Api {
         }
     }
 
-    fn sheet_answer(held: &Held, serving: &Serving) -> ApiAnswer {
-        let Some(verdict) = &held.verdict else {
+    fn sheet_answer(held: &LoadedBundle, serving: &Serving) -> ApiAnswer {
+        let Some(verdict) = held.verdict() else {
             return refused(Status::Unavailable, "description_not_held");
         };
         let lines = serving.readers.sheet_for(&serving.principal, verdict);
@@ -3506,9 +3480,9 @@ impl Api {
         (set, ask, pinned): (&Name, &ListAsk, Option<&str>),
     ) -> Turn {
         if let Some(held) = self.held_of(actors, bundle) {
-            let refused = match held.app.record(set) {
+            let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
-                Some(record) => match ask.held_to(&held.app, record) {
+                Some(record) => match ask.held_to(held.app(), record) {
                     Err(refusal) => Some(refusal),
                     Ok(()) if ask.expands() => Some(refused_naming(Status::Unavailable, "not_served_yet", EXPAND)),
                     Ok(()) => None,
@@ -3562,9 +3536,9 @@ impl Api {
         (set, ask, after): (&Name, &ListAsk, Option<u64>),
     ) -> Turn {
         if let Some(held) = self.held_of(actors, bundle) {
-            let refused = match held.app.record(set) {
+            let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
-                Some(record) => ask.held_to(&held.app, record).err(),
+                Some(record) => ask.held_to(held.app(), record).err(),
             };
             if let Some(refusal) = refused {
                 return done(under_bundle(refusal, bundle));
@@ -3606,7 +3580,7 @@ impl Api {
             fields.retain(|name, _| select.iter().any(|one| one == name.as_str()));
         }
         let held = self.held_of(actors, bundle);
-        let form = fields_form(held.as_ref().map(|held| &held.app), set, &fields)?;
+        let form = fields_form(held.as_ref().map(LoadedBundle::app), set, &fields)?;
         let head: String = row.head.iter().map(|byte| format!("{byte:02x}")).collect();
         Some(written_object(&[
             ("actor", quoted(&row.actor)),
@@ -3747,7 +3721,8 @@ impl Api {
             platform_positions: authorizing.read.clone(),
             stored_bytes: None,
         };
-        let bare = self.actor_serving((&actors, &authorizing.bundle), &asked.set, &asked.id, &asked.actor);
+        let held = self.held_of(&actors, &authorizing.bundle);
+        let bare = Self::actor_serving(held.as_ref(), &asked.set, &asked.id, &asked.actor);
         let actor = format!("{actors}{}", bare.as_str());
         let asked = AskedMove {
             request,

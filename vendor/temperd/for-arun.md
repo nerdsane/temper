@@ -1,0 +1,11 @@
+# Notes for Arun (direct `vendor/temperd` patches, W-temperd-direct)
+
+## `crates/testing/tests/release_storm.rs`: widen `SEEDS` to 600 and sync `NEVER_TAKEN`
+
+- **Cause:** Commit `989a29026d7f` (3-way merge of upstream `cd0735c8f7` on 9 Nov 2026) imported upstream's `NEVER_TAKEN` list verbatim, even though on v2's vendored tree seeds `0..200` already took `"messaging: a wake found its actor's record naming another node"` (1/200) and `"messaging: pick chose this node"` (1/200) and did not hit `"messaging: refusal names this node"` (0/200; parent `0bc8bf02139e` passed with that probe listed). None of the three probe sites changed (`MovedHere` and `PickedThisNode` since `ba20753fc2`, `WakeMoved` since `c1ef5e45b9`).
+- **Patch:** Raised `SEEDS` from `200` to `600` (~30 s) so `release_storm` reaches `"messaging: refusal names this node"` three times (seeds `451`, `569`, `586`) without weakening coverage, and removed the 7 probes taken across `0..600` from `NEVER_TAKEN` (34 -> 27). Nothing needed upstream unless upstream wants the wider seed window too.
+
+## `crates/s3/tests/contract.rs`: give the key-limit negative control a store with no key limit
+
+- **Cause:** Commit `e68b70aa06` (decision 172, 10 Nov 2026) restored `KEY_MOST = 1024` (originally `8f8ea75904`, DST findings 61) to `MemoryBucket::execute` in `crates/dst/src/bucket.rs` right after `aa68bc843b` (upstream `ede7e3153e`) added `control_a_store_with_no_key_limit_fails_the_key_limit_script`. Because `Simulated` wraps `MemoryBucket`, `&Simulated::default()` started refusing 1,025-byte keys with `KeyTooLongError`, so the negative control passed instead of panicking with `"a key of 1,025 bytes"`. The key-limit script itself (`a_key_past_1024_bytes_is_refused_and_stores_nothing`) was intact.
+- **Patch:** Added a test-only `NoKeyLimit` `ObjectStore` in `crates/s3/tests/contract.rs` that accepts keys of any length and passed it to the negative control, keeping `#[should_panic(expected = "a key of 1,025 bytes")]` unchanged and `crates/dst/src/bucket.rs` untouched. If upstream adopts `KEY_MOST` in `MemoryBucket`, upstream's `contract.rs` will need the same control store (and can enable the key-limit script on the simulated leg).
