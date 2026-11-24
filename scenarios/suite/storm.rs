@@ -26,6 +26,7 @@ use temper_check::loader_checks::sheet_reads::{StatusAfter, starting_status, sta
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Sources;
 use temper_ir::values::Name;
+use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, RefusedFor};
 use temper_kernel::control::{ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
@@ -46,6 +47,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
+use temper_kernel::served::table_of_stored;
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
@@ -1542,14 +1544,22 @@ impl Run {
         // a store of this storm's own, which holds what its operator admitted for each app and nothing else.
         let at = format!("admission's store of the storm of seed {identity}");
         apps::a_new_store(&at);
-        let (preloaded, made_before) = match from {
+        let (preloaded, made_before, stored_before) = match from {
             Some(from) => {
+                let mut stored_before = vec![];
                 for (place, bundle, name, text) in &from.journaled {
                     apps::journal_as(&at, place, bundle, (name, text));
+                    // The app each bundle stored at the release before is, as the kernel's one reader serves it, so
+                    // the judges know a commit that names it as they know the storm's own.
+                    let record = name.ends_with(".verdict").then(|| VerdictRecord::read(text)).flatten();
+                    let table = record
+                        .and_then(|record| record.stored)
+                        .and_then(|ir| table_of_stored(&ir).ok());
+                    stored_before.extend(table.map(|table| (bundle.clone(), table.app().clone())));
                 }
-                (from.objects, Some(from.made))
+                (from.objects, Some(from.made), stored_before)
             }
-            None => (vec![], None),
+            None => (vec![], None, vec![]),
         };
         let store = BundleStore {
             at: at.clone(),
@@ -1618,6 +1628,7 @@ impl Run {
                 .chain(&more)
                 .chain(&ledger)
                 .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
+                .chain(stored_before)
                 .collect(),
             // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
             served: vec![],
