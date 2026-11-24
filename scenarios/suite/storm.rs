@@ -28,7 +28,7 @@ use temper_ir::kinds::action::Sources;
 use temper_ir::values::Name;
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, RefusedFor};
-use temper_kernel::control::{ControlReply, ControlRequest};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
@@ -1549,13 +1549,14 @@ impl Run {
                 let mut stored_before = vec![];
                 for (place, bundle, name, text) in &from.journaled {
                     apps::journal_as(&at, place, bundle, (name, text));
-                    // The app each bundle stored at the release before is, as the kernel's one reader serves it, so
-                    // the judges know a commit that names it as they know the storm's own.
+                    // The app each bundle stored at the release before is, as the kernel's one reader serves it, and
+                    // the control actor serving it, so the judges know a commit that names it as they know the storm's.
                     let record = name.ends_with(".verdict").then(|| VerdictRecord::read(text)).flatten();
                     let table = record
                         .and_then(|record| record.stored)
                         .and_then(|ir| table_of_stored(&ir).ok());
-                    stored_before.extend(table.map(|table| (bundle.clone(), table.app().clone())));
+                    let control = format!("{place}{CONTROL_ACTOR}");
+                    stored_before.extend(table.map(|table| (control, bundle.clone(), table.app().clone())));
                 }
                 (from.objects, Some(from.made), stored_before)
             }
@@ -1628,10 +1629,14 @@ impl Run {
                 .chain(&more)
                 .chain(&ledger)
                 .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
-                .chain(stored_before)
+                .chain(stored_before.iter().map(|(_, hash, app)| (hash.clone(), app.clone())))
                 .collect(),
-            // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
-            served: vec![],
+            // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes
+            // through or as the release before left it.
+            served: stored_before
+                .into_iter()
+                .map(|(control, hash, _)| (control, hash))
+                .collect(),
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
