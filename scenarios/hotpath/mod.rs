@@ -61,10 +61,18 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_sim::{Event, Failure, NodeView, Request};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "grants_kept_current_while_asked",
-    run: grants_kept_current_while_asked,
-}];
+mod bundles;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "grants_kept_current_while_asked",
+        run: grants_kept_current_while_asked,
+    },
+    Entry {
+        name: "a_stored_bundle_loads_once_per_life",
+        run: bundles::a_stored_bundle_loads_once_per_life,
+    },
+];
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";

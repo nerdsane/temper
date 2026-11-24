@@ -362,4 +362,8 @@ pub trait PolicyDoor: Debug + Send {
 pub trait MakesDoors {
     type Door: PolicyDoor + 'static;
     fn door_of(&self, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door;
+    /// A door for `bundle` of `app`, allowing a host to reuse one compiled door per `(app, bundle)` per life.
+    fn door_of_bundle(&self, _bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> Self::Door {
+        self.door_of(app, serving_in)
+    }
 }
