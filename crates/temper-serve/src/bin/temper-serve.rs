@@ -920,10 +920,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             epoch,
             ended: Ok(_),
         } = &heard
+            && let Some(actor) = actor_of(actor)
         {
-            if let Some(actor) = actor_of(actor) {
-                taking_up.told(&actor, *epoch);
-            }
+            taking_up.told(&actor, *epoch);
         }
         let actor = match &heard {
             StartHeard::Ended { actor, .. }
