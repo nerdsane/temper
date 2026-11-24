@@ -800,7 +800,7 @@ impl CallsSoFar {
 
 /// What this answer says of this move's input: a record gives each key its schema takes from a caller by name, and any
 /// other answer is the one key it takes. What it does not say the move refuses, by name, as a request's would be.
-pub(crate) fn answer_as_input(action: Option<&Action>, answer: &Value) -> Vec<(String, Value)> {
+pub fn answer_as_input(action: Option<&Action>, answer: &Value) -> Vec<(String, Value)> {
     let Some(action) = action else {
         return Vec::new();
     };

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["tools/temper-v2", "crates/*"]
+members = ["tools/temper-v2", "tools/temper-sim-app", "crates/*"]
 exclude = ["models", "vendor"]
 
 [workspace.package]

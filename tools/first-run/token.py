@@ -2,7 +2,7 @@
 """What an issuer outside v2 does: a throwaway P-256 key, and credentials it signs. Standard library and openssl only.
 
   token.py key <pem>                      writes a new key, and prints its x and y in hex
-  token.py sign <pem> <kid> <iss> <aud> <sub> [client_id]    prints a credential good for an hour
+  token.py sign <pem> <kid> <iss> <aud> <sub> [client_id [agent_kind]]    prints a credential good for an hour
 """
 import base64, json, subprocess, sys, time
 
@@ -38,6 +38,8 @@ def main(mode, *args):
     claims = {"iss": iss, "aud": aud, "sub": sub, "exp": int(time.time()) + 3600}
     if client:
         claims["client_id"] = client[0]
+    if client[1:]:
+        claims["agent_kind"] = client[1]
     head = {"alg": "ES256", "kid": kid}
     signing = f"{b64(json.dumps(head).encode())}.{b64(json.dumps(claims).encode())}"
     signature = der_integers(openssl("dgst", "-sha256", "-sign", pem, data=signing.encode()))

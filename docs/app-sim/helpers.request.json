@@ -1,0 +1,31 @@
+{
+  "grants": [{"subject": "subject-ann", "role": "owner"}],
+  "clock_start_ms": 1764000000000,
+  "seed": 1,
+  "moves": [
+    {"action": "post", "record": "Chore('a')", "input": {"says": "sweep"},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000},
+    {"action": "tidy", "record": "Chore('a')", "input": {"says": "sweep the hall"},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000002000},
+    {"action": "tidy", "record": "Chore('a')", "input": {"says": "sweep the hall"},
+     "principal": {"subject": "subject-ann", "client_id": "broom", "agent_kind": "helper"}, "at_ms": 1764000003000},
+    {"action": "tidy", "record": "Chore('a')", "input": {"says": "sell the broom"},
+     "principal": {"subject": "subject-ann", "client_id": "crawler", "agent_kind": "scraper"}, "at_ms": 1764000004000},
+    {"action": "tidy", "record": "Chore('a')", "input": {"says": "who am I"},
+     "principal": {"subject": "subject-ann", "client_id": "nameless"}, "at_ms": 1764000005000},
+    {"action": "post", "record": "Chore('b')", "input": {"says": "dust"},
+     "principal": {"subject": "subject-ann", "client_id": "broom", "agent_kind": "helper"}, "at_ms": 1764000006000},
+    {"action": "post", "record": "Chore('d')", "input": {"says": "polish"},
+     "principal": {"subject": "subject-ann", "client_id": "broom", "agent_kind": "helper",
+                   "issuer": "https://helpers-own.first-run.invalid/"}, "at_ms": 1764000006500},
+    {"action": "tidy", "record": "Chore('b')", "input": {"says": "dust the shelf"},
+     "principal": {"subject": "subject-ann", "client_id": "broom", "agent_kind": "helper",
+                   "issuer": "https://helpers-own.first-run.invalid/"}, "at_ms": 1764000006700},
+    {"action": "post", "record": "Chore('c')", "input": {"says": "mop"},
+     "principal": {"subject": "subject-bo", "client_id": "broom", "agent_kind": "helper"}, "at_ms": 1764000007000},
+    {"action": "finish", "record": "Chore('a')", "input": {},
+     "principal": {"subject": "subject-ann", "client_id": "broom", "agent_kind": "helper"}, "at_ms": 1764000008000},
+    {"action": "finish", "record": "Chore('a')", "input": {},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000009000}
+  ]
+}
