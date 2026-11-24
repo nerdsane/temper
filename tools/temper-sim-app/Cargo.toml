@@ -11,7 +11,12 @@ name = "temper-sim-app"
 path = "src/main.rs"
 
 [dependencies]
+temper-api = { path = "../../crates/temper-api" }
 temper-io = { path = "../../crates/temper-io" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
+temper-step = { path = "../../crates/temper-step" }
 
 [lints]
 workspace = true
