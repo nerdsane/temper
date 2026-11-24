@@ -2160,8 +2160,9 @@ pub struct Sim<M: MakesMachine> {
     to_load: Vec<String>,
     /// How long each node that woke from a stall goes before its own timers get a look.
     woke_late: BTreeMap<u64, usize>,
-    /// When on the run's clock each node's timer last ran. An ordinary move of the clock waits for a timer that is due
-    /// and has not run at this time, as a healthy node's thread wakes when its timer is due.
+    /// Each node whose timer ran at the last step, and when on the run's clock. An ordinary move of the clock waits for a
+    /// timer that is due and has not run since anything else happened, as a healthy node's thread wakes when its timer
+    /// is due; any other step may make a timer due again, so it forgets them all.
     timer_ran_at: BTreeMap<u64, u64>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
@@ -4733,6 +4734,10 @@ impl<M: MakesMachine> Sim<M> {
             .any(|(n, ms)| *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
     }
     /// `by`, or less, so that the clock stops at the next timer of an on-time node, which then runs when it is due.
+    /// Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
+    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a timer can run late by one Advance: at most 350 ms,
+    /// or lease/20 when pressing. That lateness is the declared slow fault's own: work runs late under it (the lead's
+    /// ruling, 24 November).
     fn up_to_the_next_timer(&self, by: u64) -> u64 {
         let next = self.wakeups().into_iter().map(|(_, ms)| ms).filter(|ms| *ms > 0).min();
         next.map_or(by, |ms| by.min(ms))
@@ -5239,6 +5244,9 @@ impl<M: MakesMachine> Sim<M> {
     /// What the run must remember of a step. A skew and lost syncs are the machine's, so a restart ends
     /// neither. A new machine has neither.
     fn note_step(&mut self, step: &Step) {
+        if !matches!(step, Step::Timer(_)) {
+            self.timer_ran_at.clear();
+        }
         match step {
             Step::LoseNode(n) => {
                 self.losing_syncs.remove(n);
@@ -5273,8 +5281,6 @@ impl<M: MakesMachine> Sim<M> {
                 self.woke_late.insert(*n, self.transitions + late);
             }
             Step::Boot(n) => {
-                // A new life's timers have not run, whenever the last life's did.
-                self.timer_ran_at.remove(n);
                 self.starts.insert(*n, NodeStarts::booted_on(&self.options.operator));
                 self.booted_on.insert(*n, self.options.operator.clone());
                 self.programs.remove(n);
