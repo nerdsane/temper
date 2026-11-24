@@ -1,0 +1,17 @@
+check: lists_match_single_reads
+line: the list never caught up with the single reads
+why: 6f351c5805's own repair (DST-FINDINGS 238) taken back: a pass finds the records the index is behind on and asks them for their rows, but never feeds the index, so a live feed lost under the faults is never made again.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index 7346bd6d73..3c25123371 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -396,7 +396,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
+                 if let Some(feed) = pass_feed_of(&answers) {
+                     // A feed that did not get through is the next pass's to make again.
+                     feeds = feeds.saturating_add(1);
+-                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
++                    drop(feed);
+                 }
+             }
+         }
