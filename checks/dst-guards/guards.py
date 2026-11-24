@@ -149,6 +149,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 (f"{SUITE}/verdict_end.rs", "run_of"),
+                                                # A start that fails on its bundle, asked under the faults (DST-FINDINGS
+                                                # 281, task t-v2-hotpath).
+                                                (f"{SUITE}/failed_starts.rs", "run_of"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),

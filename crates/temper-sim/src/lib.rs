@@ -92,9 +92,10 @@ pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
 use temperd_execution::facts::{NodeReads, WithFiles};
+use temperd_messaging::NeverRan;
+pub use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
 use temperd_messaging::wire::answer::Kind as AnswerKind;
-use temperd_messaging::{NeverRan, SendError};
 use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
@@ -3549,6 +3550,22 @@ impl<M: MakesMachine> Sim<M> {
     /// What the operator's configuration names from now on, for the nodes that boot after this.
     pub fn configure_operator(&mut self, operator: OperatorConfig) {
         self.options.operator = operator;
+    }
+
+    /// What each node's program finds in its store from now on for the app this actor is of, as bytes, and what that app
+    /// runs under, as `Options::stored_apps` names from a run's start: what each life of a node that boots after this
+    /// holds of it, read as stored IR is, so it may not read at all (S-TENANT-05). Only a run whose nodes find bundles in
+    /// a store (`Options::store`) makes each life's holdings as it boots, so any other refuses it.
+    pub fn stored_from_now(&mut self, actor: &str, stored: &[u8], serving: Serving) -> Result<(), String> {
+        if self.options.store.is_none() {
+            return Err(
+                "a run whose nodes find no bundle in a store starts each life with what the run began with".to_owned(),
+            );
+        }
+        self.options
+            .stored_apps
+            .push((runtime_name(actor), stored.to_vec(), serving));
+        Ok(())
     }
 
     /// From now on each of a door's listings is dropped on its way to the bucket, or none is by this.
