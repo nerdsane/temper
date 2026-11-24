@@ -15,7 +15,9 @@ module card_record {
   pure val record: RecordDecl = { name: "Card", status: "status" }
   pure val moves: List[MoveDecl[CardStatus]] = [{ name: "bring_in", from: Imported }]
 
-  pure def bring_in_guard(i: BringInIn, c: Ctx): bool = true
+  // Reads now, so the explorer draws each imported time from around now, independently: an out-of-order pair is one
+  // of its picks, as an import production would refuse.
+  pure def bring_in_guard(i: BringInIn, c: Ctx): bool = require(i.first_at <= c.now, "A card's first move is not after now.")
   pure def bring_in_apply(i: BringInIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Open, note: i.note }, follow: [] }
 
   /// Holds of every import production takes: the kernel refuses one whose first move is after its last.
