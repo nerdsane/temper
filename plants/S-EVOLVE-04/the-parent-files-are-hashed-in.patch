@@ -1,0 +1,18 @@
+check: 44-serve-evolves
+line: the files given under pa
+by: v2-wake
+why: S-EVOLVE-04: a bundle's hash takes in the files given beside it under parent/, as the version it replaces, so a bundle sent with its parent's files hashes as another bundle than the one admission judged: the deployed version's hash holds parent/, and admission refuses each version after it as naming a parent it never admitted.
+
+diff --git a/crates/temper-ir/src/hash.rs b/crates/temper-ir/src/hash.rs
+index a2cc80bac7..46778569f4 100644
+--- a/crates/temper-ir/src/hash.rs
++++ b/crates/temper-ir/src/hash.rs
+@@ -98,7 +98,7 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
+ /// it under `parent/`, as the version it replaces, are admission's evidence and no part of it (`crate::bundle::split`),
+ /// so the hash admission keys its verdict by and the one a node finds it under are one hash, however it was given.
+ pub fn bundle_hash_under(version: crate::encoding::IrVersion, bundle: &[u8]) -> String {
+-    sha256(crate::encoding::bytes_under(version, &crate::bundle::split(bundle).bundle).as_slice()).hex()
++    sha256(crate::encoding::bytes_under(version, &bundle.to_vec()).as_slice()).hex()
+ }
+ 
+ /// HMAC's pads (RFC 2104): each byte of the key's block is XORed with the first before the inner hash, the second
