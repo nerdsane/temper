@@ -12,15 +12,15 @@
 //!
 //! The cluster is production's machine for a transition table on two nodes (the suite's `Things`), with an outside world
 //! (`Options::outside`), under the seed's faults. The front resolves the store's name in that world
-//! (`World::as_the_front`) until a resolution is on the wire (`World::on_a_fronts_wire`), at most `ASKS` times, and does
-//! not poll it again. Its step is the run's, polled by no node, so no fault to a node takes it off the wire. The front
+//! (`World::as_the_front`) until a resolution is on the wire (one its first poll leaves pending, which only a step on the
+//! wire does), at most `ASKS` times, and does not poll it again. Its step is the run's, polled by no node, so no fault to a node takes it off the wire. The front
 //! then blocks in a task of the simulator (`Sim::run_task`) until the run's clock has gone `BLOCKED_MS` on: further than
-//! `DRIVE_STEPS` ordinary moves of 1 ms go. A fault that takes the task's node down takes the task, and the caller blocks
-//! again, all its tries together within `DRIVE_STEPS` transitions. It holds the run to:
+//! `DRIVE_STEPS` ordinary moves of 1 ms go, each with the most a slow trip adds to it, its own length again. A fault that
+//! takes the task's node down takes the task, and the caller blocks again; each try ends once its tries together have
+//! taken `DRIVE_STEPS` transitions. It holds the run to:
 //! - the blocked caller's wait ends within `DRIVE_STEPS` transitions.
 //!
-//! It tested nothing if no resolution of the front's was on the wire as the caller blocked, or if the front's step was
-//! off the wire when the wait ended.
+//! It tested nothing if none of the front's resolutions was on the wire as the caller blocked.
 //!
 //! check = "a_blocked_caller_lets_the_clock_reach_its_wait"
 //! covers = ["C-09"]
@@ -45,8 +45,8 @@ const STORE_ADDRESS: IpAddr = IpAddr::V4(Ipv4Addr::new(93, 184, 216, 40));
 /// How many resolutions the front begins, at most, before one is on the wire: each goes on the wire for some turns
 /// only at the outside world's odds of a wait.
 const ASKS: usize = 512;
-/// How far the blocked caller waits the run's clock on: half again `DRIVE_STEPS` moves of 1 ms.
-const BLOCKED_MS: u64 = DRIVE_STEPS as u64 * 3 / 2;
+/// How far the blocked caller waits the run's clock on: past `DRIVE_STEPS` moves of 1 ms, each with a slow trip's most.
+const BLOCKED_MS: u64 = 2 * DRIVE_STEPS as u64 + 1;
 
 /// The run's clock and transition, as each transition leaves them.
 #[derive(Default)]
@@ -96,7 +96,7 @@ fn blocked(sim: &mut Sim<ThingsMachine>, (clock, world): (&mut Clock, &Outside),
         let first = sim
             .world()
             .as_the_front(|| resolving.as_mut().poll(&mut Context::from_waker(Waker::noop())));
-        if first.is_pending() && sim.world().on_a_fronts_wire() {
+        if first.is_pending() {
             on_the_wire = Some(resolving);
             break;
         }
@@ -115,34 +115,30 @@ fn blocked(sim: &mut Sim<ThingsMachine>, (clock, world): (&mut Clock, &Outside),
     let until_ms = from_ms.saturating_add(BLOCKED_MS);
     loop {
         let at = Rc::clone(&clock.at);
+        // Ends once the clock is there, or, its wait not over, once the caller's tries have taken all their transitions.
         let waited = core::future::poll_fn(move |_| {
-            if at.get().0 >= until_ms {
-                Poll::Ready(())
+            let (elapsed_ms, transition) = at.get();
+            if elapsed_ms >= until_ms {
+                Poll::Ready(true)
+            } else if transition.saturating_sub(from) >= DRIVE_STEPS {
+                Poll::Ready(false)
             } else {
                 Poll::Pending
             }
         });
-        let ended = sim.run_task(waited, clock)?.is_some();
-        let (elapsed_ms, transition) = clock.at.get();
-        if ended {
-            if !sim.world().on_a_fronts_wire() {
+        match sim.run_task(waited, clock)? {
+            Some(true) => return Ok(()),
+            Some(false) => {
+                let left_ms = until_ms.saturating_sub(clock.at.get().0);
                 return Err(failed(
                     sim,
-                    "nothing tested: the front's resolution was off the wire when the blocked caller's wait ended"
-                        .to_owned(),
+                    format!(
+                        "a task was still going after {DRIVE_STEPS} steps in all its tries: the blocked caller's wait \
+                         of {BLOCKED_MS} ms had {left_ms} ms left"
+                    ),
                 ));
             }
-            return Ok(());
-        }
-        if transition.saturating_sub(from) >= DRIVE_STEPS {
-            return Err(failed(
-                sim,
-                format!(
-                    "a task was still going after {DRIVE_STEPS} steps in all its tries: the blocked caller's wait of \
-                     {BLOCKED_MS} ms had {} ms left",
-                    until_ms.saturating_sub(elapsed_ms)
-                ),
-            ));
+            None => {}
         }
     }
 }

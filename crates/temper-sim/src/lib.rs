@@ -1683,11 +1683,6 @@ impl World<'_> {
         }
         poll()
     }
-    /// Whether a step a front began in the run's outside world is on the wire, waiting the front's next turn.
-    #[must_use]
-    pub fn on_a_fronts_wire(&self) -> bool {
-        self.outside_worlds().any(outside::Outside::on_a_fronts_wire)
-    }
     /// The run's outside world and its vault's, as it tells its nodes of each.
     fn outside_worlds(&self) -> impl Iterator<Item = &outside::Outside> {
         [self.outside, self.vault.map(|at| &at.world)].into_iter().flatten()

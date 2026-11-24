@@ -1,7 +1,7 @@
 check: a_blocked_caller_lets_the_clock_reach_its_wait
 line: a task was still going after
 by: lr-plant
-why: C-09: later() no longer keys a step of the outside world begun while a front polls (State.fronts_polling) as the front's, so it counts like any other step under the world's polled_by node and is a clock wait in every transition, not only in the front's own turn. The front's resolution in the run's outside world, polled by no node, then holds the clock to 1 ms moves while the front is blocked in Sim::run_task and cannot poll it, so the caller's wait of 30,000 ms never ends and the check fails with "a task was still going after 20000 steps".
+why: C-09: later() no longer keys a step of the outside world begun while a front polls (State.fronts_polling) as the front's, so it counts like any other step under the world's polled_by node and is a clock wait in every transition, not only in the front's own turn. The front's resolution in the run's outside world, polled by no node, then holds the clock to 1 ms moves while the front is blocked in Sim::run_task and cannot poll it, so the caller's wait of 40,001 ms never ends within its 20,000 transitions and the check fails with "a task was still going after 20000 steps".
 
 diff --git a/crates/temper-sim/src/outside.rs b/crates/temper-sim/src/outside.rs
 index 5750ca94e9..db46cc7533 100644
