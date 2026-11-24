@@ -4562,16 +4562,17 @@ impl<M: MakesMachine> Sim<M> {
                 });
                 self.hold_back(steps)
             }
-            // A timer runs late only through a fault drawn and named (`woke_late`): an ordinary move of the clock
+            // A clock wait ends late only through a fault drawn and named (`woke_late`): an ordinary move of the clock
             // past a due timer would hold a healthy node's thread, a stall no fault declared, and its lease would run
-            // out with nothing wrong (seed 114 of a_wait_answers_the_move_it_waits_for, 24 November). So an ordinary
-            // move waits while one is due, and goes no further than the next one.
+            // out with nothing wrong (seed 114 of a_wait_answers_the_move_it_waits_for, 24 November); past an ask's end,
+            // a program's sleep or a held request's deadline, it ends them late (a_clock_wait_ends_when_it_is_due). So
+            // an ordinary move waits while a timer is due, and goes no further than the next clock wait.
             Move::Advance if self.a_due_timer_waits() => vec![],
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
                 let by = 1 + self.fault.choose(widest) as u64;
-                let by = self.up_to_the_next_timer(by);
+                let by = self.up_to_the_next_wait(by);
                 self.note_passed_waits(by);
                 vec![Step::Advance(by)]
             }
@@ -4583,7 +4584,7 @@ impl<M: MakesMachine> Sim<M> {
                 } else {
                     1
                 };
-                let by = self.up_to_the_next_timer((by / ceiling).max(1));
+                let by = self.up_to_the_next_wait((by / ceiling).max(1));
                 self.note_passed_waits(by);
                 vec![Step::Advance(by)]
             }
@@ -4776,20 +4777,26 @@ impl<M: MakesMachine> Sim<M> {
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
             .collect()
     }
-    /// A node's timer is due and has not run at this time on the run's clock.
+    /// A node's timer is due and has not run at this time on the run's clock. The other clock waits end at the step
+    /// their time comes, as a node's turn looks at them after each, so only a timer needs a step of its own.
     fn a_due_timer_waits(&self) -> bool {
         let now = self.cluster.elapsed_ms();
-        self.wakeups()
+        self.clock_waits()
             .iter()
-            .any(|(n, ms)| *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
+            .any(|(kind, n, ms)| *kind == WaitKind::Timer && *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
     }
-    /// `by`, or less, so that the clock stops at the next timer of an on-time node, which then runs when it is due.
-    /// Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
-    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a timer can run late by one Advance: at most 350 ms,
+    /// `by`, or less, so that the clock stops at the next clock wait of an up node (`clock_waits`), which then ends when
+    /// it is due. Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
+    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a wait can end late by one Advance: at most 350 ms,
     /// or lease/20 when pressing. That lateness is the declared slow fault's own: work runs late under it (the lead's
     /// ruling, 24 November).
-    fn up_to_the_next_timer(&self, by: u64) -> u64 {
-        let next = self.wakeups().into_iter().map(|(_, ms)| ms).filter(|ms| *ms > 0).min();
+    fn up_to_the_next_wait(&self, by: u64) -> u64 {
+        let next = self
+            .clock_waits()
+            .into_iter()
+            .map(|(_, _, ms)| ms)
+            .filter(|ms| *ms > 0)
+            .min();
         next.map_or(by, |ms| by.min(ms))
     }
     /// Each clock wait of an up node, its kind and how long it has left on its node's clock: the timers of the nodes no
