@@ -1775,6 +1775,11 @@ impl AppOnTheStep {
         let Ok(input) = declared.input.check_request(&request, &self.server_values(cause)) else {
             return Ran::Refused;
         };
+        // The kernel refuses an import whose times are out of order before its step (`move_of`), so a search that tried
+        // one would meet a history no record can have.
+        if declared.sources == Sources::Imported && input.imported_times_in_order(&self.now).is_err() {
+            return Ran::Refused;
+        }
         let actor = self.actor_of(&declared.record, record);
         let one = Move {
             set: declared.record.clone(),
