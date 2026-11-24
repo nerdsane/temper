@@ -14,7 +14,9 @@ module card_record {
   pure val record: RecordDecl = { name: "Card", status: "status" }
   pure val moves: List[MoveDecl[CardStatus]] = [{ name: "open", from: FirstMove }]
 
-  pure def open_guard(i: OpenIn, c: Ctx): bool = require(i.wait + seconds(1) > i.wait, "A wait grows by a second.")
+  // A guard's sum of durations through a fold from seconds(0) types too, as the queue settles its lambda's sum.
+  pure def open_guard(i: OpenIn, c: Ctx): bool =
+    require([i.wait, seconds(1)].foldl(seconds(0), (total, one) => total + one) > i.wait, "A wait grows by a second.")
   pure def open_apply(i: OpenIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: { status: Open, wait: i.wait, step: seconds(1) },
     follow: [],
