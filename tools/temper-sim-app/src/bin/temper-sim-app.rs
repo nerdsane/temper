@@ -113,8 +113,15 @@ fn record_name(set: &Name, id: &OpaqueId) -> String {
 /// of its issuer and subject, and an agent by one of its issuer and client id, which this program holds no key for, so
 /// the subject and the client id stand for those ids here, in the grants too. The kind is the one the request names: on a
 /// node, the binding the agent signs in under lists it.
+/// A caller as a node's door makes one (caller.rs `found`): the person its issuer's subject is, and with a `client_id`
+/// that program as an agent acting for them. A node keys both by issuer, so the same subject under an issuer of its own
+/// is another person, whom no grant names; with no `issuer` it is the site's, which the request's grants name.
 fn principal_of(principal: &Json) -> Result<Principal, WillNotRun> {
-    let person = OpaqueId::new(text(principal, "subject")?.to_string());
+    let under = |name: &str| match member(principal, "issuer") {
+        Some(Json::Text(issuer)) => OpaqueId::new(format!("{issuer}#{name}")),
+        Some(_) | None => OpaqueId::new(name.to_string()),
+    };
+    let person = under(text(principal, "subject")?);
     let Some(Json::Text(client)) = member(principal, "client_id") else {
         return Ok(Principal::verified(CallerKind::Person, person, None));
     };
@@ -122,7 +129,7 @@ fn principal_of(principal: &Json) -> Result<Principal, WillNotRun> {
         Some(Json::Text(kind)) => Some(Name::parse(kind).map_err(|_| will_not(format!("{kind} is no agent kind")))?),
         Some(_) | None => None,
     };
-    Ok(Principal::verified_agent(OpaqueId::new(client.clone()), person, kind))
+    Ok(Principal::verified_agent(under(client), person, kind))
 }
 
 fn time_of(ms: u64) -> Time {

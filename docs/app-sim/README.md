@@ -35,7 +35,9 @@ the same refusals.
 ```
 
 A principal is the person its `subject` names, or with a `client_id` that program as an agent acting for them, of the
-`agent_kind` it names, as a node's door makes a caller: the agent holds its person's grants.
+`agent_kind` it names, as a node's door makes a caller: the agent holds its person's grants. A principal's `issuer`, if
+it names one, is the issuer it signs in under; a node keys a person by issuer and subject, so the same subject under
+an issuer of its own is another person, whom the request's grants (the site's people) don't name.
 
 `limits.steps` bounds how many steps the run takes; without it the run goes on until nothing is left to do.
 

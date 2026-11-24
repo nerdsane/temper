@@ -141,6 +141,9 @@ except ValueError as e:
 request = json.load(open(here + "/sim-request.json"))
 subjects = {m["principal"]["subject"] for m in request["moves"]} | {g["subject"] for g in request.get("grants", [])}
 subjects |= {m["principal"]["client_id"] for m in request["moves"] if "client_id" in m["principal"]}
+# Under an issuer of its own, the runner names a person or an agent by that issuer and its subject or client id.
+subjects |= {"%s#%s" % (m["principal"]["issuer"], m["principal"][key]) for m in request["moves"]
+             for key in ("subject", "client_id") if "issuer" in m["principal"] and key in m["principal"]}
 # A person's id on a node is a keyed digest of its issuer and subject, and an agent's of its issuer and client id
 # (caller.rs), which the runner can't make, so where the
 # runner holds a subject the node may hold any id, as long as each subject is always the same id and no two share one.
