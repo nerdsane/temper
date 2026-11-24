@@ -1243,12 +1243,13 @@ fn verus_over(
         return Ok(None);
     }
     let all = format!("{}\n{}", finished.errors, finished.output);
-    let said = what_it_said(&finished.output, &finished.errors, directory);
-    let said = if too_large_not_handled(&all) {
-        format!("{TOO_LARGE_NOT_HANDLED}; {said}")
+    // The too-large line goes first and counts toward the cut, so the refusal stays within MODULE_TOOL_SAID_CHARACTERS.
+    let errors = if too_large_not_handled(&all) {
+        format!("{TOO_LARGE_NOT_HANDLED}; {}", finished.errors)
     } else {
-        said
+        finished.errors.clone()
     };
+    let said = what_it_said(&finished.output, &errors, directory);
     let refused = ModuleStepFailed::Refused {
         tool: "verus",
         would_not: "prove it",
