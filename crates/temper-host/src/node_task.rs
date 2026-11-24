@@ -814,7 +814,7 @@ async fn attempt_once(
 /// work turns with the index's app served, with that work's waker, which each one told wakes. One told before that
 /// work's first turn is told to no one, as a commit then is (`Node::run_off_handlers`).
 #[derive(Clone, Default)]
-pub struct TakenUp(Arc<Mutex<(Vec<(String, u64)>, Option<Waker>)>>);
+pub struct TakenUp(Arc<Mutex<(ScopedMap<TakenUnder>, Option<Waker>)>>);
 
 /// The epoch a start here took an app's index up under, kept under that index's own scope (S-TENANT-01).
 pub struct TakenUnder(u64);
@@ -834,7 +834,7 @@ impl TakenUp {
             let Some(waker) = waker.clone() else {
                 return;
             };
-            taken.push((actor.runtime_name(), epoch));
+            taken.insert(actor, TakenUnder(epoch));
             waker
         };
         waker.wake();
@@ -849,11 +849,16 @@ impl TakenUp {
         if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
             *waker = Some(turn.waker().clone());
         }
-        let _ = served;
-        core::mem::take(taken)
+        served
+            .iter()
+            .filter_map(|index| {
+                let TakenUnder(epoch) = taken.remove(index)?;
+                Some((index.runtime_name(), epoch))
+            })
+            .collect()
     }
 
-    fn locked(&self) -> MutexGuard<'_, (Vec<(String, u64)>, Option<Waker>)> {
+    fn locked(&self) -> MutexGuard<'_, (ScopedMap<TakenUnder>, Option<Waker>)> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
