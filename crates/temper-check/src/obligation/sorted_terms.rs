@@ -753,8 +753,8 @@ impl<'a> OnSortedTerms<'a> {
             times.push(self.imported(which));
         }
         times.push(self.now());
-        for pair in times.windows(2) {
-            if let [Ok(earlier), Ok(later)] = pair {
+        for pair in times.iter().zip(times.iter().skip(1)) {
+            if let (Ok(earlier), Ok(later)) = pair {
                 let in_order = Self::comparison(earlier, later, false);
                 if let Some(text) = self.truth_text(&in_order) {
                     self.goes_through_only_if(&text);
