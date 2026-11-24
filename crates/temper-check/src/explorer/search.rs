@@ -1907,6 +1907,22 @@ pub(super) fn sends_with<S: ExploreStep>(
 
 /*@ verus! { @*/
 
+pub fn action_assignments<V>(facts: &AppFacts<V>, instance: &Instance<V>, action: usize) -> Option<u64> {
+    let mut product = Some(1_u64);
+    for pair in facts.action_inputs.iter() {
+        if pair.0 == action {
+            product = match product {
+                Some(total) => match u64::try_from(instance.how_many_values_of(pair.1)) {
+                    Ok(values) => total.checked_mul(values),
+                    Err(_) => None,
+                },
+                None => None,
+            };
+        }
+    }
+    product
+}
+
 fn bytes_come_before(one: &[u8], other: &[u8]) -> bool /*@ named before @*/
 /*@ ensures before == comes_before(one@, other@), @*/
 {
@@ -2046,18 +2062,7 @@ impl<'a, S: ExploreStep> Walk<'a, S> {
     fn assignments_past_budget(&self) -> Option<LevelsEnd> /*@ named past @*/
     /*@ ensures past matches Some(end) ==> end is AssignmentsPastBudget, @*/ {
         for action in 0..self.facts.actions.len() {
-            let mut product = Some(1_u64);
-            for pair in self.facts.action_inputs.iter() {
-                if pair.0 == action {
-                    product = match product {
-                        Some(total) => match u64::try_from(self.instance.how_many_values_of(pair.1)) {
-                            Ok(values) => total.checked_mul(values),
-                            Err(_) => None,
-                        },
-                        None => None,
-                    };
-                }
-            }
+            let product = action_assignments(&self.facts, self.instance, action);
             let fits = match product {
                 Some(product) => product <= self.limits.max_states.0,
                 None => false,
