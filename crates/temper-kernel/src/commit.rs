@@ -2146,6 +2146,34 @@ impl<'a> DoorOfNothing<'a> {
     }
 }
 
+/// "The kernel takes the first of the candidate moves the spec lists for that result whose guard holds over the result
+/// and the current state of the record's actor" (S-MODULE-06): the step alone, written nowhere and told to no watcher,
+/// gets past this move's from-statuses, its record's presence and its guard, over an input the answer can be.
+pub fn guard_holds(
+    (app, table): (&App, &TransitionTable),
+    records: &ActorRecords,
+    request: &MoveRequest,
+    now: &Time,
+) -> bool {
+    let Some(declared) = app.action(&request.set, &request.action) else {
+        return false;
+    };
+    let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
+        return false;
+    };
+    match step(table, records, &one) {
+        StepOutcome::Refused(refused) => !matches!(
+            refused.refusal,
+            Refusal::UndeclaredAction
+                | Refusal::RecordExists
+                | Refusal::NoSuchRecord
+                | Refusal::WrongStatus
+                | Refusal::Guard { .. }
+        ),
+        StepOutcome::Applied(_) => true,
+    }
+}
+
 /// What the app's policy says of this move before any of it runs, asked with `ask`, whose answer `goes_on` says is a
 /// permit: of a record that stands at these fields, or of nothing. A statement reads the record as it stands (S-AUTH-05),
 /// so this can be asked first, and one that reads a record that isn't there holds nothing ([`PolicyDoor::of_nothing`]). A
@@ -3243,7 +3271,7 @@ impl MoveMachine {
         let mut taken = None;
         for action in candidates {
             let request = request_of(action);
-            let holds = self.guard_holds(&request, &now, &log);
+            let holds = guard_holds((app, self.table.table()), &log.records, &request, &now);
             taken = Some(request);
             if holds {
                 break;
@@ -3261,31 +3289,6 @@ impl MoveMachine {
             txn,
         )?;
         Ok(())
-    }
-
-    /// "The kernel takes the first of the candidate moves the spec lists for that result whose guard holds over the
-    /// result and the current state of the record's actor" (S-MODULE-06): the step alone, written nowhere and told to
-    /// no watcher, gets past this move's from-statuses, its record's presence and its guard, over an input the answer
-    /// can be.
-    fn guard_holds(&self, request: &MoveRequest, now: &Time, log: &LogSoFar) -> bool {
-        let app = self.table.app();
-        let Some(declared) = app.action(&request.set, &request.action) else {
-            return false;
-        };
-        let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
-            return false;
-        };
-        match step(self.table.table(), &log.records, &one) {
-            StepOutcome::Refused(refused) => !matches!(
-                refused.refusal,
-                Refusal::UndeclaredAction
-                    | Refusal::RecordExists
-                    | Refusal::NoSuchRecord
-                    | Refusal::WrongStatus
-                    | Refusal::Guard { .. }
-            ),
-            StepOutcome::Applied(_) => true,
-        }
     }
 
     /// One bookkeeping commit about a module call, as the platform (S-AUTH-07), holding its outcome and nothing else.

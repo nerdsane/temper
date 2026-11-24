@@ -5,7 +5,11 @@ virtual clock goes through the one step (`temper_step::one_move::step`), the app
 grants, and every follow-on it leaves (intents, messages and how they ended, timers) runs as a node would run it. It
 is a program outside the node, as admission is (C-15): it runs on no serving node and commits nothing.
 
-Nothing leaves: an outside call is refused in the outcome unless the request names its destination in `oracles`. An
+A module call runs as a node runs it, by temper-wasm's own module runner on what admission compiled (the same engine,
+fuel and inputs), and its answer comes to the move its spec names for that outcome, the first whose guard holds.
+
+Nothing leaves: an outside call, and a calling module's door call, is refused unless the request names its destination
+in `oracles`. An
 oracle's answer is journaled as an input, so `replay` with the journal gives the same `trace_hash` with no call.
 
 `checks/44-app-sim` holds it to a real node: the same verdict and the same moves must reach the same records and

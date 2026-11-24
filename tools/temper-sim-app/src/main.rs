@@ -6,23 +6,28 @@
 //! every record it wrote. A refusal is told as a node's caller hears it ([`of_move`]). What a commit leaves runs as the
 //! node runs it (`crates/temper-kernel/src/commit/delivery.rs`): an intent on its own record, a message on its receiver
 //! with the sender's record as its sender and how it ended back on the sender by the path it names, and a timer's fire at
-//! its due time, an arming replacing the actor's earlier one of that name. Nothing leaves: an outside call is refused in
-//! the outcome, and a module call, a grant and a message to another app are left pending, named.
+//! its due time, an arming replacing the actor's earlier one of that name. A module call runs as the node runs it, by
+//! temper-wasm's [`AppModules::run`] on what admission compiled, and its answer comes to the move its spec names for that
+//! outcome, the first whose guard holds ([`guard_holds`]). Nothing leaves: a calling module's every door call is refused,
+//! as is an outside call, and a grant and a message to another app are left pending, named.
 //!
 //! What it doesn't do yet: the read door's check of what a guard reads of other records, minted ids, oracles and their
 //! journal (unit 3) and a snapshot read from a node (unit 4).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::pin::pin;
 use std::process::ExitCode;
+use std::task::{Context, Poll, Waker};
 
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
+use temper_host::modules::artefacts_named;
 use temper_io::{arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{DepthLeft, POLICY_WORK, RECURSION};
@@ -30,12 +35,14 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::actor_at_the_door;
-use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, move_of};
+use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
+use temper_kernel::module_call::{DoorReply, ModuleEnded, answer_as_input};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
 use temper_step::authorized::{Authorized, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door};
 use temper_step::interpret::Planned;
 use temper_step::one_move::{ActorRecords, Moved, StepOutcome, TransitionTable, step, step_on_message};
+use temper_wasm::{AppModules, ModuleDoor, ModuleHost, NamedArtefact};
 
 /// Why a run could not start or go on: a request or a verdict this can't read.
 struct WillNotRun(String);
@@ -118,7 +125,9 @@ fn ms_of(time: &Time) -> Option<u64> {
 }
 
 /// The app a verdict directory serves, read as a node reads it: the verdict this release loads, and the IR it stores.
-fn app_of(bundle: &str, directory: &str) -> Result<App, WillNotRun> {
+/// The app a verdict at `directory` lets this release load for `bundle`, and what admission compiled of its modules there,
+/// as a node's program reads them (`found_app`).
+fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), WillNotRun> {
     let paths = files_in(directory).map_err(|failure| will_not(format!("the verdicts at {directory}: {failure:?}")))?;
     let mut files = Vec::new();
     for path in paths {
@@ -134,8 +143,20 @@ fn app_of(bundle: &str, directory: &str) -> Result<App, WillNotRun> {
     }
     let verdict = serving_verdict(bundle, &THIS_RELEASE, verdicts_among(bundle, &files))
         .ok_or_else(|| will_not(format!("no verdict at {directory} lets this release load {bundle}")))?;
+    let read_file = |file: &str| read_text(&format!("{directory}/{file}")).ok().map(String::into_bytes);
+    let artefacts = artefacts_named(&verdict.modules, read_file)
+        .map_err(|_| will_not("the verdict has a module line that names no module and hash"))?
+        .into_iter()
+        .map(|named| NamedArtefact {
+            module: named.module,
+            named: named.named.0,
+            bytes: named.bytes,
+        })
+        .collect();
     let stored = verdict.stored.ok_or_else(|| will_not("the verdict stores no app"))?;
-    from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION)).map_err(|why| will_not(format!("the stored app: {why:?}")))
+    let app = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION))
+        .map_err(|why| will_not(format!("the stored app: {why:?}")))?;
+    Ok((app, artefacts))
 }
 
 // ---- the policy, as a node's door asks it ----
@@ -163,6 +184,9 @@ struct Work {
     sender: Option<Value>,
     /// Where how a message ended goes back to.
     reply: Option<Reply>,
+    /// A module's answer: the moves its spec names for how the call ended, of which the first whose guard holds when it
+    /// runs is taken, and where none holds the last (`module_call_ended`). `request` is the last.
+    candidates: Vec<MoveRequest>,
 }
 
 struct Reply {
@@ -182,6 +206,7 @@ struct World {
     app: App,
     table: TransitionTable,
     door: Door,
+    modules: AppModules,
     /// Each actor's records, by the name a node's door gives the actor.
     actors: BTreeMap<String, ActorRecords>,
     positions: BTreeMap<String, u64>,
@@ -376,6 +401,7 @@ impl World {
                 cause: Cause::Message,
                 sender: None,
                 reply: None,
+                candidates: Vec::new(),
             });
         }
     }
@@ -401,6 +427,7 @@ impl World {
         };
         let mut intents = Vec::new();
         let mut messages = Vec::new();
+        let mut answers = Vec::new();
         for follow_on in moved.follow_ons() {
             match follow_on {
                 Planned::Intent { action, on, input } => {
@@ -413,6 +440,7 @@ impl World {
                         cause: Cause::IntentDelivery,
                         sender: None,
                         reply: None,
+                        candidates: Vec::new(),
                     });
                 }
                 Planned::Message {
@@ -433,6 +461,7 @@ impl World {
                         cause: Cause::Message,
                         sender: Some(sender.clone()),
                         reply: Some(back(paths, false)),
+                        candidates: Vec::new(),
                     });
                 }
                 Planned::Make {
@@ -454,6 +483,7 @@ impl World {
                         cause: Cause::Message,
                         sender: Some(sender.clone()),
                         reply: Some(back(paths, *if_missing)),
+                        candidates: Vec::new(),
                     });
                 }
                 Planned::ArmTimer { timer, at, input } => {
@@ -489,13 +519,42 @@ impl World {
                             cause: Cause::EffectAnswer,
                             sender: None,
                             reply: None,
+                            candidates: Vec::new(),
                         });
                     }
                 }
-                Planned::ModuleCall { module, .. } => self.left.push(texts(&[
-                    ("module_call", said_text(module.as_str())),
-                    ("record", said_text(&record_name(&own, &request.record))),
-                ])),
+                Planned::ModuleCall { module, input, paths } => {
+                    let ended = self.run_module(module, input);
+                    let candidates: Vec<MoveRequest> = Self::candidates(paths, ended.as_ref())
+                        .iter()
+                        .map(|action| {
+                            let answer = match &ended {
+                                Some(ModuleEnded::Answered(Some(answer))) => {
+                                    answer_as_input(self.app.action(&own, action), answer)
+                                }
+                                Some(
+                                    ModuleEnded::Answered(None) | ModuleEnded::Failed(_) | ModuleEnded::Refused(_),
+                                )
+                                | None => Vec::new(),
+                            };
+                            request_of(&own, action, &request.record, answer, principal)
+                        })
+                        .collect();
+                    self.said(vec![
+                        ("module_call", said_text(module.as_str())),
+                        ("record", said_text(&record_name(&own, &request.record))),
+                        ("ended", said_text(&Self::ended_word(ended.as_ref()))),
+                    ])?;
+                    if let Some(last) = candidates.last() {
+                        answers.push(Work {
+                            request: last.clone(),
+                            cause: Cause::ModuleAnswer,
+                            sender: None,
+                            reply: None,
+                            candidates,
+                        });
+                    }
+                }
                 Planned::Grant { .. } => self.left.push(texts(&[
                     ("grant", said_text("not run here")),
                     ("record", said_text(&record_name(&own, &request.record))),
@@ -514,7 +573,69 @@ impl World {
         // An intent runs before any message is sent (`run_work`).
         self.work.extend(intents);
         self.work.extend(messages);
+        self.work.extend(answers);
         Ok(())
+    }
+
+    /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]): the
+    /// contract's inputs gathered from that input, a pure module called with its fuel, and a calling module's run waiting on
+    /// each door call, every one of which is refused here, since nothing leaves. None is a run told not to go on, which
+    /// comes to nothing.
+    fn run_module(&self, module: &Name, input: &Value) -> Option<ModuleEnded> {
+        let door: ModuleDoor = Box::new(|_place, _request, _ran| Box::pin(async { Ok(DoorReply::Refused) }));
+        let mut running = pin!(self.modules.run(module, input, door));
+        let mut turn = Context::from_waker(Waker::noop());
+        // Nothing it waits on is pending here: each door call is answered at once.
+        loop {
+            if let Poll::Ready(ran) = running.as_mut().poll(&mut turn) {
+                return ran.ok().map(|(ended, _ran)| ended);
+            }
+        }
+    }
+
+    /// The moves a module's spec names for how its call ended (S-MODULE-06): none for no answer or a run that stopped.
+    fn candidates<'a>(paths: &'a ModulePaths, ended: Option<&ModuleEnded>) -> &'a [Name] {
+        match ended {
+            Some(ModuleEnded::Answered(Some(_))) => &paths.applied,
+            Some(ModuleEnded::Failed(_)) => &paths.failed,
+            Some(ModuleEnded::Refused(_)) => &paths.refused,
+            Some(ModuleEnded::Answered(None)) | None => &[],
+        }
+    }
+
+    fn ended_word(ended: Option<&ModuleEnded>) -> String {
+        match ended {
+            Some(ModuleEnded::Answered(Some(_))) => "answered".to_string(),
+            Some(ModuleEnded::Answered(None)) => "answered nothing".to_string(),
+            Some(ModuleEnded::Failed(failed)) => format!("failed: {failed:?}"),
+            Some(ModuleEnded::Refused(refused)) => format!("refused: {:?}", refused.why),
+            None => "stopped".to_string(),
+        }
+    }
+
+    /// Of a module's answer, the first move its spec names whose guard holds over its actor's records now, and where none
+    /// holds the last, which is refused as it runs (`module_call_ended`). Any other work is as it came.
+    fn taken(&self, mut work: Work) -> Work {
+        let now = time_of(self.now_ms);
+        let mut chosen = None;
+        for request in &work.candidates {
+            chosen = Some(request);
+            let actor = self
+                .app
+                .action(&request.set, &request.action)
+                .map(|declared| actor_at_the_door(&self.app, &declared.record, &request.record));
+            let records = actor
+                .and_then(|actor| self.actors.get(&actor))
+                .cloned()
+                .unwrap_or_default();
+            if guard_holds((&self.app, &self.table), &records, request, &now) {
+                break;
+            }
+        }
+        if let Some(request) = chosen {
+            work.request = request.clone();
+        }
+        work
     }
 
     /// Everything a commit left that runs now, until none is left or the steps run out.
@@ -523,6 +644,7 @@ impl World {
             let Some(work) = self.work.pop_front() else {
                 return Ok(());
             };
+            let work = self.taken(work);
             self.run(&work, false)?;
         }
         Ok(())
@@ -552,6 +674,7 @@ impl World {
                 cause: Cause::TimerFire,
                 sender: None,
                 reply: None,
+                candidates: Vec::new(),
             };
             self.run(&fire, false)?;
             self.settle()?;
@@ -609,7 +732,15 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
     let request_text = read_text(request_path).map_err(|failure| will_not(format!("the request: {failure:?}")))?;
     let request = parse(request_text.as_bytes()).ok_or_else(|| will_not("the request is no JSON"))?;
     let bundle = text(&request, "bundle_hash")?;
-    let app = app_of(bundle, text(&request, "bundle")?)?;
+    let (app, artefacts) = app_of(bundle, text(&request, "bundle")?)?;
+    let host = ModuleHost::new().map_err(|why| will_not(format!("no module engine: {why:?}")))?;
+    let modules = AppModules::load(&host, &app, &artefacts).map_err(|refused| {
+        will_not(format!(
+            "the module {} does not load: {:?}",
+            refused.module.as_str(),
+            refused.why
+        ))
+    })?;
     let mut grants = Vec::new();
     for grant in list(&request, "grants") {
         let role = Name::parse(text(grant, "role")?).map_err(|_| will_not("a grant names no role"))?;
@@ -627,6 +758,7 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
         table: TransitionTable::new(app.clone()),
         app,
         door,
+        modules,
         actors: BTreeMap::new(),
         positions: BTreeMap::new(),
         timers: BTreeMap::new(),
@@ -667,6 +799,7 @@ fn run(request_path: &str) -> Result<String, WillNotRun> {
             cause: Cause::Request,
             sender: None,
             reply: None,
+            candidates: Vec::new(),
         };
         world.run(&work, true)?;
         world.settle()?;
