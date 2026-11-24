@@ -281,17 +281,29 @@ impl Front {
         judge.taken.append(&mut self.book.borrow_mut().taken);
     }
 
-    /// Each request whose shell is to begin, begun at its node as serve's begins one, once (`Sim::before_a_request`: its
-    /// listener's hold, and the node's asks of its grants before a request); then each ask the shells made, sent once, in
-    /// the order they made them.
+    /// Each request whose shell is to begin, begun at its node as serve's begins one (`Sim::before_a_request`: its
+    /// listener's hold, and the node's asks of its grants before a request), looked at once each time: one its node's
+    /// listener still holds is looked at again the next time, after the run has moved, so the other shells go on
+    /// meanwhile; then each ask the shells made, sent once, in the order they made them.
     fn send(&self, (sim, judge): (&mut Sim<PlatformMachine>, &mut Judge)) -> Result<(), Failure> {
-        while let Some((try_of, node, life, caller)) = self.next_beginning() {
+        let mut looking = std::mem::take(&mut self.book.borrow_mut().held_at_their_nodes);
+        while let Some(beginning) = self.next_beginning() {
+            looking.push(beginning);
+        }
+        for beginning in looking {
+            let (try_of, node, life, caller) = beginning;
             // A try of the install path's caller begins at its node under that caller's mark (decision 207).
             let begun = match self.pass_of(caller) {
-                Some(pass) => sim.with_held_pass(pass, |sim| sim.before_a_request(node, life, judge))?,
-                None => sim.before_a_request(node, life, judge)?,
+                Some(pass) => sim.with_held_pass(pass, |sim| sim.before_a_request(node, life, try_of, judge))?,
+                None => sim.before_a_request(node, life, try_of, judge)?,
             };
-            self.book.borrow_mut().begun.insert(try_of, begun);
+            let mut book = self.book.borrow_mut();
+            match begun {
+                Some(begun) => {
+                    book.begun.insert(try_of, begun);
+                }
+                None => book.held_at_their_nodes.push(beginning),
+            }
         }
         let marks = std::mem::take(&mut self.book.borrow_mut().marks);
         for (on, (key, value)) in marks {
@@ -605,6 +617,9 @@ pub struct Book {
     /// Each try whose shell is to begin, by the front's count of tries, at its node and the life of the node it came to,
     /// in the order they came.
     beginning: Vec<(u64, u64, Option<u64>, u64)>,
+    /// Each try begun whose node's listener held it at the last look, in the order they came, looked at again at the
+    /// next (`Front::send`).
+    held_at_their_nodes: Vec<(u64, u64, Option<u64>, u64)>,
     /// How each try's beginning ended, by the front's count of tries, until its shell takes it.
     begun: BTreeMap<u64, Begun>,
     /// How many nonces each life of each node has made, by the node and its count of processes, as serve's shell counts
