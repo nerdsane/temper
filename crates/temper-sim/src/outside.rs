@@ -200,6 +200,8 @@ struct State {
     late: Option<u64>,
     /// The late answers a receive met still to come, each by the node it went to, when known.
     late_answers: Vec<Option<u64>>,
+    /// The steps that wait their turns of the scheduler and have not ended: while one has, a step is on the wire.
+    waiting_turns: usize,
 }
 
 /// The outside world of one run. A clone is the same world.
@@ -236,6 +238,7 @@ impl Outside {
             handshakes_cut: 0,
             late: None,
             late_answers: vec![],
+            waiting_turns: 0,
         }));
         Self {
             world,
@@ -251,6 +254,11 @@ impl Outside {
             node: Some(node),
             ..self.clone()
         }
+    }
+
+    /// Whether a step of this world is on the wire, waiting its turns of the scheduler (`State::draw`).
+    pub(crate) fn has_a_step_on_the_wire(&self) -> bool {
+        self.state().waiting_turns > 0
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -507,6 +515,24 @@ struct Later<T> {
     waits: usize,
     until: Option<(Outside, u64)>,
     ending: Option<Result<T, NetError>>,
+    /// The world this step waits its turns in, until it ends (`State::waiting_turns`).
+    on_the_wire: Option<Outside>,
+}
+
+impl<T> Later<T> {
+    /// The step is over, as it ends or is dropped: it is no longer on the wire.
+    fn off_the_wire(&mut self) {
+        if let Some(world) = self.on_the_wire.take() {
+            let mut state = world.state();
+            state.waiting_turns = state.waiting_turns.saturating_sub(1);
+        }
+    }
+}
+
+impl<T> Drop for Later<T> {
+    fn drop(&mut self) {
+        self.off_the_wire();
+    }
 }
 
 impl<T: Unpin> Future for Later<T> {
@@ -524,15 +550,27 @@ impl<T: Unpin> Future for Later<T> {
         {
             return Poll::Pending;
         }
+        self.off_the_wire();
         Poll::Ready(self.ending.take().unwrap_or(Err(NetError::Closed)))
     }
 }
 
-fn later<'a, T: Send + Unpin + 'a>(waits: usize, ending: Result<T, NetError>) -> Pending<'a, T> {
+/// A step that ends after `waits` turns of the scheduler, on the wire of `world` until then (`state` is its state).
+fn later<'a, T: Send + Unpin + 'a>(
+    state: &mut State,
+    world: &Outside,
+    waits: usize,
+    ending: Result<T, NetError>,
+) -> Pending<'a, T> {
+    let on_the_wire = (waits > 0).then(|| {
+        state.waiting_turns = state.waiting_turns.saturating_add(1);
+        world.clone()
+    });
     Box::pin(Later {
         waits,
         until: None,
         ending: Some(ending),
+        on_the_wire,
     })
 }
 
@@ -541,6 +579,7 @@ fn at_time<'a, T: Send + Unpin + 'a>(clock: Outside, at: u64, ending: Result<T, 
         waits: 0,
         until: Some((clock, at)),
         ending: Some(ending),
+        on_the_wire: None,
     })
 }
 
@@ -554,7 +593,7 @@ impl Network for Outside {
             state.resolve(host, port)
         };
         state.trace.absorb(&("resolve", host, port, &ending));
-        later(waits, ending)
+        later(&mut state, self, waits, ending)
     }
 
     fn open<'a>(&'a self, address: SocketAddr, _within: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
@@ -585,7 +624,7 @@ impl Network for Outside {
                 stalled: false,
             }))
         };
-        later(waits, ending)
+        later(&mut state, self, waits, ending)
     }
 }
 
@@ -727,14 +766,14 @@ impl Stream for Connection {
             Ok(())
         };
         state.trace.absorb(&("send", self.reached, bytes.len(), &ending));
-        later(waits, ending)
+        later(&mut state, &outside, waits, ending)
     }
 
     fn receive(&mut self, within: Milliseconds) -> Pending<'_, Vec<u8>> {
         let outside = self.outside.clone();
         let mut state = outside.state();
         if self.broken {
-            return later(0, Err(NetError::Closed));
+            return later(&mut state, &outside, 0, Err(NetError::Closed));
         }
         if self.stalled {
             let gives_up_at = state.now_ms.saturating_add(within.0);
@@ -780,7 +819,7 @@ impl Stream for Connection {
             Ok(std::mem::replace(&mut self.outbound, rest))
         };
         state.trace.absorb(&("receive", self.reached, &ending));
-        later(waits, ending)
+        later(&mut state, &outside, waits, ending)
     }
 }
 

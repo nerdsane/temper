@@ -1573,7 +1573,14 @@ pub enum WaitKind {
     Program,
     /// A request its listener holds until its node is ready, given up at its deadline.
     Held,
+    /// A step of the outside world on the wire, waiting its turns of the scheduler: due a turn from now
+    /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the run's, on no node's
+    /// clock, so it names node 0.
+    Wire,
 }
+
+/// How long one turn of the scheduler is on the run's clock while a step of the outside world is on the wire.
+pub const WIRE_TURN_MS: u64 = 1;
 
 /// A clock wait that an ordinary move of the run's clock (`Move::Advance`) went past: the wait was due `left_ms` on its
 /// node's clock and the move went `by_ms`, so the wait ended late with no fault drawn that makes it late.
@@ -4834,6 +4841,18 @@ impl<M: MakesMachine> Sim<M> {
         );
         waits
     }
+    /// A step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), if one is.
+    fn wire_wait(&self) -> Option<(WaitKind, u64, u64)> {
+        let worlds = [
+            self.options.outside.as_ref().map(|work| &work.world),
+            self.options.vault.as_ref().map(|at| &at.world),
+        ];
+        worlds
+            .into_iter()
+            .flatten()
+            .any(outside::Outside::has_a_step_on_the_wire)
+            .then_some((WaitKind::Wire, 0, WIRE_TURN_MS))
+    }
     /// Notes each clock wait but a timer that an ordinary move of `by` goes past: one due sooner than that, or due now
     /// and not ended, which any move passes. A node a fault made late (`woke_late`) has its waits end late by that
     /// fault, so none of its waits is noted; and the time a slow trip owed, which the cluster pays on top of `by`
@@ -4843,6 +4862,7 @@ impl<M: MakesMachine> Sim<M> {
         let waits: Vec<(WaitKind, u64, u64)> = self
             .clock_waits()
             .into_iter()
+            .chain(self.wire_wait())
             .filter(|(kind, node, _)| self.on_time(*node) && *kind != WaitKind::Timer)
             .collect();
         let met = waits.iter().filter(|(_, _, left)| *left > 0).count();
