@@ -10,14 +10,15 @@
 //! blocked and cannot poll a pending vault transfer"). A front's step is therefore a wait only in the transition of the
 //! front's own turn (`Sim::a_fronts_turn`), whose next poll ends it.
 //!
-//! The cluster is production's machine for a transition table on two nodes (the suite's `Things`), with an outside world
-//! (`Options::outside`), under the seed's faults. The front resolves the store's name in that world
-//! (`World::as_the_front`) until a resolution is on the wire (one its first poll leaves pending, which only a step on the
-//! wire does), at most `ASKS` times, and does not poll it again. Its step is the run's, polled by no node, so no fault to a node takes it off the wire. The front
-//! then blocks in a task of the simulator (`Sim::run_task`) until the run's clock has gone `BLOCKED_MS` on: further than
-//! `DRIVE_STEPS` ordinary moves of 1 ms go, each with the most a slow trip adds to it, its own length again. A fault that
-//! takes the task's node down takes the task, and the caller blocks again; each try ends once its tries together have
-//! taken `DRIVE_STEPS` transitions. It holds the run to:
+//! The cluster is production's machine for a transition table on two nodes (the suite's `Things`), with an outside
+//! world (`Options::outside`), under the seed's faults. The front resolves the store's name in that world, beginning
+//! each resolution within its poll (`World::as_the_front`), as a shell begins its steps, until a resolution is on the
+//! wire (one its first poll leaves pending, which only a step on the wire does), at most `ASKS` times, and does not
+//! poll it again. Its step is the run's, polled by no node, so no fault to a node takes it off the wire. The front then
+//! blocks in a task of the simulator (`Sim::run_task`) until the run's clock has gone `BLOCKED_MS` on: further than
+//! `DRIVE_STEPS` ordinary moves of 1 ms go, each with the most a slow trip adds to it, its own length again. A fault
+//! that takes the task's node down takes the task, and the caller blocks again; each try ends once its tries together
+//! have taken `DRIVE_STEPS` transitions. It holds the run to:
 //! - the blocked caller's wait ends within `DRIVE_STEPS` transitions.
 //!
 //! It tested nothing if none of the front's resolutions was on the wire as the caller blocked.
@@ -92,10 +93,12 @@ fn blocked(sim: &mut Sim<ThingsMachine>, (clock, world): (&mut Clock, &Outside),
     };
     let mut on_the_wire = None;
     for _ in 0..ASKS {
-        let mut resolving = world.resolve(STORE_HOST, 443);
-        let first = sim
-            .world()
-            .as_the_front(|| resolving.as_mut().poll(&mut Context::from_waker(Waker::noop())));
+        // The front begins it within its poll, as a shell does: a step is keyed by who polled as it began.
+        let (resolving, first) = sim.world().as_the_front(|| {
+            let mut resolving = world.resolve(STORE_HOST, 443);
+            let first = resolving.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+            (resolving, first)
+        });
         if first.is_pending() {
             on_the_wire = Some(resolving);
             break;
