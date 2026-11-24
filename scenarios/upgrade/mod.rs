@@ -57,7 +57,7 @@ use crate::suite::apps::{self, Place};
 use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::quiet;
-use crate::suite::storm::{Run, Upgraded};
+use crate::suite::storm::{MadeBefore, Run, Upgraded};
 use crate::{Ending, Entry};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
@@ -80,10 +80,13 @@ const SIGNATURE: &str = "sha256=c7bb1edd59cc312ade73d00dd7c1284c262af28121e76bc2
 /// What a start fails for when a fault kept it from its store, and only then (`StartFailure::of_store`).
 const FAULT_REASONS: &[&str] = &["store-cannot-write", "recovery-failed"];
 
+/// An app the freeze's setup installed: its place in each tenant, its name, and each file it was made of, by name.
+type Installed = (usize, &'static str, &'static [(&'static str, &'static str)]);
+
 /// The apps the freeze's setup installed, by their places in each tenant: the storm's six (`APP_NAMES`), then the two
 /// the freeze added, each with the files it was made of at the freeze's build (`ir17/`, as 0bd69c0a28 held them). A
 /// bundle is judged against its own text, so a later change to a suite app's text leaves what the freeze stored as it was.
-const INSTALLED: &[(usize, &str, &[(&str, &str)])] = &[
+const INSTALLED: &[Installed] = &[
     (0, "counter", &[("counter.qnt", include_str!("ir17/counter.qnt"))]),
     (1, "relay", &[("relay.qnt", include_str!("ir17/relay.qnt"))]),
     (
@@ -197,7 +200,7 @@ fn read_the_freeze(text: &str) -> Result<Frozen, String> {
 
 /// A `made` line: the tenant's id, its apps by their places, as `[(0, "<id>"), …]`, and its person, as `Some("<id>")` or
 /// `None`.
-fn made_of(line: &str) -> Option<(String, Vec<(usize, String)>, Option<String>)> {
+fn made_of(line: &str) -> Option<MadeBefore> {
     let (tenant, rest) = line.strip_prefix("made ")?.split_once(' ')?;
     let (listed, person) = rest.strip_prefix('[')?.split_once("] ")?;
     let mut apps = vec![];
@@ -213,7 +216,7 @@ fn made_of(line: &str) -> Option<(String, Vec<(usize, String)>, Option<String>)>
 }
 
 fn hex(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())
