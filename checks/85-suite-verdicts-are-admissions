@@ -17,10 +17,10 @@
 # it says).
 # A change to admission, its tools' lock, the generator or an app that changes what production reads of a record fails
 # here until the held record is what admission journals now, which this leaves under its own target directory and
-# names. So does a change to how a seed runs, its trace, commits, takeovers or the faults it landed: the record's own
-# bounds lines are left free, but the policy sheet repeats them row for row, and every sheet row but the seed tool's is
-# held, since a node hands the sheet over whole. A change only to the seed program's build, which moves its tool line
-# and that line's sheet row alone, does not. An app with a module (the pager) is its spec and
+# names. A change to how a seed runs, its trace, commits, takeovers or the faults it landed, does not: a held record
+# keeps only what admission decides (Rita, 24 Nov 2026, option (b)), so the record's bounds lines of its seeds and the
+# policy sheet's rows that repeat them are left free, as are the seed program's tool line and its sheet row, which
+# its build moves. An app with a module (the pager) is its spec and
 # its module's source, one bundle as an author's tooling writes it (checks/serve-modules/bundle.rs), and what admission
 # compiles of that module, which it writes beside the record as hex and a node loads from there, is held beside the
 # record too, `<name>.artefact`, and must be byte for byte what admission writes of it now. Its module is no sample

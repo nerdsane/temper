@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 81ace4f2ce33abd32178a1319cbc582ccd889db84a4a471d605a3a64addc63fa
+tool seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -34,41 +34,41 @@ bound vacuity: one value tried of each input nothing reads but to copy it where 
 bound vacuity: the actions of Doc: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 128 bytes per state; bounds: 2 records of Doc; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Doc; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: keep (only over the 3 of 3 states it expanded); branches never taken: keep, keep_refused (only over the 3 of 3 states it expanded)
 bound vacuity: the actions of Note: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 128 bytes per state; bounds: 2 records of Note; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Note; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: attach (only over the 3 of 3 states it expanded); branches never taken: attach, attach_refused (only over the 3 of 3 states it expanded)
 bound seeds: seeds bundle 538b67b09a36ec6b2580084a9539a55606c0ed8479c72b5315135a46d8a424a6
-bound seeds: seed 1 passed trace 817421e1194eeb0a commits 62 module calls 0 takeovers 0
-bound seeds: seed 2 passed trace 3ababf6c5da73778 commits 48 module calls 0 takeovers 0
-bound seeds: seed 3 passed trace a21d12417a2abd1c commits 46 module calls 0 takeovers 1
-bound seeds: seed 4 passed trace cdee324a821f428b commits 18 module calls 0 takeovers 1
-bound seeds: seed 5 passed trace b2c39009e3eb9cfd commits 62 module calls 0 takeovers 2
-bound seeds: seed 6 passed trace 44e8b21d46a684fe commits 45 module calls 0 takeovers 4
-bound seeds: seed 7 passed trace 3157fabe355173e2 commits 34 module calls 0 takeovers 1
-bound seeds: seed 8 passed trace 080082be7d983255 commits 25 module calls 0 takeovers 0
-bound seeds: landed CrashRestart 12
-bound seeds: landed CrashInCommit 1
-bound seeds: landed CrashBetweenWrites 9
-bound seeds: landed NodeLost 4
-bound seeds: landed StalledHolder 4
-bound seeds: landed Takeover 9
-bound seeds: landed Partition 705
+bound seeds: seed 1 passed trace 7d94d572ddcd536f commits 63 module calls 0 takeovers 3
+bound seeds: seed 2 passed trace 41e657167f66f27c commits 58 module calls 0 takeovers 16
+bound seeds: seed 3 passed trace e3dba020a0c6de7a commits 78 module calls 0 takeovers 0
+bound seeds: seed 4 passed trace 6ac54129ee6aa0e0 commits 32 module calls 0 takeovers 0
+bound seeds: seed 5 passed trace c2f532b4413433b1 commits 75 module calls 0 takeovers 3
+bound seeds: seed 6 passed trace 0bbe8202d70df74e commits 56 module calls 0 takeovers 0
+bound seeds: seed 7 passed trace 1036ca3737a4d929 commits 49 module calls 0 takeovers 0
+bound seeds: seed 8 passed trace 09cc76aad11a48c9 commits 24 module calls 0 takeovers 0
+bound seeds: landed CrashRestart 15
+bound seeds: landed CrashInCommit 4
+bound seeds: landed CrashBetweenWrites 13
+bound seeds: landed NodeLost 5
+bound seeds: landed StalledHolder 7
+bound seeds: landed Takeover 22
+bound seeds: landed Partition 564
 bound seeds: landed MessageLost 1
-bound seeds: landed MessageDelayed 15
-bound seeds: landed MessageDuplicated 10
-bound seeds: landed MessageReordered 2
-bound seeds: landed StoreReplyLost 20
-bound seeds: landed UploadCorrupted 73
-bound seeds: landed TornWrite 20
-bound seeds: landed LostFsync 10
-bound seeds: landed DiskError 17
-bound seeds: landed DiskFull 22
+bound seeds: landed MessageDelayed 19
+bound seeds: landed MessageDuplicated 17
+bound seeds: landed MessageReordered 6
+bound seeds: landed StoreReplyLost 17
+bound seeds: landed UploadCorrupted 82
+bound seeds: landed TornWrite 21
+bound seeds: landed LostFsync 4
+bound seeds: landed DiskError 13
+bound seeds: landed DiskFull 26
 bound seeds: landed DiskCorrupted 0
-bound seeds: landed ClockSkew 15
-bound seeds: landed AskAnswerLost 0
+bound seeds: landed ClockSkew 10
+bound seeds: landed AskAnswerLost 1
 bound seeds: landed RollingUpgrade 0
-bound seeds: landed StoreRequestTimedOut 69
-bound seeds: landed DiskReadsFail 6
+bound seeds: landed StoreRequestTimedOut 59
+bound seeds: landed DiskReadsFail 7
 bound seeds: landed StoreConflict 0
-bound seeds: landed HandlerStalled 11
-bound seeds: landed SlowStore 0
-bound seeds: landed SlowNetwork 2
+bound seeds: landed HandlerStalled 16
+bound seeds: landed SlowStore 2
+bound seeds: landed SlowNetwork 0
 bound seeds: landed ListingsFail 0
 bound seeds: landed DestinationsSlow 0
 bound seeds: seeds end
@@ -146,7 +146,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 81ace4f2ce33abd32178a1319cbc582ccd889db84a4a471d605a3a64addc63fa |
+sheet | seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -185,41 +185,41 @@ sheet | vacuity: one value tried of each input nothing reads but to copy it wher
 sheet | vacuity: the actions of Doc: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 128 bytes per state; bounds: 2 records of Doc; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Doc; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: keep (only over the 3 of 3 states it expanded); branches never taken: keep, keep_refused (only over the 3 of 3 states it expanded) |
 sheet | vacuity: the actions of Note: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 128 bytes per state; bounds: 2 records of Note; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Note; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: attach (only over the 3 of 3 states it expanded); branches never taken: attach, attach_refused (only over the 3 of 3 states it expanded) |
 sheet | seeds: seeds bundle 538b67b09a36ec6b2580084a9539a55606c0ed8479c72b5315135a46d8a424a6 |
-sheet | seeds: seed 1 passed trace 817421e1194eeb0a commits 62 module calls 0 takeovers 0 |
-sheet | seeds: seed 2 passed trace 3ababf6c5da73778 commits 48 module calls 0 takeovers 0 |
-sheet | seeds: seed 3 passed trace a21d12417a2abd1c commits 46 module calls 0 takeovers 1 |
-sheet | seeds: seed 4 passed trace cdee324a821f428b commits 18 module calls 0 takeovers 1 |
-sheet | seeds: seed 5 passed trace b2c39009e3eb9cfd commits 62 module calls 0 takeovers 2 |
-sheet | seeds: seed 6 passed trace 44e8b21d46a684fe commits 45 module calls 0 takeovers 4 |
-sheet | seeds: seed 7 passed trace 3157fabe355173e2 commits 34 module calls 0 takeovers 1 |
-sheet | seeds: seed 8 passed trace 080082be7d983255 commits 25 module calls 0 takeovers 0 |
-sheet | seeds: landed CrashRestart 12 |
-sheet | seeds: landed CrashInCommit 1 |
-sheet | seeds: landed CrashBetweenWrites 9 |
-sheet | seeds: landed NodeLost 4 |
-sheet | seeds: landed StalledHolder 4 |
-sheet | seeds: landed Takeover 9 |
-sheet | seeds: landed Partition 705 |
+sheet | seeds: seed 1 passed trace 7d94d572ddcd536f commits 63 module calls 0 takeovers 3 |
+sheet | seeds: seed 2 passed trace 41e657167f66f27c commits 58 module calls 0 takeovers 16 |
+sheet | seeds: seed 3 passed trace e3dba020a0c6de7a commits 78 module calls 0 takeovers 0 |
+sheet | seeds: seed 4 passed trace 6ac54129ee6aa0e0 commits 32 module calls 0 takeovers 0 |
+sheet | seeds: seed 5 passed trace c2f532b4413433b1 commits 75 module calls 0 takeovers 3 |
+sheet | seeds: seed 6 passed trace 0bbe8202d70df74e commits 56 module calls 0 takeovers 0 |
+sheet | seeds: seed 7 passed trace 1036ca3737a4d929 commits 49 module calls 0 takeovers 0 |
+sheet | seeds: seed 8 passed trace 09cc76aad11a48c9 commits 24 module calls 0 takeovers 0 |
+sheet | seeds: landed CrashRestart 15 |
+sheet | seeds: landed CrashInCommit 4 |
+sheet | seeds: landed CrashBetweenWrites 13 |
+sheet | seeds: landed NodeLost 5 |
+sheet | seeds: landed StalledHolder 7 |
+sheet | seeds: landed Takeover 22 |
+sheet | seeds: landed Partition 564 |
 sheet | seeds: landed MessageLost 1 |
-sheet | seeds: landed MessageDelayed 15 |
-sheet | seeds: landed MessageDuplicated 10 |
-sheet | seeds: landed MessageReordered 2 |
-sheet | seeds: landed StoreReplyLost 20 |
-sheet | seeds: landed UploadCorrupted 73 |
-sheet | seeds: landed TornWrite 20 |
-sheet | seeds: landed LostFsync 10 |
-sheet | seeds: landed DiskError 17 |
-sheet | seeds: landed DiskFull 22 |
+sheet | seeds: landed MessageDelayed 19 |
+sheet | seeds: landed MessageDuplicated 17 |
+sheet | seeds: landed MessageReordered 6 |
+sheet | seeds: landed StoreReplyLost 17 |
+sheet | seeds: landed UploadCorrupted 82 |
+sheet | seeds: landed TornWrite 21 |
+sheet | seeds: landed LostFsync 4 |
+sheet | seeds: landed DiskError 13 |
+sheet | seeds: landed DiskFull 26 |
 sheet | seeds: landed DiskCorrupted 0 |
-sheet | seeds: landed ClockSkew 15 |
-sheet | seeds: landed AskAnswerLost 0 |
+sheet | seeds: landed ClockSkew 10 |
+sheet | seeds: landed AskAnswerLost 1 |
 sheet | seeds: landed RollingUpgrade 0 |
-sheet | seeds: landed StoreRequestTimedOut 69 |
-sheet | seeds: landed DiskReadsFail 6 |
+sheet | seeds: landed StoreRequestTimedOut 59 |
+sheet | seeds: landed DiskReadsFail 7 |
 sheet | seeds: landed StoreConflict 0 |
-sheet | seeds: landed HandlerStalled 11 |
-sheet | seeds: landed SlowStore 0 |
-sheet | seeds: landed SlowNetwork 2 |
+sheet | seeds: landed HandlerStalled 16 |
+sheet | seeds: landed SlowStore 2 |
+sheet | seeds: landed SlowNetwork 0 |
 sheet | seeds: landed ListingsFail 0 |
 sheet | seeds: landed DestinationsSlow 0 |
 sheet | seeds: seeds end |
