@@ -1574,8 +1574,8 @@ pub enum WaitKind {
     /// A request its listener holds until its node is ready, given up at its deadline.
     Held,
     /// A step of the outside world on the wire, waiting its turns of the scheduler: due a turn from now
-    /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the run's, on no node's
-    /// clock, so it names node 0.
+    /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the node's whose turns poll
+    /// it, so a paused node's step holds no one's clock; one no node's turns poll is the run's, and names node 0.
     Wire,
 }
 
@@ -4840,20 +4840,27 @@ impl<M: MakesMachine> Sim<M> {
                 .filter(|(node, _)| up.contains(node))
                 .map(|(node, until)| (WaitKind::Held, node, left(node, until))),
         );
-        waits.extend(self.wire_wait());
+        waits.extend(self.wire_waits());
         waits
     }
-    /// A step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), if one is.
-    fn wire_wait(&self) -> Option<(WaitKind, u64, u64)> {
+    /// Each up node with a step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), and the
+    /// run's own (node 0) if a step no node's turns poll is.
+    fn wire_waits(&self) -> Vec<(WaitKind, u64, u64)> {
         let worlds = [
             self.options.outside.as_ref().map(|work| &work.world),
             self.options.vault.as_ref().map(|at| &at.world),
         ];
-        worlds
+        let on_the_wire: BTreeSet<Option<u64>> = worlds
             .into_iter()
             .flatten()
-            .any(outside::Outside::has_a_step_on_the_wire)
-            .then_some((WaitKind::Wire, 0, WIRE_TURN_MS))
+            .flat_map(outside::Outside::on_the_wire)
+            .collect();
+        let up = self.up();
+        on_the_wire
+            .into_iter()
+            .filter(|node| node.is_none_or(|node| up.contains(&node)))
+            .map(|node| (WaitKind::Wire, node.unwrap_or(0), WIRE_TURN_MS))
+            .collect()
     }
     /// Notes each clock wait but a timer that an ordinary move of `by` goes past: one due sooner than that, or due now
     /// and not ended, which any move passes. A node a fault made late (`woke_late`) has its waits end late by that
