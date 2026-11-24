@@ -110,8 +110,9 @@ pub struct Watching {
     rules_read_the_clock: bool,
     /// The actions an input key of which the kernel stamps with the commit's time. A refusal's records are compared at a
     /// time at or before the kernel's, which the seed check never hears, so what reads the stamped time can't be asked
-    /// of the step: its guard, and an import's order check, a bad input its schema passes. Its schema reads no time, so
-    /// a refusal by it is compared as any other (review rv-8f26784eaf3cd2b90c9999587e819138f2429e7d).
+    /// of the step: its guard, and the pairs of an import's order check that read a stamped time. Its schema reads no
+    /// time, and neither does a pair of two times its caller gives, so a refusal by either is compared as any other
+    /// (review rv-8f26784eaf3cd2b90c9999587e819138f2429e7d).
     stamped: BTreeSet<Name>,
     /// What a client may name, which only a commit says.
     records_seen: RecordsSeen,
