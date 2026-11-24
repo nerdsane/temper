@@ -182,7 +182,7 @@ struct Oracle {
 /// Where an oracle's replies come from: the oracles themselves, through this program's own client, or a journal's
 /// answers, in their order, which a replay holds to.
 enum Replies {
-    Asked(Client),
+    Asked(Box<Client>),
     Journaled(VecDeque<Json>),
 }
 
@@ -1025,7 +1025,7 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
             let trusted = pem
                 .and_then(|pem| Authorities::from_pem(&pem).ok())
                 .unwrap_or_else(Authorities::none);
-            Replies::Asked(Client::on_this_host(&trusted, &OutsideConnections::default()))
+            Replies::Asked(Box::new(Client::on_this_host(&trusted, &OutsideConnections::default())))
         }
     };
     Ok(Oracles {
