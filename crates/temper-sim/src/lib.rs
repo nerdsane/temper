@@ -1575,7 +1575,8 @@ pub enum WaitKind {
     Held,
     /// A step of the outside world on the wire, waiting its turns of the scheduler: due a turn from now
     /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the node's whose turns poll
-    /// it, so a paused node's step holds no one's clock; one no node's turns poll is the run's, and names node 0.
+    /// it, so a paused node's step holds no one's clock; one no node's turns poll is the run's, and names node 0, and
+    /// so is one a front polls, but only in the transition of the front's own turn, its next poll's (`wire_waits`).
     Wire,
 }
 
@@ -1664,6 +1665,13 @@ pub struct GrantsHeard {
     pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
+    /// A front polls its callers' work now, or has stopped (`Outside::fronts_polling`): what that work begins in the run's
+    /// outside world waits the front's turns.
+    pub fn fronts_polling(&self, polling: bool) {
+        for world in [self.outside, self.vault.map(|at| &at.world)].into_iter().flatten() {
+            world.fronts_polling(polling);
+        }
+    }
     /// Each clock wait an ordinary move of the run's clock went past, in the order passed ([`PassedWait`]).
     #[must_use]
     pub const fn passed_waits(&self) -> &[PassedWait] {
@@ -2329,6 +2337,8 @@ pub struct Sim<M: MakesMachine> {
     held_requests: Vec<HeldRequest>,
     /// The node a scenario's own caller is held at now, and until when on its clock, so that time moves to then.
     caller_held: Option<(u64, u64)>,
+    /// A front's turn is under way (`Sim::a_fronts_turn`), so the steps its callers' work has on the wire are a wait.
+    in_a_fronts_turn: bool,
     /// A node's program's turn is going, so what it does brings no other.
     in_start_turn: bool,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
@@ -2702,6 +2712,7 @@ impl<M: MakesMachine> Sim<M> {
             booted_on: BTreeMap::new(),
             held_requests: vec![],
             caller_held: None,
+            in_a_fronts_turn: false,
             in_start_turn: false,
             bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
@@ -2992,6 +3003,15 @@ impl<M: MakesMachine> Sim<M> {
             self.scheduled_step(scenario)?;
         }
         Ok(())
+    }
+
+    /// One turn of a front's: the run takes one transition of the seed's schedule, as `run_for(1, ..)` does, and a step
+    /// of the outside world the front polls is a clock wait in it, due the front's next turn (`wire_waits`).
+    pub fn a_fronts_turn(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
+        self.in_a_fronts_turn = true;
+        let went = self.run_for(1, scenario);
+        self.in_a_fronts_turn = false;
+        went
     }
 
     /// One transition of the seed's schedule, faults included.
@@ -4844,17 +4864,23 @@ impl<M: MakesMachine> Sim<M> {
         waits
     }
     /// Each up node with a step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), and the
-    /// run's own (node 0) if a step no node's turns poll is.
+    /// run's own (node 0) if a step no node's turns poll is. A step a front polls is due the front's next turn, which
+    /// comes after the transition of the front's own turn (`Sim::a_fronts_turn`): it is the run's then, and no wait
+    /// while the run takes steps for a caller the front is blocked on (`Sim::send`, `Sim::call`, a request's beginning),
+    /// since no front polls it until that call returns.
     fn wire_waits(&self) -> Vec<(WaitKind, u64, u64)> {
         let worlds = [
             self.options.outside.as_ref().map(|work| &work.world),
             self.options.vault.as_ref().map(|at| &at.world),
         ];
-        let on_the_wire: BTreeSet<Option<u64>> = worlds
+        let mut on_the_wire: BTreeSet<Option<u64>> = worlds
             .into_iter()
             .flatten()
             .flat_map(outside::Outside::on_the_wire)
             .collect();
+        if self.in_a_fronts_turn && worlds.into_iter().flatten().any(outside::Outside::on_a_fronts_wire) {
+            on_the_wire.insert(None);
+        }
         let up = self.up();
         on_the_wire
             .into_iter()

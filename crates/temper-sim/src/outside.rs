@@ -203,6 +203,11 @@ struct State {
     /// The steps that wait their turns of the scheduler and have not ended, by the node whose turns poll them: while one
     /// has, a step is on the wire.
     waiting_turns: BTreeMap<Option<u64>, usize>,
+    /// The steps the run's fronts poll that wait their turns and have not ended: a front polls its callers' work
+    /// between the run's transitions, not in them, so a step it began waits for the front's next turn.
+    fronts_turns: usize,
+    /// A front is polling its callers' work now (`Outside::fronts_polling`): a step begun meanwhile is the front's.
+    fronts_polling: bool,
 }
 
 /// The outside world of one run. A clone is the same world.
@@ -243,6 +248,8 @@ impl Outside {
             late: None,
             late_answers: vec![],
             waiting_turns: BTreeMap::new(),
+            fronts_turns: 0,
+            fronts_polling: false,
         }));
         Self {
             world,
@@ -282,6 +289,17 @@ impl Outside {
             .filter(|(_, steps)| **steps > 0)
             .map(|(node, _)| *node)
             .collect()
+    }
+
+    /// Whether a step of this world the run's fronts poll is on the wire, waiting the front's next turn.
+    pub(crate) fn on_a_fronts_wire(&self) -> bool {
+        self.state().fronts_turns > 0
+    }
+
+    /// A front polls its callers' work now, or has stopped: a step begun while it does is the front's, and waits for the
+    /// front's turns, not a node's.
+    pub fn fronts_polling(&self, polling: bool) {
+        self.state().fronts_polling = polling;
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -538,16 +556,19 @@ struct Later<T> {
     waits: usize,
     until: Option<(Outside, u64)>,
     ending: Option<Result<T, NetError>>,
-    /// The world this step waits its turns in, until it ends (`State::waiting_turns`).
-    on_the_wire: Option<Outside>,
+    /// The world this step waits its turns in, until it ends (`State::waiting_turns`), and whether a front polls it
+    /// (`State::fronts_turns`).
+    on_the_wire: Option<(Outside, bool)>,
 }
 
 impl<T> Later<T> {
     /// The step is over, as it ends or is dropped: it is no longer on the wire.
     fn off_the_wire(&mut self) {
-        if let Some(world) = self.on_the_wire.take() {
+        if let Some((world, fronts)) = self.on_the_wire.take() {
             let mut state = world.state();
-            if let Some(steps) = state.waiting_turns.get_mut(&world.polled_by) {
+            if fronts {
+                state.fronts_turns = state.fronts_turns.saturating_sub(1);
+            } else if let Some(steps) = state.waiting_turns.get_mut(&world.polled_by) {
                 *steps = steps.saturating_sub(1);
             }
         }
@@ -588,9 +609,14 @@ fn later<'a, T: Send + Unpin + 'a>(
     ending: Result<T, NetError>,
 ) -> Pending<'a, T> {
     let on_the_wire = (waits > 0).then(|| {
-        let steps = state.waiting_turns.entry(world.polled_by).or_default();
-        *steps = steps.saturating_add(1);
-        world.clone()
+        let fronts = state.fronts_polling;
+        if fronts {
+            state.fronts_turns = state.fronts_turns.saturating_add(1);
+        } else {
+            let steps = state.waiting_turns.entry(world.polled_by).or_default();
+            *steps = steps.saturating_add(1);
+        }
+        (world.clone(), fronts)
     });
     Box::pin(Later {
         waits,
