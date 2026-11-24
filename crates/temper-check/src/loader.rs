@@ -13,14 +13,10 @@ use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 const QUINT_SKIN: &str = ".qnt";
 const MODULE_SOURCE: &str = ".rs";
 pub const PARENT: &str = "parent";
-pub const REPLACED: &str = "parent/";
+pub use temper_ir::bundle::{REPLACED, of_the_replaced};
 
 pub fn is_the_parent(path: &str) -> bool {
     path == PARENT
-}
-
-pub fn of_the_replaced(path: &str) -> Option<&str> {
-    path.strip_prefix(REPLACED)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

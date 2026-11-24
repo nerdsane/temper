@@ -94,9 +94,11 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     bundle_hash_under(crate::encoding::IR_VERSION, bundle)
 }
 
-/// A bundle's content hash as a release at this encoding version took it.
+/// A bundle's content hash as a release at this encoding version took it. It is the bundle's alone: files given beside
+/// it under `parent/`, as the version it replaces, are admission's evidence and no part of it (`crate::bundle::split`),
+/// so the hash admission keys its verdict by and the one a node finds it under are one hash, however it was given.
 pub fn bundle_hash_under(version: crate::encoding::IrVersion, bundle: &[u8]) -> String {
-    sha256(crate::encoding::bytes_under(version, &bundle.to_vec()).as_slice()).hex()
+    sha256(crate::encoding::bytes_under(version, &crate::bundle::split(bundle).bundle).as_slice()).hex()
 }
 
 /// HMAC's pads (RFC 2104): each byte of the key's block is XORed with the first before the inner hash, the second
