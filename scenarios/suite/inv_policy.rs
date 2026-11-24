@@ -281,6 +281,74 @@ const COUNTER: Table = Table {
     ],
 };
 
+/// The cards brought in from a V1 app's moves.
+const CARRIED_MOVES: &[&str] = &["bring_in", "finish", "late"];
+/// The cards' one statement of moves, in `apps/carried.qnt`'s module `carried` (its second is of reads).
+const CARRIED_STATEMENT: &str =
+    "carried's first statement: Permit CallerPerson MovesOf Card [bring_in, finish, late] when Always";
+
+/// The cards a V1 app's records come in as (`apps/carried.qnt`), which only scenarios/migrate installs.
+const CARRIED: Table = Table {
+    name: "carried",
+    loaded: apps::carried,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: CARRIED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: CARRIED_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: CARRIED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: CARRIED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: CARRIED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: CARRIED_MOVES,
+            record: "Card",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: CARRIED_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("bring_in", "A card comes in open or done."),
+        ("late", "A card goes late only by its timer."),
+    ],
+};
+
 /// The guarded counter's moves a person's kind decides alone: its stop takes the role `stopper`, which is a grant.
 const GUARDED_MOVES: &[&str] = &["start", "bump"];
 const GUARDED_STOP: &[&str] = &["stop"];
@@ -1217,8 +1285,8 @@ const FILER: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 9] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER,
+const TABLES: [&Table; 10] = [
+    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED,
 ];
 
 /// A table, with the bundle the storm loads it as.

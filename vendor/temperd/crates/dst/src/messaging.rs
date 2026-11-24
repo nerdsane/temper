@@ -411,6 +411,7 @@ impl<A: SimActor> Cluster<A> {
             body: A::program_body(id, program),
             limit_ms: None,
             may_wait_for_room: true,
+            known_owner: None,
         };
         let Runner::Router(router) = &mut h.node else {
             return Err("this node runs no router".into());

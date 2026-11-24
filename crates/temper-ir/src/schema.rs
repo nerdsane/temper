@@ -137,6 +137,9 @@ pub enum InputRefusalReason {
     NoServerValue,
     /// Its value is nested past the limit.
     Limit(LimitReached),
+    /// An import's time that V1 could not have kept: its first move after its entry into its status, its entry after
+    /// its last move, or its last move after the move bringing it in (S-EVOLVE-05).
+    OutOfOrder,
 }
 
 /*~ } ~*/

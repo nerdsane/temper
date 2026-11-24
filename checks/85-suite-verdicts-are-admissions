@@ -43,7 +43,7 @@ dir=scenarios/suite/apps
 # the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the two versions of the approver
 # scenario's own app (scenarios/lists/approver.rs), by the name its held record goes by, its author's file and its
 # modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"

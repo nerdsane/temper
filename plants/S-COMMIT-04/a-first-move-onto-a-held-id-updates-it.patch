@@ -5,7 +5,7 @@ why: S-COMMIT-04: SPEC says a move under an initial action onto an id a record a
 
 --- a/crates/temper-step/src/interpret.rs
 +++ b/crates/temper-step/src/interpret.rs
-@@ -2993,11 +2993,9 @@
+@@ -3076,11 +3076,9 @@ pub fn transition<S: ValueSide>(
      let this = match &action.sources {
          Sources::Absent => {
              let absent = side.not(&exists)?;

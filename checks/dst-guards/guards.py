@@ -149,6 +149,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The refused admission's (task t-v2-verdict-store, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 (f"{SUITE}/verdict_end.rs", "run_of"),
+                                                # The V1 import's (S-EVOLVE-05, task t-v2-imported-times).
+                                                ("scenarios/migrate/imports.rs",
+                                                 "a_v1_record_comes_in_once_with_its_own_times"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),

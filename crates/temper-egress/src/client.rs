@@ -379,7 +379,9 @@ impl Client {
                     .and_then(|guard| guard.time_provider.current_time())
                     .ok_or(malformed("the clock a signed request is made at"))?;
                 let target = (request.target.authority(), request.target.path_and_query());
-                let signed = keys.headers(request.method, (&target.0, target.1), request.body, now.as_secs());
+                let signed = keys
+                    .headers(request.method, (&target.0, target.1), request.body, now.as_secs())
+                    .ok_or(malformed("the clock a signed request is made at"))?;
                 let mut headers = request.headers.to_vec();
                 headers.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
                 head_of(&Request {
