@@ -17,7 +17,7 @@ use temper_check::vacuity::inputs_nothing_reads;
 use temper_ir::kinds::App;
 use temper_ir::kinds::expr::{BinaryOp, BindOp, Expr, ManyOp, UnaryOp};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
-use temper_ir::values::Name;
+use temper_ir::values::{Name, Value};
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
 use temper_step::interpret::reads_and_writes::Reads;
 
@@ -103,9 +103,11 @@ fn main() -> ExitCode {
     match vacuity_of(&fold_app) {
         Ok(lines) => {
             let joined = lines.join("\n");
-            let one_value_line = lines
-                .iter()
-                .any(|line| line.contains("one value tried") && line.contains("bytes of report") && line.contains("digest of report"));
+            let one_value_line = lines.iter().any(|line| {
+                line.contains("one value tried")
+                    && line.contains("bytes of report")
+                    && line.contains("digest of report")
+            });
             check(
                 "fold-unread vacuity_of reports one-value treatment and all actions enabled",
                 one_value_line && lines.iter().any(|line| line.contains("each of 4 actions is enabled")),
@@ -165,6 +167,81 @@ fn main() -> ExitCode {
         format!("got {unknown_reads:?}"),
     );
 
+    // (d) keys() of a map keyed by a row MUST stay bound_whole = true, while keys() of a plain map stays plain.
+    let row_keyed_map = Expr::Bind {
+        op: BindOp::Exists,
+        over: Box::new(Expr::Unary(
+            UnaryOp::Keys,
+            Box::new(Expr::MakeMap(vec![(Expr::This, Expr::Literal(Value::Bool(true)))])),
+        )),
+        bound: name("r"),
+        body: Box::new(Expr::Binary(
+            BinaryOp::Equal,
+            Box::new(Expr::Bound(name("r"))),
+            Box::new(Expr::Bound(name("r"))),
+        )),
+    };
+    let row_key_reads = Reads::of([&row_keyed_map]);
+    check(
+        "keys() of row-keyed map stays bound_whole",
+        row_key_reads.bound_whole,
+        format!("got {row_key_reads:?}"),
+    );
+
+    let plain_keyed_map = Expr::Bind {
+        op: BindOp::Exists,
+        over: Box::new(Expr::Unary(
+            UnaryOp::Keys,
+            Box::new(Expr::MakeMap(vec![(
+                Expr::Literal(Value::Bool(true)),
+                Expr::Literal(Value::Bool(false)),
+            )])),
+        )),
+        bound: name("k"),
+        body: Box::new(Expr::Binary(
+            BinaryOp::Equal,
+            Box::new(Expr::Bound(name("k"))),
+            Box::new(Expr::Literal(Value::Bool(true))),
+        )),
+    };
+    let plain_key_reads = Reads::of([&plain_keyed_map]);
+    check(
+        "keys() of plain-keyed map is not bound_whole",
+        !plain_key_reads.bound_whole,
+        format!("got {plain_key_reads:?}"),
+    );
+
+    // 1b. P1 soundness: an input computed with in a set (e.g. `share: t.total / i.parts` where nothing reads `share`)
+    // must NOT be treated as copy-only, or one-value (0) would divide by zero and falsely refuse `split` as NeverEnabled.
+    let split_app = match load_qnt("checks/vacuity-bound/split-unread.qnt") {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("vacuity-bound: {err}");
+            return ExitCode::from(2);
+        }
+    };
+    let split_unread = inputs_nothing_reads(&split_app);
+    check(
+        "split-unread does not treat computed-with input parts as copy-only",
+        !split_unread.contains(&(name("Pool"), name("split"), name("parts"))),
+        format!("got {split_unread:?}"),
+    );
+    match vacuity_of(&split_app) {
+        Ok(lines) => {
+            let joined = lines.join("\n");
+            check(
+                "split-unread vacuity_of admits Pool.split as enabled",
+                lines.iter().any(|line| line.contains("each of 4 actions is enabled")),
+                joined,
+            );
+        }
+        Err(err) => check(
+            "split-unread vacuity_of admits Pool.split as enabled",
+            false,
+            format!("{err:?}"),
+        ),
+    }
+
     // 2. Defect 2: one over-budget action in a group must not hide vacuity of small actions in the same group.
     let group_app = match load_qnt("checks/vacuity-bound/group-past-budget.qnt") {
         Ok(app) => app,
@@ -217,9 +294,5 @@ fn main() -> ExitCode {
         Err(err) => check("read-inputs vacuity_of succeeds", false, format!("{err:?}")),
     }
 
-    if broken {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    if broken { ExitCode::FAILURE } else { ExitCode::SUCCESS }
 }
