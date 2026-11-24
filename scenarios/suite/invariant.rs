@@ -1070,6 +1070,9 @@ pub struct Snapshot {
     nothing_asked: Option<NothingAsked>,
     /// Each node, up or not, and each actor it can name whose last copy there is gone for good (`Sees::let_go_for_good`).
     let_go_for_good: BTreeSet<(u64, String)>,
+    /// How many clock waits, of any kind but a timer, the run's ordinary moves of its clock met not yet due, and the first
+    /// such wait one of them went past, in words (`World::waits_met`, `World::passed_waits`).
+    clock_waits: (u64, Option<String>),
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
     pub transition: usize,
@@ -1178,6 +1181,15 @@ impl Snapshot {
             wall_ms: seen.wall_ms(),
             nothing_asked: None,
             let_go_for_good,
+            clock_waits: (
+                seen.world.waits_met(),
+                seen.world.passed_waits().first().map(|passed| {
+                    format!(
+                        "an ordinary move of the clock went {} ms at transition {}, past node {}'s {:?} wait, due in {} ms",
+                        passed.by_ms, passed.transition, passed.node, passed.kind, passed.left_ms
+                    )
+                }),
+            ),
             seed,
             transition,
             trace,
@@ -1189,6 +1201,13 @@ impl Snapshot {
     pub const fn after_nothing_asked(mut self, nothing_asked: Option<NothingAsked>) -> Self {
         self.nothing_asked = nothing_asked;
         self
+    }
+
+    /// How many clock waits, of any kind but a timer, the run's ordinary moves of its clock met not yet due, and the first
+    /// such wait one of them went past, if any, in words.
+    #[must_use]
+    pub fn clock_waits(&self) -> (u64, Option<&str>) {
+        (self.clock_waits.0, self.clock_waits.1.as_deref())
     }
 
     /// How the quiet phase's pass with nothing asking went, if it ran.

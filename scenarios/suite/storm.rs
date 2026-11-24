@@ -546,6 +546,12 @@ const COMMITS_READS: u32 = 4_000;
 const COMMITS_FAMILIES: [u32; 12] = [1, 1, 1, 2, 1, 1, 1, 1, 2, 1, 1, 1];
 
 impl Storm {
+    /// The same storm, judged by these invariants and end looks.
+    #[must_use]
+    pub const fn judged_by(self, judges: fn() -> Vec<Box<dyn Invariant>>) -> Self {
+        Self { judges, ..self }
+    }
+
     /// Whether its tenants install this app, by its place among `APP_NAMES` (a written schedule's own app, past them, is
     /// the schedule's to install).
     fn installs(&self, app: usize) -> bool {

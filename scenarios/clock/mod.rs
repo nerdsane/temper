@@ -12,20 +12,18 @@
 //!
 //! The suite's cluster goes through a storm of tenants and sign-ins under the seed's faults
 //! (`storm::TENANTS_AND_SIGN_IN`), and then its quiet phase: its nodes restart and their programs sleep in their
-//! starts, requests wait at a starting node's listener, and asks wait for their ends. No ordinary move of the clock
-//! (`Move::Advance`) may go past a node's clock wait (`World::passed_waits`), and a run whose ordinary moves met
-//! no such wait tested nothing. The ticks a drive takes (`Sim::pass`) are not ordinary moves, and this does not judge
-//! them.
+//! starts, requests wait at a starting node's listener, and asks wait for their ends. The storm runs as every storm does,
+//! from the suite's entry (`suite::a_storm`, decision 207), judged by every invariant and, at its end, by this one look
+//! over the run's snapshot: no ordinary move of the clock (`Move::Advance`) may have gone past a node's clock wait
+//! (`World::passed_waits`), and a run whose ordinary moves met no such wait tested nothing. The ticks a drive takes
+//! (`Sim::pass`) are not ordinary moves, and this does not judge them.
 //!
 //! check = "a_clock_wait_ends_when_it_is_due"
 //! covers = ["C-09"]
 //! route = "dst"
 
-use crate::lists::failure_of;
-use crate::suite::quiet;
-use crate::suite::storm::{self, Run};
+use crate::suite::{self, clock_waits};
 use crate::{Ending, Entry};
-use temper_sim::Failure;
 
 pub const SCENARIOS: &[Entry] = &[Entry {
     name: "a_clock_wait_ends_when_it_is_due",
@@ -33,33 +31,5 @@ pub const SCENARIOS: &[Entry] = &[Entry {
 }];
 
 pub fn a_clock_wait_ends_when_it_is_due(seed: u64) -> Ending {
-    let mut run = match Run::start_for_the_storm(seed, &storm::TENANTS_AND_SIGN_IN) {
-        Ok(run) => run,
-        Err(ending) => return ending,
-    };
-    let judged = run
-        .storm()
-        .and_then(|()| quiet::settle(&mut run))
-        .and_then(|()| on_time(&run));
-    run.ended(judged.err())
-}
-
-fn on_time(run: &Run) -> Result<(), Failure> {
-    let world = run.sim.world();
-    let Some(passed) = world.passed_waits().first().copied() else {
-        if world.waits_met() == 0 {
-            return Err(failure_of(
-                run,
-                "nothing tested: no ordinary move of the clock met a node's clock wait".to_owned(),
-            ));
-        }
-        return Ok(());
-    };
-    Err(failure_of(
-        run,
-        format!(
-            "an ordinary move of the clock went {} ms at transition {}, past node {}'s {:?} wait, due in {} ms",
-            passed.by_ms, passed.transition, passed.node, passed.kind, passed.left_ms
-        ),
-    ))
+    suite::a_storm(seed, &clock_waits::CLOCK_WAITS)
 }
