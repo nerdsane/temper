@@ -5,8 +5,9 @@
 # temper-sim-app takes (docs/app-sim/README.md): its grants are given through the node's grant routes, then each move is
 # sent as the principal it names, in its order, and once the node has settled every record a move names is read back,
 # as the principal of the first move that names it.
-# A principal with a `client_id` is an agent acting for its subject, signed in under a second binding of the same issuer
-# that signs no people in and lists every `agent_kind` the request names, so its person is the one the subject is.
+# A principal with a `client_id` is an agent acting for its subject, signed in under a binding of its issuer (the site's,
+# or the one its `issuer` names) that signs no people in and lists every `agent_kind` the request names for it. Its person
+# is that issuer's subject, so an agent under an issuer of its own acts for a person no grant names.
 # <run directory>/out/answers.jsonl holds each move's answer, `{"code":<http status>,"said":<body>}`, and
 # out/records.jsonl each record as `{"record":"<Type>('<id>')","code":<http status>,"said":<body>}`. A bundle with a
 # `.stand-in` file beside it is admitted with that list of module hashes as the operator's stand-in passes (decision 143
@@ -26,24 +27,33 @@ chmod 700 "$keys"
 pid=
 # The request's fields, read once: who the moves run as, the grants, and the moves as lines.
 python3 -I - "$request" "$base/out" <<'EOF' || exit 2
-import json, sys
+import hashlib, json, sys
 request = json.load(open(sys.argv[1]))
 out = sys.argv[2]
-# Who calls: a name for each principal's token, then its subject, client id and agent kind, "-" for none.
+# Who calls: a name for each principal's token, then its subject, client id, agent kind and issuer, "-" for none (the
+# site's). An issuer is named in the token's name by a digest, since it is a URL.
 def caller(principal):
-    client, kind = principal.get("client_id", "-"), principal.get("agent_kind", "-")
+    client, kind, issuer = (principal.get(k, "-") for k in ("client_id", "agent_kind", "issuer"))
     name = principal["subject"] if client == "-" else "+".join((principal["subject"], client, kind))
-    return name, (name, principal["subject"], client, kind)
+    if issuer != "-":
+        name += "@" + hashlib.sha256(issuer.encode()).hexdigest()[:12]
+    return name, (name, principal["subject"], client, kind, issuer)
 people = {caller({"subject": "subject-ann"})[1]}
 for grant in request.get("grants", []):
     people.add(caller({"subject": grant["subject"]})[1])
 for move in request["moves"]:
     people.add(caller(move["principal"])[1])
 open(out + "/people", "w").write("".join(" ".join(p) + "\n" for p in sorted(people)))
-kinds = sorted({p[3] for p in people if p[3] != "-"})
-# The agents' binding, if any agent calls: its marks, with the kinds it lists when there are some.
-if any(p[2] != "-" for p in people):
-    open(out + "/agent-binding", "w").write('"signs_people_in":false' + (',"agent_kinds":' + json.dumps(kinds) if kinds else ""))
+# Each issuer's bindings beyond the site's for people: one that signs people in for an issuer of its own a person calls
+# under, and one for the agents an issuer signs, signing no people in and listing every kind they name.
+bindings = set()
+for _, _, client, _, issuer in people:
+    if client == "-" and issuer != "-":
+        bindings.add((issuer, "records", '"signs_people_in":true'))
+for issuer in sorted({p[4] for p in people if p[2] != "-"}):
+    kinds = sorted({p[3] for p in people if p[2] != "-" and p[4] == issuer and p[3] != "-"})
+    bindings.add((issuer, "agents", '"signs_people_in":false' + (',"agent_kinds":' + json.dumps(kinds) if kinds else "")))
+open(out + "/bindings", "w").write("".join("%s %s %s\n" % b for b in sorted(bindings)))
 with open(out + "/grants", "w") as f:
     for grant in request.get("grants", []):
         f.write("%s %s\n" % (grant["subject"], grant["role"]))
@@ -69,11 +79,12 @@ read -r sx sy < <($token key "$keys/site.pem")
 operator=https://operator.first-run.invalid/ site=https://site.first-run.invalid/
 printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
-while read -r who subject client kind; do
+while read -r who subject client kind issuer; do
+    [ "$issuer" = - ] && issuer=$site
     if [ "$client" = - ]; then
-        $token sign "$keys/site.pem" k1 "$site" records "$subject" >"$keys/$who.token"
+        $token sign "$keys/site.pem" k1 "$issuer" records "$subject" >"$keys/$who.token"
     else
-        $token sign "$keys/site.pem" k1 "$site" agents "$subject" "$client" ${kind#-} >"$keys/$who.token"
+        $token sign "$keys/site.pem" k1 "$issuer" agents "$subject" "$client" ${kind#-} >"$keys/$who.token"
     fi
 done <"$base/out/people"
 "$root/tools/first-run/node-keys.sh" "$keys"
@@ -125,10 +136,11 @@ call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 [ -n "$tenant" ] || { echo "no tenant: this needs a bucket no earlier run used"; kill -9 "$pid"; exit 2; }
 call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
-if [ -f "$base/out/agent-binding" ]; then
-    call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"agents\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],$(cat "$base/out/agent-binding")}")"
-    [ "${code:0:1}" = 2 ] || { echo "the agents' binding was refused"; kill -9 "$pid"; exit 2; }
-fi
+while read -r issuer audience marks; do
+    [ "$issuer" = - ] && issuer=$site
+    call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$issuer\",\"audience\":\"$audience\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],$marks}")"
+    [ "${code:0:1}" = 2 ] || { echo "the binding of $issuer for $audience was refused"; kill -9 "$pid"; exit 2; }
+done <"$base/out/bindings"
 call subject-ann POST /apps "$(body '{"readable_name":"app-sim"}')"
 app=$(said app)
 [ -n "$app" ] || { echo "no app"; kill -9 "$pid"; exit 2; }

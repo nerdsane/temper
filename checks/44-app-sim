@@ -8,7 +8,8 @@
 # never holds, so the runner's subject may stand for any one id the node gave that subject.
 # The apps: docs/app-sim's notes (roles, a policy refusal, guards and statuses) and errands (a message between actors, how
 # it ended coming back, a move only a message may make, and a timer due with nothing asking), helpers (a move only an
-# agent of one kind may make, refused for its person and for agents of another kind or of none), doubles (the first
+# agent of one kind may make, refused for its person and for agents of another kind or of none, and a move only an owner
+# may make, refused for an agent under an issuer of its own, whose person no grant names), doubles (the first
 # run's pure module, docs/first-run/modules, its answer the record's next move, and no answer moving nothing), and, when APP_SIM_APPS
 # names a directory, each `<name>.request.json` there with its bundle beside it (`<name>.bundle` or `<name>.qnt`): on the
 # build box, Steerflow and Axia, whose sources stay out of this repo. Exit 1 means the runner and the node differ, and
