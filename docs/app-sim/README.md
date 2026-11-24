@@ -43,7 +43,9 @@ A principal is the person its `subject` names, or with a `client_id` that progra
 
 `outcomes[]`, one per move a caller asked (`"asked": true`) and per follow-on, each `applied` or `refused` with the
 status and code a node's caller would hear; `final_records` by record, as the read door gives a record's `fields`;
-`pending`, the messages and timers still due at `run_until_ms`; `trace_hash`; `journal`.
+`pending`, the messages and timers still due at `run_until_ms`; `trace_hash`, sha256 over the request (its
+`bundle_hash`, `snapshot`, `grants`, `clock_start_ms`, `seed` and `moves`), the journal and `final_records`, so two runs
+that differ in any of them hash apart; `journal`.
 
 ## CLI
 

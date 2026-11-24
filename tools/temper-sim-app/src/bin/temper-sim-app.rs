@@ -1113,10 +1113,29 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
         last_ms = last_ms.max(at_ms);
     }
     world.advance_to(number(&request, "run_until_ms")?.unwrap_or(last_ms))?;
-    let trace = sha256(world.journal.join("\n").as_bytes());
+    // The trace is what the run was asked, what it did and what it ended with, so two runs that differ in any of them hash
+    // apart, and a replay of one hashes the same. Where the bundle and the oracles are reached is no part of it.
+    let asked = texts(
+        &["bundle_hash", "snapshot", "grants", "clock_start_ms", "seed", "moves"]
+            .map(|key| (key, member(&request, key).cloned().unwrap_or(Json::Null))),
+    );
+    let final_records = world.final_records()?;
+    let traced = texts(&[
+        ("request", asked),
+        (
+            "journal",
+            Json::Array(world.journal.iter().cloned().map(Json::Text).collect()),
+        ),
+        ("final_records", final_records.clone()),
+    ]);
+    let trace = sha256(
+        written(&traced, DepthLeft::of(RECURSION))
+            .ok_or_else(|| will_not("a trace too deep to write"))?
+            .as_bytes(),
+    );
     let response = texts(&[
         ("outcomes", Json::Array(world.outcomes.clone())),
-        ("final_records", world.final_records()?),
+        ("final_records", final_records),
         ("pending", world.pending()),
         ("trace_hash", said_text(&hex_of(&trace.0))),
         (
