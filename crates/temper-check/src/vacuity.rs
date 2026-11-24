@@ -9,7 +9,7 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
-use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_literal};
+use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_input, is_literal};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
@@ -227,7 +227,7 @@ pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name, Name)> {
                 continue;
             }
             let used_or_read = parts.sets.iter().any(|((record, field), value)| {
-                if matches!(value, Expr::Input(input) if input == key) {
+                if is_input(value, key) {
                     read_later(record, field)
                 } else {
                     Reads::of([*value]).inputs.contains(key)

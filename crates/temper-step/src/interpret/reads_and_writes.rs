@@ -278,6 +278,10 @@ pub fn is_literal(expr: &Expr) -> bool {
     matches!(expr, Expr::Literal(_))
 }
 
+pub fn is_input(expr: &Expr, key: &Name) -> bool {
+    matches!(expr, Expr::Input(input) if input == key)
+}
+
 /// A lookup by key, `table.get(key)`'s operator.
 pub const fn is_lookup(op: BinaryOp) -> bool {
     matches!(op, BinaryOp::Get)
