@@ -61,7 +61,7 @@ use core::marker::PhantomData;
 use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 use temper_ir::json::{field_keeping_text, key_as_its_type};
-use temper_ir::kinds::action::{Action, Sources};
+use temper_ir::kinds::action::{Action, ImportedTime, Sources};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::Destination;
 use temper_ir::kinds::module::ModuleForm;
@@ -72,7 +72,9 @@ use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{
     CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
-use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
+use temper_ir::schema::{
+    CheckedInput, InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues,
+};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
@@ -2205,6 +2207,9 @@ pub fn move_of(
         &request.input
     };
     let input = declared.input.check_request(given, &server)?;
+    if declared.sources == Sources::Imported {
+        in_order(&input, now)?;
+    }
     Ok(Move {
         set: request.set.clone(),
         action: request.action.clone(),
@@ -2215,6 +2220,31 @@ pub fn move_of(
         cause,
     })
 }
+
+/// An import's times as V1 kept them, each no later than the next: its first move, its entry into its status, its last
+/// move, and the move bringing it in now (S-EVOLVE-05). The step stamps and times the record by them, so one out of
+/// that order would be a history no record had. The loader holds that the three are declared Times.
+fn in_order(input: &CheckedInput, now: &Time) -> Result<(), InputRefusal> {
+    let [first, last, entered] =
+        [ImportedTime::First, ImportedTime::Last, ImportedTime::Entered].map(ImportedTime::input);
+    let refused = |name: &Name, reason| InputRefusal {
+        key: String::from(name.as_str()),
+        reason,
+    };
+    let mut times = Vec::new();
+    for name in [&first, &entered, &last] {
+        match input.get(name) {
+            Some(Value::Time(time)) => times.push((name, time)),
+            Some(_) | None => return Err(refused(name, InputRefusalReason::WrongType)),
+        }
+    }
+    times.push((&last, now));
+    match times.windows(2).find(|pair| pair[1].1 < pair[0].1) {
+        Some(pair) => Err(refused(pair[1].0, InputRefusalReason::OutOfOrder)),
+        None => Ok(()),
+    }
+}
+
 impl MoveMachine {
     /// From its next move on its door decides under these grants (S-POLICY-04). A machine with no door has nothing to
     /// read them.
