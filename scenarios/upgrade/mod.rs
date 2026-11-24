@@ -56,7 +56,7 @@ use temper_kernel::served::table_of_stored;
 use temper_sim::Failure;
 
 use crate::client::To;
-use crate::suite::apps::{self, Loaded, Place};
+use crate::suite::apps::{self, Place};
 use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::quiet;
@@ -84,16 +84,31 @@ const SIGNATURE: &str = "sha256=c7bb1edd59cc312ade73d00dd7c1284c262af28121e76bc2
 const FAULT_REASONS: &[&str] = &["store-cannot-write", "recovery-failed"];
 
 /// The apps the freeze's setup installed, by their places in each tenant: the storm's six (`APP_NAMES`), then the two
-/// the freeze added, each with today's loader's making of its text.
-const INSTALLED: &[(usize, &str, fn() -> Result<Loaded, String>)] = &[
-    (0, "counter", apps::counter),
-    (1, "relay", apps::relay),
-    (2, "pager", apps::pager),
-    (3, "waits", apps::waits),
-    (4, "keyed", apps::keyed),
-    (5, "teller", apps::teller),
-    (6, "guarded", apps::guarded),
-    (7, "hooked", hooked_without_its_route),
+/// the freeze added, each with the files it was made of at the freeze's build (`ir17/`, as 0bd69c0a28 held them). A
+/// bundle is judged against its own text, so a later change to a suite app's text leaves what the freeze stored as it was.
+const INSTALLED: &[(usize, &str, &[(&str, &str)])] = &[
+    (0, "counter", &[("counter.qnt", include_str!("ir17/counter.qnt"))]),
+    (1, "relay", &[("relay.qnt", include_str!("ir17/relay.qnt"))]),
+    (
+        2,
+        "pager",
+        &[
+            ("pager.qnt", include_str!("ir17/pager.qnt")),
+            ("pager.rs", include_str!("ir17/pager.rs")),
+        ],
+    ),
+    (3, "waits", &[("waits.qnt", include_str!("ir17/waits.qnt"))]),
+    (
+        4,
+        "keyed",
+        &[
+            ("keyed.qnt", include_str!("ir17/keyed.qnt")),
+            ("keyed.rs", include_str!("ir17/keyed.rs")),
+        ],
+    ),
+    (5, "teller", &[("teller.qnt", include_str!("ir17/teller.qnt"))]),
+    (6, "guarded", &[("guarded.qnt", include_str!("ir17/guarded.qnt"))]),
+    (7, "hooked", &[("hooked.qnt", HOOKED)]),
 ];
 /// The hooked app's place.
 const HOOKED_AT: usize = 7;
@@ -224,30 +239,29 @@ fn hooked_place(upgraded: &Upgraded) -> Result<Place, String> {
         .ok_or_else(|| "the freeze made no hooked app".to_owned())
 }
 
-/// The hooked app's frozen text with its route left out, through the one generator and the one loader: the app a
-/// route read from IR 17 leaves.
-fn hooked_without_its_route() -> Result<Loaded, String> {
-    let text: String = HOOKED
+/// The app today's loader makes of these files, the first its spec, without the route doors IR 17 never served (a
+/// route there is dropped, as a node at IR 17 read none).
+fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
+    let ((path, spec), sources) = files.split_first().ok_or_else(|| "an app of no files".to_owned())?;
+    let text: String = spec
         .lines()
         .filter(|line| !line.trim_start().starts_with("RouteDoor("))
         .map(|line| format!("{line}\n"))
         .collect();
-    let written = generate_marked_part(&text).map_err(|why| format!("the generator refused hooked.qnt: {why:?}"))?;
-    let files = [BundleFile {
-        path: "hooked.qnt".to_owned(),
-        text: written.clone(),
+    let written = generate_marked_part(&text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
+    let mut bundle = vec![BundleFile {
+        path: (*path).to_owned(),
+        text: written,
     }];
+    bundle.extend(sources.iter().map(|(source, text)| BundleFile {
+        path: (*source).to_owned(),
+        text: (*text).to_owned(),
+    }));
     let ceilings = Ceilings {
         destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
     };
-    let admitted = load(&files, &ceilings).map_err(|why| format!("the one loader refused hooked.qnt: {why:?}"))?;
-    Ok(Loaded {
-        app: admitted.ir,
-        hash: String::new(),
-        written,
-        journaled: (String::new(), String::new()),
-        artefacts: vec![],
-    })
+    let admitted = load(&bundle, &ceilings).map_err(|why| format!("the one loader refused {path}: {why:?}"))?;
+    Ok(admitted.ir)
 }
 
 /// The verdict admission at IR 17 journaled on each app the freeze's setup made: its place, its bundle and the record.
@@ -273,7 +287,7 @@ fn frozen_verdicts(upgraded: &Upgraded) -> Result<Vec<(usize, VerdictRecord)>, S
 fn each_bundle_reads_as_its_text(upgraded: &Upgraded) -> Result<(), String> {
     let mut read = 0;
     for (at, record) in frozen_verdicts(upgraded)? {
-        let Some((_, name, made)) = INSTALLED.iter().find(|(place, ..)| *place == at) else {
+        let Some((_, name, files)) = INSTALLED.iter().find(|(place, ..)| *place == at) else {
             return Err(format!(
                 "the freeze made an app at place {at}, which this does not know"
             ));
@@ -289,7 +303,7 @@ fn each_bundle_reads_as_its_text(upgraded: &Upgraded) -> Result<(), String> {
                 version_of(stored)
             )
         })?;
-        let today: App = made()?.app;
+        let today = loaded_from(files)?;
         if *table.app() != today {
             return Err(format!(
                 "the {name}'s bundle {}, stored at IR {}, reads as an app other than today's loader makes of its text",
