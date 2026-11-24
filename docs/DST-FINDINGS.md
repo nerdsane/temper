@@ -2631,3 +2631,42 @@ Each entry's row is in audit G.
   what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
   this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
   the next unit serves.
+
+## 281. A start that failed on its app's bundle claimed, restored and wrote two snapshots on every ask
+
+- **Scenario:** `a_failed_start_costs_nothing_per_ask` (`scenarios/suite/failed_starts.rs`, S-TENANT-05): the
+  storm's written-schedule run, its suite's apps installed before the seed's faults. Under the faults the first
+  tenant's person makes an app at a node's front; once the tenant's log said it made it and its data key is on the
+  store, every node up is restarted holding bytes for the app that read as no bundle, as a node reading a newer IR holds
+  an app admitted under an older one. The person then proposes a bundle to its control actor through each node's front
+  in turn, a lease apart. No ask, nor a lease after the last, may claim the actor; an ask the door answered ends in the
+  door's typed view of the app.
+- **Found at:** the staging node, 23 November, on an app admitted under IR 17 on a node reading IR 18: 120 asks that
+  could only be refused wrote 240 snapshots, 423 MB, and its actors' epochs went from e9 and e10 to e70. Axia's vault
+  showed 1,292 failed starts, about 437 snapshots per record; Scan-weekly 508 keys and 78 MB (some of Scan-weekly's
+  may be the timer scanner's wakes, which this fix does not reach).
+- **Cause:** nothing remembered the failure and nothing before the actor knew it. Each ask went to the actor, whose
+  start claims an epoch, restores and writes its first snapshot, then fails in its hook; its close forces a second. An
+  actor with no files went to the door's start path anyway: a control actor hands a proposal on (`may_ask_the_door`).
+- **Wrong:** the node. A start that fails on what the node holds fails whatever it is asked, so each ask's claim and
+  snapshots are cost with no use, and each claim takes the actor's epoch up for nothing.
+- **Fixed:** the door answers it (`AtTheDoor::FailsAtItsStart`), from memory alone, files or none:
+  `served::fails_at_its_start` is true when the node's held bundle of the app reads as no bundle and the actor would
+  serve under it, that is the control actor, an app whose pointer the node does not follow, or a pointer row naming that
+  held bundle. With no pointer row the ask goes on to the actor, as a pointer naming another bundle does, since that
+  bundle may read. Wasm modules the node refused at its build load as `HeldBundle::modules_refused`, which reads as no
+  bundle, so they are covered. A first cut answered only an actor with files; the control actor's first proposal still
+  claimed it.
+- **Not fixed here, the same class:** a pointer naming a bundle the node won't load (`RecoveryFailed`), a stored bundle
+  that decodes as no bundle after a deploy, `CorruptRecord`, grants never adopted, and the timer scanner's wakes. These
+  go to the general fix, a close that writes no snapshot when nothing committed since its restore (vendored storage
+  `node.rs`), for Arun (`build/run/for-arun.md` row 26). Serving the app again on the same node needs a new node life:
+  `ServedMachine::serves` marks the bundle unreadable for the control actor too, and `recovered` refuses before the
+  control branch, so no deploy reaches it there (W-ir17-upgrade-red's needs-sesh entry).
+- **Plants:** `plants/S-TENANT-05/a-first-ask-of-a-failing-start-is-claimed.patch` (the door answers only an actor with
+  files, as the first cut did).
+- **Gate:** box p1r (yhszd2esoh58cl1m45jku): the red at cfeb92d18e fails on all of seeds 0-7 by its claim line (seed 0:
+  after ask 3 of 200, epoch 1 and 1 snapshot), none on "nothing tested"; the fix, with the plant file and this entry
+  beside it, passes all of seeds 0-31; the plant fails on all of seeds 0-7 by the same line. `ASKS` is 200, since at 40
+  seed 10's faults kept every proposal from a door (each ask ended as a fault did: the connection broke, the node
+  stopped, the caller's node died), so the run said "nothing tested" there.
