@@ -36,6 +36,8 @@ pub(crate) struct Hooking {
     tenant: TenantId,
     app: AppId,
     path: String,
+    /// The request's own path, which an answer that no route is declared there names, as the shell's does.
+    asked: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     now_ms: u64,
@@ -145,6 +147,7 @@ impl Api {
             tenant,
             app,
             path,
+            asked: request.path.split('?').next().unwrap_or_default().to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
             now_ms,
@@ -212,7 +215,7 @@ impl Api {
             return done(unavailable());
         };
         let Some(route) = route_at(held.app(), &hooking.path) else {
-            return crate::undeclared_route("POST", &hooking.path);
+            return crate::undeclared_route("POST", &hooking.asked);
         };
         let key_header = header_of_key(held.app(), &route.verifier.key).unwrap_or_default();
         let carried = header(&hooking.headers, &key_header).unwrap_or_default();
