@@ -9,7 +9,7 @@
 # covers = ["U-SIM-01"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-sim-app", "scenarios/suite/apps/pager.verdict", "scenarios/suite/apps/pager.artefact", "version:python3", ".cargo"]
+# reads = ["crate:temper-sim-app", "scenarios/suite/apps", "version:python3", ".cargo"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"

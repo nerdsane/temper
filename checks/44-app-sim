@@ -41,7 +41,7 @@ trap '[ -n "$weed_pid" ] && kill "$weed_pid" 2>/dev/null; [ -z "$weed" ] && dock
 cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-sim-app -p temper-check || exit 2
 built=${CARGO_TARGET_DIR:-target}/debug
 # A bundle with modules is written by the one bundle writer and admitted with them compiled by the pinned module compiler.
-rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=$built/deps" \
+rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$built/..}/debug/deps" \
     --extern "temper_check=$built/libtemper_check.rlib" checks/serve-modules/bundle.rs || exit 2
 compiling="${CARGO_TARGET_DIR:-target}/module-compile"
 cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" || exit 2

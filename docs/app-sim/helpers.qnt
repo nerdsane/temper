@@ -6,7 +6,7 @@ module chore_record {
 
   type ChoreId = Id
   type Phase = Open | Done
-  type Row = { phase: Phase, says: str, by: User }
+  type Row = { phase: Phase, says: str }
   type Msg = NoMsgs
   type Ask = NoAsks
   type SayIn = { says: str }
@@ -20,7 +20,7 @@ module chore_record {
 
   pure def post_guard(i: SayIn, c: Ctx): bool = true
   pure def post_apply(i: SayIn, c: Ctx): Move[Row, Do, Msg, Ask] =
-    { next: { phase: Open, says: i.says, by: acting_for(c) }, follow: [] }
+    { next: { phase: Open, says: i.says }, follow: [] }
   pure def tidy_guard(t: Row, i: SayIn, c: Ctx): bool = true
   pure def tidy_apply(t: Row, i: SayIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { ...t, says: i.says }, follow: [] }
   pure def finish_guard(t: Row, i: NoInput, c: Ctx): bool = true

@@ -17,8 +17,10 @@
 //! an oracle, and a snapshot read from a node (unit 4).
 
 use std::collections::{BTreeMap, VecDeque};
-use std::future::{pending, ready};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::future::{pending, poll_fn, ready};
+use std::pin::pin;
+use std::sync::mpsc;
+use std::task::{Context, Poll, Waker};
 
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
@@ -34,7 +36,7 @@ use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
-use temper_ir::kinds::door::{Door as Declared, KeyPlace, Reach, Scheme};
+use temper_ir::kinds::door::{Door, KeyPlace, Reach, Scheme};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION, REPLY_THROUGH_THE_DOOR};
@@ -43,7 +45,7 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::actor_at_the_door;
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
-use temper_kernel::module_call::{DoorHeard, DoorReply, DoorRequest, ModuleEnded, answer_as_input};
+use temper_kernel::module_call::{DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
 use temper_step::authorized::{Authorized, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door};
@@ -169,11 +171,11 @@ fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), Wi
 // ---- oracles ----
 
 /// A destination the request names an oracle: this program calls it itself at `url`, with `key` where the app's key handle
-/// for it places one, at most `budget` times.
+/// for it places one, as many times as the request's `budget` says.
 struct Oracle {
     url: String,
-    budget: u64,
-    asked: u64,
+    /// How many more calls the request lets this program make to it.
+    calls_left: u64,
     key: Option<String>,
 }
 
@@ -188,7 +190,7 @@ struct Oracles {
     named: BTreeMap<Name, Oracle>,
     replies: Replies,
     /// The app's doors, for where a key goes.
-    doors: Vec<Declared>,
+    doors: Vec<Door>,
     /// Each reply since the last module call ended, as its journal line.
     heard: Vec<Json>,
     /// Why a replay can't go on: it asked for a reply its journal does not hold.
@@ -238,9 +240,9 @@ fn reply_of(json: &Json) -> Option<DoorReply> {
 }
 
 /// Where the app declares a destination, as a URL below its path prefix: an oracle's default.
-fn declared_url(doors: &[Declared], destination: &Name) -> Option<String> {
+fn declared_url(doors: &[Door], destination: &Name) -> Option<String> {
     doors.iter().find_map(|door| match door {
-        Declared::Destination(declared) if declared.name == *destination => match &declared.reach {
+        Door::Destination(declared) if declared.name == *destination => match &declared.reach {
             Reach::Endpoint(at) => {
                 let scheme = match at.scheme {
                     Scheme::Http => "http",
@@ -255,7 +257,7 @@ fn declared_url(doors: &[Declared], destination: &Name) -> Option<String> {
             }
             Reach::ConnectionService { .. } => None,
         },
-        Declared::Destination(_) | Declared::Route(_) | Declared::KeyHandle(_) | Declared::Mark(_) => None,
+        Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
     })
 }
 
@@ -288,10 +290,10 @@ impl Oracles {
                 }
             }
             Replies::Asked(client) => {
-                if oracle.asked >= oracle.budget {
+                if oracle.calls_left == 0 {
                     DoorReply::Refused
                 } else {
-                    oracle.asked = oracle.asked.saturating_add(1);
+                    oracle.calls_left = oracle.calls_left.saturating_sub(1);
                     sent(client, oracle, &self.doors, request)
                 }
             }
@@ -308,7 +310,7 @@ impl Oracles {
 
 /// One door call sent to its oracle by this program's own client, and how it ended as the node's door tells a module
 /// ([`DoorCall::heard_by_a_module`]). The oracle is the request's own endpoint, so any address may be reached.
-fn sent(client: &Client, oracle: &Oracle, doors: &[Declared], request: &DoorRequest) -> DoorReply {
+fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest) -> DoorReply {
     let url = format!("{}{}", oracle.url, request.path.trim_start_matches('/'));
     let Ok(target) = Target::parse(&url) else {
         return DoorReply::Refused;
@@ -317,8 +319,8 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Declared], request: &DoorRequ
     let key = match (&request.key, &oracle.key) {
         (Some(handle), Some(key)) => {
             let place = doors.iter().find_map(|door| match door {
-                Declared::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
-                Declared::KeyHandle(_) | Declared::Route(_) | Declared::Destination(_) | Declared::Mark(_) => None,
+                Door::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
+                Door::KeyHandle(_) | Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
             });
             match place {
                 Some(KeyPlace::HeaderOf {
@@ -371,13 +373,13 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Declared], request: &DoorRequ
 
 // ---- the policy, as a node's door asks it ----
 
-/// The app's Cedar door under the request's grants, as the kernel's `UnderPolicy` asks it of each record a move wrote.
-struct Door {
+/// The app's Cedar gate under the request's grants, as the kernel's `UnderPolicy` asks it of each record a move wrote.
+struct Gate {
     cedar: CedarDoor,
     authority: Authority,
 }
 
-impl PolicySide for Door {
+impl PolicySide for Gate {
     fn authorize(&self, asked: &WriteAsked<'_>) -> Result<Authorized<WriteRecord>, NotAuthorized> {
         self.cedar
             .authorize(&PolicyRequest::for_write(asked, &self.authority), asked.position)
@@ -415,9 +417,9 @@ struct Armed {
 struct World {
     app: App,
     table: TransitionTable,
-    door: Door,
+    door: Gate,
     modules: AppModules,
-    oracles: Arc<Mutex<Oracles>>,
+    oracles: Oracles,
     /// Each actor's records, by the name a node's door gives the actor.
     actors: BTreeMap<String, ActorRecords>,
     positions: BTreeMap<String, u64>,
@@ -791,26 +793,37 @@ impl World {
 
     /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]): the
     /// contract's inputs gathered from that input, a pure module called with its fuel, and a calling module's run waiting on
-    /// each door call, every one of which is refused here, since nothing leaves. None is a run told not to go on, which
-    /// comes to nothing.
+    /// each door call. As a node's door asks its actor, the run asks this world: each call goes over a channel with one of
+    /// its own for the reply, and the world answers it between polls of the run, from its oracles. None is a run told not
+    /// to go on, which comes to nothing.
     fn run_module(&mut self, module: &Name, input: &Value) -> Result<Option<ModuleEnded>, WillNotRun> {
-        let oracles = Arc::clone(&self.oracles);
+        let (asking, asks) = mpsc::channel::<(u32, DoorRequest, mpsc::Sender<DoorReply>)>();
         let door: ModuleDoor = Box::new(move |place, request, _ran| {
-            let reply = oracles
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .reply(place, &request);
-            Box::pin(ready(Ok(reply)))
+            let (replying, reply) = mpsc::channel();
+            let sent = asking.send((place, request, replying));
+            Box::pin(poll_fn(move |_| match (&sent, reply.try_recv()) {
+                (Ok(()), Ok(answer)) => Poll::Ready(Ok(answer)),
+                (Ok(()), Err(mpsc::TryRecvError::Empty)) => Poll::Pending,
+                (Err(_), _) | (Ok(()), Err(mpsc::TryRecvError::Disconnected)) => Poll::Ready(Err(RunStopped)),
+            }))
         });
-        // Nothing it waits on is pending here: each door call is answered as it is asked.
-        let ended = on_this_thread(self.modules.run(module, input, door))
-            .ok()
-            .map(|(ended, _ran)| ended);
-        let mut oracles = self.oracles.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(lost) = oracles.lost.take() {
+        let mut running = pin!(self.modules.run(module, input, door));
+        let mut turn = Context::from_waker(Waker::noop());
+        let ran = loop {
+            if let Poll::Ready(ran) = running.as_mut().poll(&mut turn) {
+                break ran;
+            }
+            // The run waits on a door call this world answers now, or it yielded and is polled again.
+            while let Ok((place, request, replying)) = asks.try_recv() {
+                let answered = replying.send(self.oracles.reply(place, &request));
+                drop(answered);
+            }
+        };
+        let ended = ran.ok().map(|(ended, _ran)| ended);
+        if let Some(lost) = self.oracles.lost.take() {
             return Err(will_not(lost));
         }
-        for line in oracles.heard.drain(..) {
+        for line in self.oracles.heard.drain(..) {
             let text = written(&line, DepthLeft::of(RECURSION))
                 .ok_or_else(|| will_not("an oracle's reply too deep to write"))?;
             self.journal.push(text);
@@ -965,7 +978,7 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
     if let Some(Json::Object(oracles)) = member(request, "oracles") {
         for (destination, said) in oracles {
             let name = Name::parse(destination).map_err(|_| will_not(format!("{destination} names no destination")))?;
-            let budget = match said {
+            let calls_left = match said {
                 Json::Number(budget) => budget.to_decimal().parse().ok(),
                 Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => {
                     number(said, "budget")?
@@ -987,15 +1000,7 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
                 ),
                 Some(_) | None => None,
             };
-            named.insert(
-                name,
-                Oracle {
-                    url,
-                    budget,
-                    asked: 0,
-                    key,
-                },
-            );
+            named.insert(name, Oracle { url, calls_left, key });
         }
     }
     let replies = match journal {
@@ -1034,7 +1039,7 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
     let bundle = text(&request, "bundle_hash")?;
     let (app, artefacts) = app_of(bundle, text(&request, "bundle")?)?;
     let host = ModuleHost::new().map_err(|why| will_not(format!("no module engine: {why:?}")))?;
-    let oracles = Arc::new(Mutex::new(oracles_of(&request, &app, journal)?));
+    let oracles = oracles_of(&request, &app, journal)?;
     let modules = AppModules::load(&host, &app, &artefacts).map_err(|refused| {
         will_not(format!(
             "the module {} does not load: {:?}",
@@ -1050,7 +1055,7 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
             gives: Grantable::Role(RoleRef(role)),
         });
     }
-    let door = Door {
+    let door = Gate {
         cedar: CedarDoor::new(&app, POLICY_WORK.value()),
         authority: Authority::of(grants),
     };
