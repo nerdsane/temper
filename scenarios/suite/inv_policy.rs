@@ -206,13 +206,12 @@ enum State {
 impl Holding {
     /// Whether a caller holding these roles, an agent of this kind if any, is one this row holds for.
     fn holds_for(self, roles: &BTreeSet<String>, kind: Option<&Name>) -> bool {
-        let of = |named: &str| kind.is_some_and(|kind| kind.as_str() == named);
         match self {
             Self::Any => true,
             Self::Holds(role) => roles.contains(role),
             Self::Lacks(role) => !roles.contains(role),
-            Self::OfKind(named) => of(named),
-            Self::NotOfKind(named) => !of(named),
+            Self::OfKind(named) => kind.is_some_and(|kind| kind.as_str() == named),
+            Self::NotOfKind(named) => !kind.is_some_and(|kind| kind.as_str() == named),
         }
     }
 
