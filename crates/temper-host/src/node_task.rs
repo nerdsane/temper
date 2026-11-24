@@ -100,7 +100,7 @@ pub trait NodeSeam: Send + Sync {
     fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a>;
     /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
     /// (`crate::modules::FoundBundles`), which nothing else writes.
-    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<String>;
+    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)>;
     /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
     /// as one listing of the store names them, if this node holds that app's index now ([`files_for_the_index`]).
     fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a>;
@@ -481,13 +481,13 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
     /// yet, and that bundle has outside work this node can load.
     fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
         let app = self.seam.app_of(actor)?;
-        let bundle = self.seam.found_bundle(&app)?;
+        let (bundle, loaded) = self.seam.found_bundle(&app)?;
         let prefix = app.app_key_prefix();
         if self.tried.get(&prefix) == Some(&bundle) {
             return None;
         }
         self.tried.insert(prefix, bundle.clone());
-        let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle)?;
+        let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle, &loaded)?;
         let seam = self.seam.load_app(&found)?;
         Some(AppsWork::of(found.prefix, seam))
     }

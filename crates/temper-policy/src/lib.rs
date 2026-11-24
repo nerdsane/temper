@@ -72,8 +72,8 @@ struct Compiled {
     by_action: BTreeMap<cedar::EntityUID, usize>,
     nodes_by_action: BTreeMap<cedar::EntityUID, u64>,
     statement_count: u64,
-    on_condition: BTreeSet<String>,
-    reads_the_record: BTreeSet<String>,
+    on_condition: Vec<String>,
+    reads_the_record: Vec<String>,
     declared: Option<BTreeMap<Name, Vec<Name>>>,
 }
 
@@ -155,8 +155,8 @@ impl Compiled {
             by_action,
             nodes_by_action,
             statement_count,
-            on_condition,
-            reads_the_record,
+            on_condition: on_condition.into_iter().collect(),
+            reads_the_record: reads_the_record.into_iter().collect(),
             declared,
         })
     }
@@ -170,7 +170,7 @@ impl Compiled {
             .first()
             .map_or(DecidedBy::NoStatement, |statement| DecidedBy::Forbid {
                 statement: statement.clone(),
-                on_condition: self.on_condition.contains(statement),
+                on_condition: self.on_condition.binary_search(statement).is_ok(),
             })
     }
 
@@ -565,7 +565,8 @@ fn reached(
                 .must_be_determining()
                 .map(|statement| statement.id().to_string())
                 .collect();
-            let named = |statement: &String| holds_a_permit || !compiled.reads_the_record.contains(statement);
+            let named =
+                |statement: &String| holds_a_permit || compiled.reads_the_record.binary_search(statement).is_err();
             Reached {
                 allowed: false,
                 forbids: by_name.into_iter().filter(named).collect(),

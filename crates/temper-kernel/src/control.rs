@@ -41,7 +41,6 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::proposal_keys_of_one_request;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_step::TransitionTable;
 
 use crate::admitted::{Load, decide_load};
 use crate::chain::{HeadNamed, head_named_after, naming_head_at};
@@ -60,7 +59,7 @@ use crate::policy::{
 };
 use crate::refusal::{Asked, may_ask};
 use crate::scope::{AppScope, RunningScope, ScopeHandle};
-use crate::served::FindsTables;
+use crate::served::{FindsTables, LoadedBundle};
 use crate::start::BundleUnreadable;
 use crate::{MachineError, NodeRow, OnNode, Txn};
 
@@ -1313,20 +1312,44 @@ fn may_change_the_app(principal: &Principal) -> bool {
 /// What a control actor asks of the policy of the version its pointer names (S-POLICY-09). Its holder makes that version's
 /// door as it makes any actor's ([`ByDoors`]). On an actor with no files there is none ([`NoDoor`]).
 pub(crate) trait AsksTheDoor {
-    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer;
-    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer;
+    fn part_readable(
+        &self,
+        bundle: &str,
+        app: &App,
+        serving_in: &ScopeHandle<AppScope>,
+        request: &PartRequest,
+    ) -> PolicyAnswer;
+    fn change_permitted(
+        &self,
+        bundle: &str,
+        app: &App,
+        serving_in: &ScopeHandle<AppScope>,
+        request: &ChangeRequest,
+    ) -> PolicyAnswer;
 }
 
 /// The doors a holder makes, one for the version it is asked of.
 pub(crate) struct ByDoors<'a, D>(pub(crate) &'a D);
 
 impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
-    fn part_readable(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &PartRequest) -> PolicyAnswer {
-        self.0.door_of(app, serving_in).part_readable(request)
+    fn part_readable(
+        &self,
+        bundle: &str,
+        app: &App,
+        serving_in: &ScopeHandle<AppScope>,
+        request: &PartRequest,
+    ) -> PolicyAnswer {
+        self.0.door_of_bundle(bundle, app, serving_in).part_readable(request)
     }
 
-    fn change_permitted(&self, app: &App, serving_in: &ScopeHandle<AppScope>, request: &ChangeRequest) -> PolicyAnswer {
-        self.0.door_of(app, serving_in).change_permitted(request)
+    fn change_permitted(
+        &self,
+        bundle: &str,
+        app: &App,
+        serving_in: &ScopeHandle<AppScope>,
+        request: &ChangeRequest,
+    ) -> PolicyAnswer {
+        self.0.door_of_bundle(bundle, app, serving_in).change_permitted(request)
     }
 }
 
@@ -1335,12 +1358,19 @@ impl<D: MakesDoors> AsksTheDoor for ByDoors<'_, D> {
 pub(crate) struct NoDoor;
 
 impl AsksTheDoor for NoDoor {
-    fn part_readable(&self, _app: &App, _serving_in: &ScopeHandle<AppScope>, _request: &PartRequest) -> PolicyAnswer {
+    fn part_readable(
+        &self,
+        _bundle: &str,
+        _app: &App,
+        _serving_in: &ScopeHandle<AppScope>,
+        _request: &PartRequest,
+    ) -> PolicyAnswer {
         no_door()
     }
 
     fn change_permitted(
         &self,
+        _bundle: &str,
         _app: &App,
         _serving_in: &ScopeHandle<AppScope>,
         _request: &ChangeRequest,
@@ -1405,11 +1435,11 @@ struct Control<'a, G, A> {
 }
 
 impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
-    /// The table of this bundle of this app: its own machine's when it serves that bundle, else what its node finds.
-    fn table_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<TransitionTable, BundleUnreadable>> {
+    /// The loaded bundle of this app: its own machine's when it serves that bundle, else what its node finds.
+    fn loaded_of(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Result<LoadedBundle, BundleUnreadable>> {
         match self.own {
-            Some(own) if own.serving().bundle == bundle => Some(Ok(own.table().clone())),
-            Some(_) | None => self.given.table_of(app, bundle),
+            Some(own) if own.serving().bundle == bundle => Some(Ok(own.loaded().clone())),
+            Some(_) | None => self.given.loaded_of(app, bundle),
         }
     }
 
@@ -1675,7 +1705,12 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         };
         let request = ChangeRequest::for_change(principal, Cause::Request, now.clone(), change, &self.authority(now));
         let request = if own_key { request.of_own_key() } else { request };
-        refusal_of(&self.asks.change_permitted(table.app(), serving_in, &request)).map_or(Ok(()), Err)
+        refusal_of(
+            &self
+                .asks
+                .change_permitted(&self.head.bundle, table.app(), serving_in, &request),
+        )
+        .map_or(Ok(()), Err)
     }
 
     /// The person who made the app, as the platform recorded them from its create-app commit.
@@ -1889,7 +1924,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         if !self.follows || self.head.bundle == self.holds.first.bundle {
             return (self.holds.groups.clone(), self.holds.roles.clone());
         }
-        let table = self.app.as_ref().and_then(|app| self.table_of(app, &self.head.bundle));
+        let table = self.app.as_ref().and_then(|app| self.loaded_of(app, &self.head.bundle));
         match table {
             Some(Ok(table)) => (table.app().policy.groups.clone(), table.app().policy.roles.clone()),
             Some(Err(_)) | None => (Vec::new(), Vec::new()),
@@ -2013,12 +2048,12 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// The version the pointer names, as its node finds it, and the app's handle. `None` if the app serves no bundle, so
     /// that it has no policy. A bundle its node can't find or read is no policy to decide by.
-    fn served(&self) -> Result<Option<(TransitionTable, &ScopeHandle<AppScope>)>, ControlRefusal> {
+    fn served(&self) -> Result<Option<(LoadedBundle, &ScopeHandle<AppScope>)>, ControlRefusal> {
         if self.head.bundle.is_empty() {
             return Ok(None);
         }
         let app = self.app.as_ref().ok_or(ControlRefusal::Undecided)?;
-        match self.table_of(app, &self.head.bundle) {
+        match self.loaded_of(app, &self.head.bundle) {
             Some(Ok(table)) => Ok(Some((table, app))),
             Some(Err(_)) | None => Err(ControlRefusal::Undecided),
         }
@@ -2061,7 +2096,11 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             Err(reason) => return ControlReply::Refused { reason },
         };
         let request = PartRequest::for_part(principal, Cause::Request, now.clone(), part, &self.authority(now));
-        match refusal_of(&self.asks.part_readable(table.app(), serving_in, &request)) {
+        match refusal_of(
+            &self
+                .asks
+                .part_readable(&self.head.bundle, table.app(), serving_in, &request),
+        ) {
             None => ControlReply::Permitted,
             Some(reason) => ControlReply::Refused { reason },
         }
@@ -2069,7 +2108,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
 
     /// Whether its node can find this bundle of this app, beyond what it was started with.
     fn can_load(&self, bundle: &str) -> bool {
-        let table = self.app.as_ref().and_then(|app| self.table_of(app, bundle));
+        let table = self.app.as_ref().and_then(|app| self.loaded_of(app, bundle));
         matches!(table, Some(Ok(_)))
     }
 
@@ -2100,7 +2139,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// What the pointer names. If that bundle has converters, a background pass follows it on this node.
     fn pointer(&self, txn: &mut impl OnNode) -> ControlReply {
         let position = self.head.control_position;
-        let table = self.app.as_ref().and_then(|app| self.table_of(app, &self.head.bundle));
+        let table = self.app.as_ref().and_then(|app| self.loaded_of(app, &self.head.bundle));
         let converts = matches!(table, Some(Ok(table)) if !table.app().converters.is_empty());
         if converts {
             txn.tell_node(NodeRow::Pass, &position.to_be_bytes());
