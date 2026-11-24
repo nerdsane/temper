@@ -257,7 +257,7 @@ fn declared_url(doors: &[Door], destination: &Name) -> Option<String> {
             }
             Reach::ConnectionService { .. } => None,
         },
-        Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
+        Door::Destination(..) | Door::Route(..) | Door::KeyHandle(..) | Door::Mark(..) => None,
     })
 }
 
@@ -320,7 +320,7 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest)
         (Some(handle), Some(key)) => {
             let place = doors.iter().find_map(|door| match door {
                 Door::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
-                Door::KeyHandle(_) | Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
+                Door::KeyHandle(..) | Door::Route(..) | Door::Destination(..) | Door::Mark(..) => None,
             });
             match place {
                 Some(KeyPlace::HeaderOf {
