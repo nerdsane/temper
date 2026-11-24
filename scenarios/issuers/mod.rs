@@ -18,6 +18,11 @@
 //! - the platform names the list `finder` alone again, which is done, and the same credential's stop of the second
 //!   counter is refused (403): the list is written whole, so it narrows as it widens.
 //!
+//! A node's door answers a read of a binding from what it last heard for up to `GRANTS_ASK_AGAIN` on its own clock
+//! (decision 200's window, the one a key rotation has), and only the node that heard the set answered forgets what it
+//! held at once. So after each set is done the run lets `GRANTS_ASK_AGAIN` and twice the widest skew pass on its clock,
+//! under the faults while they are on, before the agent asks again, as grants_cut_off.rs waits out the same window.
+//!
 //! Each request is sent again under its key while it is told 503 or nothing, `ATTEMPTS` times under the faults; one
 //! that is still not ended there is sent again `ATTEMPTS` times more once the faults stop (`Sim::quiet`), and must end
 //! there: an answer that ends a request is judged at once, faults or not.
@@ -29,7 +34,8 @@
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use temper_api::ApiAnswer;
-use temper_sim::{Failure, Schedule};
+use temper_ir::limits::GRANTS_ASK_AGAIN;
+use temper_sim::{Failure, Schedule, WIDEST_SKEW_MS};
 
 use crate::client::To;
 use crate::suite::apps::{self, Loaded, Place};
@@ -169,6 +175,7 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
         200,
         &format!("the platform's set_agent_kinds of {FINDER}, {FIXER}"),
     )?;
+    wait_out_the_window(run)?;
     let answer = ended(
         run,
         &mut asking,
@@ -201,6 +208,7 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
         200,
         &format!("the platform's set_agent_kinds of {FINDER} alone"),
     )?;
+    wait_out_the_window(run)?;
     let answer = ended(
         run,
         &mut asking,
@@ -218,6 +226,18 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
             counters[1]
         ),
     )
+}
+
+/// The window a node's door may answer a binding's read from what it last heard, on any node's clock: `GRANTS_ASK_AGAIN`
+/// and twice the widest skew, let pass on the run's clock with every node taking steps.
+fn wait_out_the_window(run: &mut Run) -> Result<(), Failure> {
+    let window = GRANTS_ASK_AGAIN
+        .value()
+        .0
+        .saturating_add(WIDEST_SKEW_MS)
+        .saturating_add(WIDEST_SKEW_MS);
+    let every = run.swarm.nodes.clone();
+    run.sim.pass(window, &every, &mut run.judge)
 }
 
 /// Who signs a request: the platform, the tenant's person, or an agent of the agents' issuer acting for that person.
