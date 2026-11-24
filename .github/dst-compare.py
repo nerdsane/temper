@@ -15,8 +15,9 @@ import sys
 # A seed's verdict has had two forms, and a base older than the commit can print the other one, so both read alike. From
 # 270baf7fa4 to 3534a1342c a storm's receipts sat inline, after the trace and before any ` FAILED: `; since 3534a1342c
 # they are a line of their own under the verdict (`  <scenario> seed <n>: receipts ...`), which is no verdict. A pattern
-# with no room for the inline receipts read none of those seeds, red or passing.
-LINE = re.compile(r"^(\S+) seed (\d+) trace (\S+)(?: receipts .*?)?( FAILED: (.*))?$")
+# with no room for the inline receipts read none of those seeds, red or passing. Before 82d53b9dc7 an ending with no run
+# of its own printed an empty trace (`trace ` then any ` FAILED: `), so a hash may be missing at a base.
+LINE = re.compile(r"^(\S+) seed (\d+) trace ?(\S*)(?: receipts .*?)?( FAILED: (.*))?$")
 
 # Each form of one failed storm seed and one passing seed, and what it must read as; checked on every run.
 FORMS = {
@@ -29,6 +30,10 @@ FORMS = {
         "  s seed 2: receipts 1 under faults, - after healing",
         "s seed 3 trace 6bc6",
         "  s seed 3: receipts 4 under faults, 2 after healing",
+    ],
+    "an empty trace, as an ending with no run of its own printed before 82d53b9dc7": [
+        "s seed 2 trace  FAILED: transition 3: a (S-X) broke: y",
+        "s seed 3 trace ",
     ],
 }
 READ_AS = {("s", 2): (False, "transition 3: a (S-X) broke: y"), ("s", 3): (True, "")}
