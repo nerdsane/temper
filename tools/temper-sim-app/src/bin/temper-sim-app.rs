@@ -31,7 +31,7 @@ use temper_egress::effects::DoorCall;
 use temper_host::modules::artefacts_named;
 use temper_io::listen::on_this_thread;
 use temper_io::{ExitCode, arguments, files_in, read_text, say};
-use temper_ir::encoding::from_ir_bytes;
+use temper_ir::encoding::read_stored;
 use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
@@ -170,8 +170,9 @@ fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), Wi
         })
         .collect();
     let stored = verdict.stored.ok_or_else(|| will_not("the verdict stores no app"))?;
-    let app = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION))
-        .map_err(|why| will_not(format!("the stored app: {why:?}")))?;
+    // As every reader of a stored bundle reads it (temper-api's `loaded`), at any IR version this release reads.
+    let app =
+        read_stored(&stored, DepthLeft::of(RECURSION)).map_err(|why| will_not(format!("the stored app: {why:?}")))?;
     Ok((app, artefacts))
 }
 
