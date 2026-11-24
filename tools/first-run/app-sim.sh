@@ -51,11 +51,14 @@ with open(out + "/moves", "w") as f:
     for i, move in enumerate(request["moves"], 1):
         f.write("%s %s %s\n" % (caller(move["principal"])[0], move["record"], move["action"]))
         open(out + "/body-%d" % i, "w").write(json.dumps(move["input"]))
-# Each record a move names, read back as whoever first moved it, since an app's policy may let no one else read it.
+# Each record a move names, read back as whoever first moved it, since an app's policy may let no one else read it, and
+# where the app refuses that caller a read (a stranger whose move was refused), as each other caller in turn.
+callers = list(dict.fromkeys(caller(move["principal"])[0] for move in request["moves"]))
 records = {}
 for move in request["moves"]:
     records.setdefault(move["record"], caller(move["principal"])[0])
-open(out + "/records", "w").write("".join("%s %s\n" % (who, r) for r, who in records.items()))
+open(out + "/records", "w").write("".join(
+    "%s %s\n" % (",".join([who] + [c for c in callers if c != who]), r) for r, who in records.items()))
 EOF
 
 # ---- what is made for this run ----
@@ -177,8 +180,11 @@ settle=${APP_SIM_SETTLE_SECONDS:-25}
 sleep "$settle"
 read_all() {
     : >"$1"
-    while read -r who record; do
-        call "$who" GET "/apps/$app/tdata/$record" >/dev/null
+    while read -r whom record; do
+        for who in ${whom//,/ }; do
+            call "$who" GET "/apps/$app/tdata/$record" >/dev/null
+            [ "$code" = 403 ] || break
+        done
         answer_line "$record" >>"$1"
     done <"$base/out/records"
 }
