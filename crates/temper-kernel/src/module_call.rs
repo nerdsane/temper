@@ -322,7 +322,7 @@ impl DoorReply {
             Self::Refused => DoorHeard::Refused,
             Self::Unknown => DoorHeard::Unknown,
             Self::TooLarge { status, bytes } => {
-                out.push(TOO_LARGE);
+                out.push(b't');
                 temper_ir::encoding::write_u64(u64::from(*status), out);
                 temper_ir::encoding::write_u64(*bytes, out);
                 return Ok(());
@@ -346,9 +346,6 @@ impl DoorReply {
         })
     }
 }
-
-/// The journal's tag of a reply too large to hand over, which no end a node hears has.
-const TOO_LARGE: u8 = b't';
 
 impl DoorHeard {
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
@@ -395,7 +392,8 @@ impl DoorHeard {
             },
             b'r' => Self::Refused,
             b'u' => Self::Unknown,
-            TOO_LARGE => return Ok(Err((status(reader)?, reader.number()?))),
+            // A reply too large to hand over, which no end a node hears has.
+            b't' => return Ok(Err((status(reader)?, reader.number()?))),
             _ => {
                 return Err(InputError::Malformed {
                     reading: "how a door call was heard to end",
