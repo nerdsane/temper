@@ -39,13 +39,9 @@ trap '[ -n "$weed_pid" ] && kill "$weed_pid" 2>/dev/null; [ -z "$weed" ] && dock
 cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-sim-app || exit 2
 built=${CARGO_TARGET_DIR:-target}/debug
 
-apps=()
-for request in docs/app-sim/*.request.json; do
-    name=$(basename "$request" .request.json)
-    apps+=("$name|docs/first-run/$name.qnt|$request")
-done
 # docs/app-sim's notes app is the first run's own spec.
-apps[0]="notes|docs/first-run/spec.qnt|docs/app-sim/notes.request.json"
+apps=("notes|docs/first-run/spec.qnt|docs/app-sim/notes.request.json"
+    "errands|docs/first-run/errands.qnt|docs/app-sim/errands.request.json")
 if [ -n "${APP_SIM_APPS:-}" ]; then
     for request in "$APP_SIM_APPS"/*.request.json; do
         name=$(basename "$request" .request.json)
@@ -122,7 +118,8 @@ def fail(why):
     print("app-sim: %s: %s" % (name, why))
     sys.exit(1)
 if ran != 0:
-    fail("the runner gave no answer (exit %d): %s" % (ran, open(here + "/sim-said").read().strip()[-400:]))
+    told = open(here + "/sim-said").read() + open(here + "/sim-response.json").read()
+    fail("the runner gave no answer (exit %d): %s" % (ran, told.strip()[-400:]))
 try:
     said = json.load(open(here + "/sim-response.json"))
 except ValueError as e:
