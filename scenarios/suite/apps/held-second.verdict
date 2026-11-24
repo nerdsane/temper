@@ -13,7 +13,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build cda54a29018514688ecb4a41c4e32690e3fa47dda8f91a9ae8fdf260d719cbf3
+tool seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -36,41 +36,41 @@ bound the evolution check against stored records: compared with the version of h
 bound vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled
 bound vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded)
 bound seeds: seeds bundle bcc511abdc5fd46dfa31e6bf3c01944773255c3ab9c4204cda9f779d494104d9
-bound seeds: seed 1 passed trace e10f72f74cc29c1e commits 62 module calls 0 takeovers 2
-bound seeds: seed 2 passed trace 5f211627f3b5448c commits 68 module calls 0 takeovers 0
-bound seeds: seed 3 passed trace 0cf50c7851e43aad commits 52 module calls 0 takeovers 6
-bound seeds: seed 4 passed trace 0490bda7c2dfd55b commits 36 module calls 0 takeovers 1
-bound seeds: seed 5 passed trace cac86f4fd24130ad commits 68 module calls 0 takeovers 1
-bound seeds: seed 6 passed trace 31ab63262a796a64 commits 68 module calls 0 takeovers 0
-bound seeds: seed 7 passed trace 074fce65e804723c commits 48 module calls 0 takeovers 2
-bound seeds: seed 8 passed trace fe806b529b64abb7 commits 27 module calls 0 takeovers 0
-bound seeds: landed CrashRestart 5
-bound seeds: landed CrashInCommit 3
-bound seeds: landed CrashBetweenWrites 3
-bound seeds: landed NodeLost 4
-bound seeds: landed StalledHolder 4
-bound seeds: landed Takeover 12
-bound seeds: landed Partition 489
+bound seeds: seed 1 passed trace fe29b702c633d09f commits 73 module calls 0 takeovers 3
+bound seeds: seed 2 passed trace 36b4851142fc624c commits 55 module calls 0 takeovers 0
+bound seeds: seed 3 passed trace 35102f94645a1230 commits 46 module calls 0 takeovers 1
+bound seeds: seed 4 passed trace 3333d4735402aa5a commits 33 module calls 0 takeovers 0
+bound seeds: seed 5 passed trace 69675a5bac710453 commits 87 module calls 0 takeovers 1
+bound seeds: seed 6 passed trace ec86f97bce0963b4 commits 55 module calls 0 takeovers 8
+bound seeds: seed 7 passed trace b0af700edae5a9dd commits 43 module calls 0 takeovers 0
+bound seeds: seed 8 passed trace 8cf7e3cde8f32b6c commits 17 module calls 0 takeovers 0
+bound seeds: landed CrashRestart 13
+bound seeds: landed CrashInCommit 7
+bound seeds: landed CrashBetweenWrites 15
+bound seeds: landed NodeLost 0
+bound seeds: landed StalledHolder 5
+bound seeds: landed Takeover 13
+bound seeds: landed Partition 606
 bound seeds: landed MessageLost 3
-bound seeds: landed MessageDelayed 21
-bound seeds: landed MessageDuplicated 23
-bound seeds: landed MessageReordered 7
-bound seeds: landed StoreReplyLost 29
-bound seeds: landed UploadCorrupted 61
-bound seeds: landed TornWrite 14
-bound seeds: landed LostFsync 4
-bound seeds: landed DiskError 5
-bound seeds: landed DiskFull 81
+bound seeds: landed MessageDelayed 18
+bound seeds: landed MessageDuplicated 26
+bound seeds: landed MessageReordered 8
+bound seeds: landed StoreReplyLost 19
+bound seeds: landed UploadCorrupted 86
+bound seeds: landed TornWrite 20
+bound seeds: landed LostFsync 7
+bound seeds: landed DiskError 10
+bound seeds: landed DiskFull 86
 bound seeds: landed DiskCorrupted 0
-bound seeds: landed ClockSkew 19
-bound seeds: landed AskAnswerLost 1
+bound seeds: landed ClockSkew 14
+bound seeds: landed AskAnswerLost 0
 bound seeds: landed RollingUpgrade 0
-bound seeds: landed StoreRequestTimedOut 52
-bound seeds: landed DiskReadsFail 4
+bound seeds: landed StoreRequestTimedOut 56
+bound seeds: landed DiskReadsFail 5
 bound seeds: landed StoreConflict 0
-bound seeds: landed HandlerStalled 16
-bound seeds: landed SlowStore 4
-bound seeds: landed SlowNetwork 1
+bound seeds: landed HandlerStalled 10
+bound seeds: landed SlowStore 0
+bound seeds: landed SlowNetwork 0
 bound seeds: landed ListingsFail 0
 bound seeds: landed DestinationsSlow 0
 bound seeds: seeds end
@@ -139,7 +139,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build cda54a29018514688ecb4a41c4e32690e3fa47dda8f91a9ae8fdf260d719cbf3 |
+sheet | seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -177,41 +177,41 @@ sheet | the evolution check against stored records: compared with the version of
 sheet | vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled |
 sheet | vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded) |
 sheet | seeds: seeds bundle bcc511abdc5fd46dfa31e6bf3c01944773255c3ab9c4204cda9f779d494104d9 |
-sheet | seeds: seed 1 passed trace e10f72f74cc29c1e commits 62 module calls 0 takeovers 2 |
-sheet | seeds: seed 2 passed trace 5f211627f3b5448c commits 68 module calls 0 takeovers 0 |
-sheet | seeds: seed 3 passed trace 0cf50c7851e43aad commits 52 module calls 0 takeovers 6 |
-sheet | seeds: seed 4 passed trace 0490bda7c2dfd55b commits 36 module calls 0 takeovers 1 |
-sheet | seeds: seed 5 passed trace cac86f4fd24130ad commits 68 module calls 0 takeovers 1 |
-sheet | seeds: seed 6 passed trace 31ab63262a796a64 commits 68 module calls 0 takeovers 0 |
-sheet | seeds: seed 7 passed trace 074fce65e804723c commits 48 module calls 0 takeovers 2 |
-sheet | seeds: seed 8 passed trace fe806b529b64abb7 commits 27 module calls 0 takeovers 0 |
-sheet | seeds: landed CrashRestart 5 |
-sheet | seeds: landed CrashInCommit 3 |
-sheet | seeds: landed CrashBetweenWrites 3 |
-sheet | seeds: landed NodeLost 4 |
-sheet | seeds: landed StalledHolder 4 |
-sheet | seeds: landed Takeover 12 |
-sheet | seeds: landed Partition 489 |
+sheet | seeds: seed 1 passed trace fe29b702c633d09f commits 73 module calls 0 takeovers 3 |
+sheet | seeds: seed 2 passed trace 36b4851142fc624c commits 55 module calls 0 takeovers 0 |
+sheet | seeds: seed 3 passed trace 35102f94645a1230 commits 46 module calls 0 takeovers 1 |
+sheet | seeds: seed 4 passed trace 3333d4735402aa5a commits 33 module calls 0 takeovers 0 |
+sheet | seeds: seed 5 passed trace 69675a5bac710453 commits 87 module calls 0 takeovers 1 |
+sheet | seeds: seed 6 passed trace ec86f97bce0963b4 commits 55 module calls 0 takeovers 8 |
+sheet | seeds: seed 7 passed trace b0af700edae5a9dd commits 43 module calls 0 takeovers 0 |
+sheet | seeds: seed 8 passed trace 8cf7e3cde8f32b6c commits 17 module calls 0 takeovers 0 |
+sheet | seeds: landed CrashRestart 13 |
+sheet | seeds: landed CrashInCommit 7 |
+sheet | seeds: landed CrashBetweenWrites 15 |
+sheet | seeds: landed NodeLost 0 |
+sheet | seeds: landed StalledHolder 5 |
+sheet | seeds: landed Takeover 13 |
+sheet | seeds: landed Partition 606 |
 sheet | seeds: landed MessageLost 3 |
-sheet | seeds: landed MessageDelayed 21 |
-sheet | seeds: landed MessageDuplicated 23 |
-sheet | seeds: landed MessageReordered 7 |
-sheet | seeds: landed StoreReplyLost 29 |
-sheet | seeds: landed UploadCorrupted 61 |
-sheet | seeds: landed TornWrite 14 |
-sheet | seeds: landed LostFsync 4 |
-sheet | seeds: landed DiskError 5 |
-sheet | seeds: landed DiskFull 81 |
+sheet | seeds: landed MessageDelayed 18 |
+sheet | seeds: landed MessageDuplicated 26 |
+sheet | seeds: landed MessageReordered 8 |
+sheet | seeds: landed StoreReplyLost 19 |
+sheet | seeds: landed UploadCorrupted 86 |
+sheet | seeds: landed TornWrite 20 |
+sheet | seeds: landed LostFsync 7 |
+sheet | seeds: landed DiskError 10 |
+sheet | seeds: landed DiskFull 86 |
 sheet | seeds: landed DiskCorrupted 0 |
-sheet | seeds: landed ClockSkew 19 |
-sheet | seeds: landed AskAnswerLost 1 |
+sheet | seeds: landed ClockSkew 14 |
+sheet | seeds: landed AskAnswerLost 0 |
 sheet | seeds: landed RollingUpgrade 0 |
-sheet | seeds: landed StoreRequestTimedOut 52 |
-sheet | seeds: landed DiskReadsFail 4 |
+sheet | seeds: landed StoreRequestTimedOut 56 |
+sheet | seeds: landed DiskReadsFail 5 |
 sheet | seeds: landed StoreConflict 0 |
-sheet | seeds: landed HandlerStalled 16 |
-sheet | seeds: landed SlowStore 4 |
-sheet | seeds: landed SlowNetwork 1 |
+sheet | seeds: landed HandlerStalled 10 |
+sheet | seeds: landed SlowStore 0 |
+sheet | seeds: landed SlowNetwork 0 |
 sheet | seeds: landed ListingsFail 0 |
 sheet | seeds: landed DestinationsSlow 0 |
 sheet | seeds: seeds end |
