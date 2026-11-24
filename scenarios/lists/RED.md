@@ -170,6 +170,18 @@ scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 asse
 
 scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
+At 0221c31d81 and 521eaa3bbd (v2-host/advance-clock-waits-3: the sim's Advance stops at a node's next clock wait and at
+a step on the wire; merged with main 8f465bee18; boxes zow2g5zbh2gu9otyoqzr6 and 3wp59rwotjiaawvpve2ef, 24 Nov) seed 76
+is red in another class: a failed rows ask that waits a whole index pass, latent at main. lw-76-4, -6 and -9 are Lapsed
+at position 1 and the list holds each at 0, Waiting, with no move left to feed them. The one catch-up pass that asked
+them (temper-host node_task.rs catch_up) ran at ~6,281,000 ms, as the quiet phase restarted nodes 2 and 4; all three
+rows asks failed, and catch_up leaves a failed ask for the next pass, INDEX_PASS_EVERY (300 s) later, due ~6,580,000
+ms, past the scenario's last round (~6,556,000 ms). A failed feed is asked again after INDEX_FEED_AGAIN_AFTER (500 ms).
+At main the same asks succeeded within the rounds. One retry rule for the index's asks: t-v2-index-pass-retry (focus,
+Forum a Forum post).
+
+scenario=lists_match_single_reads seed=76 commit=521eaa3bbd0c46b68be7cef5316d38f99ffcd0b9 owner=v2-wake assertion=transition 504228: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-76-4", ""), ("lw-76-6", ""), ("lw-76-9", "")] behind after round 23
+
 scenario=an_index_of_an_app_started_with_is_heard_with_no_pointer seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=a node started with t00000000000000000000000000000001-a00000000000000000000000000000001- and no pointer serves []
 
 scenario=a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=the board's adopting its app's pointer left the work asleep, its index's take-up kept
