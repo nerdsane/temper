@@ -94,32 +94,6 @@ pub fn bundle_hash(bundle: &[u8]) -> String {
     sha256(crate::encoding::to_ir_bytes(&bundle.to_vec()).as_slice()).hex()
 }
 
-/// HMAC's pads (RFC 2104): each byte of the key's block is XORed with the first before the inner hash, the second
-/// before the outer.
-const PADS: [u8; 2] = [0x36, 0x5C];
-
-/// HMAC-SHA256 of these bytes under this key (RFC 2104), over a block of SHA-256's own length.
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Hash {
-    let mut block = [0u8; PADDING.len()];
-    let hashed;
-    let key = if key.len() > block.len() {
-        hashed = sha256(key).0;
-        hashed.as_slice()
-    } else {
-        key
-    };
-    for (place, byte) in block.iter_mut().zip(key) {
-        *place = *byte;
-    }
-    let [inner_pad, outer_pad] = PADS;
-    let padded = |pad: u8| block.iter().map(|byte| byte ^ pad).collect::<Vec<u8>>();
-    let mut inner = padded(inner_pad);
-    inner.extend_from_slice(message);
-    let mut outer = padded(outer_pad);
-    outer.extend_from_slice(&sha256(&inner).0);
-    sha256(&outer)
-}
-
 /// The SHA-256 of these bytes.
 pub fn sha256(bytes: &[u8]) -> Hash {
     let (blocks, rest) = bytes.as_chunks::<{ PADDING.len() }>();

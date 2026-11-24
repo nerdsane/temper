@@ -1,12 +1,12 @@
 //! The inbound check's crossing: where a credential a caller presents becomes a [`Secret`], and is checked
 //! against what is kept.
 
-use temper_ir::hash::hex_of;
-use temper_ir::kinds::door::VerifierKind;
+use ring::hmac;
+use temper_ir::hash::bytes_of_hex;
+use temper_ir::kinds::door::{Digest, VerifierKind};
 use temper_ir::values::Name;
 
 use super::Secret;
-use crate::mac::hmac;
 
 /// What one delivery to an inbound route gives its verifier: the body as it came, what its signature or token
 /// header said, and the time it says it was signed at, if the route's verifier reads one (S-DOOR-05).
@@ -23,7 +23,8 @@ pub struct Delivery<'a> {
 pub fn verifies(kept: &Secret, kind: &VerifierKind, delivery: &Delivery<'_>) -> bool {
     match kind {
         VerifierKind::RequestSignature { digest, prefix, .. } => {
-            let Some(said) = delivery.carried.strip_prefix(prefix.as_str().as_bytes()) else {
+            let said = delivery.carried.strip_prefix(prefix.as_str().as_bytes());
+            let Some(said) = said.and_then(|said| bytes_of_hex(core::str::from_utf8(said).ok()?)) else {
                 return false;
             };
             let mut message = Vec::new();
@@ -32,10 +33,25 @@ pub fn verifies(kept: &Secret, kind: &VerifierKind, delivery: &Delivery<'_>) -> 
                 message.push(b'.');
             }
             message.extend_from_slice(delivery.body);
-            let expected = hex_of(&hmac(*digest, kept.open(), &message));
-            same(said, expected.as_bytes())
+            hmac::verify(&hmac::Key::new(algorithm(*digest), kept.open()), &message, &said).is_ok()
         }
         VerifierKind::Token => same(delivery.carried, kept.open()),
+    }
+}
+
+/// The HMAC of this message under this key, with this digest: what a sender of a signed delivery puts in its header.
+pub fn signed(digest: Digest, key: &[u8], message: &[u8]) -> Vec<u8> {
+    hmac::sign(&hmac::Key::new(algorithm(digest), key), message)
+        .as_ref()
+        .to_vec()
+}
+
+/// The HMAC algorithm over this digest. SHA-1 only because Vercel signs its webhooks with HMAC-SHA1, which has no
+/// known forgery.
+fn algorithm(digest: Digest) -> hmac::Algorithm {
+    match digest {
+        Digest::Sha256 => hmac::HMAC_SHA256,
+        Digest::Sha1 => hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
     }
 }
 

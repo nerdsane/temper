@@ -29,7 +29,7 @@ crate temper-host kernel runtime
 crate temper-api kernel
 crate temper-egress kernel http
 # TLS on every https connection the client makes (Sesh, decisions 138 item 7 and 143 item 12).
-uses temper-egress rustls
+uses temper-egress rustls ring
 crate temper-wasm kernel
 uses temper-wasm wasmtime
 # What the engine that compiles a module and the engine that runs it agree on, and what a module may import, carved out of

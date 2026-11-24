@@ -20,7 +20,7 @@
 
 use temper_api::kernel_routes::VAULT_EXPECTED_HEADER;
 use temper_api::{ApiAnswer, ApiRequest};
-use temper_egress::mac::hmac;
+use temper_egress::secret::inbound;
 use temper_ir::hash::hex_of;
 use temper_ir::kinds::door::Digest;
 use temper_ir::limits::HOOK_FRESHNESS;
@@ -132,7 +132,11 @@ fn delivered(
 
 /// The headers of a delivery to `opened`, GitHub's: its event, its delivery's id and its body's signature under `key`.
 fn opened_headers(event: &str, delivery: &str, body: &str, key: &str) -> Vec<(String, String)> {
-    let signature = hex_of(&hmac(Digest::Sha256, value_of(key).as_bytes(), body.as_bytes()));
+    let signature = hex_of(&inbound::signed(
+        Digest::Sha256,
+        value_of(key).as_bytes(),
+        body.as_bytes(),
+    ));
     vec![
         ("x-github-event".to_owned(), event.to_owned()),
         ("x-github-delivery".to_owned(), delivery.to_owned()),
@@ -143,7 +147,7 @@ fn opened_headers(event: &str, delivery: &str, body: &str, key: &str) -> Vec<(St
 /// The headers of a delivery to `stamped`: its signed time, in seconds, and the signature of that time, a `.` and `signed`.
 fn stamped_headers(at_s: u64, signed: &str) -> Vec<(String, String)> {
     let message = format!("{at_s}.{signed}");
-    let signature = hex_of(&hmac(
+    let signature = hex_of(&inbound::signed(
         Digest::Sha1,
         value_of("stamping_key").as_bytes(),
         message.as_bytes(),
