@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+mod before;
 pub(crate) mod expr;
 pub(crate) mod fields;
 mod kinds;
@@ -28,6 +29,7 @@ pub(crate) mod values;
 use alloc::vec::Vec;
 
 use crate::errors::{InputError, LimitReached};
+use crate::kinds::App;
 use crate::limits::{DepthLeft, IR_ENCODING_VERSION};
 //@ use vstd::prelude::*;
 
@@ -1128,4 +1130,38 @@ pub fn to_ir_bytes(value: &Vec<u8>) -> IrBytes {
 /// The value these bytes are the canonical form of, in this version.
 pub fn from_ir_bytes<T: Canonical>(bytes: &[u8], depth: DepthLeft) -> Result<T, InputError> {
     read_under(IR_VERSION, bytes, depth)
+}
+
+/// The versions a node reads a stored app at: this release's and the release before's, so a cluster upgraded in place
+/// serves what the release before admitted (S-EVOLVE-04). Any other is refused by its number. A release that moves
+/// `IR_VERSION` on writes the reader of the one it leaves behind (`before`), or does not build.
+pub const READS: &[IrVersion] = &[IR_VERSION, IrVersion(before::VERSION)];
+const _: () = assert!(before::VERSION + 1 == IR_VERSION.0);
+
+/// Why stored bytes were not read as an app.
+#[derive(Debug)]
+pub enum StoredUnread {
+    /// They say they are written at this version, which is not one this release reads (`READS`).
+    Version(u64),
+    /// They are no app's form at the version they name.
+    Malformed(InputError),
+}
+
+/// The app these stored bytes are, at any version this release reads (`READS`): what every reader of a stored
+/// bundle reads it by.
+pub fn read_stored(bytes: &[u8], depth: DepthLeft) -> Result<App, StoredUnread> {
+    let (version, at) = read_u64(bytes, 0).map_err(StoredUnread::Malformed)?;
+    if !READS.contains(&IrVersion(version)) {
+        return Err(StoredUnread::Version(version));
+    }
+    if version == IR_VERSION.0 {
+        return read_under(IR_VERSION, bytes, depth).map_err(StoredUnread::Malformed);
+    }
+    let (app, next) = before::app(bytes, at, depth).map_err(StoredUnread::Malformed)?;
+    if next != bytes.len() {
+        return Err(StoredUnread::Malformed(InputError::Malformed {
+            reading: "bytes past the value",
+        }));
+    }
+    Ok(app)
 }

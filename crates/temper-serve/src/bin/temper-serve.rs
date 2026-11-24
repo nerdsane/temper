@@ -725,6 +725,13 @@ fn keep_the_pointers(
             match one {
                 NodeWork::Put { key, value } => {
                     node.board_put(&key, &value);
+                    // Woken as the pointer lands, not at the turn's end: an ask later in this turn may hold this thread on
+                    // another app (review rv-82d53b9dc7).
+                    let indexes: Vec<_> = served_on_board(&node.board_rows())
+                        .iter()
+                        .filter_map(|app| actor_of(&index_of(&app.actors)))
+                        .collect();
+                    taken_up.now_served(&indexes);
                     moved_a_row = true;
                 }
                 NodeWork::Remove { key } => {
@@ -740,8 +747,6 @@ fn keep_the_pointers(
             for moved in newly_served(&served, &now) {
                 status.tell(moved);
             }
-            let indexes: Vec<_> = now.iter().filter_map(|app| actor_of(&index_of(&app.actors))).collect();
-            taken_up.now_served(&indexes);
             served = now;
         }
     })
@@ -1195,8 +1200,7 @@ mod startup {
     use temper_api::Api;
     use temper_host::grants::NodeGrants;
     use temper_io::{read_text, say};
-    use temper_ir::encoding::from_ir_bytes;
-    use temper_ir::kinds::App;
+    use temper_ir::encoding::read_stored;
     use temper_ir::limits::{DepthLeft, RECURSION};
     use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
     use temper_kernel::admitted::{Load, decide_load};
@@ -1290,28 +1294,36 @@ mod startup {
                 bundles.hold(&control.app(), held);
                 // Its generated API comes from the same bytes through the same decoder. Bytes that don't read fail the
                 // app's actors alone, by the line above, and describe nothing.
-                if let Ok(decoded) = from_ir_bytes::<App>(&stored, DepthLeft::of(RECURSION)) {
-                    match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
-                        Ok(modules) => outside_work.push(AppHeld {
-                            prefix: app.prefix.clone(),
-                            app: control.app(),
-                            doors: decoded.doors.clone(),
-                            modules,
-                        }),
-                        // What it found of a module is not what the verdict named, so this app's actors fail alone,
-                        // typed (C-15).
-                        Err(refused) => {
-                            say(&format!(
-                                "serve: {} holds no sound artefact of module {}, so it serves {} nothing",
-                                app.bundle,
-                                refused.module.as_str(),
-                                app.prefix
-                            ));
-                            bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
-                        }
+                let decoded = match read_stored(&stored, DepthLeft::of(RECURSION)) {
+                    Ok(decoded) => decoded,
+                    Err(why) => {
+                        say(&format!(
+                            "serve: {} does not read, so it serves {} nothing: {why:?}",
+                            app.bundle, app.prefix
+                        ));
+                        continue;
                     }
-                    api.hold(&app.bundle, decoded, Some(verdict));
+                };
+                match AppModules::load(host, &decoded, &artefacts_named(app, &verdict)?) {
+                    Ok(modules) => outside_work.push(AppHeld {
+                        prefix: app.prefix.clone(),
+                        app: control.app(),
+                        doors: decoded.doors.clone(),
+                        modules,
+                    }),
+                    // What it found of a module is not what the verdict named, so this app's actors fail alone,
+                    // typed (C-15).
+                    Err(refused) => {
+                        say(&format!(
+                            "serve: {} holds no sound artefact of module {}, so it serves {} nothing",
+                            app.bundle,
+                            refused.module.as_str(),
+                            app.prefix
+                        ));
+                        bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
+                    }
                 }
+                api.hold(&app.bundle, decoded, Some(verdict));
                 say(&format!(
                     "serve: {} serves {}, as a verdict holds it",
                     app.prefix, app.bundle

@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::{ImportedTime, Sources};
 use temper_ir::kinds::principal::Cause;
-use temper_ir::schema::ServerValues;
+use temper_ir::schema::{InputRefusal, InputRefusalReason, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
@@ -185,12 +186,13 @@ impl Watching {
     }
 
     /// What the app's door says of this request first, on these records, and if it lets it through, what the one step
-    /// makes of it and what the door says of what that applies.
+    /// makes of it and what the door says of what that applies. `now` is the kernel's own when `now_is_the_kernels`, as a
+    /// commit's is; a refusal's is only a time at or before the kernel's, which the seed check never hears.
     fn step_says(
         &self,
         actor: &str,
         request: &MoveRequest,
-        cause: Cause,
+        (cause, now_is_the_kernels): (Cause, bool),
         now: &Time,
         records: &ActorRecords,
     ) -> Result<Moved, RefusedFor> {
@@ -208,6 +210,21 @@ impl Watching {
             .map_err(|why| RefusedFor::BadInput {
                 why: format!("{why:?}"),
             })?;
+        // An import's times out of order are refused before its step, as the kernel refuses them (S-EVOLVE-05). Without
+        // the kernel's now only the order of its three times is asked, its last move against itself
+        // (`last_move_after_now`).
+        let last = ImportedTime::Last.input();
+        let against = match input.get(&last) {
+            Some(Value::Time(at)) if !now_is_the_kernels => at,
+            _ => now,
+        };
+        if declared.sources == Sources::Imported {
+            input
+                .imported_times_in_order(against)
+                .map_err(|why| RefusedFor::BadInput {
+                    why: format!("{why:?}"),
+                })?;
+        }
         let one = Move {
             set: declared.record.clone(),
             action: request.action.clone(),
@@ -291,7 +308,7 @@ impl Watching {
             ));
         }
         self.door_ready(actor);
-        match self.step_says(actor, &asked, cause, &commit.commit_time, &fold.records) {
+        match self.step_says(actor, &asked, (cause, true), &commit.commit_time, &fold.records) {
             Err(reason) => {
                 if commit.refused.as_ref() != Some(&reason) {
                     return Err(format!(
@@ -609,6 +626,34 @@ impl Watching {
         reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
     }
 
+    /// Whether this is the refusal of an import whose last move is after the kernel's now, which the seed check never
+    /// hears (`step_says`): it holds if that last move is after this state's time, at or before the kernel's, and the
+    /// step, asked only the order of its times, finds its input sound.
+    fn last_move_after_now(
+        &self,
+        asked: &MoveRequest,
+        reason: &RefusedFor,
+        now: &Time,
+        said: Option<&RefusedFor>,
+    ) -> bool {
+        let last = ImportedTime::Last.input();
+        let after_now = InputRefusal {
+            key: String::from(last.as_str()),
+            reason: InputRefusalReason::OutOfOrder,
+        };
+        let imported = self.table.app().action(&asked.set, &asked.action);
+        *reason
+            == (RefusedFor::BadInput {
+                why: format!("{after_now:?}"),
+            })
+            && imported.is_some_and(|declared| declared.sources == Sources::Imported)
+            && asked
+                .input
+                .iter()
+                .any(|(key, value)| *key == last.as_str() && matches!(value, Value::Time(at) if at > now))
+            && !matches!(said, Some(RefusedFor::BadInput { .. }))
+    }
+
     /// Each refusal whose records have been read is what the step says on them, in some history a node has shown.
     fn compare_refusals(&mut self) -> Result<(), String> {
         for one in std::mem::take(&mut self.refusals) {
@@ -636,9 +681,11 @@ impl Watching {
                 let now = last
                     .clone()
                     .unwrap_or_else(|| Time(temper_ir::values::Int::from_i128(0)));
-                self.step_says(&one.actor, &one.asked, Cause::Request, &now, records)
-                    .err()
-                    == Some(one.reason.clone())
+                let said = self
+                    .step_says(&one.actor, &one.asked, (Cause::Request, false), &now, records)
+                    .err();
+                said == Some(one.reason.clone())
+                    || self.last_move_after_now(&one.asked, &one.reason, &now, said.as_ref())
             };
             if !states.iter().any(told) {
                 return Err(format!(

@@ -343,6 +343,20 @@ pub fn admit(at: &str, place: &str, loaded: &Loaded) {
     });
 }
 
+/// A file an earlier release's run of admission journaled in this app's place on this bundle, held in the store at `at`
+/// as it held it, for a cluster upgraded in place.
+pub fn journal_as(at: &str, place: &str, bundle: &str, (name, text): (&str, &str)) {
+    JOURNALED.with_borrow_mut(|journaled| {
+        journaled.push(Journal {
+            at: at.to_owned(),
+            place: place.to_owned(),
+            bundle: bundle.to_owned(),
+            name: name.to_owned(),
+            text: text.to_owned(),
+        });
+    });
+}
+
 /// Every file admission journaled on this bundle in this app's place in the store at `at`, each its name and its text.
 #[must_use]
 pub fn journaled(at: &str, place: &str, bundle: &str) -> Vec<(String, String)> {
@@ -371,6 +385,14 @@ impl FindsBundles for FoundIn {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
         verdicts_among(bundle, &journaled(&self.0, actors, bundle))
     }
+}
+
+/// The IR any store on this thread holds for this bundle of this app. A bundle is named by its bytes' hash, so every
+/// store holding a verdict that serves it holds the same bytes, whichever run's store it is.
+pub fn stored_anywhere(app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<u8>> {
+    let stores: std::collections::BTreeSet<String> =
+        JOURNALED.with_borrow(|journaled| journaled.iter().map(|file| file.at.clone()).collect());
+    stores.iter().find_map(|at| stored(at, app, bundle))
 }
 
 /// The `module` lines of the verdict that lets a node load this bundle of this app from the store at `at`, as

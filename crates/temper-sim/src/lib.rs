@@ -60,8 +60,7 @@ use temper_host::pointers::{
 use temper_host::status::served_on_board;
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
-use temper_ir::encoding::from_ir_bytes;
-use temper_ir::kinds::App;
+use temper_ir::encoding::read_stored;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY};
 use temper_kernel::asks::Asks;
@@ -534,6 +533,9 @@ pub struct Options {
     pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// Where each node's program finds a bundle it was not started with.
     pub store: Option<BundleStore>,
+    /// What the bucket holds before any node boots, by key: what a cluster an earlier release ran left there, as a
+    /// cluster upgraded in place finds it (S-EVOLVE-04). Empty by default.
+    pub preloaded: Vec<(String, Vec<u8>)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The names this cluster's own API answers under, as its operator gives each node them (serve's `--api-name`), each
@@ -656,6 +658,7 @@ impl Default for Options {
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
+            preloaded: vec![],
             store: None,
             operator: OperatorConfig::default(),
             api_names: vec![],
@@ -2713,6 +2716,22 @@ impl<M: MakesMachine> Sim<M> {
             drawn_now: None,
             switched_off: None,
         };
+        for (key, bytes) in &sim.options.preloaded {
+            sim.cluster.preload(key, bytes);
+        }
+        for (step, rows) in recording::preloaded(&sim.cluster) {
+            if sim.options.keep_log {
+                sim.log.push(protocol_log::line_of(&step));
+            }
+            sim.protocol
+                .take_step(&step)
+                .map_err(|illegal| sim.failure(illegal.to_string()))?;
+            if let ProtocolStep::Preloaded { actor, .. } = &step {
+                sim.assertions
+                    .hear_preloaded(actor, &rows)
+                    .map_err(|broken| sim.failure(broken))?;
+            }
+        }
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
@@ -2873,7 +2892,7 @@ impl<M: MakesMachine> Sim<M> {
             .map(|of| (of.of.clone(), of.app.doors.clone(), true));
         // A stored app declares what its bytes say, as serve decodes them; one whose bytes don't read serves nothing.
         let stored = self.options.stored_apps.iter().filter_map(|(named, stored, _)| {
-            let decoded = from_ir_bytes::<App>(stored, DepthLeft::of(RECURSION)).ok()?;
+            let decoded = read_stored(stored, DepthLeft::of(RECURSION)).ok()?;
             Some((named.clone(), decoded.doors, false))
         });
         let others = std::iter::once(runtime_name("the-one-app"))

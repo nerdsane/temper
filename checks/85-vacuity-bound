@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Vacuity bound checks (S-VERIFY-10):
+# - A bound variable holding a plain value (such as a fold accumulator/item or a table key) must not turn off
+#   decision 153 (2)'s copy-only-input treatment for the whole app, while a bound row read whole stays unsure.
+# - An action past the assignment budget stops only that action, reporting it as vacuity not shown with its
+#   assignment count, and still shows vacuity for the other actions in its group.
+# Exit 1 means one of those did not hold, and exit 2 means this could not run.
+# covers = ["S-VERIFY-10"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/vacuity-bound", "checks/vacuity-and-seeds/read-inputs.qnt", "crate:temper-admission", "crate:temper-check", "crate:temper-ir", "crate:temper-quint", "crate:temper-step", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+crates=(temper-admission temper-check temper-ir temper-step)
+packages=()
+externs=()
+for crate in "${crates[@]}"; do
+    packages+=(-p "$crate")
+    externs+=(--extern "${crate//-/_}=$libs/debug/lib${crate//-/_}.rlib")
+done
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked "${packages[@]}" || exit 2
+rustc --edition 2024 -o "$built/check" -L "dependency=$shared/debug/deps" "${externs[@]}" \
+    checks/vacuity-bound/check.rs || exit 2
+"$built/check"

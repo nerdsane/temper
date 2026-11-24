@@ -26,8 +26,9 @@ use temper_check::loader_checks::sheet_reads::{StatusAfter, starting_status, sta
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Sources;
 use temper_ir::values::Name;
+use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::commit::{CommitKey, CommitRecord, MoveReply, RefusedFor};
-use temper_kernel::control::{ControlReply, ControlRequest};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
@@ -46,6 +47,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::claims::GrantedMove;
 use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest};
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
+use temper_kernel::served::table_of_stored;
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig};
 
 /// How many nodes a seed's cluster has, each as likely: a storm draw.
@@ -1434,6 +1436,19 @@ pub struct Run {
 /// schedule's set up before its faults).
 type SimStart = fn(u64, Options, &mut Judge) -> Result<Sim<PlatformMachine>, Failure>;
 
+/// What a cluster an earlier release ran left, for a run that starts where it stopped, as a cluster upgraded in place
+/// does (S-EVOLVE-04): the bucket's objects, the files its operator's runs of admission journaled, and what its setup
+/// made. The seed whose run left it names its nodes, its issuers, its root key and its store, so a run of any seed
+/// starts on the cluster that seed's run left; the run's own seed draws its faults and its steps.
+pub struct Upgraded {
+    pub identity: u64,
+    pub objects: Vec<(String, Vec<u8>)>,
+    /// Each file journaled: its app's place in the store, its bundle, its name and its text.
+    pub journaled: Vec<(String, String, String, String)>,
+    /// Each tenant its setup made: its id, its apps by their places in it, and the id its person goes by.
+    pub made: Vec<(String, Vec<(usize, String)>, Option<String>)>,
+}
+
 impl Run {
     /// The seed's cluster up for a storm (`EVERY_INVARIANT`, or a focused storm of decision 208), holding its apps,
     /// with the seed's faults held until its setup has installed them (`Run::storm`, decision 207), as temperd's own
@@ -1466,6 +1481,18 @@ impl Run {
         }
     }
 
+    /// The cluster an earlier release's run left (`Upgraded`) up again under this release, nothing installed since, and
+    /// the seed's faults begun once its nodes boot: what the earlier run made is the run's own, as its setup left it.
+    pub fn start_upgraded(seed: u64, from: Upgraded) -> Result<Self, Ending> {
+        let mut run = Self::starting_from(seed, &A_WRITTEN_SCHEDULE, vec![], Some(from), |seed, options, judge| {
+            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
+        })?;
+        match run.sim.begin_faults() {
+            Ok(()) => Ok(run),
+            Err(why) => Err(run.ended(Some(run.failed(why)))),
+        }
+    }
+
     /// The seed's cluster up for a run of this storm, holding its apps and these, its simulator started by `start`:
     /// under the seed's faults from its first step, or with them held, for the storm (`start_for_the_storm`) and a
     /// written schedule set up before its faults (`start_set_up_before_the_faults`).
@@ -1475,7 +1502,23 @@ impl Run {
         more: Vec<(&'static str, Loaded)>,
         start: SimStart,
     ) -> Result<Self, Ending> {
-        let swarm = Swarm::of(seed, shape);
+        Self::starting_from(seed, shape, more, None, start)
+    }
+
+    /// As [`Self::starting`], on what an earlier release's run left if `from`, under that run's seed's names.
+    fn starting_from(
+        seed: u64,
+        shape: &'static Storm,
+        more: Vec<(&'static str, Loaded)>,
+        from: Option<Upgraded>,
+        start: SimStart,
+    ) -> Result<Self, Ending> {
+        let identity = from.as_ref().map_or(seed, |from| from.identity);
+        // The cluster's shape and names are the identity's; what the run draws is its own seed's.
+        let swarm = Swarm {
+            seed,
+            ..Swarm::of(identity, shape)
+        };
         let refused = |why: String| Ending::failed(String::new(), why);
         let (counter, relay) = (apps::counter().map_err(refused)?, apps::relay().map_err(refused)?);
         let pager = apps::pager().map_err(refused)?;
@@ -1490,7 +1533,7 @@ impl Run {
         };
         let ledger_at = ledger.as_ref().map(|_| APP_NAMES.len().saturating_add(more.len()));
         // Every node is configured with the platform's issuer, and its own start records it (S-CLUSTER-02).
-        let platform = Issuer::drawn(seed, "https://operator.example/", 1);
+        let platform = Issuer::drawn(identity, "https://operator.example/", 1);
         let operator = OperatorConfig {
             platform_issuer: Some(ConfiguredIssuer {
                 issuer: platform.name.clone(),
@@ -1499,8 +1542,31 @@ impl Run {
         };
         // A node finds a bundle it was not started with where admission journals, as temper-serve's program does: in
         // a store of this storm's own, which holds what its operator admitted for each app and nothing else.
-        let at = format!("admission's store of the storm of seed {seed}");
+        let at = format!("admission's store of the storm of seed {identity}");
         apps::a_new_store(&at);
+        let (preloaded, made_before, stored_before) = match from {
+            Some(from) => {
+                let mut stored_before = vec![];
+                for (place, bundle, name, text) in &from.journaled {
+                    apps::journal_as(&at, place, bundle, (name, text));
+                    // The app each bundle stored at the release before is, as the kernel's one reader serves it, and
+                    // the control actor serving it, so the judges know a commit that names it as they know the storm's.
+                    let record = name.ends_with(".verdict").then(|| VerdictRecord::read(text)).flatten();
+                    let table = record
+                        .and_then(|record| record.stored)
+                        .and_then(|ir| table_of_stored(&ir).ok());
+                    let control = format!("{place}{CONTROL_ACTOR}");
+                    stored_before.extend(table.map(|table| (control, bundle.clone(), table.app().clone())));
+                }
+                (from.objects, Some(from.made), stored_before)
+            }
+            None => (vec![], None, vec![]),
+        };
+        let left_before: BTreeSet<String> = preloaded
+            .iter()
+            .filter_map(|(key, _)| key.strip_prefix("actors/")?.split('/').next())
+            .map(str::to_owned)
+            .collect();
         let store = BundleStore {
             at: at.clone(),
             read: apps::stored,
@@ -1528,14 +1594,15 @@ impl Run {
         world.name(elsewhere, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         world.keeps_objects(STORE_ADDRESS);
         let outside = world.clone();
-        let root = front::cluster_root(seed);
+        let root = front::cluster_root(identity);
         // Its operator names the kernel commit its nodes run, as one names a development build's to serve when no
         // release stamped one (`--kernel-commit`), drawn from the seed: each node says it in its status (S-CLUSTER-07).
         let options = Options {
             nodes: swarm.nodes.clone(),
             operator,
             store: Some(store),
-            kernel_commit: Some(a_kernel_commit(seed)),
+            kernel_commit: Some(a_kernel_commit(identity)),
+            preloaded,
             outside: Some(OutsideWork {
                 world: world.clone(),
                 doors: vec![],
@@ -1567,9 +1634,14 @@ impl Run {
                 .chain(&more)
                 .chain(&ledger)
                 .map(|loaded| (loaded.hash.clone(), loaded.app.clone()))
+                .chain(stored_before.iter().map(|(_, hash, app)| (hash.clone(), app.clone())))
                 .collect(),
-            // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes through.
-            served: vec![],
+            // Each control actor whose app a node serves, with the hash of the bundle it serves, as its deploy goes
+            // through or as the release before left it.
+            served: stored_before
+                .into_iter()
+                .map(|(control, hash, _)| (control, hash))
+                .collect(),
             by_a_shell: vec![],
             told_nothing: vec![],
             other_writes: vec![],
@@ -1591,6 +1663,9 @@ impl Run {
             looked: (0, 0, 0),
             floor_at_the_end: shape.asks_again_in_the_quiet,
         };
+        for invariant in &judge.invariants {
+            invariant.left_before(&left_before);
+        }
         let mut sim =
             start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
@@ -1648,6 +1723,11 @@ impl Run {
             across: super::callers_across::Draws::of(seed),
             swarm,
         };
+        if let Some(made) = made_before {
+            run.made_as_before(identity, made)
+                .map_err(|failure| Ending::failed(failure.trace, failure.message))?;
+            return Ok(run);
+        }
         for _ in 0..run.swarm.tenants {
             run.pending_install(Install::Tenant);
         }
@@ -1679,6 +1759,50 @@ impl Run {
             if !self.install(at)? {
                 at = at.saturating_add(1);
             }
+        }
+        Ok(())
+    }
+
+    /// What an earlier release's setup made, as this run's own: each tenant, its issuer as the setup bound it, its
+    /// person, and each of its apps at its place, as the install path records them once adopted.
+    fn made_as_before(
+        &mut self,
+        identity: u64,
+        made: Vec<(String, Vec<(usize, String)>, Option<String>)>,
+    ) -> Result<(), Failure> {
+        for (tenant, apps, person) in made {
+            let issuer = Issuer::drawn(identity, &format!("https://t{tenant}.example/site"), 1);
+            let at = self.made.len();
+            self.made.push(Made {
+                tenant,
+                issuer,
+                apps: apps.clone(),
+                person,
+            });
+            let mut installed = Tenant {
+                counter: None,
+                relay: None,
+                pager: None,
+                waits: None,
+                keyed: None,
+                teller: None,
+                ledger: None,
+            };
+            for (app, _) in apps {
+                let Some(place) = self.place_of(at, app)? else {
+                    continue;
+                };
+                match app {
+                    0 => installed.counter = Some(place),
+                    PAGER => installed.pager = Some(place),
+                    WAITS => installed.waits = Some(place),
+                    KEYED => installed.keyed = Some(place),
+                    TELLER => installed.teller = Some(place),
+                    1 => installed.relay = Some(place),
+                    _ => {}
+                }
+            }
+            self.places.push(installed);
         }
         Ok(())
     }
