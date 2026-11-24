@@ -3,7 +3,7 @@
 mod clients;
 mod described;
 pub mod http;
-mod json;
+pub mod json;
 pub mod kernel_routes;
 mod query;
 pub mod refusal;

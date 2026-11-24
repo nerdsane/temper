@@ -261,11 +261,30 @@ struct Checker<'p, 'a> {
     aliases: BTreeMap<(usize, &'a str), Ty>,
     expanding: Vec<(usize, &'a str)>,
     effects: Effects,
-    /// Each ordering (`<`, `<=`, `>`, `>=`) in the definition being checked whose operands' type was not yet known
-    /// where it was met, with where it was: a lambda's parameter is typed by the call it is passed to only after its
-    /// body, so `every(rows, r => r.said_at <= r.heard_at)` learns its fields are times later. Each is settled when
-    /// the definition's body is typed: a time or a duration orders as it is, anything else is an integer as before.
-    unsettled_orders: Vec<(usize, Span, Ty)>,
+    /// Each ordering (`<`, `<=`, `>`, `>=`), sum or difference in the definition being checked whose operands' type was
+    /// not yet known where it was met, with where it was and which it is: a lambda's parameter is typed by the call it is
+    /// passed to only after its body, so `every(rows, r => r.said_at <= r.heard_at)` learns its fields are times later.
+    /// Each is settled when the definition's body is typed: what that operator takes besides integers stands as it is,
+    /// and anything else is an integer as before.
+    unsettled_orders: Vec<(usize, Span, Ty, Unsettled)>,
+}
+
+/// An operator whose operands' type was not known where it was met, by what it takes besides integers.
+#[derive(Clone, Copy)]
+enum Unsettled {
+    /// An ordering, which takes times and durations.
+    Order,
+    /// A sum or difference, which takes durations (a sum or difference keeps its kind).
+    Sum,
+}
+
+impl Unsettled {
+    fn stands(self, ty: &Ty) -> bool {
+        match self {
+            Self::Order => matches!(ty, Ty::Nominal(Nominal::Time | Nominal::Millis, _)),
+            Self::Sum => matches!(ty, Ty::Nominal(Nominal::Millis, _)),
+        }
+    }
 }
 
 type Types<T> = Result<T, Refusal>;
@@ -519,14 +538,11 @@ impl<'p, 'a> Checker<'p, 'a> {
         self.declared_type(behind, name.last().text, arguments, span, below.child())
     }
 
-    /// Settles each ordering the definition just typed left open ([`Checker::unsettled_orders`]): one between times
-    /// or durations stands, and any other is between integers, or refused where it was written.
+    /// Settles each operator the definition just typed left open ([`Checker::unsettled_orders`]): one on what it takes
+    /// besides integers stands, and any other is on integers, or refused where it was written.
     fn settle_orders(&mut self) -> Types<()> {
-        for (module, span, ty) in core::mem::take(&mut self.unsettled_orders) {
-            if !matches!(
-                self.unifier.shallow(&ty),
-                Ty::Nominal(Nominal::Time | Nominal::Millis, _)
-            ) {
+        for (module, span, ty, operator) in core::mem::take(&mut self.unsettled_orders) {
+            if !operator.stands(&self.unifier.shallow(&ty)) {
                 let below = self.below(module, span, DepthLeft::of(RECURSION).deeper())?;
                 self.unify(module, span, &Ty::Int, &ty, &below)?;
             }
@@ -1207,8 +1223,14 @@ impl<'p, 'a> Checker<'p, 'a> {
             // kind), so a wait can be counted from others; anything else is two integers.
             BinaryOperator::Add | BinaryOperator::Subtract => {
                 self.unify(module, span, left, right, below)?;
-                if matches!(self.unifier.shallow(left), Ty::Nominal(Nominal::Millis, _)) {
-                    return Ok(left.clone());
+                match self.unifier.shallow(left) {
+                    Ty::Nominal(Nominal::Millis, _) => return Ok(left.clone()),
+                    // Its kind is settled with the definition's, and the sum is of that kind, a duration or an integer.
+                    Ty::Var(_) => {
+                        self.unsettled_orders.push((module, span, left.clone(), Unsettled::Sum));
+                        return Ok(left.clone());
+                    }
+                    _ => {}
                 }
                 self.unify(module, span, &Ty::Int, left, below)?;
                 Ok(Ty::Int)
@@ -1220,7 +1242,9 @@ impl<'p, 'a> Checker<'p, 'a> {
                 self.unify(module, span, left, right, below)?;
                 match self.unifier.shallow(left) {
                     Ty::Nominal(Nominal::Time | Nominal::Millis, _) => {}
-                    Ty::Var(_) => self.unsettled_orders.push((module, span, left.clone())),
+                    Ty::Var(_) => self
+                        .unsettled_orders
+                        .push((module, span, left.clone(), Unsettled::Order)),
                     _ => self.unify(module, span, &Ty::Int, left, below)?,
                 }
                 Ok(Ty::Bool)

@@ -20,11 +20,11 @@ use temper_admission::modules::{built_module_path, interface_file};
 use temper_check::gate::ModuleTools;
 use temper_check::loader::load;
 use temper_check::loader_checks::Ceilings;
-use temper_ir::hash::sha256;
+use temper_ir::hash::{bytes_of_hex, sha256};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, Type, Value};
-use temper_kernel::module_call::{DeclaredInputs, DoorMethod, DoorReply, DoorRequest, Given, RunStopped};
+use temper_kernel::module_call::{DeclaredInputs, DoorHeard, DoorMethod, DoorReply, DoorRequest, Given, RunStopped};
 use temper_wasm::{LoadedModule, ModuleDoor, ModuleHost};
 
 /// A calling module of two calls at most: a POST with one header, and then, if its input names a path for it, a GET there,
@@ -51,9 +51,46 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Failed(status) => Answer::Failed(status),
         DoorReply::Refused => Answer::Refused,
         DoorReply::Unknown => Answer::Unknown,
+        DoorReply::TooLarge(too) => {
+            let DoorTooLarge { status, bytes } = too;
+            Answer::TooLarge(Answer_TooLarge { bytes, status })
+        }
     })
 }
 "#;
+
+/// The same module as it was written before the door's reply had its too-large case: four arms.
+const FOUR_CASE_PAGES: &str = r#"
+pub fn call(input: Input) -> (answer: Option<Answer>) {
+    let Input { body, header, path, then, then_body, value } = input;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    headers.push((header, value));
+    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, key: None });
+    let reply = match then {
+        Input_then::Again(again) => {
+            let none: Vec<(String, String)> = Vec::new();
+            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, key: None })
+        }
+        Input_then::Once => first,
+    };
+    Some(match reply {
+        DoorReply::Answered(heard) => {
+            let DoorAnswer { status, body } = heard;
+            Answer::Answered(Answer_Answered { body, status })
+        }
+        DoorReply::Failed(status) => Answer::Failed(status),
+        DoorReply::Refused => Answer::Refused,
+        DoorReply::Unknown => Answer::Unknown,
+    })
+}
+"#;
+
+/// FOUR_CASE_PAGES as admission built it before the case was there (at 1e30929f18), the component in hex: a module
+/// admitted then, which a node must still load and run, handing it a reply too large as `Failed`.
+const FOUR_CASE_COMPONENT: &str = include_str!("four_case_pages.component");
+
+/// What admission's refusal of a source with no too-large arm says first.
+const TOO_LARGE_NOT_HANDLED: &str = "door-reply case too-large not handled";
 
 const KEEPER: &str = "keeper";
 
@@ -68,6 +105,25 @@ fn sum(cases: Vec<(&str, Option<Type>)>) -> Type {
 }
 
 fn contract() -> ModuleContract {
+    let mut contract = four_case_contract();
+    contract.source_hash = sha256(PAGES.as_bytes()).0.to_vec();
+    contract.answer = sum(vec![
+        (
+            "Answered",
+            Some(record(vec![("body", Type::Text), ("status", Type::Milliseconds)])),
+        ),
+        ("Failed", Some(Type::Milliseconds)),
+        ("Refused", None),
+        ("Unknown", None),
+        (
+            "TooLarge",
+            Some(record(vec![("bytes", Type::Milliseconds), ("status", Type::Milliseconds)])),
+        ),
+    ]);
+    contract
+}
+
+fn four_case_contract() -> ModuleContract {
     let input = record(vec![
         ("body", Type::Text),
         ("header", Type::Text),
@@ -87,7 +143,7 @@ fn contract() -> ModuleContract {
     ]);
     ModuleContract {
         name: name("pages"),
-        source_hash: sha256(PAGES.as_bytes()).0.to_vec(),
+        source_hash: sha256(FOUR_CASE_PAGES.as_bytes()).0.to_vec(),
         form: ModuleForm::Calling {
             destinations: vec![name(KEEPER)],
         },
@@ -271,6 +327,80 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     let (stopped, heard) = run_with(&module, &contract, Some("again"), vec![ok("first"), Err(RunStopped)])?;
     if stopped != Err("stopped".to_string()) || heard.len() != 2 {
         broken.push(format!("a run whose door said not to go on came to {stopped:?} after {heard:?}"));
+    }
+    too_large(found, compiler, (&host, &app), &module, broken)
+}
+
+fn milliseconds(value: u64) -> Value {
+    Value::Milliseconds(Int::from_i128(i128::from(value)))
+}
+
+fn case(variant: &str, fields: &[(&str, Value)]) -> Value {
+    let held: BTreeMap<Name, Value> = fields.iter().map(|(field, value)| (name(field), value.clone())).collect();
+    Value::Sum {
+        variant: name(variant),
+        payload: Some(Box::new(Value::Record(held.into()))),
+    }
+}
+
+/// A 2xx whose body is text past what a journal holds of one reply: the kernel hands it over as too large, by its status
+/// and length, and a body that is not text as failed; a module built with the too-large case is handed that case, and
+/// one admitted before the case was there is handed failed under its status, as it was when admitted. A source with no
+/// arm for the case is refused, naming it.
+fn too_large(
+    found: &Found,
+    compiler: &Compiler,
+    (host, app): (&ModuleHost, &temper_ir::kinds::App),
+    module: &LoadedModule,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    const OVER: usize = 1_048_577;
+    let heard = |body: Vec<u8>| DoorHeard::Answered { status: 200, body }.as_the_module_reads_it();
+    let too_big = heard(vec![b'a'; OVER]);
+    let bytes = u64::try_from(OVER).map_err(|why| why.to_string())?;
+    if too_big != (DoorReply::TooLarge { status: 200, bytes }) {
+        broken.push(format!("a 200 of {OVER} bytes of text is handed over as {too_big:?}, not too large"));
+    }
+    let at_the_limit = heard(vec![b'a'; OVER - 1]);
+    if !matches!(at_the_limit, DoorReply::Answered { status: 200, .. }) {
+        broken.push(format!("a 200 of {} bytes of text is handed over as {at_the_limit:?}, not answered", OVER - 1));
+    }
+    let not_text = heard(vec![0xff; OVER]);
+    if not_text != (DoorReply::Failed { status: 200 }) {
+        broken.push(format!("a 200 whose body is not text is handed over as {not_text:?}, not failed"));
+    }
+    let (ended, _) = run_with(module, &contract(), None, vec![Ok(too_big.clone())])?;
+    let wanted = case("TooLarge", &[("bytes", milliseconds(bytes)), ("status", milliseconds(200))]);
+    if ended != Ok(Some(wanted.clone())) {
+        broken.push(format!("a module built with the too-large case, handed {too_big:?}, answered {ended:?}, not {wanted:?}"));
+    }
+
+    let four = four_case_contract();
+    let component = bytes_of_hex(FOUR_CASE_COMPONENT.trim()).ok_or("four_case_pages.component is not hex")?;
+    if compiler.read(&four.form, &component) != Read::Taken {
+        broken.push("a module admitted before the too-large case does not read as a calling module".to_string());
+    }
+    let compiled = compiler.compile(&component);
+    let old = host
+        .load(app, &four, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module admitted before the too-large case did not load: {why:?}"))?;
+    let (ended, _) = run_with(&old, &four, None, vec![Ok(too_big.clone())])?;
+    let wanted = Value::Sum {
+        variant: name("Failed"),
+        payload: Some(Box::new(milliseconds(200))),
+    };
+    if ended != Ok(Some(wanted.clone())) {
+        broken.push(format!("a module admitted before the too-large case, handed {too_big:?}, answered {ended:?}, not {wanted:?}"));
+    }
+    let (ended, _) = run_with(&old, &four, None, vec![Ok(DoorReply::Answered { status: 201, body: "made".to_owned() })])?;
+    if ended != Ok(Some(answered(201, "made"))) {
+        broken.push(format!("a module admitted before the too-large case, answered 201 made, answered {ended:?}"));
+    }
+
+    match found.builder("four").prove_and_build(&four, FOUR_CASE_PAGES) {
+        Ok(_) => broken.push("a source with no arm for the too-large case was built".to_string()),
+        Err(why) if why.to_string().contains(TOO_LARGE_NOT_HANDLED) => {}
+        Err(why) => broken.push(format!("a source with no arm for the too-large case is refused as {why}, not naming the case")),
     }
     Ok(())
 }

@@ -63,7 +63,7 @@ module pager {
   ]
   pure val modules: List[ModuleDecl] = [
     {
-      name: "pager", source_hash: "3a9b1630485763180ad4f01574443a9563df83928247688ce850e1c354311c11", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
+      name: "pager", source_hash: "52b8a08f7e78d0dcfb280af1f2331412e99299a940561a54ab4c6cf70bb43bf3", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
       constraints: [],
     },
   ]

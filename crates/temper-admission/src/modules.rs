@@ -533,6 +533,16 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                 ("body".to_string(), Shape::Text),
             ],
         },
+        // A 2xx whose body is text longer than a journal holds of one reply: its status and how many bytes it was.
+        Declared::Record {
+            name: "DoorTooLarge".to_string(),
+            fields: vec![
+                ("status".to_string(), Shape::Unsigned),
+                ("bytes".to_string(), Shape::Unsigned),
+            ],
+        },
+        // The fifth case comes last, so a module built before it was a case keeps its four where they were, and the host
+        // hands it a reply too large as `Failed` (`temper_wasm::door::ReplyForm`).
         Declared::Sum {
             name: "DoorReply".to_string(),
             cases: vec![
@@ -540,6 +550,10 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                 ("Failed".to_string(), Some(Shape::Unsigned)),
                 ("Refused".to_string(), None),
                 ("Unknown".to_string(), None),
+                (
+                    TOO_LARGE_CASE.to_string(),
+                    Some(Shape::Record("DoorTooLarge".to_string())),
+                ),
             ],
         },
     ]
@@ -1228,12 +1242,35 @@ fn verus_over(
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(None);
     }
+    let all = format!("{}\n{}", finished.errors, finished.output);
+    // The too-large line goes first and counts toward the cut, so the refusal stays within MODULE_TOOL_SAID_CHARACTERS.
+    let errors = if too_large_not_handled(&all) {
+        format!("{TOO_LARGE_NOT_HANDLED}; {}", finished.errors)
+    } else {
+        finished.errors.clone()
+    };
+    let said = what_it_said(&finished.output, &errors, directory);
     let refused = ModuleStepFailed::Refused {
         tool: "verus",
         would_not: "prove it",
-        said: what_it_said(&finished.output, &finished.errors, directory),
+        said,
     };
-    Ok(Some((refused, format!("{}\n{}", finished.errors, finished.output))))
+    Ok(Some((refused, all)))
+}
+
+/// The door's reply's case a module built before it was a case has no arm for.
+const TOO_LARGE_CASE: &str = "TooLarge";
+
+/// What a refusal says first when a source's match on the door's reply has no arm for its too-large case, so its author
+/// knows the fix from this alone.
+const TOO_LARGE_NOT_HANDLED: &str = "door-reply case too-large not handled: a match on DoorReply needs an arm \
+     DoorReply::TooLarge(DoorTooLarge { status, bytes }), for a 2xx whose body is longer than a journal holds of one reply";
+
+/// Whether the compiler said a match on the door's reply leaves its too-large case out: rustc's non-exhaustive pattern
+/// error, which Verus's front end gives as it does, names each case not covered.
+fn too_large_not_handled(said: &str) -> bool {
+    said.lines()
+        .any(|line| line.contains("non-exhaustive patterns") && line.contains(&format!("DoorReply::{TOO_LARGE_CASE}(")))
 }
 
 /// Verus over a module's generated file, again with each stand-in of core's and alloc's it declares for a call of the
