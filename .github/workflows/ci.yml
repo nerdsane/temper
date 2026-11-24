@@ -8,10 +8,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# A newer push to the same ref cancels the run it supersedes; the line deploys the last green main commit.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+# No run is cancelled: the next run takes this push as its base (github.event.before), so a cancelled run would let
+# its reds count as known. Main pushes are few now that branches prove on boxes.
 
 env:
   CARGO_TERM_COLOR: never
