@@ -260,6 +260,10 @@ pub struct CommitTimeMovesOnlyForward {
     judged: RefCell<TimesJudged>,
 }
 
+/// An import's commit not yet held to what its ask carried: where it is, the record it brought in and its created and
+/// updated stamps.
+type Importing = (CommitAt, RecordAt, Option<Time>, Option<Time>);
+
 /// What `CommitTimeMovesOnlyForward` has judged, each once.
 #[derive(Debug, Default)]
 struct TimesJudged {
@@ -276,7 +280,7 @@ struct TimesJudged {
     carried: BTreeMap<(String, String), (Value, Value, Value)>,
     /// Each import's commit not yet held to what its ask carried, by its actor and key: where it is, the record it
     /// brought in and its created and updated stamps.
-    importing: BTreeMap<(String, String), (CommitAt, RecordAt, Option<Time>, Option<Time>)>,
+    importing: BTreeMap<(String, String), Importing>,
     /// Each import's commit held to what its ask carried.
     imported: BTreeSet<CommitAt>,
 }

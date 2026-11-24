@@ -1518,8 +1518,8 @@ impl<'p, 'a> Lowering<'p, 'a> {
         let Some(values) = crate::forms::list_items(values) else {
             return self.refuse_named(module, span, Reason::NotLiteral, "format");
         };
-        let lowered = (values)
-            .into_iter()
+        let lowered = values
+            .iter()
             .map(|value| self.lower_value(module, as_text_of(value), env, below.child()))
             .collect::<Result<Vec<_>, _>>()?;
         let parts: Vec<&Lowered> = lowered.iter().collect();
