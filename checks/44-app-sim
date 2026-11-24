@@ -8,14 +8,15 @@
 # never holds, so the runner's subject may stand for any one id the node gave that subject.
 # The apps: docs/app-sim's notes (roles, a policy refusal, guards and statuses) and errands (a message between actors, how
 # it ended coming back, a move only a message may make, and a timer due with nothing asking), helpers (a move only an
-# agent of one kind may make, refused for its person and for agents of another kind or of none), and, when APP_SIM_APPS
+# agent of one kind may make, refused for its person and for agents of another kind or of none), doubles (the first
+# run's pure module, docs/first-run/modules, its answer the record's next move, and no answer moving nothing), and, when APP_SIM_APPS
 # names a directory, each `<name>.request.json` there with its bundle beside it (`<name>.bundle` or `<name>.qnt`): on the
 # build box, Steerflow and Axia, whose sources stay out of this repo. Exit 1 means the runner and the node differ, and
 # exit 2 means this could not run.
 # covers = ["U-SIM-01"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-sim-app", "tools/first-run", "docs/app-sim", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-sim-app", "crate:temper-check", "tools/first-run", "tools/module-compile", "checks/serve-modules/bundle.rs", "docs/app-sim", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
@@ -37,13 +38,21 @@ bucket=temper-app-sim-check-$$
 weed_pid=
 trap '[ -n "$weed_pid" ] && kill "$weed_pid" 2>/dev/null; [ -z "$weed" ] && docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
 # temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
-cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-sim-app || exit 2
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-sim-app -p temper-check || exit 2
 built=${CARGO_TARGET_DIR:-target}/debug
+# A bundle with modules is written by the one bundle writer and admitted with them compiled by the pinned module compiler.
+rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=$built/deps" \
+    --extern "temper_check=$built/libtemper_check.rlib" checks/serve-modules/bundle.rs || exit 2
+compiling="${CARGO_TARGET_DIR:-target}/module-compile"
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" || exit 2
+export MODULE_COMPILE_DIR="$PWD/$compiling/debug"
+"$work/write-the-bundle" docs/first-run/modules/doubles.qnt "$work/doubles.bundle" docs/first-run/modules/doubles.rs >/dev/null || exit 2
 
 # docs/app-sim's notes app is the first run's own spec.
 apps=("notes|docs/first-run/spec.qnt|docs/app-sim/notes.request.json"
     "errands|docs/first-run/errands.qnt|docs/app-sim/errands.request.json"
-    "helpers|docs/app-sim/helpers.qnt|docs/app-sim/helpers.request.json")
+    "helpers|docs/app-sim/helpers.qnt|docs/app-sim/helpers.request.json"
+    "doubles|$work/doubles.bundle|docs/app-sim/doubles.request.json")
 if [ -n "${APP_SIM_APPS:-}" ]; then
     for request in "$APP_SIM_APPS"/*.request.json; do
         name=$(basename "$request" .request.json)
@@ -52,12 +61,6 @@ if [ -n "${APP_SIM_APPS:-}" ]; then
         [ -f "$bundle" ] || { echo "app-sim: $name has no bundle beside its request, so this can't run"; exit 2; }
         apps+=("$name|$bundle|$request")
     done
-    # A bundle with modules is admitted with them compiled by the pinned module compiler.
-    if ls "$APP_SIM_APPS"/*.stand-in >/dev/null 2>&1; then
-        compiling="${CARGO_TARGET_DIR:-target}/module-compile"
-        cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" || exit 2
-        export MODULE_COMPILE_DIR="$PWD/$compiling/debug"
-    fi
 fi
 
 mkdir -p "$work/secrets"
