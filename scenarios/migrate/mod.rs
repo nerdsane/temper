@@ -6,12 +6,19 @@ use crate::suite::storm::Run;
 use temper_api::ApiAnswer;
 use temper_sim::Failure;
 
+mod before_the_epoch;
 mod imports;
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_v1_record_comes_in_once_with_its_own_times",
-    run: imports::a_v1_record_comes_in_once_with_its_own_times,
-}];
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_v1_record_comes_in_once_with_its_own_times",
+        run: imports::a_v1_record_comes_in_once_with_its_own_times,
+    },
+    Entry {
+        name: "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once",
+        run: before_the_epoch::a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once,
+    },
+];
 
 /// How many times an ask whose answer a scenario judges is sent under the faults, and as many again once the run is
 /// quiet, and how many of the seed's steps go by between: a client told 503 (or never told) sends the same ask again
