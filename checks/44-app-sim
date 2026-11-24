@@ -91,6 +91,11 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 [ "$(s3 -X DELETE "$endpoint/ready/ready")" = 204 ] || { echo "app-sim: the bucket did not come up"; exit 2; }
+# A conditional write, which a node's first probe makes, fails until SeaweedFS's filer has its lock ring.
+for _ in $(seq 1 60); do
+    if [ -n "$weed" ]; then grep -q 'LockRing: applying' "$work/weed.log"; else docker logs "$bucket" 2>&1 | grep -q 'LockRing: applying'; fi && break
+    sleep 1
+done
 
 broken=0
 for entry in "${apps[@]}"; do
