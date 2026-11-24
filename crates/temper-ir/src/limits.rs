@@ -396,9 +396,7 @@ pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
 pub const HOOK_FRESHNESS: Limit<Milliseconds> = Limit::new(
     "time between a hook delivery's signed time and its arrival",
     Milliseconds(300_000),
-    Reason::Spec(
-        "S-DOOR-05: a signed time older than five minutes is a replay, the window GitHub and Stripe's own checks use",
-    ),
+    Reason::Spec("S-DOOR-05: a signed time past five minutes is a replay, as GitHub's and Stripe's checks hold"),
 );
 
 /// How long a node's shell holds a wait on a status that nothing has moved before it reads that status again
