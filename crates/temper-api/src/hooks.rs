@@ -25,10 +25,13 @@ use temper_kernel::caller::platform_read;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, vault_entry_ask, vault_entry_version};
 
-use crate::json::{as_value, parse};
+use crate::json::{as_value, parse, quoted};
 use crate::refusal::{Status, answer, refused, unavailable};
 use crate::route::actor_of;
 use crate::{Api, ApiRequest, At, Conditions, HookCheck, MoveOf, Moving, Turn, asking, done, status};
+
+/// What every key a hook's move is kept under starts with: a caller's request may name none (`key_of`).
+pub(crate) const HOOK_KEYS: &str = "hook/";
 
 /// One delivery to a route's path, as it came, on its way to the move it makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,8 +274,8 @@ impl Api {
             return done(answer(
                 Status::Done,
                 &[
-                    ("outcome", "ignored".to_owned()),
-                    ("route", checking.route.name.as_str().to_owned()),
+                    ("outcome", quoted("ignored")),
+                    ("route", quoted(checking.route.name.as_str())),
                 ],
             ));
         };
@@ -288,7 +291,7 @@ impl Api {
         };
         // The event's digest, not the event, so the key holds whatever a provider names an event by and stays one length.
         let key = format!(
-            "hook/{}/{}",
+            "{HOOK_KEYS}{}/{}",
             checking.route.name.as_str(),
             sha256(event.as_bytes()).hex()
         );

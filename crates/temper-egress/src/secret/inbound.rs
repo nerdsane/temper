@@ -39,13 +39,6 @@ pub fn verifies(kept: &Secret, kind: &VerifierKind, delivery: &Delivery<'_>) -> 
     }
 }
 
-/// The HMAC of this message under this key, with this digest: what a sender of a signed delivery puts in its header.
-pub fn signed(digest: Digest, key: &[u8], message: &[u8]) -> Vec<u8> {
-    hmac::sign(&hmac::Key::new(algorithm(digest), key), message)
-        .as_ref()
-        .to_vec()
-}
-
 /// The HMAC key of these bytes under this digest. An opened value goes only here or to `same` (checks/44-secret-type).
 fn hmac(digest: Digest, key: &[u8]) -> hmac::Key {
     hmac::Key::new(algorithm(digest), key)

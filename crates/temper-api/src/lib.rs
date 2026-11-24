@@ -801,6 +801,8 @@ enum KeyOf {
     Key(String),
     Missing,
     PastItsLimit,
+    /// A key under the hooks door's own prefix, which only a hook's move is kept under.
+    Reserved,
 }
 
 fn key_of(request: &ApiRequest) -> KeyOf {
@@ -818,6 +820,11 @@ fn key_of(request: &ApiRequest) -> KeyOf {
     let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
     if IDEMPOTENCY_KEY.within(length).is_err() {
         return KeyOf::PastItsLimit;
+    }
+    // A caller's Idempotency-Key could collide with a key the hooks door reserves; keys under the door's prefix are
+    // refused (S-DOOR-05, S-COMMIT-03).
+    if key.starts_with(hooks::HOOK_KEYS) {
+        return KeyOf::Reserved;
     }
     KeyOf::Key(key.to_owned())
 }
@@ -1391,6 +1398,7 @@ impl Api {
                 let key = match key_of(request) {
                     KeyOf::Key(key) => key,
                     KeyOf::Missing => return done(refused(Status::Malformed, "no_idempotency_key")),
+                    KeyOf::Reserved => return done(refused(Status::Malformed, "reserved_idempotency_key")),
                     KeyOf::PastItsLimit => {
                         return done(refused_past(
                             Status::Malformed,

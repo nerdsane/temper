@@ -2766,3 +2766,19 @@ Each entry's row is in audit G.
   whether the hooks door or the shell turned it away, and a cluster upgraded in place answers as the release before.
 - **Fixed:** the delivery keeps the request's path (`Hooking::asked`), which the door's undeclared-route answer names.
 - **Gate:** box ncypu0mus44ip21lk0w4g, the red above on seeds 0, 1 and 2; the fix's seeds in the hooks-ring-5 gate.
+
+## 293. A caller's Idempotency-Key could collide with a hook's reserved key
+
+- **Scenario:** `a_delivery_moves_once_per_event` (S-DOOR-05, S-COMMIT-03), seeds 0 to 15 at 25859c541e (scenarios/hooks/RED.md): a verified delivery was answered 409 `key_conflict`, not recorded or replayed.
+- **Cause:** a caller's Idempotency-Key could collide with a key the hooks door reserves for a hook's move.
+- **Wrong:** the API. A key the door reserves belongs to the hook's move, never to a caller's request.
+- **Fixed:** `key_of` refuses a caller's key under the door's prefix (`HOOK_KEYS`), `400 reserved_idempotency_key`; the door's own key is not read from a request, so it is not refused.
+- **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.
+
+## 294. The hooks door's ignored answer was not JSON
+
+- **Scenario:** `a_delivery_no_move_takes_is_ignored` (S-DOOR-05), seeds 0 to 15 at 25859c541e (scenarios/hooks/RED.md): a delivery of an event no move takes was answered 200 `{"outcome":ignored,"route":opened}`.
+- **Cause:** the door wrote the answer's two values into the object raw, where every other answer quotes a text value (`quoted`).
+- **Wrong:** the door. A provider reads the outcome of what it delivered, and that answer could not be parsed.
+- **Fixed:** both values are quoted.
+- **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.
