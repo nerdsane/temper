@@ -36,6 +36,11 @@
 # - stamped-reimport.qnt, the same with no guard, so a card brought in again under a held id is refused for its record
 #   being there: admitted. It does not tell the step asking a stamped import's order at a refusal's earlier time from
 #   one that does not, since no refusal of it is decided on an empty log.
+# - clocked-child.qnt, a hive whose second grow passes its clocked guard at the kernel's now and is refused for its cell
+#   being there: admitted, each seed leaving uncompared a refusal decided at or after a clocked guard.
+# - clocked-policy.qnt, a note whose policy lets a closed one be touched only after its close, so a touch past it is
+#   refused for its status: admitted, each seed leaving uncompared a refusal decided after a clocked policy. It has
+#   not shown that refusal red: no seed of 1 to 8 asks a touch after the clock moves past a close.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each child of the space's slots and
 #   each seat the state names, since a child's id is made of its parent's and no slot names one.
@@ -263,6 +268,29 @@ case "$first" in
     "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
     "admission: admitted "*) echo "vacuity-and-seeds: stamped-reimport.qnt: admitted" ;;
     *) fail "stamped-reimport.qnt, whose stamped import the kernel's step alone refuses, was not admitted: $first" ;;
+esac
+
+# A hive whose second grow, past its clocked guard at the kernel's now, is refused for its cell already there: each seed
+# leaves uncompared a refusal decided after a clocked guard, as one at it, since the step asked at the last move's time
+# finds the guard refusing (t-v2-clock-rule-refusals).
+said="$(admit clocked-child.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: clocked-child.qnt: admitted" ;;
+    *) fail "clocked-child.qnt, whose second grow is refused for its cell after a clocked guard, was not admitted: $first" ;;
+esac
+
+# A note whose policy lets a closed one be touched only after its close: a touch past it, through the policy at the
+# kernel's now, is refused for the note's status, where the step asked at the close's time finds the policy refusing.
+# Each seed leaves uncompared a refusal decided after a clocked policy (t-v2-clock-rule-refusals). Coverage, not a red:
+# it was admitted before that too, as no seed of 1 to 8 asked a touch after the clock moved past a close.
+said="$(admit clocked-policy.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: clocked-policy.qnt: admitted" ;;
+    *) fail "clocked-policy.qnt, whose touch past a close is refused for its status after a clocked policy, was not admitted: $first" ;;
 esac
 
 # A set that misses a kind of fault runs the seeds past it, one at a time, and is refused when they miss it too: so the
