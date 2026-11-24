@@ -11,10 +11,12 @@
 //!   changes with every change to what it links (temper-sim and below);
 //! - the bounds that say how each seed ran (`bound seeds: ...`): its traces, commits and the faults it landed;
 //!
-//! and, of the policy sheet, the one row that shows the record's own seed tool line, exactly
-//! (`sheet | seeds <version> <hash> |`): the hash of the seed program's build, its provenance, which every build of
-//! temper-sim and below moves. Every other sheet row is held, those of how each seed ran among them, since the sheet is
-//! what an app's approver is shown (S-POLICY-08).
+//! and, of the policy sheet, the rows that show those lines, exactly: the one of the record's own seed tool line
+//! (`sheet | seeds <version> <hash> |`), the hash of the seed program's build, which every build of temper-sim and below
+//! moves, and each one of a bound of how a seed ran (`sheet | seeds: ... |`), which every change to the seed schedule
+//! moves. A held record keeps only what admission decides (Rita, 24 Nov 2026, check 85 option (b)): a change to how a
+//! seed runs, its traces, commits, takeovers or the faults it landed, is the simulator's, not admission's, and fails no
+//! held record. Every other sheet row is held.
 //!
 //! Every other field is held equal, read or not. That those two are unread is checked here by name, in the code of each
 //! production crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records,
@@ -45,19 +47,25 @@ const RECORD_FNS: [&str; 2] = ["pub fn read(text: &str)", "pub fn text(&self)"];
 const SHEET_READER: (&str, &str) = ("crates/temper-kernel/src/policy.rs", "pub fn sheet_for<'a>(");
 
 /// A record as production reads it: all of it, less the two kinds of line only admission's seed program writes, and the
-/// sheet's one row that shows its seed program's build.
+/// sheet's rows that show them: its seed program's build and each bound of how a seed ran.
 fn as_read(record: &VerdictRecord) -> VerdictRecord {
     let mut read = record.clone();
-    let builds: Vec<String> = record
+    let builds = record
         .basis
         .pinned_tools
         .iter()
         .filter(|tool| tool.name == SEED_TOOL)
-        .map(|tool| format!("| {} {} {} |", tool.name, tool.version, tool.sha256))
-        .collect();
+        .map(|tool| format!("| {} {} {} |", tool.name, tool.version, tool.sha256));
+    let runs = record
+        .basis
+        .bounds
+        .iter()
+        .filter(|bound| bound.starts_with(SEED_BOUND))
+        .map(|bound| format!("| {bound} |"));
+    let shown: Vec<String> = builds.chain(runs).collect();
     read.basis.pinned_tools.retain(|tool| tool.name != SEED_TOOL);
     read.basis.bounds.retain(|bound| !bound.starts_with(SEED_BOUND));
-    read.sheet.retain(|row| !builds.contains(row));
+    read.sheet.retain(|row| !shown.contains(row));
     read
 }
 
