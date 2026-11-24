@@ -227,6 +227,17 @@ def ownership(a):
     in_parallel(search, (51, 52, 53, 54), per_item=1)
     print("ownership with evict and giveUp: no violation in 4 seeds of 20,000 traces of 80 steps", flush=True)
 
+    # A claim from Messaging's lookup (claimFromLookup) starts only where no record exists, so these run from init, not
+    # readyInit. TLC must reach the step, and the switch that drops its write's condition must break safety, or the
+    # rule is not what keeps the search above green.
+    for name, step, invariant in (("claim from a lookup is reached", "stepWithGiveUp", "noClaimFromLookup"),
+                                  ("claim from a lookup without its condition", "unconditionalLookupStep", "safety")):
+        r = tlc.run(f"ownership {name}", "ownership.qnt", "ownership", "init", step, invariant, a.ownership_limit,
+                    bounds={"MAX_EPOCH": "2"})
+        tlc.record(a.json, r)
+        expect_break(r)
+        print(f"ownership {name}: TLC reports a violation of {invariant}, {r['seconds']}s", flush=True)
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
