@@ -227,6 +227,13 @@ fn doors() -> Vec<Door> {
             },
         ),
         key(
+            "in_env",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "env.TOKEN".into(),
+            },
+        ),
+        key(
             "in_form",
             KeyPlace::FormFieldOf {
                 destination: api(),
@@ -320,6 +327,24 @@ fn main() -> ExitCode {
     let (outcome, heard) = call("in_json", VALUE, "[1, 2]", &[], &[]);
     holds(refused_for(&outcome, RefusedFor::Header), "a JSON body with no object to hold a key was not refused");
     holds(heard.is_empty(), "a JSON body with no object to hold a key was sent");
+
+    // A field written a.b goes inside the object member a holds, as a process's env takes one variable.
+    let (outcome, heard) = call("in_env", "plain", "{\"command\":\"x\",\"env\":{\"A\":\"1\"}}", &[], &[]);
+    holds(answered(&outcome), "a key in a nested JSON field was not answered");
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"command\":\"x\",\"env\":{\"TOKEN\":\"plain\",\"A\":\"1\"}}")),
+        "a key in a nested JSON field is not first in the object its outer name holds",
+    );
+    let (_, heard) = call("in_env", "plain", "{\"note\":\"\\\"env\\\": {\",\"command\":[1,{\"env\":2}]}", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| {
+            one.ends_with("{\"env\":{\"TOKEN\":\"plain\"},\"note\":\"\\\"env\\\": {\",\"command\":[1,{\"env\":2}]}")
+        }),
+        "a key in a nested JSON field whose outer name the body lacks is not a new member holding it",
+    );
+    let (outcome, heard) = call("in_env", VALUE, "{\"env\":\"text\"}", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a nested JSON field under no object was not refused");
+    holds(heard.is_empty(), "a nested JSON field under no object was sent");
 
     let (outcome, heard) = call("in_form", VALUE, "a=1", &[], &[]);
     holds(answered(&outcome), "a key in a form body was not answered");
