@@ -239,7 +239,9 @@ impl Watching {
             Some(Value::Time(at)) if !now_is_the_kernels => at,
             _ => now,
         };
-        if declared.sources == Sources::Imported {
+        // A stamped time at a refusal's records is not the kernel's, so the order is not asked there: the kernel's
+        // refusal for it is left uncompared (`past_a_stamped_schema`), and any other is the door's or the step's.
+        if declared.sources == Sources::Imported && (now_is_the_kernels || !self.stamped.contains(&request.action)) {
             input
                 .imported_times_in_order(against)
                 .map_err(|why| RefusedFor::BadInput {
@@ -647,15 +649,29 @@ impl Watching {
         reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
     }
 
-    /// Whether this is a bad input of an action with a stamped key that its schema passes, so the kernel refused it after
-    /// it stamped the commit's time in: an import's order check, which reads that time.
+    /// Whether this is the kernel's import order check refusing an import with a stamped key, its schema passing: that
+    /// check reads the time the kernel stamped in, which a refusal's comparison never hears. Any other bad input of it,
+    /// its schema's or its route's, is compared.
     fn past_a_stamped_schema(&self, request: &MoveRequest, reason: &RefusedFor) -> bool {
-        if !matches!(reason, RefusedFor::BadInput { .. }) || !self.stamped.contains(&request.action) {
+        let RefusedFor::BadInput { why } = reason else {
+            return false;
+        };
+        if !self.stamped.contains(&request.action) {
             return false;
         }
         let Some(declared) = self.table.app().action(&request.set, &request.action) else {
             return false;
         };
+        let out_of_order = [ImportedTime::First, ImportedTime::Entered, ImportedTime::Last].map(|time| {
+            let refused = InputRefusal {
+                key: String::from(time.input().as_str()),
+                reason: InputRefusalReason::OutOfOrder,
+            };
+            format!("{refused:?}")
+        });
+        if declared.sources != Sources::Imported || !out_of_order.contains(why) {
+            return false;
+        }
         // The schema gives a stamped key whatever time it is handed, so any time asks it what the kernel's did.
         let server = ServerValues {
             principal: request.principal.clone(),

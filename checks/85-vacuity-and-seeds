@@ -33,6 +33,8 @@
 # - stamped-import.qnt, cards brought in from V1 whose last move the kernel stamps with the commit's time and whose import
 #   a guard refuses unless it comes in open or done: admitted, each seed comparing a refusal only where it does not hang
 #   on the kernel's now, which the seed check never hears.
+# - stamped-reimport.qnt, the same with no guard, so a card brought in again under a held id is refused for its record
+#   being there: admitted, the step asking no import's order at a time before the kernel's.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each child of the space's slots and
 #   each seat the state names, since a child's id is made of its parent's and no slot names one.
@@ -245,6 +247,17 @@ case "$first" in
     "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
     "admission: admitted "*) echo "vacuity-and-seeds: stamped-import.qnt: admitted" ;;
     *) fail "stamped-import.qnt, whose import's last move is stamped with the commit's time, was not admitted: $first" ;;
+esac
+
+# The same import with no guard, so what refuses one is the kernel's own step: a card brought in again under an id one
+# already holds, whose refusal the step must not ask the import's order of at an earlier time than the kernel's (review
+# of stamped-import, finding 1).
+said="$(admit stamped-reimport.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: stamped-reimport.qnt: admitted" ;;
+    *) fail "stamped-reimport.qnt, whose stamped import the kernel's step alone refuses, was not admitted: $first" ;;
 esac
 
 # A set that misses a kind of fault runs the seeds past it, one at a time, and is refused when they miss it too: so the
