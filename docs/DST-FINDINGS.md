@@ -2631,3 +2631,24 @@ Each entry's row is in audit G.
   what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
   this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
   the next unit serves.
+
+## 290. A handler that spilled into a log SQLite reset, then rolled back, read as damage on a disk no fault changed
+
+- **Seen at:** temperd's `storms_keep_the_audit_clean_and_reach_every_protocol_path` (`vendor/temperd/crates/dst/tests/storm.rs:67`),
+  seed 115, red at main since the vendored tests built again (aee7569a7e; scenarios/hotpath/RED.md, eb29459a0d), and as
+  `temperd-dst storm 115 1000` and `temperd-dst soak 400 1000` at 12a8dc9f50: "this database read back what this process
+  never wrote to it: the log reads as 0 committed frames, and SQLite wrote 4".
+- **Mechanism:** account/42's writer committed with 4 frames in the log, and the capturer copied and checkpointed all 4.
+  A handler then wrote enough to spill 76 frames past the 256 KiB cache. SQLite took that as its chance to reset the log
+  (new salts), and the handler rolled back, so no commit called the WAL hook: the writer still held 4, while the log now
+  held 76 frames, none of them committed. The next `acquire` held the read to the writer's 4 and found damage. The
+  database file held every commit (they were all checkpointed before the reset), so nothing was read back that the
+  process never wrote. `Capturer::held_to` (decision 216) named the case in its doc comment and let it cost a restore,
+  but the storm judges damage on a disk no fault changed as a bug.
+- **Fixed (W-temperd-direct, `t-v2-main-green`):** a rollback of a handler that wrote marks the writer's count as one SQLite
+  may have reset (`Writer::log_may_be_reset`, cleared by the next commit the hook counts). `held_to` then also takes a log
+  that has no committed frame and began after the one before it was copied whole (`Capturer::began_copied`, set as
+  `note_log` sees new salts). SQLite resets only once every frame is checkpointed, and the capturer lets only frames it
+  copied be checkpointed, so any other count still reads as damage. `temperd-dst soak 400 1000`: base fails at seed
+  115; with the fix all 400 pass, every one of the 23 `REACHED` paths is reached, and the probes never taken are exactly
+  `NEVER_TAKEN`'s 17.
