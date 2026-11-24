@@ -1766,7 +1766,6 @@ impl Run {
                 apps: apps.clone(),
                 person,
             });
-            let deployed: Vec<usize> = apps.iter().map(|(app, _)| *app).collect();
             let mut installed = Tenant {
                 counter: None,
                 relay: None,
@@ -1791,13 +1790,6 @@ impl Run {
                 }
             }
             self.places.push(installed);
-            // Its people deploy this release's version of each app the release before served them, through a node's
-            // front, as the install path deploys one: over the version the store holds, read at the release before.
-            for app in deployed {
-                if self.fixtures.get(app).is_some() {
-                    self.pending_install(Install::Deploy(at, app));
-                }
-            }
         }
         Ok(())
     }

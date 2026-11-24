@@ -29,10 +29,6 @@
 //! - (ii) under the seed's faults, the platform's read of each upgraded app's status names no actor and no app failed
 //!   for a reason no fault explains: a fault can keep a start from its store (`store-cannot-write`,
 //!   `recovery-failed`), and nothing else a start fails for is a fault's;
-//! - each tenant's people deploy this release's version of each app the release before served them that a fixture
-//!   loads, through a node's front over the version the store holds (sent in the quiet phase, as the install path's
-//!   deploys are), so a deploy over a version read at the release before asks its barrier once (S-WORK-04) and flips
-//!   from it (S-EVOLVE-03);
 //! - then the suite's one quiet phase (quiet.rs), which holds each tenant's counter to deciding a write, and every
 //!   actor the run asked to deciding its writes, and the invariants' last look. By its end no record of the hooked app
 //!   is stored: the deliveries moved nothing.
