@@ -259,6 +259,7 @@ const fn input_problem(problem: &InputProblem) -> &'static str {
         InputProblem::Repeated => "repeated",
         InputProblem::NoServerValue => "no_server_value",
         InputProblem::PastALimit { .. } => "past_a_limit",
+        InputProblem::OutOfOrder => "out_of_order",
     }
 }
 

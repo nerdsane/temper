@@ -1,0 +1,5 @@
+# Reds of scenarios/migrate
+
+Each line as `temper-v2 dst` printed it, from a run on a committed tree, before the code.
+scenario=a_v1_record_comes_in_once_with_its_own_times seed=76 commit=47a91ce5191ceaa1fc393321708c61288200d333 assertion=transition 41300: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-Card-card-2 on node 4: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+scenario=a_v1_record_comes_in_once_with_its_own_times seed=110 commit=47a91ce5191ceaa1fc393321708c61288200d333 assertion=transition 91847: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-index on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: teaca29d548843eae4646f3be4859ff31-a64d4b0eb7c3da6f4df2b4ee6c47e43cf-index on node 1: the snapshot at the run's end read no log of it (1 log(s) unread in all)

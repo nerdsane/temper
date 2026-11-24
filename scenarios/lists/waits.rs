@@ -11,7 +11,9 @@
 //! and pokes it: within `ANSWER_TURNS` turns of the fronts, the held read's first and only try must be answered with
 //! the position the poke reached, or a later one, and the poke's fields, more pokes than the first read found, so a
 //! lapse by the wait's timer, which moves its log too, is not taken for the poke, and no try after the poke, which is
-//! answered at once, hides a wait its node dropped.
+//! answered at once, hides a wait its node dropped. A wait its timer lapses before the poke lands, which no move takes
+//! out of Lapsed, is judged on the answer that found it lapsed: its poke must find no move left, and a read of it once
+//! caught up must find it where that answer did; a read behind that answer is behind, and is asked again.
 //!
 //! Why the poke's answer is asked only after the faults: what SPEC promises will come in the end can be seen to come in
 //! bounded time only once faults stop. Under the storm's faults a node may restart every few seconds (seed 4: nodes 1
@@ -104,9 +106,9 @@ fn held_until_the_move(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let actor = waits.place.record("Wait", &id);
     let now_ms = run.sim.world().elapsed_ms();
     let poker = run.front.begin_tries(To::Any, Some(&actor), poking, (now_ms, None));
-    let mut poked = false;
+    let mut poked = None;
     for _ in 0..ANSWER_TURNS {
-        if answer.is_some() && poked {
+        if answer.is_some() && poked.is_some() {
             break;
         }
         let driven = run.front.drive((&mut run.sim, &mut run.judge))?;
@@ -114,7 +116,7 @@ fn held_until_the_move(run: &mut Run, seed: u64) -> Result<(), Failure> {
             if one.caller == caller {
                 answer = Some(one.answer);
             } else if one.caller == poker {
-                poked = true;
+                poked = Some(one.answer);
             } else {
                 return Err(failure_of(
                     run,
@@ -159,6 +161,9 @@ fn held_until_the_move(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
     let pokes = |fields: &str| value_after(fields, "pokes").and_then(|pokes| pokes.parse::<u64>().ok());
     let (before, after) = (pokes(&first.fields), pokes(&fields));
+    if before.is_some() && after == before && matches!(status_of(&fields).as_str(), "Lapsed" | "Closed") {
+        return finished_before_its_poke(run, (&waits, &id), (position.unwrap_or(0), &fields), poked);
+    }
     if !matches!((before, after), (Some(before), Some(after)) if after > before) {
         return Err(failure_of(
             run,
@@ -170,6 +175,55 @@ fn held_until_the_move(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     }
     Ok(())
+}
+
+/// A wait the held read's answer found lapsed or closed before its poke, which nothing moves on, judged on that answer:
+/// its poke must have found no move left, and a read of it once caught up must find it at that answer's position with
+/// its fields; a read behind that position is behind, and is asked again.
+fn finished_before_its_poke(
+    run: &mut Run,
+    (waits, id): (&super::Waits, &str),
+    (at, fields): (u64, &str),
+    poked: Option<Option<temper_api::ApiAnswer>>,
+) -> Result<(), Failure> {
+    if let Some(Some(poke)) = &poked
+        && front::done(poke)
+    {
+        return Err(failure_of(
+            run,
+            format!(
+                "the poke of {id} was done where its held read was answered {} at {at} with no poke: {}",
+                status_of(fields),
+                String::from_utf8_lossy(&poke.body)
+            ),
+        ));
+    }
+    let mut behind = None;
+    for _ in 0..FIRST_READS {
+        let Some(seen) = read_one(run, waits, id)? else {
+            continue;
+        };
+        if seen.position < at {
+            behind = Some(seen.position);
+            continue;
+        }
+        if seen.position > at || seen.fields != fields {
+            return Err(failure_of(
+                run,
+                format!(
+                    "{id} moved on from {at} with no move left: {} at {}, after {fields}",
+                    seen.fields, seen.position
+                ),
+            ));
+        }
+        return Ok(());
+    }
+    Err(failure_of(
+        run,
+        format!(
+            "in {FIRST_READS} reads {id} was never read at {at}, where its held read was answered: {behind:?} behind"
+        ),
+    ))
 }
 
 /// A wait held past the position its first read found: its caller, that read, the least position it waits for, and its

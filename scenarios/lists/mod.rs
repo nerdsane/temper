@@ -17,6 +17,8 @@
 //!   opened again for the rounds to come);
 //! - no row is ahead of its record: a single read of it, made after the list, reflects that position or a later one,
 //!   and at the same position it holds the same fields;
+//! - a wait a single read found lapsed or closed, which nothing moves on, is judged on that read in later rounds, and
+//!   read again once the list has caught up;
 //! - the total (`$count=true`) is the number of rows the pages held, once the list has caught up;
 //! - once the faults have ended, the list catches up: every wait a single read finds waiting is listed at the position
 //!   that read reflects, at least `HELD_WAITING` of them, over two pages or more, within a bounded number of rounds,
@@ -434,6 +436,11 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
     // What each wait's last single read found it, so the waits kept waiting are the ones a read last found waiting or
     // settled: a lapsed one has no move left.
     let mut status: Vec<(String, String)> = Vec::new();
+    // Each wait a single read found lapsed or closed, which no move or timer takes on, with that read's status, position
+    // and fields: later lists are judged on that read, and it is read again only once the list has caught up, so a round's
+    // reads grow with the waits that can still move, not with every wait the run opened, and a round stays within a
+    // wait's timer.
+    let mut finals: Vec<(String, String, u64, String)> = Vec::new();
     for round in 0..ROUNDS_UNDER_FAULTS.saturating_add(ROUNDS) {
         let under_faults = round < ROUNDS_UNDER_FAULTS;
         if round == ROUNDS_UNDER_FAULTS {
@@ -475,6 +482,29 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
         status.clear();
         for id in &ids {
             let row = listed.rows.iter().find(|row| row.id == *id);
+            // A wait read lapsed or closed is judged on that read: a read now would find it the same.
+            if let Some((_, was, at, fields)) = finals.iter().find(|(done, ..)| done == id) {
+                status.push((id.clone(), was.clone()));
+                match row {
+                    Some(row) if row.position > *at => {
+                        let said = format!(
+                            "the list holds {id} at {}, past where a single read found its log: {at}",
+                            row.position
+                        );
+                        return Err(failure_of(run, said));
+                    }
+                    Some(row) if row.position == *at && row.fields != *fields => {
+                        let said = format!(
+                            "at {at} the list holds {id} as {} and a single read as {fields}",
+                            row.fields
+                        );
+                        return Err(failure_of(run, said));
+                    }
+                    Some(row) if row.position < *at => behind.push((id.clone(), "")),
+                    _ => {}
+                }
+                continue;
+            }
             let read = match read_of(run, &waits, id)? {
                 Read::Record(read) => read,
                 // Its opening move was lost under the faults: no row may list it, and it is opened again for the rounds
@@ -521,6 +551,10 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
             if caught_up && waiting {
                 waiting_listed = waiting_listed.saturating_add(1);
             }
+            let now = status_of(&read.fields);
+            if matches!(now.as_str(), "Lapsed" | "Closed") {
+                finals.push((id.clone(), now, read.position, read.fields.clone()));
+            }
             if !caught_up {
                 // The move that takes it on from where the read finds it: a poke while it waits, a reopen once settled,
                 // and none once closed or lapsed, whose list row only a feed already on its way can bring up to date.
@@ -556,6 +590,14 @@ fn judged_lists(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 return Err(failure_of(run, said));
             }
             if !under_faults {
+                for (id, _, at, fields) in &finals {
+                    if let Read::Record(read) = read_of(run, &waits, id)?
+                        && (read.position != *at || read.fields != *fields)
+                    {
+                        let said = format!("{id} moved on from {at} with no move left: {}", read.fields);
+                        return Err(failure_of(run, said));
+                    }
+                }
                 eprintln!("note: seed {seed}: the list caught up in round {round}, {ours} of its rows ours");
                 return Ok(());
             }

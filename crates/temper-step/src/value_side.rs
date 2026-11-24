@@ -2,6 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::errors::LimitReached;
+use temper_ir::kinds::action::ImportedTime;
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::Stamp;
@@ -47,6 +48,8 @@ pub type Step<T> = Result<T, StepError>;
 pub enum Asked<T> {
     Input(Name),
     Now,
+    /// One of an import's times, which its inputs carry (S-EVOLVE-05).
+    Imported(ImportedTime),
     Principal,
     ActingFor,
     /// The record whose message this move takes, which the kernel hands it (decision 191 (j)).
@@ -207,6 +210,8 @@ pub trait ValueSide: Sized {
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Input(*key), made), @*/;
     fn now(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Now, made), @*/;
+    fn imported(&mut self, which: ImportedTime) -> Step<Self::Term> /*@ named made @*/
+    /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Imported(which), made), @*/;
     fn principal(&mut self) -> Step<Self::Term> /*@ named made @*/
     /*@ ensures gave(old(self).answers(), final(self).answers(), Asked::Principal, made), @*/;
     fn acting_for(&mut self) -> Step<Self::Term> /*@ named made @*/
