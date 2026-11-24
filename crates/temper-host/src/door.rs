@@ -120,7 +120,7 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
             tell_of(
                 io,
                 "door: an actor's start fails on this node's bundle, so its door answered",
-                actor,
+                &named,
             );
             AskEnded::HandlerFailed
         }
