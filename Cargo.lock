@@ -3587,6 +3587,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "temper-sim-app"
+version = "0.1.0"
+dependencies = [
+ "temper-api",
+ "temper-egress",
+ "temper-host",
+ "temper-io",
+ "temper-ir",
+ "temper-kernel",
+ "temper-policy",
+ "temper-step",
+ "temper-wasm",
+]
+
+[[package]]
 name = "temper-source"
 version = "0.1.0"
 dependencies = [

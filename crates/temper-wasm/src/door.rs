@@ -10,8 +10,12 @@
 //   record door-request { destination: door-destination, method: door-method, path: string,
 //                         headers: list<tuple<string, string>>, body: string, key: option<string> }
 //   record door-answer { status: u64, body: string }
-//   variant door-reply { answered(door-answer), failed(u64), refused, unknown }
+//   record door-too-large { status: u64, bytes: u64 }
+//   variant door-reply { answered(door-answer), failed(u64), refused, unknown, too-large(door-too-large) }
 //   import door-call: func(request: door-request) -> door-reply;
+//
+// A module built before `too-large` was a case has the four cases before it, and is handed a reply too large to hand over
+// as `failed` under its status, as it was when it was admitted ([`ReplyForm`]).
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
@@ -35,6 +39,29 @@ const ANSWERED: &str = "answered";
 const FAILED: &str = "failed";
 const REFUSED: &str = "refused";
 const UNKNOWN: &str = "unknown";
+const TOO_LARGE: &str = "too-large";
+const BYTES: &str = "bytes";
+
+/// Which form of the door's reply a calling module was built against. Both stay loadable, so a module admitted before
+/// `too-large` was a case runs as it was admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyForm {
+    /// Answered, failed, refused and unknown: a reply too large to hand over is `failed` under its status.
+    FourCases,
+    /// Those and `too-large`, with the reply's status and how many bytes its body was.
+    WithTooLarge,
+}
+
+/// What a component imports of the door, as its form reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoorImport {
+    /// No `door-call`, so it makes no door call.
+    None,
+    /// The kernel's form, with this form of the reply.
+    Of(ReplyForm),
+    /// A `door-call` of any other form, which a node refuses to load.
+    NotOfTheForm,
+}
 
 /// The method's label, as the door's function's variant has it.
 fn method_label(method: DoorMethod) -> String {
@@ -146,9 +173,9 @@ fn is_request(ty: &Type, destinations: &[String]) -> bool {
     )
 }
 
-fn is_reply(ty: &Type) -> bool {
+fn is_reply(ty: &Type) -> Option<ReplyForm> {
     let Part::Variant(variant) = part_of(ty) else {
-        return false;
+        return None;
     };
     let mut cases = variant.cases();
     let mut next = || cases.next();
@@ -164,15 +191,29 @@ fn is_reply(ty: &Type) -> bool {
     let failed = next().is_some_and(|case| case.name == FAILED && case.ty.as_ref().is_some_and(is_unsigned));
     let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
     let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
-    answered && failed && refused && unknown && next().is_none()
+    if !(answered && failed && refused && unknown) {
+        return None;
+    }
+    let Some(fifth) = next() else {
+        return Some(ReplyForm::FourCases);
+    };
+    let too_large = fifth.name == TOO_LARGE
+        && fifth
+            .ty
+            .as_ref()
+            .is_some_and(|payload| is_record(payload, &[STATUS, BYTES], |_, field| is_unsigned(field)));
+    (too_large && next().is_none()).then_some(ReplyForm::WithTooLarge)
 }
 
-fn is_the_door(function: &ComponentFunc, destinations: &[String]) -> bool {
+fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
     let mut parameters = function.params();
     let takes = matches!(parameters.next(), Some((_, request)) if is_request(&request, destinations));
     let mut results = function.results();
-    let gives = matches!(results.next(), Some(reply) if is_reply(&reply));
-    takes && parameters.next().is_none() && gives && results.next().is_none()
+    let gives = results.next().as_ref().and_then(is_reply);
+    match gives {
+        Some(form) if takes && parameters.next().is_none() && results.next().is_none() => DoorImport::Of(form),
+        Some(_) | None => DoorImport::NotOfTheForm,
+    }
 }
 
 /// The labels a calling module's door-destination variant has: its contract's destinations, in order.
@@ -183,23 +224,25 @@ pub fn destination_labels(form: &ModuleForm) -> Vec<String> {
     }
 }
 
-/// Whether this component's `door-call`, if it imports one, is of the kernel's one form for a calling module of these
-/// destinations. A pure module may import none, which [`crate::imports::allowed`] has refused already.
-pub fn is_of_the_door_form(engine: &Engine, form: &ModuleForm, component: &Component) -> bool {
+/// What this component imports of the door: none, the kernel's one form for a calling module of these destinations with
+/// the form of reply it was built against, or a `door-call` of another form. A pure module may import none, which
+/// [`crate::imports::allowed`] has refused already.
+pub fn door_import(engine: &Engine, form: &ModuleForm, component: &Component) -> DoorImport {
     let destinations = destination_labels(form);
-    component
-        .component_type()
-        .imports(engine)
-        .all(|(import, item)| match item {
-            ComponentItem::ComponentFunc(function) if import == DOOR_CALL => is_the_door(&function, &destinations),
+    let mut found = DoorImport::None;
+    for (import, item) in component.component_type().imports(engine) {
+        match item {
+            ComponentItem::ComponentFunc(function) if import == DOOR_CALL => found = door_of(&function, &destinations),
             ComponentItem::ComponentFunc(_)
             | ComponentItem::CoreFunc(_)
             | ComponentItem::Module(_)
             | ComponentItem::Component(_)
             | ComponentItem::ComponentInstance(_)
             | ComponentItem::Type(_)
-            | ComponentItem::Resource(_) => true,
-        })
+            | ComponentItem::Resource(_) => {}
+        }
+    }
+    found
 }
 
 fn text_of(value: &Val) -> Option<String> {
@@ -255,8 +298,9 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     })
 }
 
-/// What the module is handed, as its variant says it.
-pub fn reply_to_val(reply: &DoorReply) -> Val {
+/// What the module is handed, as its variant says it: a reply too large to hand over is `too-large` to a module of that
+/// form, and `failed` under its status to one built before the case was there.
+pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
     match reply {
         DoorReply::Answered { status, body } => case(
@@ -269,5 +313,15 @@ pub fn reply_to_val(reply: &DoorReply) -> Val {
         DoorReply::Failed { status } => case(FAILED, Some(Val::U64(u64::from(*status)))),
         DoorReply::Refused => case(REFUSED, None),
         DoorReply::Unknown => case(UNKNOWN, None),
+        DoorReply::TooLarge { status, bytes } => match form {
+            ReplyForm::WithTooLarge => case(
+                TOO_LARGE,
+                Some(Val::Record(vec![
+                    (STATUS.to_owned(), Val::U64(u64::from(*status))),
+                    (BYTES.to_owned(), Val::U64(*bytes)),
+                ])),
+            ),
+            ReplyForm::FourCases => case(FAILED, Some(Val::U64(u64::from(*status)))),
+        },
     }
 }

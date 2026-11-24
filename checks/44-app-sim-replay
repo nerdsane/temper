@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# The app runner's oracles and its replay (tools/temper-sim-app, docs/app-sim/README.md). scenarios/suite's pager, an
+# admitted app whose one move runs a calling module that makes two door calls to its destination `keeper`, runs on the
+# runner with `keeper` named an oracle at a stand-in that answers on this machine and counts what it hears: the module's
+# door calls reach it, within the oracle's budget, and their answer is the module's, so the page is answered with the
+# stand-in's status. Then `replay` with that run's journal gives the same trace_hash and the stand-in hears nothing more,
+# and a replay whose journal has lost an oracle's answer refuses, since it would have to call the oracle again. A
+# destination no oracle names is still refused, and two runs whose one move differs only in its input give different
+# trace_hashes, since the hash covers the request and the records it ends with. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# covers = ["U-SIM-01"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-sim-app", "scenarios/suite/apps", "version:python3", ".cargo"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+command -v python3 >/dev/null || { echo "app-sim-replay: python3 is not here, so this can't run"; exit 2; }
+work="$(mktemp -d)" || exit 2
+stand_in=
+trap '[ -n "$stand_in" ] && kill "$stand_in" 2>/dev/null; rm -rf "$work"' EXIT
+cargo build -q --locked -p temper-sim-app || exit 2
+built=${CARGO_TARGET_DIR:-target}/debug
+
+# The verdict and the module's artefact as admission writes them beside a bundle: the verdict under its key's name, and
+# each module's compiled bytes as <hash>.artefact.
+suite=scenarios/suite/apps
+mkdir -p "$work/verdicts"
+bundle=$(sed -n 's/^bundle \([0-9a-f]*\)$/\1/p' "$suite/pager.verdict")
+key=$(awk '$1=="kernel"||$1=="verifier"||$1=="proof-checker"||$1=="reviewer"||$1=="budget"{printf "%s%s", sep, $2; sep="-"}' "$suite/pager.verdict")
+cp "$suite/pager.verdict" "$work/verdicts/$key.verdict"
+artefact=$(sed -n 's/^module pager \([0-9a-f]*\)$/\1/p' "$suite/pager.verdict")
+cp "$suite/pager.artefact" "$work/verdicts/$artefact.artefact"
+[ -n "$bundle" ] && [ -n "$artefact" ] || { echo "app-sim-replay: the pager's verdict names no bundle or module, so this can't run"; exit 2; }
+
+# The stand-in oracle: every request it hears is a line in heard, and each is answered 200.
+python3 -I - "$work/port" "$work/heard" <<'EOF' &
+import http.server, sys
+port_file, heard = sys.argv[1], sys.argv[2]
+class Answer(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        length = int(self.headers.get("content-length") or 0)
+        self.rfile.read(length)
+        with open(heard, "a") as f:
+            f.write("%s %s\n" % (self.command, self.path))
+        self.send_response(200)
+        self.send_header("content-type", "text/plain")
+        self.send_header("content-length", "4")
+        self.end_headers()
+        self.wfile.write(b"kept")
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+open(port_file, "w").write(str(server.server_address[1]))
+server.serve_forever()
+EOF
+stand_in=$!
+for _ in $(seq 1 50); do [ -s "$work/port" ] && break; sleep 0.1; done
+[ -s "$work/port" ] || { echo "app-sim-replay: the stand-in oracle did not start, so this can't run"; exit 2; }
+: >"$work/heard"
+
+python3 -I - "$work" "$bundle" "$(cat "$work/port")" <<'EOF' || exit 2
+import json, sys
+work, bundle, port = sys.argv[1], sys.argv[2], sys.argv[3]
+moves = [{"action": "ask", "record": "Page('first')", "input": {"path": "door"},
+          "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}]
+base = {"bundle_hash": bundle, "bundle": work + "/verdicts", "snapshot": {}, "grants": [],
+        "clock_start_ms": 1764000000000, "seed": 1, "moves": moves, "limits": {"steps": 100}}
+json.dump(dict(base, oracles={"keeper": {"budget": 2, "url": "http://127.0.0.1:%s/v1/" % port}}),
+          open(work + "/oracle.json", "w"))
+json.dump(dict(base, oracles={}), open(work + "/none.json", "w"))
+# The same run with its one move's input changed: the page's path, which no door call reaches with no oracle named.
+json.dump(dict(base, oracles={}, moves=[dict(moves[0], input={"path": "gate"})]), open(work + "/other.json", "w"))
+EOF
+
+failed=0
+wrong() { echo "app-sim-replay: $1"; failed=1; }
+"$built/temper-sim-app" run "$work/oracle.json" >"$work/ran.json" 2>"$work/ran.said" ||
+    { echo "app-sim-replay: the run gave no answer: $(tail -c 300 "$work/ran.said")"; exit 1; }
+heard=$(wc -l <"$work/heard")
+[ "$heard" = 2 ] || wrong "the oracle heard $heard door calls of the pager's run, not its two"
+python3 -I - "$work/ran.json" "$work/journal.jsonl" "$work/lost.jsonl" <<'EOF' || failed=1
+import json, sys
+said = json.load(open(sys.argv[1]))
+page = said.get("final_records", {}).get("Page('first')", {})
+if page.get("phase") != "Answered" or page.get("status") != 200:
+    print("app-sim-replay: the page holds %s, not the oracle's 200 as the module's answer" % json.dumps(page)[:300])
+    sys.exit(1)
+journal = said.get("journal", [])
+open(sys.argv[2], "w").write("".join(line + "\n" for line in journal))
+asked = [line for line in journal if '"oracle"' in line]
+if len(asked) != 2:
+    print("app-sim-replay: the journal holds %d oracle answers, not the two door calls'" % len(asked))
+    sys.exit(1)
+# A journal that has lost the last oracle answer.
+lost = [line for line in journal if line != asked[-1]]
+open(sys.argv[3], "w").write("".join(line + "\n" for line in lost))
+EOF
+
+if [ "$failed" = 0 ]; then
+    "$built/temper-sim-app" replay "$work/oracle.json" "$work/journal.jsonl" >"$work/replayed.json" 2>"$work/replayed.said" ||
+        wrong "the replay gave no answer: $(tail -c 300 "$work/replayed.said")"
+    [ "$(wc -l <"$work/heard")" = "$heard" ] || wrong "the replay called the oracle again"
+    python3 -I - "$work/ran.json" "$work/replayed.json" <<'EOF' || failed=1
+import json, sys
+try:
+    ran, replayed = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
+except ValueError:
+    sys.exit(1)
+if ran["trace_hash"] != replayed.get("trace_hash"):
+    print("app-sim-replay: the replay's trace_hash is %s and the run's %s" % (replayed.get("trace_hash"), ran["trace_hash"]))
+    sys.exit(1)
+EOF
+    if "$built/temper-sim-app" replay "$work/oracle.json" "$work/lost.jsonl" >"$work/lost.out" 2>&1; then
+        wrong "a replay whose journal lost an oracle's answer gave an answer"
+    fi
+    [ "$(wc -l <"$work/heard")" = "$heard" ] || wrong "a replay whose journal lost an oracle's answer called the oracle"
+fi
+
+# With no oracle named, nothing leaves: the module's door calls are refused and the stand-in hears none.
+before=$(wc -l <"$work/heard")
+"$built/temper-sim-app" run "$work/none.json" >"$work/none.out" 2>"$work/none.said" || wrong "a run with no oracle gave no answer"
+[ "$(wc -l <"$work/heard")" = "$before" ] || wrong "a run that names no oracle reached the stand-in"
+"$built/temper-sim-app" run "$work/other.json" >"$work/other.out" 2>"$work/other.said" || wrong "a run with another input gave no answer"
+python3 -I - "$work/none.out" "$work/other.out" <<'EOF' || failed=1
+import json, sys
+try:
+    one, other = (json.load(open(path)).get("trace_hash") for path in sys.argv[1:3])
+except ValueError:
+    print("app-sim-replay: a run with no oracle answered with no JSON")
+    sys.exit(1)
+if one is None or one == other:
+    print("app-sim-replay: two runs whose move input differs give the trace_hash %s and %s" % (one, other))
+    sys.exit(1)
+EOF
+
+if [ "$failed" = 0 ]; then
+    echo "app-sim-replay: the oracle answered the pager's 2 door calls, the replay gave the same trace_hash with no call, a lost answer was refused, and another input gives another trace_hash"
+fi
+exit "$failed"

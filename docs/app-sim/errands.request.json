@@ -1,0 +1,15 @@
+{
+  "clock_start_ms": 1764000000000,
+  "seed": 1,
+  "grants": [{"subject": "subject-ann", "role": "owner"}],
+  "moves": [
+    {"action": "open_desk", "record": "Desk('front')", "input": {}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000},
+    {"action": "send", "record": "Errand('first')", "input": {"desk": "front"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000002000},
+    {"action": "take", "record": "Desk('front')", "input": {"from": "a person"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000003000},
+    {"action": "send", "record": "Errand('second')", "input": {"desk": "front"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000004000},
+    {"action": "send", "record": "Errand('third')", "input": {"desk": "nowhere"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000005000}
+  ],
+  "run_until_ms": 1764000030000,
+  "oracles": {},
+  "limits": {"steps": 1000, "oracle_cost": 0}
+}

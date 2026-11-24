@@ -12,6 +12,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Failed(_) => -1,
         DoorReply::Refused => -2,
         DoorReply::Unknown => -3,
+        DoorReply::TooLarge(_) => -4,
     };
     let second = match bare {
         DoorReply::Answered(heard) => {
@@ -21,6 +22,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Failed(_) => -1,
         DoorReply::Refused => -2,
         DoorReply::Unknown => -3,
+        DoorReply::TooLarge(_) => -4,
     };
     Some(if first < 0 { first } else { second })
 }

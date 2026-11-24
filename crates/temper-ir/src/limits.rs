@@ -494,8 +494,8 @@ pub const MODULE_RUN_CALLS_CEILING: Limit<Count> = Limit::new(
     Reason::Attack("a calling module that pages for ever, each call journaled, until its actor's log fills"),
 );
 
-/// The most bytes of one door call's reply a calling module's journal holds, and hands the module. A longer reply is a typed
-/// failure, and none of it is journaled (S-MODULE-11).
+/// The most bytes of one door call's reply a calling module's journal holds, and hands the module. A longer reply is handed
+/// over as too large, with its status and length, and none of it is journaled (S-MODULE-11).
 pub const MODULE_REPLY_JOURNALED: Limit<Bytes> = Limit::new(
     "bytes of one door call's reply a calling module's journal holds",
     Bytes(1_048_576),
@@ -987,6 +987,15 @@ pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
     Count(18),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
+);
+
+/// Which version of the IR's encoding the release before wrote, which a node still reads so a cluster upgraded in place
+/// serves the apps that release installed. It names the forms `encoding::before` reads, so it moves only when that
+/// reader is rewritten; the encoding holds it one less than `IR_ENCODING_VERSION` at build.
+pub const IR_THE_RELEASE_BEFORE_WROTE: Limit<Count> = Limit::new(
+    "IR version the release before wrote, which nodes still read",
+    Count(17),
+    Reason::Spec("S-EVOLVE-04: a cluster upgraded in place reads what the release before stored"),
 );
 
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.

@@ -1,0 +1,25 @@
+[package]
+name = "temper-sim-app"
+version = "0.1.0"
+description = "One app's moves run in memory over the one step and the app's policy, for counterfactual simulation"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "temper-sim-app"
+path = "src/bin/temper-sim-app.rs"
+
+[dependencies]
+temper-api = { path = "../../crates/temper-api" }
+temper-egress = { path = "../../crates/temper-egress" }
+temper-host = { path = "../../crates/temper-host" }
+temper-io = { path = "../../crates/temper-io" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
+temper-step = { path = "../../crates/temper-step" }
+temper-wasm = { path = "../../crates/temper-wasm" }
+
+[lints]
+workspace = true

@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# The app runner, tools/temper-sim-app, against the node it stands in for. For each app it starts temper-serve as its own
+# process on a SeaweedFS bucket, admits the app, gives the request's grants and sends its moves by tools/first-run/app-sim.sh,
+# and reads every record they name back over HTTP once the node has settled. It then gives temper-sim-app the same verdict
+# and the same request, and fails where the two differ: a move one applied and the other refused, a refusal heard with
+# another status or code, or a record holding other fields. Two things may differ: a record's two stamps, since the node
+# commits on its own clock and the runner on the request's, and a person's id, which the node makes from a key the runner
+# never holds, so the runner's subject may stand for any one id the node gave that subject.
+# The apps: docs/app-sim's notes (roles, a policy refusal, guards and statuses) and errands (a message between actors, how
+# it ended coming back, a move only a message may make, and a timer due with nothing asking), helpers (a move only an
+# agent of one kind may make, refused for its person and for agents of another kind or of none, and a move only an owner
+# may make, refused for an agent under an issuer of its own, whose person no grant names), doubles (the first
+# run's pure module, docs/first-run/modules, its answer the record's next move, and no answer moving nothing), and, when APP_SIM_APPS
+# names a directory, each `<name>.request.json` there with its bundle beside it (`<name>.bundle` or `<name>.qnt`): on the
+# build box, Steerflow and Axia, whose sources stay out of this repo. Exit 1 means the runner and the node differ, and
+# exit 2 means this could not run.
+# covers = ["U-SIM-01"]
+# route = "runtime"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-sim-app", "crate:temper-check", "tools/first-run", "tools/module-compile", "checks/serve-modules/bundle.rs", "docs/app-sim", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+set -uo pipefail
+if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
+    export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"
+fi
+image=docker.io/chrislusf/seaweedfs@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+for tool in curl openssl python3 rustup; do
+    command -v "$tool" >/dev/null || { echo "app-sim: $tool is not here, so this can't run"; exit 2; }
+done
+# The bucket is docker's SeaweedFS, pinned by its digest, or where a machine has no docker, as a build box has none, the
+# SeaweedFS program WEED names, as a line node runs its own bucket (deploy/node/bucket.sh).
+weed=${WEED:-}
+if [ -z "$weed" ]; then
+    command -v docker >/dev/null || { echo "app-sim: neither docker nor WEED is here, so this can't run"; exit 2; }
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null ||
+        { echo "app-sim: the bucket's image can't be had, so this can't run"; exit 2; }
+fi
+work="$(mktemp -d)" || exit 2
+bucket=temper-app-sim-check-$$
+weed_pid=
+trap '[ -n "$weed_pid" ] && kill "$weed_pid" 2>/dev/null; [ -z "$weed" ] && docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+# temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
+cargo build -q --locked -p temper-serve -p temper-admission -p temper-sim -p temper-sim-app -p temper-check || exit 2
+built=${CARGO_TARGET_DIR:-target}/debug
+# A bundle with modules is written by the one bundle writer and admitted with them compiled by the pinned module compiler.
+rustc --edition 2024 --cap-lints allow -o "$work/write-the-bundle" -L "dependency=${CARGO_BUILD_BUILD_DIR:-$built/..}/debug/deps" \
+    --extern "temper_check=$built/libtemper_check.rlib" checks/serve-modules/bundle.rs || exit 2
+compiling="${CARGO_TARGET_DIR:-target}/module-compile"
+cargo build -q --locked --manifest-path tools/module-compile/Cargo.toml --target-dir "$compiling" || exit 2
+export MODULE_COMPILE_DIR="$PWD/$compiling/debug"
+"$work/write-the-bundle" docs/first-run/modules/doubles.qnt "$work/doubles.bundle" docs/first-run/modules/doubles.rs >/dev/null || exit 2
+
+# docs/app-sim's notes app is the first run's own spec.
+apps=("notes|docs/first-run/spec.qnt|docs/app-sim/notes.request.json"
+    "errands|docs/first-run/errands.qnt|docs/app-sim/errands.request.json"
+    "helpers|docs/app-sim/helpers.qnt|docs/app-sim/helpers.request.json"
+    "doubles|$work/doubles.bundle|docs/app-sim/doubles.request.json")
+if [ -n "${APP_SIM_APPS:-}" ]; then
+    for request in "$APP_SIM_APPS"/*.request.json; do
+        name=$(basename "$request" .request.json)
+        bundle="$APP_SIM_APPS/$name.bundle"
+        [ -f "$bundle" ] || bundle="$APP_SIM_APPS/$name.qnt"
+        [ -f "$bundle" ] || { echo "app-sim: $name has no bundle beside its request, so this can't run"; exit 2; }
+        apps+=("$name|$bundle|$request")
+    done
+fi
+
+mkdir -p "$work/secrets"
+(umask 077
+    { openssl rand -hex 12; openssl rand -hex 24; } >"$work/secrets/keys"
+    { read -r access; read -r secret; } <"$work/secrets/keys"
+    printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
+        "$access" "$secret" >"$work/secrets/s3.json"
+    printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
+read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
+[ -n "${listen:-}" ] || { echo "app-sim: no ports here are free, so this can't run"; exit 2; }
+mkdir -p "$work/data"
+# Each app's bucket is a SeaweedFS collection of its own, which grows 7 volumes at a time and has grown 14 for one app's
+# run, so the cap is 16 a bucket, the ready bucket's too. A volume holds what is written to it, so the cap reserves nothing.
+volumes=$(( (${#apps[@]} + 1) * 16 ))
+if [ -n "$weed" ]; then
+    "$weed" server -dir="$work/data" -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.config="$work/secrets/s3.json" \
+        -s3.port="$port" -volume.max="$volumes" -master.volumeSizeLimitMB=128 >"$work/weed.log" 2>&1 &
+    weed_pid=$!
+else
+    docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
+        -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
+        -volume.max="$volumes" -master.volumeSizeLimitMB=128 >/dev/null || { echo "app-sim: the bucket did not start"; exit 2; }
+fi
+endpoint=http://127.0.0.1:$port
+s3() { curl -s --config "$work/secrets/curl.conf" -o /dev/null -w '%{http_code}' "$@"; }
+echo ready >"$work/ready"
+for _ in $(seq 1 60); do
+    s3 -X PUT "$endpoint/ready" >/dev/null
+    [ "$(s3 -T "$work/ready" "$endpoint/ready/ready")" = 200 ] && break
+    sleep 1
+done
+[ "$(s3 -X DELETE "$endpoint/ready/ready")" = 204 ] || { echo "app-sim: the bucket did not come up"; exit 2; }
+# A conditional write, which a node's first probe makes, fails until SeaweedFS's filer has its lock ring.
+for _ in $(seq 1 60); do
+    if [ -n "$weed" ]; then grep -q 'LockRing: applying' "$work/weed.log"; else docker logs "$bucket" 2>&1 | grep -q 'LockRing: applying'; fi && break
+    sleep 1
+done
+
+broken=0
+for entry in "${apps[@]}"; do
+    IFS='|' read -r name bundle request <<<"$entry"
+    # Each app on a bucket of its own, since a cluster's log keeps its first platform issuer.
+    [ "$(s3 -X PUT "$endpoint/$name")" = 200 ] || { echo "app-sim: $name: no bucket"; exit 2; }
+    FIRST_RUN_PORT=$listen tools/first-run/app-sim.sh "$work/$name" "$endpoint" "$name" "$work/secrets/keys" \
+        "$(realpath "$bundle")" "$(realpath "$request")" >"$work/$name.printed" 2>&1
+    ended=$?
+    if [ "$ended" != 0 ]; then
+        echo "app-sim: $name: the node's run ended $ended, so this can't run"
+        tail -n 15 "$work/$name.printed" | cut -c1-200
+        exit 2
+    fi
+    verdicts=$(cat "$work/$name/out/verdicts")
+    hash=$(cat "$work/$name/out/hash")
+    python3 -I - "$(realpath "$request")" "$verdicts" "$hash" "$work/$name/sim-request.json" <<'EOF' || exit 2
+import json, sys
+request = json.load(open(sys.argv[1]))
+request["bundle"], request["bundle_hash"] = sys.argv[2], sys.argv[3]
+request.setdefault("snapshot", {})
+json.dump(request, open(sys.argv[4], "w"))
+EOF
+    "$built/temper-sim-app" run "$work/$name/sim-request.json" >"$work/$name/sim-response.json" 2>"$work/$name/sim-said"
+    ran=$?
+    python3 -I - "$name" "$ran" "$work/$name" <<'EOF' || broken=1
+import json, re, sys
+name, ran, here = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+def fail(why):
+    print("app-sim: %s: %s" % (name, why))
+    sys.exit(1)
+if ran != 0:
+    told = open(here + "/sim-said").read() + open(here + "/sim-response.json").read()
+    fail("the runner gave no answer (exit %d): %s" % (ran, told.strip()[-400:]))
+try:
+    said = json.load(open(here + "/sim-response.json"))
+except ValueError as e:
+    fail("the runner's answer is no JSON: %s" % e)
+request = json.load(open(here + "/sim-request.json"))
+subjects = {m["principal"]["subject"] for m in request["moves"]} | {g["subject"] for g in request.get("grants", [])}
+subjects |= {m["principal"]["client_id"] for m in request["moves"] if "client_id" in m["principal"]}
+# Under an issuer of its own, the runner names a person or an agent by that issuer and its subject or client id.
+subjects |= {"%s#%s" % (m["principal"]["issuer"], m["principal"][key]) for m in request["moves"]
+             for key in ("subject", "client_id") if "issuer" in m["principal"] and key in m["principal"]}
+# A person's id on a node is a keyed digest of its issuer and subject, and an agent's of its issuer and client id
+# (caller.rs), which the runner can't make, so where the
+# runner holds a subject the node may hold any id, as long as each subject is always the same id and no two share one.
+person_of, subject_of = {}, {}
+def same(node, sim):
+    if isinstance(sim, str) and sim in subjects and isinstance(node, str):
+        if person_of.setdefault(sim, node) != node or subject_of.setdefault(node, sim) != sim:
+            return False
+        return True
+    if isinstance(node, dict) and isinstance(sim, dict):
+        # The two stamps are commit times, on the node's clock and on the request's.
+        keys = set(node) | set(sim)
+        return all(k in ("created", "updated") or (k in node and k in sim and same(node[k], sim[k])) for k in keys)
+    if isinstance(node, list) and isinstance(sim, list):
+        return len(node) == len(sim) and all(same(a, b) for a, b in zip(node, sim))
+    return node == sim
+node_answers = [json.loads(line) for line in open(here + "/out/answers.jsonl")]
+asked = [o for o in said.get("outcomes", []) if o.get("asked")]
+if len(asked) != len(node_answers):
+    fail("the node answered %d moves and the runner %d" % (len(node_answers), len(asked)))
+wrong = []
+for i, (node, sim) in enumerate(zip(node_answers, asked), 1):
+    node_applied = 200 <= node["code"] < 300
+    if node_applied != ("applied" in sim):
+        wrong.append("move %d: the node %s it (%s) and the runner %s it (%s)" % (
+            i, "applied" if node_applied else "refused", json.dumps(node)[:160],
+            "applied" if "applied" in sim else "refused", json.dumps(sim)[:160]))
+    elif not node_applied:
+        heard = {"status": node["code"], "code": node["said"].get("code") if isinstance(node["said"], dict) else None}
+        refused = sim.get("refused", {})
+        if heard != {"status": refused.get("status"), "code": refused.get("code")}:
+            wrong.append("move %d: the node refused it as %s and the runner as %s" % (i, heard, refused))
+final = said.get("final_records", {})
+for line in open(here + "/out/records.jsonl"):
+    node = json.loads(line)
+    record, sim = node["record"], final.get(node["record"])
+    if node["code"] == 404:
+        if sim is not None:
+            wrong.append("%s: the node has no such record and the runner holds %s" % (record, json.dumps(sim)[:200]))
+    elif node["code"] != 200:
+        fail("%s: the node's read answered %d %s" % (record, node["code"], json.dumps(node["said"])[:200]))
+    elif sim is None:
+        wrong.append("%s: the node holds %s and the runner none" % (record, json.dumps(node["said"])[:200]))
+    elif not same(node["said"].get("fields"), sim):
+        wrong.append("%s: the node holds %s and the runner %s" % (
+            record, json.dumps(node["said"].get("fields"), sort_keys=True)[:300], json.dumps(sim, sort_keys=True)[:300]))
+for line in wrong:
+    print("app-sim: %s: %s" % (name, line))
+if wrong:
+    sys.exit(1)
+print("app-sim: %s: %d moves and %d records the same" % (name, len(node_answers), sum(1 for _ in open(here + "/out/records.jsonl"))))
+EOF
+done
+
+if [ "$broken" = 0 ]; then
+    echo "app-sim: ok"
+fi
+exit "$broken"

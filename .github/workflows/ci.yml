@@ -4,8 +4,12 @@ name: ci
 
 on:
   push:
-    branches: [main, "v2-host/**"]
+    # Branch proofs run on the build boxes, not here: CI on every v2-host push cost $863 in Actions in 3.5 days (Nov 2026).
+    branches: [main]
   workflow_dispatch:
+
+# No run is cancelled: the next run takes this push as its base (github.event.before), so a cancelled run would let
+# its reds count as known. Main pushes are few now that branches prove on boxes.
 
 env:
   CARGO_TERM_COLOR: never
