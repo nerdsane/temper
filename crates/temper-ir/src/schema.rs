@@ -131,8 +131,12 @@ impl CheckedInput {
             }
         }
         times.push((&last, now));
-        match times.windows(2).find(|pair| pair[1].1 < pair[0].1) {
-            Some(pair) => Err(refused(pair[1].0, InputRefusalReason::OutOfOrder)),
+        match times
+            .iter()
+            .zip(times.iter().skip(1))
+            .find(|(earlier, later)| later.1 < earlier.1)
+        {
+            Some((_, later)) => Err(refused(later.0, InputRefusalReason::OutOfOrder)),
             None => Ok(()),
         }
     }

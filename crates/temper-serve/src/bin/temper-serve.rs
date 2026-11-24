@@ -725,6 +725,13 @@ fn keep_the_pointers(
             match one {
                 NodeWork::Put { key, value } => {
                     node.board_put(&key, &value);
+                    // Woken as the pointer lands, not at the turn's end: an ask later in this turn may hold this thread on
+                    // another app (review rv-82d53b9dc7).
+                    let indexes: Vec<_> = served_on_board(&node.board_rows())
+                        .iter()
+                        .filter_map(|app| actor_of(&index_of(&app.actors)))
+                        .collect();
+                    taken_up.now_served(&indexes);
                     moved_a_row = true;
                 }
                 NodeWork::Remove { key } => {
@@ -740,8 +747,6 @@ fn keep_the_pointers(
             for moved in newly_served(&served, &now) {
                 status.tell(moved);
             }
-            let indexes: Vec<_> = now.iter().filter_map(|app| actor_of(&index_of(&app.actors))).collect();
-            taken_up.now_served(&indexes);
             served = now;
         }
     })

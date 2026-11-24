@@ -9,12 +9,12 @@ use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::values::Name;
 use temper_step::explore::{ExploreStep, RuleFacts, RuleKind};
-use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_literal};
+use temper_step::interpret::reads_and_writes::{ActionParts, Reads, is_input, is_literal};
 
 use crate::explorer::Budget;
 use crate::explorer::bounds::instance_for;
 use crate::explorer::report::{BudgetKind, Ending};
-use crate::explorer::search::{SearchLimits, Shortcut, search};
+use crate::explorer::search::{SearchLimits, Shortcut, action_assignments, search};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Writes {
@@ -226,11 +226,14 @@ pub fn inputs_nothing_reads(app: &App) -> BTreeSet<(Name, Name, Name)> {
             if read_here.inputs.contains(key) {
                 continue;
             }
-            let copied_where_read = parts
-                .sets
-                .iter()
-                .any(|((record, field), value)| Reads::of([*value]).inputs.contains(key) && read_later(record, field));
-            if !copied_where_read {
+            let used_or_read = parts.sets.iter().any(|((record, field), value)| {
+                if is_input(value, key) {
+                    read_later(record, field)
+                } else {
+                    Reads::of([*value]).inputs.contains(key)
+                }
+            });
+            if !used_or_read {
                 unread.insert((action.record.clone(), action.name.clone(), key.clone()));
             }
         }
@@ -312,19 +315,71 @@ pub fn actions_never_enabled<S: ExploreStep>(step: &S, budget: &Budget, moves: &
             states_budget,
             bytes_per_state: budget.bytes_per_state,
         };
-        let mut report = search(step, &instance, None, Shortcut::Renaming, &limits).report;
-        report.rule = Some(name);
+        let mut skipped: BTreeMap<usize, Option<u64>> = BTreeMap::new();
+        for action in 0..facts.actions.len() {
+            if step.action_runs_in(action, &instance) {
+                let product = action_assignments(&facts, &instance, action);
+                if !product.is_some_and(|total| total <= limits.max_states.0) {
+                    skipped.insert(action, product);
+                }
+            }
+        }
+        let mut trimmed = instance.clone();
+        if !skipped.is_empty() {
+            let mut skipped_inputs: BTreeSet<usize> = BTreeSet::new();
+            let mut kept_inputs: BTreeSet<usize> = BTreeSet::new();
+            for &(action, input) in &facts.action_inputs {
+                if skipped.contains_key(&action) {
+                    skipped_inputs.insert(input);
+                } else {
+                    kept_inputs.insert(input);
+                }
+            }
+            for input_values in &mut trimmed.inputs {
+                if skipped_inputs.contains(&input_values.input) && !kept_inputs.contains(&input_values.input) {
+                    input_values.values.clear();
+                }
+            }
+        }
+        let mut report = search(step, &trimmed, None, Shortcut::Renaming, &limits).report;
+        report.rule = Some(name.clone());
         left = left.saturating_sub(report.spent());
         let printed = format!("{report}");
         let lines: Vec<String> = printed.lines().map(|line| line.trim().to_string()).collect();
         enabling.searched.push(lines.join("; "));
-        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound);
+        let finished = matches!(report.ending, Ending::Exhausted | Ending::HitDepthBound) && skipped.is_empty();
         for (at, (action, record_type)) in facts.actions.iter().zip(moves).enumerate() {
-            if set.contains(record_type) && report.never_enabled.contains(action) {
-                let found = NeverEnabled {
-                    at,
-                    search: lines.clone(),
+            if set.contains(record_type) && (skipped.contains_key(&at) || report.never_enabled.contains(action)) {
+                let search = if let Some(product) = skipped.get(&at) {
+                    let count = match product {
+                        Some(total) => format!("{total} assignments"),
+                        None => "more than 64 bits can count assignments".to_string(),
+                    };
+                    let head = format!(
+                        "{name}: action {action} has {count} of its inputs, past its {}",
+                        limits.states_budget
+                    );
+                    let mut detail = Vec::with_capacity(lines.len().saturating_add(1));
+                    detail.push(head);
+                    detail.extend(lines.iter().cloned());
+                    detail
+                } else if !skipped.is_empty() {
+                    let skipped_names: Vec<&str> = skipped
+                        .keys()
+                        .filter_map(|idx| facts.actions.get(*idx).map(String::as_str))
+                        .collect();
+                    let head = format!(
+                        "{name}: skipped over-budget action(s) {}; could not show {action} dead",
+                        skipped_names.join(", ")
+                    );
+                    let mut detail = Vec::with_capacity(lines.len().saturating_add(1));
+                    detail.push(head);
+                    detail.extend(lines.iter().cloned());
+                    detail
+                } else {
+                    lines.clone()
                 };
+                let found = NeverEnabled { at, search };
                 if finished {
                     enabling.never_enabled.push(found);
                 } else {
