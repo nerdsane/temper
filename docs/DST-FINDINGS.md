@@ -2631,3 +2631,23 @@ Each entry's row is in audit G.
   what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
   this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
   the next unit serves.
+
+## 291. A keyed write whose handler failed on the store was told failed, though an earlier try under its key had committed
+
+- **Scenario:** `commits_and_logs_hold_through_a_storm` (`scenarios/suite`, S-COMMIT-02), the storm's audit of what the
+  client heard against the bucket.
+- **Found at:** P1(d) b049ccea23 (finding 286), seed 2 alone of seeds 0-15, transition 19507 (box 38cawlq3ried8fss1ndre;
+  proof 45265053543): Wait-r0's storm-25 was told `Failed { code: Store }` on call 323, but call 250 had already
+  committed its row; the asks under its key were 250, 292, 301 and 323. Main bc22253f47 passed all 16 seeds.
+- **Trace:** (box p1h, `--steps` and `--faults` at P1(d)) call 250 committed on node 2. The retries 292, 301 and 323
+  went to node 1, which, having confirmed a commit of the actor, listed none of its files (P1(d)). `FailReads(1)` at
+  steps 8374-8376 met 323's handler as it loaded the actor, so the call ended `HandlerFailed`.
+- **Cause:** `outcome_of_write` (temper-kernel `outcome.rs`) told `HandlerFailed` as `Failed { code: Store }` whether or
+  not the write was keyed. A failed handler left the actor as it was, so this call committed nothing, but an earlier try
+  under the same key may have: the case DST-FINDINGS 185 settled for a keyed call that never ran or ran before its key.
+  The arm is on main too; P1(d) only made it likelier, since a fault that once met the listing first, and ended as a
+  call that never ran, now meets the handler.
+- **Wrong:** the kernel. S-COMMIT-02 tells a write failed only when nothing of its move was committed.
+- **Fixed:** a keyed call whose handler failed is told `Unknown`, as a keyed one that never ran is; an unkeyed one is
+  still told `Failed { code: Store }`. The `write_is_told` spec block says the same.
+- **Plant:** `plants/S-COMMIT-02/handler-failed-under-a-committed-key-told-failed.patch` removes the keyed arm.
