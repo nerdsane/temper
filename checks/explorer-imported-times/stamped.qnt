@@ -17,6 +17,10 @@ module card_record {
 
   pure def bring_in_guard(i: BringInIn, c: Ctx): bool = true
   pure def bring_in_apply(i: BringInIn, c: Ctx): Move[Row, Do, Msg, Ask] = { next: { status: Open, note: i.note }, follow: [] }
+
+  /// Holds of every import production takes: the kernel refuses one whose first move is after its last.
+  val first_move_is_never_after_the_last: bool =
+    rule(every(card_record_rows, card => created_at(card) <= updated_at(card)), "A card's first move is never after its last.")
   // temper:generated begin
   // temper:generated end
 }
@@ -24,7 +28,4 @@ module card_record {
 module app {
   import temper.* from "./temper"
   import card_record as card_record
-
-  val first_move_is_never_after_the_last: bool =
-    rule(every(card_record_rows, card => created_at(card) <= updated_at(card)), "A card's first move is never after its last.")
 }
