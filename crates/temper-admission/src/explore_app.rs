@@ -1428,12 +1428,13 @@ impl Outside {
         }
     }
 
-    /// What the kernel hands a move in, at this commit time.
-    fn server_values(&self, now: &Time) -> ServerValues {
+    /// What the kernel hands a move in, at this commit time, for what caused it: stored bytes only to a caller's request,
+    /// the one move an upload route makes; a timer, a message or an answer is handed none at runtime, so none here.
+    fn server_values(&self, now: &Time, cause: Cause) -> ServerValues {
         ServerValues {
             principal: self.person.clone(),
             commit_time: now.clone(),
-            stored_bytes: Some(self.stored_bytes.clone()),
+            stored_bytes: (cause == Cause::Request).then(|| self.stored_bytes.clone()),
         }
     }
 }
@@ -1609,8 +1610,8 @@ impl AppOnTheStep {
     }
 
     /// What the kernel hands a move in.
-    fn server_values(&self) -> ServerValues {
-        self.outside.server_values(&self.now)
+    fn server_values(&self, cause: Cause) -> ServerValues {
+        self.outside.server_values(&self.now, cause)
     }
 
     /// One actor's records, as the store would give them to its move.
@@ -1771,7 +1772,7 @@ impl AppOnTheStep {
             .iter()
             .map(|(key, value)| (key.as_str().to_string(), value.clone()))
             .collect();
-        let Ok(input) = declared.input.check_request(&request, &self.server_values()) else {
+        let Ok(input) = declared.input.check_request(&request, &self.server_values(cause)) else {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);

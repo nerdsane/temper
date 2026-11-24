@@ -120,6 +120,7 @@ use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
+use crate::served::{LoadedBundle, share_bundle};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -1926,7 +1927,7 @@ fn read_by_its_schema(app: &App, declared: &Action, given: &[(String, Value)]) -
 /// Decide and fold for an actor of an app's records: each request one move, each move one commit row.
 #[derive(Debug)]
 pub struct MoveMachine {
-    table: TransitionTable,
+    table: LoadedBundle,
     serving: Serving,
     door: Option<UnderPolicy>,
     watch: Option<Box<dyn MoveWatch>>,
@@ -1949,7 +1950,11 @@ impl PolicySide for UnderPolicy {
 }
 
 impl MoveMachine {
-    pub const fn new(table: TransitionTable, serving: Serving) -> Self {
+    pub fn new(table: TransitionTable, serving: Serving) -> Self {
+        Self::of_loaded(share_bundle(table, None), serving)
+    }
+
+    pub const fn of_loaded(table: LoadedBundle, serving: Serving) -> Self {
         Self {
             table,
             serving,
@@ -2004,7 +2009,7 @@ impl MoveMachine {
         let stands = log.stored(&declared.record, &one.record);
         let fields = stands.as_ref().map(|stored| &stored.fields);
         asked_first(
-            &self.table,
+            self.table.table(),
             (under.door.as_ref(), &under.authority),
             (declared, one, &log.records, fields),
             ask,
@@ -2225,7 +2230,7 @@ impl MoveMachine {
         &self.serving
     }
 
-    pub(crate) const fn table(&self) -> &TransitionTable {
+    pub(crate) const fn loaded(&self) -> &LoadedBundle {
         &self.table
     }
 
@@ -2235,7 +2240,7 @@ impl MoveMachine {
     pub(crate) fn serve_under(
         &mut self,
         serving: Serving,
-        table: Option<TransitionTable>,
+        table: Option<LoadedBundle>,
         (doors, running): (&impl MakesDoors, &RunningScope),
     ) {
         if let Some(table) = table {
@@ -2243,7 +2248,7 @@ impl MoveMachine {
             // What its host would load at its start is what it was started with, and the node has read past that.
             self.bundle_of = None;
             if let (Some(under), RunningScope::Actor(actor)) = (&mut self.door, running) {
-                under.door = Box::new(doors.door_of(self.table.app(), &actor.app()));
+                under.door = Box::new(doors.door_of_bundle(&serving.bundle, self.table.app(), &actor.app()));
             }
         }
         self.serving = serving;
@@ -2294,7 +2299,7 @@ impl MoveMachine {
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
-    fn converted_first(&self, position: u64, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+    fn converted_first(&self, position: u64, log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
         let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
             return Ok(log);
@@ -2306,6 +2311,26 @@ impl MoveMachine {
         let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        Ok(Self::with_converted(log, written, position, commit_time))
+    }
+
+    /// This log as a write would find it once its converters ran, with nothing appended: what an asked move is decided
+    /// on, so that it is decided on the records its write would be (S-READ-08).
+    fn seen_converted(&self, log: LogSoFar, txn: &impl Txn) -> Result<LogSoFar, MachineError> {
+        let (position, commit_time) = (log.next_position, log.commit_time(txn.now()));
+        match self.conversions(position, &log, &commit_time)? {
+            Some(authorized) => Ok(Self::with_converted(
+                log,
+                written_records(&authorized)?,
+                position,
+                commit_time,
+            )),
+            None => Ok(log),
+        }
+    }
+
+    /// This log with these converted records written at this position.
+    fn with_converted(mut log: LogSoFar, written: Vec<WrittenRecord>, position: u64, commit_time: Time) -> LogSoFar {
         for one in written {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
             let record = (one.record, one.id);
@@ -2314,7 +2339,7 @@ impl MoveMachine {
         }
         log.next_position = position.saturating_add(1);
         log.last_time = Some(commit_time);
-        Ok(log)
+        log
     }
 
     /// The policy of the bundle this machine serves.
@@ -2327,7 +2352,8 @@ impl MoveMachine {
     pub(crate) fn load_bundle(&mut self, running: Option<&RunningScope>) -> Result<(), StartFailure> {
         if let (Some(bundle_of), Some(RunningScope::Actor(actor))) = (&self.bundle_of, running) {
             let app = actor.scope().app_scope().app();
-            self.table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            let table = (bundle_of.0)(app).map_err(|BundleUnreadable::Malformed| StartFailure::MalformedBundle)?;
+            self.table = share_bundle(table, None);
         }
         Ok(())
     }
@@ -2370,8 +2396,8 @@ impl MoveMachine {
         self.guard_reads(declared, &one, log)?;
         // A move a message caused reads the record that sent it, as the delivery handed it (decision 191 (j)).
         let outcome = match sender {
-            Some(sender) => step_on_message(&self.table, records, &one, sender),
-            None => step(&self.table, records, &one),
+            Some(sender) => step_on_message(self.table.table(), records, &one, sender),
+            None => step(self.table.table(), records, &one),
         };
         if let Some(watch) = &mut self.watch {
             watch.decided(records, (&one, sender), &outcome);
@@ -2484,28 +2510,32 @@ impl MoveMachine {
     }
 
     /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
-    /// is decided as its own commit would be, and nothing of that is kept: `decide` writes nothing.
+    /// is decided as its own commit would be, on the records its write would find, and nothing of that is kept: `decide`
+    /// writes nothing. A move whose key a commit already took is that commit's repeat, as its write would hear.
     fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
         let now = log.commit_time(txn.now());
-        let answer = if asked.repeat_only {
-            match self.heard_as_a_repeat(&log, &asked.request, &now)? {
-                Some(reply) => AskedAnswer::Repeat(reply),
-                None => AskedAnswer::NotARepeat,
-            }
-        } else {
-            match self.decide((&asked.request, None), Cause::Request, &now, &log) {
-                Ok(_moved) => AskedAnswer::Allowed { position },
-                Err(reason) => {
-                    let says =
-                        reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, &now, &log);
-                    let position = position.filter(|_| says);
-                    AskedAnswer::Refused { reason, position }
-                }
-            }
+        let log = self.seen_converted(log, txn)?;
+        let answer = match self.heard_as_a_repeat(&log, &asked.request, &now)? {
+            Some(reply) => AskedAnswer::Repeat(reply),
+            None if asked.repeat_only => AskedAnswer::NotARepeat,
+            None => self.decided_asked(asked, position, &now, &log),
         };
         answer.to_bytes()
+    }
+
+    /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
+    /// caller may hear it.
+    fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
+        match self.decide((&asked.request, None), Cause::Request, now, log) {
+            Ok(_moved) => AskedAnswer::Allowed { position },
+            Err(reason) => {
+                let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, now, log);
+                let position = position.filter(|_| says);
+                AskedAnswer::Refused { reason, position }
+            }
+        }
     }
 
     /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
@@ -3216,7 +3246,7 @@ impl MoveMachine {
         let Ok(one) = move_of(app, request, declared, Cause::ModuleAnswer, now) else {
             return false;
         };
-        match step(&self.table, &log.records, &one) {
+        match step(self.table.table(), &log.records, &one) {
             StepOutcome::Refused(refused) => !matches!(
                 refused.refusal,
                 Refusal::UndeclaredAction
@@ -3688,7 +3718,7 @@ impl MoveMachine {
         if first != DecidedBy::Permit {
             return Some(first);
         }
-        Some(match step(&self.table, &log.records, one) {
+        Some(match step(self.table.table(), &log.records, one) {
             StepOutcome::Applied(moved) => under.door.decided_by(&PolicyRequest::for_move(
                 one,
                 declared,
@@ -4100,7 +4130,12 @@ impl ActorMachine for MoveMachine {
             return;
         }
         if let (None, RunningScope::Actor(actor)) = (&self.door, running) {
-            self.door = Some(UnderPolicy::of_the_host(doors, self.table.app(), &actor.app()));
+            self.door = Some(UnderPolicy::of_the_host_bundle(
+                doors,
+                &self.serving.bundle,
+                self.table.app(),
+                &actor.app(),
+            ));
         }
     }
 

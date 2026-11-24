@@ -62,9 +62,10 @@ pub fn at_the_door<M: MakesMachine>(
             let mut machine = M::machine();
             let told = machine.runs_in(running.clone()).and_then(|()| {
                 told_what_it_serves(&mut machine, given, &running);
-                machine.follow_the_pointer(pointer.as_deref(), given, &temper_policy::CedarDoors, held)?;
+                let doors = crate::CachedDoors(given.0);
+                machine.follow_the_pointer(pointer.as_deref(), given, &doors, held)?;
                 if let Ok(running) = &running {
-                    machine.answers_through(&temper_policy::CedarDoors, running);
+                    machine.answers_through(&doors, running);
                 }
                 machine.told_on_nothing(held, request, now_ms)
             });

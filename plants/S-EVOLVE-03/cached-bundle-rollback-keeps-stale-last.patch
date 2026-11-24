@@ -1,0 +1,18 @@
+check: a_stored_bundle_loads_once_per_life
+line: A-B-A rollback left last_of stale
+by: neon-286-p0
+why: S-EVOLVE-03 / DST finding 286 (P0): deploying bundle A, then B, then rolling back to A in one node life hits the bundle cache for A; if load_cached returns early without updating Found.last, last_of stays stuck on B so outside work runs B's modules for A's actors. This patch reproduces that early-return regression while keeping all caches intact, and the scenario catches stale last_of on rollback.
+
+diff --git a/crates/temper-host/src/modules.rs b/crates/temper-host/src/modules.rs
+--- a/crates/temper-host/src/modules.rs
++++ b/crates/temper-host/src/modules.rs
+@@ -242,9 +242,6 @@
+                 && let Some((_, cached)) = entry.bundles.iter().find(|(h, _)| h == bundle)
+             {
+                 let hit = cached.clone();
+-                if record_last {
+-                    entry.last = Some(bundle.to_owned());
+-                }
+                 return Some(hit);
+             }
+         }
