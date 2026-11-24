@@ -103,6 +103,10 @@ box n72s5tzgs3xsumqot8qmy, 23 Nov). Whether a crash counts as a stop is Rita's q
 
 scenario=commits_and_logs_hold_through_a_storm seed=116 commit=c02f57aea5371de74ce337245eeb6dea24593b7f assertion=transition 93169: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a06f975a03c365100fee98037f396bc42-Counter-n1 on node 1: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
+At the simulator's due-timer fix (an ordinary clock move never passes a due timer: sim-due-timers 0b40e960ac), whose step draw moves every trace, storm seed 116 is this class again by another judge: the control actor's copy on node 2 does not read after the storm's disk faults (77 `DiskCorrupted` and 23 `LostWithDisk` among node 2's harms, all before step 68,064), it is never read again before the run's end, and `a_log_has_no_gap` says what it holds was never judged (v2-wake's trace on box j26j1ky2mohiesxqqep7a, 24 Nov).
+
+scenario=commits_and_logs_hold_through_a_storm seed=116 commit=0b40e960ac1728e86d3d0a3b190119494e3c2b7a assertion=transition 79488: a_log_has_no_gap () broke at the run's end: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-control on node 2: its log never read again before the run's end, so what it holds was never judged: teaca29d548843eae4646f3be4859ff31-aede208a4adf2cf6fe88350b08f783444-control on node 2: its log does not read: malformed database schema (_temperd_timers) (1 log(s) unread in all)
+
 ## The waits beside the counter (S-COMMIT-03's own defect; work/commits-two-actions)
 
 The commits storm's tenant installs the waits beside its counter (work/commits-two-actions), whose moves all take no
