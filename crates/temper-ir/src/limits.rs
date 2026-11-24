@@ -1207,9 +1207,12 @@ pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
 /// time; each failure after that waits twice the wait before, up to `INDEX_PASS_EVERY` (S-READ-04, node_task's
 /// `ask_again_after`).
 pub const INDEX_FEED_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
-    "the wait before a node feeds its app's index again what did not get through",
+    "the first wait before a node asks again what its app's index did not get",
     Milliseconds(500),
-    Reason::Resource("an index actor's holder that does not answer is asked again no faster than this"),
+    Reason::Resource(
+        "a holder, an actor's or the index's, that does not answer is asked again no faster than this, and each \
+         failure after waits twice as long, up to the next pass",
+    ),
 );
 
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next
