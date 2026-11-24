@@ -98,26 +98,119 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
     }
 }
 
-/// This body with this field first in its object: a body that holds no object has nowhere to put it.
+/// This body with this field first in its object. A field written `a.b` is `b` first in the object member `a` holds,
+/// that member made first in the body's object when the body has none, as a process's `env` takes one variable. A body
+/// that holds no object, or whose `a` holds something else, has nowhere to put it.
 fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
-    let pair = format!("{}:{}", json_text(field), json_text(plain));
-    let blank = |byte: &u8| byte.is_ascii_whitespace();
-    let open = body.iter().position(|byte| !blank(byte));
-    let Some(open) = open else {
-        return Some(format!("{{{pair}}}").into_bytes());
+    let path: Vec<&str> = field.split('.').collect();
+    let Some(open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+        return Some(nested(&path, plain).into_bytes());
     };
+    in_object(body, open, &path, plain)
+}
+
+/// `body` with the path's last name first in the object that opens at `open`, under the path's other names in order.
+fn in_object(body: &[u8], open: usize, path: &[&str], plain: &str) -> Option<Vec<u8>> {
     if body.get(open) != Some(&b'{') {
         return None;
     }
-    let inner = body.get(open.saturating_add(1)..)?;
-    let empty = inner.iter().find(|byte| !blank(byte)) == Some(&b'}');
-    let mut out = b"{".to_vec();
+    let (first, rest) = path.split_first()?;
+    let inner_at = open.saturating_add(1);
+    if !rest.is_empty()
+        && let Some(value) = member_value(body, inner_at, first)?
+    {
+        return in_object(body, value, rest, plain);
+    }
+    let pair = format!("{}:{}", json_text(first), nested(rest, plain));
+    let inner = body.get(inner_at..)?;
+    let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
+    let mut out = body.get(..inner_at)?.to_vec();
     out.extend_from_slice(pair.as_bytes());
     if !empty {
         out.push(b',');
     }
     out.extend_from_slice(inner);
     Some(out)
+}
+
+/// The value under these names, innermost last, as JSON: the value itself under none.
+fn nested(path: &[&str], plain: &str) -> String {
+    match path.split_first() {
+        None => json_text(plain),
+        Some((first, rest)) => format!("{{{}:{}}}", json_text(first), nested(rest, plain)),
+    }
+}
+
+/// Where the value of the object's member `name` starts, its members read from `at`: None inside when it has no such
+/// member, and None outside when the object does not read as JSON up to it.
+fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Option<usize>> {
+    loop {
+        at = past_blank(body, at);
+        match body.get(at)? {
+            b'}' => return Some(None),
+            b',' => at = at.saturating_add(1),
+            b'"' => {
+                let end = past_value(body, at)?;
+                let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
+                at = past_blank(body, end);
+                if body.get(at) != Some(&b':') {
+                    return None;
+                }
+                let value = past_blank(body, at.saturating_add(1));
+                if key == name.as_bytes() {
+                    return Some(Some(value));
+                }
+                at = past_value(body, value)?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn past_blank(body: &[u8], at: usize) -> usize {
+    let blank = body.get(at..).map_or(0, |rest| {
+        rest.iter().take_while(|byte| byte.is_ascii_whitespace()).count()
+    });
+    at.saturating_add(blank)
+}
+
+/// Just past the one JSON value that starts at `at`: a string, an object or array with what it holds, or a bare word or
+/// number, which ends at the first byte that can close or part one.
+fn past_value(body: &[u8], at: usize) -> Option<usize> {
+    let mut depth: usize = 0;
+    let mut in_text = false;
+    let mut escaped = false;
+    for (offset, byte) in body.get(at..)?.iter().enumerate() {
+        let here = at.saturating_add(offset);
+        if in_text {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => {
+                    in_text = false;
+                    if depth == 0 {
+                        return Some(here.saturating_add(1));
+                    }
+                }
+                (false, _) => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_text = true,
+            b'{' | b'[' => depth = depth.saturating_add(1),
+            b'}' | b']' if depth > 0 => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(here.saturating_add(1));
+                }
+            }
+            b',' | b'}' | b']' if depth == 0 => return Some(here),
+            byte if depth == 0 && byte.is_ascii_whitespace() && offset > 0 => return Some(here),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn json_text(text: &str) -> String {
