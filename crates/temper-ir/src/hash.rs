@@ -91,7 +91,12 @@ impl Hash {
 /// A bundle's content hash, in hex. It is taken over the IR's canonical form, which starts with the encoding's
 /// version, so the version, and the Temper library it versions, is inside the hash.
 pub fn bundle_hash(bundle: &[u8]) -> String {
-    sha256(crate::encoding::to_ir_bytes(&bundle.to_vec()).as_slice()).hex()
+    bundle_hash_under(crate::encoding::IR_VERSION, bundle)
+}
+
+/// A bundle's content hash as a release at this encoding version took it.
+pub fn bundle_hash_under(version: crate::encoding::IrVersion, bundle: &[u8]) -> String {
+    sha256(crate::encoding::bytes_under(version, &bundle.to_vec()).as_slice()).hex()
 }
 
 /// The SHA-256 of these bytes.

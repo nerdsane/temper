@@ -149,6 +149,9 @@ struct Walks {
     told: Vec<Told>,
     /// How many refusals were judged at their position, and how many were counted, by why.
     refusals: BTreeMap<String, u64>,
+    /// Each actor whose log the bucket held at the first look, as an upgraded cluster's does (scenarios/upgrade), until a
+    /// commit of it under a key the client sent: what its log held before is the release before's to have decided.
+    left_before: BTreeSet<String>,
 }
 
 /// A request the client heard refused for a reason only the step gives, with the position its reply says it was decided
@@ -216,6 +219,11 @@ impl Invariant for CheckedAtItsPosition {
     }
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
         Ok(())
+    }
+    fn left_before(&self, actors: &BTreeSet<String>) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.left_before.clone_from(actors);
+        }
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.look(None, seen)?;
@@ -421,6 +429,9 @@ impl Walks {
                         "its commit holds the refusal {reason:?}, and a refused request commits nothing"
                     ));
                 }
+                if self.decided_before(seen, actor, commit) {
+                    return Ok(not_run("a request the release before decided"));
+                }
                 self.requests_of(seen, actor, commit)?
             }
             Cause::TimerFire => match self.fire_of(seen, actor, &walk.commits, commit)? {
@@ -446,6 +457,20 @@ impl Walks {
             }
         }
         Err(first.unwrap_or_else(|| "no move to run".to_owned()))
+    }
+
+    /// Whether this request's commit is the release before's: of an actor whose log the bucket held at the first look,
+    /// under a key the client sent no move of it under, and before any commit of it under a key it did.
+    fn decided_before(&mut self, seen: &dyn Sees, actor: &str, commit: &CommitRecord) -> bool {
+        let CommitKey::Caller(key) = &commit.key else {
+            return false;
+        };
+        self.read_asks(seen);
+        if self.sent.contains_key(&(actor.to_owned(), key.clone())) {
+            self.left_before.remove(actor);
+            return false;
+        }
+        self.left_before.contains(actor)
     }
 
     /// Each move the client sent of this actor under this request's commit's key, with its action and principal.

@@ -10,7 +10,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 4cbb3404dad93e6043e362ea81945a84f0fb368c301a1fe1e1ab4c55fe2b7992
+tool seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -156,7 +156,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 4cbb3404dad93e6043e362ea81945a84f0fb368c301a1fe1e1ab4c55fe2b7992 |
+sheet | seeds development-build 77d985e05e8ac74acb0ff17a52e8c5a1502435c6d128465f663d2c3712cbf372 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 

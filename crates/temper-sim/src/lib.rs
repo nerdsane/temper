@@ -60,8 +60,7 @@ use temper_host::pointers::{
 use temper_host::status::served_on_board;
 use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
-use temper_ir::encoding::from_ir_bytes;
-use temper_ir::kinds::App;
+use temper_ir::encoding::read_stored;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY};
 use temper_kernel::asks::Asks;
@@ -534,6 +533,9 @@ pub struct Options {
     pub stored_apps: Vec<(String, Vec<u8>, Serving)>,
     /// Where each node's program finds a bundle it was not started with.
     pub store: Option<BundleStore>,
+    /// What the bucket holds before any node boots, by key: what a cluster an earlier release ran left there, as a
+    /// cluster upgraded in place finds it (S-EVOLVE-04). Empty by default.
+    pub preloaded: Vec<(String, Vec<u8>)>,
     /// What the operator's configuration names, as each node reads it when it boots.
     pub operator: OperatorConfig,
     /// The names this cluster's own API answers under, as its operator gives each node them (serve's `--api-name`), each
@@ -656,6 +658,7 @@ impl Default for Options {
             bundle: None,
             apps: vec![],
             stored_apps: vec![],
+            preloaded: vec![],
             store: None,
             operator: OperatorConfig::default(),
             api_names: vec![],
@@ -2157,6 +2160,10 @@ pub struct Sim<M: MakesMachine> {
     to_load: Vec<String>,
     /// How long each node that woke from a stall goes before its own timers get a look.
     woke_late: BTreeMap<u64, usize>,
+    /// Each node whose timer ran at the last step, and when on the run's clock. An ordinary move of the clock waits for a
+    /// timer that is due and has not run since anything else happened, as a healthy node's thread wakes when its timer
+    /// is due; any other step may make a timer due again, so it forgets them all.
+    timer_ran_at: BTreeMap<u64, u64>,
     /// What scenarios hear at the end of this transition.
     news: Vec<Event>,
     /// What every node was started with, which its door reads too.
@@ -2637,6 +2644,7 @@ impl<M: MakesMachine> Sim<M> {
             stalled_by_a_wait: BTreeSet::new(),
             to_load: vec![],
             woke_late: BTreeMap::new(),
+            timer_ran_at: BTreeMap::new(),
             news: vec![],
             starts: BTreeMap::new(),
             programs: BTreeMap::new(),
@@ -2713,6 +2721,22 @@ impl<M: MakesMachine> Sim<M> {
             drawn_now: None,
             switched_off: None,
         };
+        for (key, bytes) in &sim.options.preloaded {
+            sim.cluster.preload(key, bytes);
+        }
+        for (step, rows) in recording::preloaded(&sim.cluster) {
+            if sim.options.keep_log {
+                sim.log.push(protocol_log::line_of(&step));
+            }
+            sim.protocol
+                .take_step(&step)
+                .map_err(|illegal| sim.failure(illegal.to_string()))?;
+            if let ProtocolStep::Preloaded { actor, .. } = &step {
+                sim.assertions
+                    .hear_preloaded(actor, &rows)
+                    .map_err(|broken| sim.failure(broken))?;
+            }
+        }
         sim.kinds_on.clone_from(&sim.options.faults);
         sim.cluster.record_outputs();
         sim.cluster.validate_cores_every(sim.options.steps_between_whole_looks);
@@ -2873,7 +2897,7 @@ impl<M: MakesMachine> Sim<M> {
             .map(|of| (of.of.clone(), of.app.doors.clone(), true));
         // A stored app declares what its bytes say, as serve decodes them; one whose bytes don't read serves nothing.
         let stored = self.options.stored_apps.iter().filter_map(|(named, stored, _)| {
-            let decoded = from_ir_bytes::<App>(stored, DepthLeft::of(RECURSION)).ok()?;
+            let decoded = read_stored(stored, DepthLeft::of(RECURSION)).ok()?;
             Some((named.clone(), decoded.doors, false))
         });
         let others = std::iter::once(runtime_name("the-one-app"))
@@ -4492,10 +4516,16 @@ impl<M: MakesMachine> Sim<M> {
                 });
                 self.hold_back(steps)
             }
+            // A timer runs late only through a fault drawn and named (`woke_late`): an ordinary move of the clock
+            // past a due timer would hold a healthy node's thread, a stall no fault declared, and its lease would run
+            // out with nothing wrong (seed 114 of a_wait_answers_the_move_it_waits_for, 24 November). So an ordinary
+            // move waits while one is due, and goes no further than the next one.
+            Move::Advance if self.a_due_timer_waits() => vec![],
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
-                vec![Step::Advance(1 + self.fault.choose(widest) as u64)]
+                let by = 1 + self.fault.choose(widest) as u64;
+                vec![Step::Advance(self.up_to_the_next_timer(by))]
             }
             Move::Advance => {
                 let by = 50 + self.fault.choose(300) as u64;
@@ -4505,7 +4535,7 @@ impl<M: MakesMachine> Sim<M> {
                 } else {
                     1
                 };
-                vec![Step::Advance((by / ceiling).max(1))]
+                vec![Step::Advance(self.up_to_the_next_timer((by / ceiling).max(1)))]
             }
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
@@ -4687,15 +4717,34 @@ impl<M: MakesMachine> Sim<M> {
             self.fire(kind);
         }
     }
-    /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
-    fn timer_steps(&self) -> Vec<Step> {
+    /// Each up node's delay to its next timer, of the nodes no fault has made late.
+    fn wakeups(&self) -> Vec<(u64, u64)> {
         let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
-        let wakeups: Vec<(u64, u64)> = self
-            .up()
+        self.up()
             .into_iter()
             .filter(on_time)
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
-            .collect();
+            .collect()
+    }
+    /// A node's timer is due and has not run at this time on the run's clock.
+    fn a_due_timer_waits(&self) -> bool {
+        let now = self.cluster.elapsed_ms();
+        self.wakeups()
+            .iter()
+            .any(|(n, ms)| *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
+    }
+    /// `by`, or less, so that the clock stops at the next timer of an on-time node, which then runs when it is due.
+    /// Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
+    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a timer can run late by one Advance: at most 350 ms,
+    /// or lease/20 when pressing. That lateness is the declared slow fault's own: work runs late under it (the lead's
+    /// ruling, 24 November).
+    fn up_to_the_next_timer(&self, by: u64) -> u64 {
+        let next = self.wakeups().into_iter().map(|(_, ms)| ms).filter(|ms| *ms > 0).min();
+        next.map_or(by, |ms| by.min(ms))
+    }
+    /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
+    fn timer_steps(&self) -> Vec<Step> {
+        let wakeups = self.wakeups();
         let due: Vec<Step> = wakeups
             .iter()
             .filter(|(_, ms)| *ms == 0)
@@ -5195,6 +5244,9 @@ impl<M: MakesMachine> Sim<M> {
     /// What the run must remember of a step. A skew and lost syncs are the machine's, so a restart ends
     /// neither. A new machine has neither.
     fn note_step(&mut self, step: &Step) {
+        if !matches!(step, Step::Timer(_)) {
+            self.timer_ran_at.clear();
+        }
         match step {
             Step::LoseNode(n) => {
                 self.losing_syncs.remove(n);
@@ -5240,6 +5292,9 @@ impl<M: MakesMachine> Sim<M> {
                 }
             }
             Step::Shutdown(n) => self.note_shutdown(*n),
+            Step::Timer(n) => {
+                self.timer_ran_at.insert(*n, self.cluster.elapsed_ms());
+            }
             Step::FillDisk(n, room) => self.note_fill(*n, *room),
             Step::FreeDisk(n) => self.note_fill(*n, None),
             _ => {}

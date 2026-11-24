@@ -1,0 +1,26 @@
+check: a_cluster_upgraded_from_the_release_before_serves_its_apps
+line: over a version named at IR 16 stopped
+why: S-EVOLVE-04's planted defect, admission taking a version replaced that any release ever hashed: a parent named by its files' hash at IR 16, which no release now reads, is taken as the version it replaces, so an update is admitted over a version no node serves.
+
+diff --git a/crates/temper-check/src/gate.rs b/crates/temper-check/src/gate.rs
+index dacbe08409..fa08ce1d6d 100644
+--- a/crates/temper-check/src/gate.rs
++++ b/crates/temper-check/src/gate.rs
+@@ -4,7 +4,7 @@ use alloc::vec::Vec;
+ use core::fmt;
+ 
+ pub use temper_ir::bundle::bundle_of_files;
+-use temper_ir::encoding::{IrVersion, READS, value_to_ir_bytes};
++use temper_ir::encoding::{IR_VERSION, IrVersion, value_to_ir_bytes};
+ use temper_ir::errors::LimitReached;
+ use temper_ir::hash::{Hash, hex_of, sha256};
+ use temper_ir::kinds::App;
+@@ -179,7 +179,7 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
+     // The version it replaces was hashed by the release that admitted it: this one or, on a cluster upgraded in place,
+     // the one before (S-EVOLVE-04), each at its own encoding version.
+     let hashed = |version: &IrVersion| temper_ir::hash::bundle_hash_under(*version, replaced);
+-    if !READS.iter().any(|version| hashed(version) == named) {
++    if !(0..=IR_VERSION.0).any(|version| hashed(&IrVersion(version)) == named) {
+         let given = temper_ir::hash::bundle_hash(replaced);
+         return Err(NotOverStored(format!(
+             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"

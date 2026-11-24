@@ -51,6 +51,9 @@ crate temper-bundle kernel
 # An app source outside the node (decision 190): a program that resolves a ref in a local git directory to one commit and
 # its bundle's bytes, running git through the I/O crate. No node links it (C-06, SPEC section 17).
 crate temper-source kernel
+# One app's moves run in memory over the one step and its policy, for what-if runs (Axia's world simulation): a program
+# outside the node, as admission is (C-15), that commits nothing and calls out only to the oracles a request names.
+crate temper-sim-app kernel
 
 crate temper-sim harness runtime
 # DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):

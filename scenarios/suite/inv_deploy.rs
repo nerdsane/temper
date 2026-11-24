@@ -8,8 +8,9 @@
 //! the front gives each try (`Heard::front_try`), and each ask's body as the control actor reads it,
 //! `ControlRequest::AnswerOf`. It counts per HTTP request, not per caller's request: a caller's resend under its key is
 //! another HTTP request, which asks once more, as SPEC lets it. The storm's install path deploys each app's bundle
-//! through a node's front, so every seed that installs asks it, and a storm whose end finds no such ask judged nothing
-//! and fails. The seed's report says how many requests it judged (`judged`).
+//! through a node's front, so every seed that installs asks it, and a run that deployed (a front's request asked a
+//! control actor for a deploy) whose end finds no such ask judged nothing and fails. A run that deploys nothing, as an
+//! upgraded cluster's (scenarios/upgrade), has no deploy for this to judge. The seed's report says how many requests it judged (`judged`).
 //!
 //! What the client heard is only ever added to (`HeardLog`), so a look while the run goes on judges only the asks heard
 //! since the last, against the counts the looks before it kept, as inv_commit and inv_reads read it: each look decoding
@@ -66,7 +67,7 @@ impl Invariant for ADeployAsksOnce {
         Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        if self.judge(seen.heard(), &mut BTreeMap::new())? == 0 {
+        if self.judge(seen.heard(), &mut BTreeMap::new())? == 0 && deployed(seen.heard()) {
             return Err(Broken {
                 invariant: self.name(),
                 what: "no request at a node's front asked a control actor whether the barrier answered a deploy, so \
@@ -114,4 +115,15 @@ impl ADeployAsksOnce {
         self.judged.set(u64::try_from(asked.len()).unwrap_or(u64::MAX));
         Ok(asked.len())
     }
+}
+
+/// Whether a request at a node's front asked a control actor for a deploy.
+fn deployed(heard: &[Heard]) -> bool {
+    heard.iter().any(|heard| {
+        heard.front_try.is_some()
+            && matches!(
+                ControlRequest::from_bytes(&heard.body),
+                Ok(ControlRequest::Deploy { .. })
+            )
+    })
 }

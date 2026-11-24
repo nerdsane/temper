@@ -252,7 +252,7 @@ fn closed_list_is_the_librarys(run: &mut Run, fixtures: &Path) -> Result<(), Str
         run.broken.push(format!("the skin lowers {name}, which the library does not list"));
     }
     let mut wanted = Vec::new();
-    wanted.extend(lowered.iter().map(|name| (format!("op_{name}"), format!("the closed operator {name}"))));
+    wanted.extend(lowered.iter().map(|name| (operator_file(name), format!("the closed operator {name}"))));
     for (name, kinds) in TWO_OF_A_KIND {
         wanted.extend(kinds.iter().map(|kind| (format!("op_{name}_two_{kind}"), format!("{name} on two {kind}"))));
     }
@@ -285,6 +285,13 @@ fn closed_list_is_the_librarys(run: &mut Run, fixtures: &Path) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// The ill-typed file of a closed operator. A capitalised operator builds a literal, as `Set(1, 2)` does, and its file
+/// says so, so that it never differs only in case from the method of the same word, as `set` from `Set`: a
+/// case-insensitive disk holds such a pair as one file (checks/87-no-case-only-paths).
+fn operator_file(name: &str) -> String {
+    if name.starts_with(|first: char| first.is_uppercase()) { format!("op_{name}_literal") } else { format!("op_{name}") }
 }
 
 fn whole_form_loads(run: &mut Run, shop: &str) {

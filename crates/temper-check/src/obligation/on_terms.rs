@@ -385,8 +385,8 @@ impl OnTerms {
         let mut args = vec![over];
         args.extend(start);
         args.extend(reads);
-        let params = (&args)
-            .into_iter()
+        let params = args
+            .iter()
             .map(|arg| self.terms.sort_of(*arg).map_err(stopped_by))
             .collect::<Result<Vec<_>, _>>()?;
         self.made = self.made.saturating_add(1);

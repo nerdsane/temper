@@ -1,0 +1,17 @@
+{
+  "grants": [{"subject": "subject-ann", "role": "owner"}],
+  "clock_start_ms": 1764000000000,
+  "seed": 1,
+  "moves": [
+    {"action": "ask", "record": "Order('answered')", "input": {"amount": 21},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000},
+    {"action": "ask", "record": "Order('silent')", "input": {"amount": 5000000},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000002000},
+    {"action": "took", "record": "Order('silent')", "input": {"answer": 7},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000003000},
+    {"action": "took", "record": "Order('answered')", "input": {"answer": 7},
+     "principal": {"subject": "subject-ann"}, "at_ms": 1764000004000},
+    {"action": "ask", "record": "Order('dans')", "input": {"amount": -8},
+     "principal": {"subject": "subject-dan"}, "at_ms": 1764000005000}
+  ]
+}

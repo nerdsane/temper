@@ -264,12 +264,17 @@ fn held_while_nothing_moves(run: &mut Run, waits: &super::Waits, id: &str) -> Re
     let began_ms = run.sim.world().elapsed_ms();
     let caller = run.front.begin_tries(To::Any, None, request, (began_ms, None));
     // The stretch with nothing moving it.
+    let stretch_ends_ms = began_ms.saturating_add(HELD_MS);
     let mut answer = None;
-    while answer.is_none() && run.sim.world().elapsed_ms() < began_ms.saturating_add(HELD_MS) {
+    while answer.is_none() && run.sim.world().elapsed_ms() < stretch_ends_ms {
         let driven = run.front.drive((&mut run.sim, &mut run.judge))?;
         answer = over(&driven.over, caller, run)?;
     }
-    if let Some(early) = &answer {
+    // Only a caller over within the stretch says what the held read did while nothing moved it: one drive can take the
+    // run's clock past the stretch's end, and what the caller was told after it is not the stretch's. The loop ends as
+    // the caller is over, so the clock now is when it was.
+    let over_ms = run.sim.world().elapsed_ms();
+    if let Some(early) = answer.as_ref().filter(|_| over_ms <= stretch_ends_ms) {
         let said = early
             .as_ref()
             .map_or_else(String::new, |answer| String::from_utf8_lossy(&answer.body).into_owned());

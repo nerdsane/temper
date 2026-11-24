@@ -108,6 +108,9 @@ pub enum StartFailure {
     CorruptRecord,
     /// What is stored under the hash its app's pointer names does not read as a bundle.
     MalformedBundle,
+    /// What is stored under the hash its app's pointer names is written at an IR version this release does not read
+    /// (`temper_ir::encoding::READS`: its own and the release before's), so its start is refused by that number.
+    UnreadVersion,
     /// Its store refuses what its start has to write.
     StoreCannotWrite,
     /// Its start panicked.
@@ -169,6 +172,7 @@ impl StartFailure {
         match self {
             Self::CorruptRecord => "corrupt-record",
             Self::MalformedBundle => "malformed-bundle",
+            Self::UnreadVersion => "unread-ir-version",
             Self::StoreCannotWrite => "store-cannot-write",
             Self::Panicked => "panicked",
             Self::RecoveryFailed => "recovery-failed",
@@ -192,6 +196,7 @@ impl StartFailure {
         let every = [
             Self::CorruptRecord,
             Self::MalformedBundle,
+            Self::UnreadVersion,
             Self::StoreCannotWrite,
             Self::RecoveryFailed,
         ];
@@ -732,4 +737,16 @@ impl OnNode for NothingStored {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BundleUnreadable {
     Malformed,
+    /// It is written at this IR version, which this release does not read.
+    Version(u64),
+}
+
+impl BundleUnreadable {
+    /// What a start that found its bundle so fails for.
+    pub const fn start_failure(self) -> StartFailure {
+        match self {
+            Self::Malformed => StartFailure::MalformedBundle,
+            Self::Version(_) => StartFailure::UnreadVersion,
+        }
+    }
 }

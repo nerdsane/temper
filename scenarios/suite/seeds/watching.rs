@@ -9,8 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
+use temper_ir::kinds::action::{ImportedTime, Sources};
 use temper_ir::kinds::principal::Cause;
-use temper_ir::schema::ServerValues;
+use temper_ir::schema::{CheckedInput, InputRefusal, InputRefusalReason, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, MoveReply, MoveRequest, RefusedFor, asked_first,
@@ -107,6 +108,12 @@ pub struct Watching {
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
     rules_read_the_clock: bool,
+    /// The actions an input key of which the kernel stamps with the commit's time. A refusal's records are compared at a
+    /// time at or before the kernel's, which the seed check never hears, so what reads the stamped time can't be asked
+    /// of the step: its guard, and the pairs of an import's order check that read a stamped time. Its schema reads no
+    /// time, and neither does a pair of two times its caller gives, so a refusal by either is compared as any other
+    /// (review rv-8f26784eaf3cd2b90c9999587e819138f2429e7d).
+    stamped: BTreeSet<Name>,
     /// What a client may name, which only a commit says.
     records_seen: RecordsSeen,
     /// Each request sent, by its key.
@@ -140,7 +147,22 @@ impl Watching {
                 action.guard, action.effects, action.follow_ons
             ))
         });
-        let clocked = clocked.map(|action| action.name.clone()).collect();
+        let stamped: BTreeSet<Name> = app
+            .actions
+            .iter()
+            .filter(|action| {
+                action
+                    .input
+                    .keys
+                    .iter()
+                    .any(|key| key.source == InputSource::Server(ServerSource::CommitTime))
+            })
+            .map(|action| action.name.clone())
+            .collect();
+        let clocked = clocked
+            .map(|action| action.name.clone())
+            .chain(stamped.iter().cloned())
+            .collect();
         let rules_read_the_clock = says_the_clock(format!("{:?}", app.rules));
         Self {
             doors: BTreeMap::new(),
@@ -148,6 +170,7 @@ impl Watching {
             table: TransitionTable::new(app.clone()),
             clocked,
             rules_read_the_clock,
+            stamped,
             records_seen,
             sent: BTreeMap::new(),
             seen: Seen::default(),
@@ -185,12 +208,13 @@ impl Watching {
     }
 
     /// What the app's door says of this request first, on these records, and if it lets it through, what the one step
-    /// makes of it and what the door says of what that applies.
+    /// makes of it and what the door says of what that applies. `now` is the kernel's own when `now_is_the_kernels`, as a
+    /// commit's is; a refusal's is only a time at or before the kernel's, which the seed check never hears.
     fn step_says(
         &self,
         actor: &str,
         request: &MoveRequest,
-        cause: Cause,
+        (cause, now_is_the_kernels): (Cause, bool),
         now: &Time,
         records: &ActorRecords,
     ) -> Result<Moved, RefusedFor> {
@@ -208,6 +232,27 @@ impl Watching {
             .map_err(|why| RefusedFor::BadInput {
                 why: format!("{why:?}"),
             })?;
+        // An import's times out of order are refused before its step, as the kernel refuses them (S-EVOLVE-05). Without
+        // the kernel's now only the order of its three times is asked, its last move against itself
+        // (`last_move_after_now`).
+        let last = ImportedTime::Last.input();
+        let against = match input.get(&last) {
+            Some(Value::Time(at)) if !now_is_the_kernels => at,
+            _ => now,
+        };
+        // A stamped time at a refusal's records is not the kernel's, so there only the order of the two times its caller
+        // gives is asked, a first move after its entry: the kernel's refusal for one that reads the stamped time is left
+        // uncompared (`past_a_stamped_schema`).
+        if declared.sources == Sources::Imported {
+            let in_order = if now_is_the_kernels || !self.stamped.contains(&request.action) {
+                input.imported_times_in_order(against)
+            } else {
+                callers_times_in_order(declared, &input)
+            };
+            in_order.map_err(|why| RefusedFor::BadInput {
+                why: format!("{why:?}"),
+            })?;
+        }
         let one = Move {
             set: declared.record.clone(),
             action: request.action.clone(),
@@ -291,7 +336,7 @@ impl Watching {
             ));
         }
         self.door_ready(actor);
-        match self.step_says(actor, &asked, cause, &commit.commit_time, &fold.records) {
+        match self.step_says(actor, &asked, (cause, true), &commit.commit_time, &fold.records) {
             Err(reason) => {
                 if commit.refused.as_ref() != Some(&reason) {
                     return Err(format!(
@@ -609,6 +654,79 @@ impl Watching {
         reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
     }
 
+    /// Whether this is the kernel's import order check refusing an import with a stamped key, its schema passing: that
+    /// check reads the time the kernel stamped in, which a refusal's comparison never hears. Any other bad input of it,
+    /// its schema's or its route's, is compared.
+    fn past_a_stamped_schema(&self, request: &MoveRequest, reason: &RefusedFor) -> bool {
+        let RefusedFor::BadInput { why } = reason else {
+            return false;
+        };
+        if !self.stamped.contains(&request.action) {
+            return false;
+        }
+        let Some(declared) = self.table.app().action(&request.set, &request.action) else {
+            return false;
+        };
+        // The kernel names the later time of the pair out of order: its last move for a pair with that or with its now,
+        // and its entry for a first move after it, which reads the stamped time only if one of those two is stamped.
+        let mut read_the_stamp = vec![ImportedTime::Last];
+        let stamped = stamped_keys(declared);
+        if [ImportedTime::First, ImportedTime::Entered]
+            .iter()
+            .any(|time| stamped.contains(&time.input()))
+        {
+            read_the_stamp.push(ImportedTime::Entered);
+        }
+        let out_of_order: Vec<String> = read_the_stamp
+            .into_iter()
+            .map(|time| {
+                let refused = InputRefusal {
+                    key: String::from(time.input().as_str()),
+                    reason: InputRefusalReason::OutOfOrder,
+                };
+                format!("{refused:?}")
+            })
+            .collect();
+        if declared.sources != Sources::Imported || !out_of_order.contains(why) {
+            return false;
+        }
+        // The schema gives a stamped key whatever time it is handed, so any time asks it what the kernel's did.
+        let server = ServerValues {
+            principal: request.principal.clone(),
+            commit_time: Time(temper_ir::values::Int::from_i128(0)),
+            stored_bytes: request.stored_bytes.clone(),
+        };
+        declared.input.check_request(&request.input, &server).is_ok()
+    }
+
+    /// Whether this is the refusal of an import whose last move is after the kernel's now, which the seed check never
+    /// hears (`step_says`): it holds if that last move is after this state's time, at or before the kernel's, and the
+    /// step, asked only the order of its times, finds its input sound.
+    fn last_move_after_now(
+        &self,
+        asked: &MoveRequest,
+        reason: &RefusedFor,
+        now: &Time,
+        said: Option<&RefusedFor>,
+    ) -> bool {
+        let last = ImportedTime::Last.input();
+        let after_now = InputRefusal {
+            key: String::from(last.as_str()),
+            reason: InputRefusalReason::OutOfOrder,
+        };
+        let imported = self.table.app().action(&asked.set, &asked.action);
+        *reason
+            == (RefusedFor::BadInput {
+                why: format!("{after_now:?}"),
+            })
+            && imported.is_some_and(|declared| declared.sources == Sources::Imported)
+            && asked
+                .input
+                .iter()
+                .any(|(key, value)| *key == last.as_str() && matches!(value, Value::Time(at) if at > now))
+            && !matches!(said, Some(RefusedFor::BadInput { .. }))
+    }
+
     /// Each refusal whose records have been read is what the step says on them, in some history a node has shown.
     fn compare_refusals(&mut self) -> Result<(), String> {
         for one in std::mem::take(&mut self.refusals) {
@@ -622,7 +740,9 @@ impl Watching {
                 self.refusals.push(one);
                 continue;
             };
-            if self.hangs_on_the_clock(&one.asked.action, &one.reason) {
+            if self.hangs_on_the_clock(&one.asked.action, &one.reason)
+                || self.past_a_stamped_schema(&one.asked, &one.reason)
+            {
                 continue;
             }
             // The read door decides a guard's reads before the guard runs, on rows the step does not ask about.
@@ -636,9 +756,11 @@ impl Watching {
                 let now = last
                     .clone()
                     .unwrap_or_else(|| Time(temper_ir::values::Int::from_i128(0)));
-                self.step_says(&one.actor, &one.asked, Cause::Request, &now, records)
-                    .err()
-                    == Some(one.reason.clone())
+                let said = self
+                    .step_says(&one.actor, &one.asked, (Cause::Request, false), &now, records)
+                    .err();
+                said == Some(one.reason.clone())
+                    || self.last_move_after_now(&one.asked, &one.reason, &now, said.as_ref())
             };
             if !states.iter().any(told) {
                 return Err(format!(
@@ -651,6 +773,33 @@ impl Watching {
             }
         }
         Ok(())
+    }
+}
+
+/// The keys of an action's input the kernel stamps with the commit's time.
+fn stamped_keys(declared: &temper_ir::kinds::action::Action) -> Vec<Name> {
+    let keys = declared.input.keys.iter();
+    let stamped = keys.filter(|key| key.source == InputSource::Server(ServerSource::CommitTime));
+    stamped.map(|key| key.name.clone()).collect()
+}
+
+/// An import's first move no later than its entry, where its caller gives both: the one pair of the kernel's order check
+/// (`CheckedInput::imported_times_in_order`) that reads no time the kernel stamps, asked as the kernel asks it.
+fn callers_times_in_order(
+    declared: &temper_ir::kinds::action::Action,
+    input: &CheckedInput,
+) -> Result<(), InputRefusal> {
+    let (first, entered) = (ImportedTime::First.input(), ImportedTime::Entered.input());
+    let stamped = stamped_keys(declared);
+    if stamped.contains(&first) || stamped.contains(&entered) {
+        return Ok(());
+    }
+    match (input.get(&first), input.get(&entered)) {
+        (Some(Value::Time(first)), Some(Value::Time(entered_at))) if entered_at < first => Err(InputRefusal {
+            key: String::from(entered.as_str()),
+            reason: InputRefusalReason::OutOfOrder,
+        }),
+        _ => Ok(()),
     }
 }
 

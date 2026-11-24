@@ -100,6 +100,7 @@ use temper_kernel::control::{CONTROL_ACTOR, ControlRequest};
 use temper_kernel::outcome::{CallEnded, heard_refusal};
 use temper_kernel::refusal::{LetThrough, RefusedBy, WouldLetThrough};
 use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::table_of_stored;
 use temper_sim::Event;
 
 /// The SPEC IDs this invariant covers, each on a plant it catches (the covers block above).
@@ -1665,6 +1666,23 @@ fn bundles() -> Result<Vec<Bundle>, String> {
     Ok(made)
 }
 
+/// A bundle no fixture loads as, as a node serves it: the bytes admission's store holds under its hash, read through the
+/// kernel's reader, have the table of the fixture whose app they read as. An app stored at the release before is served
+/// so (S-EVOLVE-04), and its moves answer to the same table.
+fn stored_bundle(actor: &str, hash: &str, bundles: &[Bundle]) -> Option<Bundle> {
+    let Ok(RunningScope::Actor(handle)) = mint_running(actor) else {
+        return None;
+    };
+    let stored = apps::stored_anywhere(&handle.app(), hash)?;
+    let app = table_of_stored(&stored).ok()?.app().clone();
+    let table = bundles.iter().find(|bundle| bundle.app == app)?.table;
+    Some(Bundle {
+        table,
+        hash: hash.to_owned(),
+        app,
+    })
+}
+
 /// The table of this bundle.
 fn table_of(bundle: &Bundle) -> Result<&'static Table, String> {
     TABLES
@@ -1741,7 +1759,14 @@ fn judge_commit(
         return Ok(());
     };
     let at = || format!("{actor} on node {node} at position {}", commit.position);
-    let Some(bundle) = bundles.iter().find(|bundle| bundle.hash == commit.bundle) else {
+    let stored;
+    let bundle = if let Some(bundle) = bundles.iter().find(|bundle| bundle.hash == commit.bundle) {
+        Some(bundle)
+    } else {
+        stored = stored_bundle(actor, &commit.bundle, bundles);
+        stored.as_ref()
+    };
+    let Some(bundle) = bundle else {
         return Err(Unjudged::Broken(format!(
             "{}: a {cause:?} move ({}) committed under bundle {}, which no table here holds",
             at(),

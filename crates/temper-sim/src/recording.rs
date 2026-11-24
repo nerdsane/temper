@@ -8,8 +8,8 @@
 use crate::protocol::{Down, EpochRecord, Heard, Hold, Holder, LetGo, Load, ProtocolStep, ReadId, Says, Sent};
 use std::collections::{BTreeMap, BTreeSet};
 use temperd_dst::exec::SimActor;
-use temperd_dst::replay::{parse_file_key, rebuild_commit};
-use temperd_dst::{Cluster, Harm, IoId, Notice, Step};
+use temperd_dst::replay::{parse_file_key, read_rows_apart, rebuild_commit, rebuild_image};
+use temperd_dst::{Cluster, Harm, IoId, Notice, Row, Step};
 use temperd_execution::engine::{Done, Output as EngineOutput, Work};
 use temperd_execution::{Outcome, Outgoing};
 use temperd_messaging::SendError;
@@ -262,6 +262,39 @@ fn outside_did<A: SimActor>(operations: &[Operation], cluster: &Cluster<A>, step
         actor,
         how: LetGo::HandedOff,
     });
+}
+
+/// What a stored bucket holds before any node boots, for each actor with a record: its record, how many
+/// files each of its epochs' areas holds, and the rows its newest area's files rebuild to.
+pub fn preloaded<A: SimActor>(cluster: &Cluster<A>) -> Vec<(ProtocolStep, Vec<Row>)> {
+    let mut areas: BTreeMap<String, BTreeMap<u64, BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
+    for (key, bytes) in cluster.stored_objects("") {
+        if let Some(file) = parse_file_key(key) {
+            let area = areas
+                .entry(file.actor_prefix)
+                .or_default()
+                .entry(file.epoch)
+                .or_default();
+            area.insert(file.txid, bytes.to_vec());
+        }
+    }
+    let owners = cluster
+        .stored_objects("")
+        .filter_map(|(key, _)| key.strip_suffix("/owner.json"));
+    let prefixes: Vec<String> = owners.map(str::to_owned).collect();
+    prefixes
+        .into_iter()
+        .filter_map(|prefix| {
+            let actor = actor_named(&prefix, None, cluster)?;
+            let record = found_of(cluster.owner_of(&actor).as_ref()?);
+            let held = areas.remove(&prefix).unwrap_or_default();
+            let newest = held.values().rfind(|files| files.contains_key(&1));
+            let image = newest.and_then(|files| rebuild_image(files).ok().flatten());
+            let rows = image.and_then(|image| read_rows_apart(image).ok()).unwrap_or_default();
+            let areas = held.iter().map(|(epoch, files)| (*epoch, files.len() as u64)).collect();
+            Some((ProtocolStep::Preloaded { actor, record, areas }, rows))
+        })
+        .collect()
 }
 
 const fn found_of(owner: &Owner) -> EpochRecord {
