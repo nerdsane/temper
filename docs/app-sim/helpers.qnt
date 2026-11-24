@@ -92,6 +92,7 @@ module helpers {
     { decide: Permit, who: CallerAgentOfKind("helper"), what: MovesOf({ record: "Chore", moves: ["tidy"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Chore", moves: ["finish"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Chore", fields: AllFields }), when: Always },
+    { decide: Permit, who: CallerAgent, what: ReadsOf({ record: "Chore", fields: AllFields }), when: Always },
   ]
   // temper:generated begin
   var now: Time
