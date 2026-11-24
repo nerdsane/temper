@@ -37,6 +37,8 @@ the same refusals.
 A principal is the person its `subject` names, or with a `client_id` that program as an agent acting for them, of the
 `agent_kind` it names, as a node's door makes a caller: the agent holds its person's grants.
 
+`limits.steps` bounds how many steps the run takes; without it the run goes on until nothing is left to do.
+
 ## Response
 
 `outcomes[]`, one per move a caller asked (`"asked": true`) and per follow-on, each `applied` or `refused` with the

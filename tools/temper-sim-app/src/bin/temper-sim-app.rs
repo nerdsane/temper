@@ -18,10 +18,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::{pending, ready};
-use std::pin::pin;
-use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::task::{Context, Poll, Waker};
 
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
@@ -30,7 +27,8 @@ use temper_egress::client::{Addresses, Bounds, Client, ClientError, OutsideConne
 use temper_egress::door::Outcome;
 use temper_egress::effects::DoorCall;
 use temper_host::modules::artefacts_named;
-use temper_io::{arguments, files_in, read_text, say};
+use temper_io::listen::on_this_thread;
+use temper_io::{ExitCode, arguments, files_in, read_text, say};
 use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
@@ -101,11 +99,11 @@ fn record_named(named: &str) -> Result<(Name, OpaqueId), WillNotRun> {
     let (set, rest) = named.split_once("('").ok_or_else(refused)?;
     let id = rest.strip_suffix("')").ok_or_else(refused)?;
     let set = Name::parse(set).map_err(|_| refused())?;
-    Ok((set, OpaqueId::new(id.replace("''", "'"))))
+    Ok((set, OpaqueId::new(id)))
 }
 
 fn record_name(set: &Name, id: &OpaqueId) -> String {
-    format!("{}('{}')", set.as_str(), id.as_str().replace('\'', "''"))
+    format!("{}('{}')", set.as_str(), id.as_str())
 }
 
 /// Who a move runs as: the person the subject names, or with a `client_id` that program as an agent acting for them, of
@@ -195,18 +193,6 @@ struct Oracles {
     heard: Vec<Json>,
     /// Why a replay can't go on: it asked for a reply its journal does not hold.
     lost: Option<String>,
-}
-
-/// A future none of whose waits are pending here, run to its end: what this program polls (a module's call, and a
-/// door call over this host's network, whose every step is ready when asked).
-fn at_once<F: Future>(future: F) -> F::Output {
-    let mut running = pin!(future);
-    let mut turn = Context::from_waker(Waker::noop());
-    loop {
-        if let Poll::Ready(output) = running.as_mut().poll(&mut turn) {
-            return output;
-        }
-    }
 }
 
 fn reply_json(reply: &DoorReply) -> Json {
@@ -372,14 +358,14 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Declared], request: &DoorRequ
         step: DESTINATION_DEADLINE_CEILING,
         addresses: Addresses::Any,
     };
-    let outcome = match at_once(client.send(&asked, bounds)) {
+    let outcome = match on_this_thread(client.send(&asked, bounds)) {
         Ok(reply) => Outcome::Answered(reply),
         Err(lost @ (ClientError::Lost(_) | ClientError::Reply(_))) => Outcome::Unknown(lost),
         Err(failed @ (ClientError::Header | ClientError::Connect(_) | ClientError::NotConnected(_))) => {
             Outcome::Failed(failed)
         }
     };
-    let heard: DoorHeard = at_once(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
+    let heard: DoorHeard = on_this_thread(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
     heard.as_the_module_reads_it()
 }
 
@@ -440,7 +426,8 @@ struct World {
     left: Vec<Json>,
     now_ms: u64,
     steps: u64,
-    most_steps: u64,
+    /// The request's `limits.steps`, or none: a run with no bound goes on until nothing is left to do.
+    most_steps: Option<u64>,
     outcomes: Vec<Json>,
     journal: Vec<String>,
 }
@@ -816,7 +803,7 @@ impl World {
             Box::pin(ready(Ok(reply)))
         });
         // Nothing it waits on is pending here: each door call is answered as it is asked.
-        let ended = at_once(self.modules.run(module, input, door))
+        let ended = on_this_thread(self.modules.run(module, input, door))
             .ok()
             .map(|(ended, _ran)| ended);
         let mut oracles = self.oracles.lock().unwrap_or_else(PoisonError::into_inner);
@@ -876,9 +863,13 @@ impl World {
         work
     }
 
+    fn within_steps(&self) -> bool {
+        self.most_steps.is_none_or(|most| self.steps < most)
+    }
+
     /// Everything a commit left that runs now, until none is left or the steps run out.
     fn settle(&mut self) -> Result<(), WillNotRun> {
-        while self.steps < self.most_steps {
+        while self.within_steps() {
             let Some(work) = self.work.pop_front() else {
                 return Ok(());
             };
@@ -900,7 +891,7 @@ impl World {
             let Some(key) = due else {
                 break;
             };
-            if self.steps >= self.most_steps {
+            if !self.within_steps() {
                 break;
             }
             let Some(armed) = self.timers.remove(&key) else {
@@ -1077,7 +1068,7 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
         left: Vec::new(),
         now_ms: number(&request, "clock_start_ms")?.unwrap_or(0),
         steps: 0,
-        most_steps: number(&limits, "steps")?.unwrap_or(10_000),
+        most_steps: number(&limits, "steps")?,
         outcomes: Vec::new(),
         journal: Vec::new(),
     };
@@ -1147,7 +1138,7 @@ fn main() -> ExitCode {
         }
         Err(WillNotRun(why)) => {
             say(&format!("temper-sim-app: will not run: {why}"));
-            ExitCode::from(2)
+            ExitCode::FAILURE
         }
     }
 }
