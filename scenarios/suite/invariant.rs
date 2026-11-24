@@ -76,6 +76,9 @@ pub trait Invariant {
     }
     /// Whether what an observer sees now keeps it.
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken>;
+    /// Each actor whose log the bucket held before any node booted, as an upgraded cluster's does (scenarios/upgrade):
+    /// told once, before the run's first transition.
+    fn left_before(&self, _actors: &BTreeSet<String>) {}
     /// Whether what an observer saw once the run was over, after its quiet phase, keeps it: what had to wait for a look
     /// that could see it has had its last chance. It is handed a snapshot of plain data, with no handle to the run, so
     /// it can take no step of it.

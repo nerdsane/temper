@@ -48,6 +48,12 @@ impl MemoryBucket {
         self.changes += rotted;
         rotted as usize
     }
+    /// Holds this object before anything runs, under the tag a put of it would give, as what an earlier run left in a
+    /// bucket. Counts as no change: nothing in this run moved it.
+    pub fn preload(&mut self, key: &str, bytes: &[u8]) {
+        self.objects
+            .insert(key.to_owned(), (etag(bytes), bytes.to_vec()));
+    }
     pub fn under<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, &'a [u8])> {
         self.objects
             .iter()

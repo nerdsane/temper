@@ -118,6 +118,14 @@ pub enum ProtocolStep {
     Transition,
     /// `Crash(n)`: a node and everything in its memory are gone.
     Crash { node: u64, how: Down },
+    /// What the store held before any node booted, in a run that starts on a stored bucket: this
+    /// actor's epoch record, and each epoch's area as `(epoch, files)`. It comes before the actor's
+    /// first step, as the state the protocol starts from in place of an empty store.
+    Preloaded {
+        actor: String,
+        record: EpochRecord,
+        areas: Vec<(u64, u64)>,
+    },
     /// The store's half of `Acquire(n, a)`: a conditional write on the epoch record landed.
     EpochWritten { actor: String, record: EpochRecord },
     /// The node's half of `Acquire(n, a)`: it hears that its write won.
@@ -259,6 +267,7 @@ impl ProtocolStep {
             Self::Crash { how: Down::Stopped, .. } => "Crash/stopped",
             Self::EpochWritten { record, .. } if record.owner.is_some() => "EpochWritten/claim",
             Self::EpochWritten { .. } => "EpochWritten/no owner",
+            Self::Preloaded { .. } => "Preloaded",
             Self::Acquire { .. } => "Acquire",
             Self::Recover { load: Load::New, .. } => "Recover/new",
             Self::Recover { load: Load::Reused, .. } => "Recover/reused",
@@ -419,6 +428,7 @@ impl Protocol {
             ProtocolStep::Transition => self.leaving = Leaving::default(),
             ProtocolStep::Crash { node, .. } => self.crash(*node),
             ProtocolStep::EpochWritten { actor, record } => self.epoch_written(actor, *record)?,
+            ProtocolStep::Preloaded { actor, record, areas } => self.preloaded(actor, *record, areas)?,
             ProtocolStep::Acquire { hold } => self.acquire(hold)?,
             ProtocolStep::Recover { hold, load } => self.recover(hold, *load)?,
             ProtocolStep::Request { hold, rows, .. } | ProtocolStep::StartFire { hold, rows } => {
@@ -526,6 +536,21 @@ impl Protocol {
             );
         }
         self.epoch_record.insert(actor.to_owned(), record);
+        Ok(())
+    }
+
+    /// A stored bucket's state, taken as the start: its record's epoch has the owner it names as its
+    /// grantee, and each area holds its files from before any claim in this run.
+    fn preloaded(&mut self, actor: &str, record: EpochRecord, areas: &[(u64, u64)]) -> Result<(), Illegal> {
+        let seen = self.epoch_record.contains_key(actor) || self.area.keys().any(|(of, _)| of == actor);
+        when!(!seen, "INIT", "{actor} was preloaded after the store already held it");
+        if let Some(holder) = record.owner {
+            self.grantee.insert((actor.to_owned(), record.epoch), holder);
+        }
+        self.epoch_record.insert(actor.to_owned(), record);
+        for &(epoch, files) in areas {
+            self.area.insert((actor.to_owned(), epoch), vec![0; files as usize]);
+        }
         Ok(())
     }
 

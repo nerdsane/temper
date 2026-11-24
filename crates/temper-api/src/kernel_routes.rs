@@ -178,7 +178,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
-        ..BASE
     },
     KernelRoute {
         path: "/apps/{app}/bundles/{proposal}",

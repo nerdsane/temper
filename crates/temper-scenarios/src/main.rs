@@ -32,6 +32,8 @@ mod suite;
 mod taken_up;
 #[path = "../../../scenarios/timers/mod.rs"]
 mod timers;
+#[path = "../../../scenarios/upgrade/mod.rs"]
+mod upgrade;
 
 /// A scenario's ending: its trace hash, and what failed if something did. Its trace is never empty: an ending whose run
 /// kept no trace of its own, as one that fails before its simulation starts or runs none, has the hash of what it says
@@ -86,6 +88,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(draws::SCENARIOS)
         .chain(timers::SCENARIOS)
         .chain(migrate::SCENARIOS)
+        .chain(upgrade::SCENARIOS)
         .chain(taken_up::SCENARIOS)
 }
 

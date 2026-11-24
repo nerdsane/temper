@@ -37,7 +37,7 @@ mod inv_vault;
 mod inv_who;
 pub mod invariant;
 pub(crate) mod mbt;
-mod quiet;
+pub(crate) mod quiet;
 mod schedules;
 pub mod storm;
 mod unread;
