@@ -229,13 +229,15 @@ BEFORE_ALLOWED = {
     "stopped_before_its_key",
     # What the storm's tenants install, read of its own data (the reshape's `Storm::installs` and `Storm::installed`).
     "installs", "installed",
+    # The start a cluster the release before left takes, its setup what that release made (W-ir17-upgrade-red).
+    "starting_from", "made_as_before",
 }
 # The other suite modules' functions and items the reach may name by their path: the fixtures and the front's reading of
 # answers, the judges' list and its looks, the callers' draws, and the key handle the vault keeps. Any other named so,
 # `module::f` or `super::module::f`, is refused, as is a bare or `self.` call of a function only another suite file
 # defines and storm.rs binds by no `let`.
 BEFORE_PATHS = {
-    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::keyed", "apps::ledger",
+    "apps::a_new_store", "apps::admit", "apps::beside", "apps::counter", "apps::journal_as", "apps::keyed", "apps::ledger",
     "apps::modules_named", "apps::pager", "apps::relay", "apps::stored", "apps::teller", "apps::waits",
     "audit::after_the_quiet_phase",
     "callers_across::Draws::of", "inv_keys::KEY_HANDLE", "inv_keys::KEYED_HOST", "invariant::control_of",
