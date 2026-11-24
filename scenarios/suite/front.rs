@@ -40,11 +40,9 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
-use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
-use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{
@@ -1019,17 +1017,13 @@ impl ShellsNode for OnNode {
     /// As serve's shell checks a delivery to an inbound route: on the vault this node's life kept when the try began, as
     /// `carry_out` runs on it, and `None` if that life ends or the time a node promises an ask passes first.
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
-        let key = match mint_running(control) {
-            Ok(RunningScope::Actor(actor)) => VaultKey::of_app(&KeyId::of_app(&actor.app()), check.handle.clone()),
-            Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
-        };
         let delivery = (
             check.kind.clone(),
             check.body.clone(),
             check.carried.clone(),
             check.signed_time.clone(),
         );
-        match key {
+        match check.key(control) {
             Some(key) => self.on_the_vault(|vault| vault.verifying((key, version), delivery)),
             None => self.on_the_vault(|_| Box::pin(async { None })),
         }

@@ -29,9 +29,9 @@ use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
-use temper_egress::secret::inbound::{self, Delivery};
+use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
-use temper_egress::vault::{Vault, VaultFailed};
+use temper_egress::vault::Vault;
 use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
 use temper_host::modules::{
@@ -63,7 +63,7 @@ use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::keys::{KeyId, KeyTable, RootKey, VaultKey};
+use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
@@ -672,23 +672,13 @@ impl ShellsNode for Shell {
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
         // As `carry_out`'s, the vault's read runs to its end here, on this connection's thread.
         let said = (|| {
-            let vault = self.vault.as_ref()?;
-            let app = actor_of(control)?.app();
-            let Some(key) = VaultKey::of_app(&KeyId::of_app(&app), check.handle.clone()) else {
-                return Some(false);
-            };
+            let (vault, key) = (self.vault.as_ref()?, check.key(control)?);
             let delivery = Delivery {
                 body: &check.body,
                 carried: &check.carried,
                 signed_time: check.signed_time.as_deref(),
             };
-            match temper_io::listen::on_this_thread(vault.read(&key, version)) {
-                Ok(kept) => Some(inbound::verifies(&kept, &check.kind, &delivery)),
-                Err(VaultFailed::Store(_)) => None,
-                Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => {
-                    Some(false)
-                }
-            }
+            temper_io::listen::on_this_thread(vault.verifies(&key, version, &check.kind, &delivery))
         })();
         core::future::ready(said)
     }

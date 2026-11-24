@@ -33,7 +33,7 @@ pub fn verifies(kept: &Secret, kind: &VerifierKind, delivery: &Delivery<'_>) -> 
                 message.push(b'.');
             }
             message.extend_from_slice(delivery.body);
-            hmac::verify(&hmac::Key::new(algorithm(*digest), kept.open()), &message, &said).is_ok()
+            hmac::verify(&hmac(*digest, kept.open()), &message, &said).is_ok()
         }
         VerifierKind::Token => same(delivery.carried, kept.open()),
     }
@@ -44,6 +44,11 @@ pub fn signed(digest: Digest, key: &[u8], message: &[u8]) -> Vec<u8> {
     hmac::sign(&hmac::Key::new(algorithm(digest), key), message)
         .as_ref()
         .to_vec()
+}
+
+/// The HMAC key of these bytes under this digest. An opened value goes only here or to `same` (checks/44-secret-type).
+fn hmac(digest: Digest, key: &[u8]) -> hmac::Key {
+    hmac::Key::new(algorithm(digest), key)
 }
 
 /// The HMAC algorithm over this digest. SHA-1 only because Vercel signs its webhooks with HMAC-SHA1, which has no

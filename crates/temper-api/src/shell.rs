@@ -6,9 +6,11 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{Load, decide_load};
 use temper_kernel::asks::Asks;
 use temper_kernel::control::ControlRequest;
+use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, changes_in_commit, commit_ask};
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::Nonce;
 use temper_kernel::status::NodeReport;
 
@@ -24,6 +26,18 @@ pub struct HookCheck {
     pub body: Vec<u8>,
     pub carried: Vec<u8>,
     pub signed_time: Option<Vec<u8>>,
+}
+
+impl HookCheck {
+    /// The vault key this check reads: the route's key handle in the app whose control actor asked. None when the
+    /// name is no app actor's.
+    #[must_use]
+    pub fn key(&self, control: &str) -> Option<VaultKey> {
+        let Ok(RunningScope::Actor(actor)) = mint_running(control) else {
+            return None;
+        };
+        VaultKey::of_app(&KeyId::of_app(&actor.app()), self.handle.clone())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

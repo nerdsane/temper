@@ -12,8 +12,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use temper_egress::client::Client;
-use temper_egress::secret::inbound::{self, Delivery};
-use temper_egress::vault::{Vault, VaultFailed};
+use temper_egress::secret::inbound::Delivery;
+use temper_egress::vault::Vault;
 use temper_host::VaultDraws;
 use temper_ir::kinds::door::VerifierKind;
 use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
@@ -89,9 +89,8 @@ impl NodeVault {
         Box::pin(async move { vault.file(&object).await.ok() })
     }
 
-    /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell checks one
-    /// (`temper_egress::secret::inbound::verifies`) over the value its vault reads: `None` is a store that could not be
-    /// read now. The delivery is its verifier's kind, then its body, what it carries and its signed time.
+    /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell runs
+    /// `Vault::verifies`: `None` is a store that could not be read now. The delivery is its verifier's kind, then its body, what it carries and its signed time.
     pub fn verifying(
         &self,
         (key, version): (VaultKey, u64),
@@ -104,13 +103,7 @@ impl NodeVault {
                 carried: &carried,
                 signed_time: signed_time.as_deref(),
             };
-            match vault.read(&key, version).await {
-                Ok(kept) => Some(inbound::verifies(&kept, &kind, &delivery)),
-                Err(VaultFailed::Store(_)) => None,
-                Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => {
-                    Some(false)
-                }
-            }
+            vault.verifies(&key, version, &kind, &delivery).await
         })
     }
 }
