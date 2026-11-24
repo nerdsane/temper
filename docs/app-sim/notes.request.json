@@ -1,0 +1,20 @@
+{
+  "clock_start_ms": 1764000000000,
+  "seed": 1,
+  "grants": [
+    {"subject": "subject-ann", "role": "owner"},
+    {"subject": "subject-cara", "role": "closer"}
+  ],
+  "moves": [
+    {"action": "write", "record": "Note('first')", "input": {"says": "made by the owner"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000},
+    {"action": "amend", "record": "Note('first')", "input": {"says": "amended by the owner"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000002000},
+    {"action": "write", "record": "Note('second')", "input": {"says": "a stranger may not"}, "principal": {"subject": "subject-dan"}, "at_ms": 1764000003000},
+    {"action": "close", "record": "Note('first')", "input": {}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000004000},
+    {"action": "write", "record": "Note('third')", "input": {"says": "a closer makes this"}, "principal": {"subject": "subject-cara"}, "at_ms": 1764000005000},
+    {"action": "close", "record": "Note('third')", "input": {}, "principal": {"subject": "subject-cara"}, "at_ms": 1764000006000},
+    {"action": "amend", "record": "Note('third')", "input": {"says": "closed, so no"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000007000},
+    {"action": "amend", "record": "Note('never')", "input": {"says": "no such note"}, "principal": {"subject": "subject-ann"}, "at_ms": 1764000008000}
+  ],
+  "oracles": {},
+  "limits": {"steps": 1000, "oracle_cost": 0}
+}
