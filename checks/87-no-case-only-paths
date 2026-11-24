@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# No two tracked paths are equal under case folding. A case-insensitive disk, as a Mac's is by default, holds such a
+# pair as one file, so a checkout there shows one of them changed, and `commit -a` writes one over the other. That
+# happened twice: fe3b443ad6 swept ill-typed/op_map.qnt's text into op_Map.qnt and op_set.qnt's into op_Set.qnt, so
+# S-IR-02's cross-check stopped testing a mixed-type Map or Set literal, and the v2-files worktree held the same
+# edits. Reads every tracked path, so it runs on every commit.
+# covers = ["S-IR-02"]
+# route = "structure"
+set -euo pipefail
+git ls-files -z | python3 -I -c '
+import sys
+held = {}
+for path in sys.stdin.buffer.read().decode().split("\0"):
+    if path:
+        held.setdefault(path.casefold(), []).append(path)
+pairs = [sorted(paths) for paths in held.values() if len(paths) > 1]
+for paths in sorted(pairs):
+    print("differ only in case: " + ", ".join(paths))
+sys.exit(1 if pairs else 0)
+'

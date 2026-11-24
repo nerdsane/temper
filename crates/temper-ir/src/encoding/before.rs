@@ -23,11 +23,11 @@ use crate::kinds::record::Record;
 use crate::kinds::rule::Rule;
 use crate::kinds::timer::Timer;
 use crate::kinds::{App, BundleLimit};
-use crate::limits::DepthLeft;
+use crate::limits::{DepthLeft, IR_THE_RELEASE_BEFORE_WROTE};
 use crate::values::{Name, Text};
 
 /// The version this reads: the release before's.
-pub(super) const VERSION: u64 = 17;
+pub(super) const VERSION: u64 = IR_THE_RELEASE_BEFORE_WROTE.value().0;
 
 /// What a read-only form says when asked to write: nothing writes the release before's forms.
 const READ_ONLY: InputError = InputError::Malformed {

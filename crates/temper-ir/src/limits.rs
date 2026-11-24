@@ -989,6 +989,15 @@ pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
+/// Which version of the IR's encoding the release before wrote, which a node still reads so a cluster upgraded in place
+/// serves the apps that release installed. It names the forms `encoding::before` reads, so it moves only when that
+/// reader is rewritten; the encoding holds it one less than `IR_ENCODING_VERSION` at build.
+pub const IR_THE_RELEASE_BEFORE_WROTE: Limit<Count> = Limit::new(
+    "IR version the release before wrote, which nodes still read",
+    Count(17),
+    Reason::Spec("S-EVOLVE-04: a cluster upgraded in place reads what the release before stored"),
+);
+
 /// How much work Z3 may spend on a second opinion, in its own deterministic resource count.
 pub const Z3_WORK: Limit<Count> = Limit::new(
     "z3 resource units per question",

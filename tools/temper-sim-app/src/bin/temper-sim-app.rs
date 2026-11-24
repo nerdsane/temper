@@ -215,6 +215,13 @@ fn reply_json(reply: &DoorReply) -> Json {
         DoorReply::Failed { status: code } => texts(&[("failed", texts(&[("status", status(code))]))]),
         DoorReply::Refused => said_text("refused"),
         DoorReply::Unknown => said_text("unknown"),
+        DoorReply::TooLarge { status: code, bytes } => texts(&[(
+            "too_large",
+            texts(&[
+                ("status", status(code)),
+                ("bytes", Json::Number(Int::from_i128(i128::from(*bytes)))),
+            ]),
+        )]),
     }
 }
 
@@ -236,6 +243,11 @@ fn reply_of(json: &Json) -> Option<DoorReply> {
                 Some(DoorReply::Answered {
                     status: status(answered)?,
                     body: body.clone(),
+                })
+            } else if let Some(too_large) = member(json, "too_large") {
+                Some(DoorReply::TooLarge {
+                    status: status(too_large)?,
+                    bytes: number(too_large, "bytes").ok().flatten()?,
                 })
             } else {
                 Some(DoorReply::Failed {
