@@ -1562,6 +1562,38 @@ impl NodeView<'_> {
     }
 }
 
+/// What a node waits for on its own clock: each is due at a time on that clock, as a production node's thread waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WaitKind {
+    /// Its core's next wakeup, which runs its timers.
+    Timer,
+    /// Its own ask's end, heard within `ASK_HEARD_WITHIN_MS`.
+    Ask,
+    /// Its program's sleep during its start.
+    Program,
+    /// A request its listener holds until its node is ready, given up at its deadline.
+    Held,
+    /// A step of the outside world on the wire, waiting its turns of the scheduler: due a turn from now
+    /// (`WIRE_TURN_MS`), as a wire's bytes take no time a fault does not give them. It is the node's whose turns poll
+    /// it, so a paused node's step holds no one's clock; one no node's turns poll is the run's, and names node 0.
+    Wire,
+}
+
+/// How long one turn of the scheduler is on the run's clock while a step of the outside world is on the wire.
+pub const WIRE_TURN_MS: u64 = 1;
+
+/// A clock wait that an ordinary move of the run's clock (`Move::Advance`) went past: the wait was due `left_ms` on its
+/// node's clock and the move went `by_ms`, so the wait ended late with no fault drawn that makes it late.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassedWait {
+    pub kind: WaitKind,
+    pub node: u64,
+    pub left_ms: u64,
+    pub by_ms: u64,
+    /// The run's transition the move was taken at.
+    pub transition: usize,
+}
+
 /// Every node at one moment.
 pub struct World<'a> {
     cluster: &'a dyn Peek,
@@ -1583,6 +1615,8 @@ pub struct World<'a> {
     /// the run's clock the cut ends.
     connections_cut: Option<((u64, u64), u64)>,
     grants_heard: &'a [GrantsHeard],
+    passed_waits: &'a [PassedWait],
+    waits_met: u64,
     doors_answered: &'a [DoorAnswered],
     doors_listed: &'a [DoorListed],
 }
@@ -1630,6 +1664,17 @@ pub struct GrantsHeard {
     pub reply: Option<Vec<u8>>,
 }
 impl World<'_> {
+    /// Each clock wait an ordinary move of the run's clock went past, in the order passed ([`PassedWait`]).
+    #[must_use]
+    pub const fn passed_waits(&self) -> &[PassedWait] {
+        self.passed_waits
+    }
+    /// How many clock waits, of any kind but a timer, an ordinary move of the run's clock has met not yet due: a run
+    /// whose count is 0 held no such wait to its time.
+    #[must_use]
+    pub const fn waits_met(&self) -> u64 {
+        self.waits_met
+    }
     /// Each answer of a control actor's grants a node's following heard, in the order heard ([`GrantsHeard`]).
     #[must_use]
     pub const fn grants_heard(&self) -> &[GrantsHeard] {
@@ -2252,6 +2297,10 @@ pub struct Sim<M: MakesMachine> {
     door_grant_replies: BTreeMap<u64, Option<Vec<u8>>>,
     /// Each answer of those asks a node's following heard, in the order heard, for an observer (`World::grants_heard`).
     grants_heard: Vec<GrantsHeard>,
+    /// Each clock wait an ordinary Advance went past ([`PassedWait`]).
+    passed_waits: Vec<PassedWait>,
+    /// How many clock waits but timers an ordinary Advance met not yet due ([`World::waits_met`]).
+    waits_met: u64,
     /// Each request a node's door answered itself, with no run of its actor, for an observer (`World::doors_answered`).
     doors_answered: Vec<DoorAnswered>,
     /// Each listing a node's door made of an actor's files, for an observer (`World::doors_listed`).
@@ -2707,6 +2756,8 @@ impl<M: MakesMachine> Sim<M> {
             door_grant_asks: BTreeMap::new(),
             door_grant_replies: BTreeMap::new(),
             grants_heard: vec![],
+            passed_waits: vec![],
+            waits_met: 0,
             doors_answered: vec![],
             doors_listed: vec![],
             found: BTreeMap::new(),
@@ -4279,6 +4330,8 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
+            passed_waits: &self.passed_waits,
+            waits_met: self.waits_met,
             doors_answered: &self.doors_answered,
             doors_listed: &self.doors_listed,
         }
@@ -4516,16 +4569,19 @@ impl<M: MakesMachine> Sim<M> {
                 });
                 self.hold_back(steps)
             }
-            // A timer runs late only through a fault drawn and named (`woke_late`): an ordinary move of the clock
+            // A clock wait ends late only through a fault drawn and named (`woke_late`): an ordinary move of the clock
             // past a due timer would hold a healthy node's thread, a stall no fault declared, and its lease would run
-            // out with nothing wrong (seed 114 of a_wait_answers_the_move_it_waits_for, 24 November). So an ordinary
-            // move waits while one is due, and goes no further than the next one.
+            // out with nothing wrong (seed 114 of a_wait_answers_the_move_it_waits_for, 24 November); past an ask's end,
+            // a program's sleep or a held request's deadline, it ends them late (a_clock_wait_ends_when_it_is_due). So
+            // an ordinary move waits while a timer is due, and goes no further than the next clock wait.
             Move::Advance if self.a_due_timer_waits() => vec![],
             Move::Advance if self.pressing() => {
                 let widest = self.cluster.timing().lease_ms / PRESSING_MOVES_PER_LEASE;
                 let widest = usize::try_from(widest.max(1)).unwrap_or(usize::MAX);
                 let by = 1 + self.fault.choose(widest) as u64;
-                vec![Step::Advance(self.up_to_the_next_timer(by))]
+                let by = self.up_to_the_next_wait(by);
+                self.note_passed_waits(by);
+                vec![Step::Advance(by)]
             }
             Move::Advance => {
                 let by = 50 + self.fault.choose(300) as u64;
@@ -4535,7 +4591,9 @@ impl<M: MakesMachine> Sim<M> {
                 } else {
                     1
                 };
-                vec![Step::Advance(self.up_to_the_next_timer((by / ceiling).max(1)))]
+                let by = self.up_to_the_next_wait((by / ceiling).max(1));
+                self.note_passed_waits(by);
+                vec![Step::Advance(by)]
             }
             Move::Request => self.request_steps(scenario),
             Move::Revive => self.revive_steps(),
@@ -4717,66 +4775,134 @@ impl<M: MakesMachine> Sim<M> {
             self.fire(kind);
         }
     }
+    /// No fault has made this node late (`woke_late`), as of this transition.
+    fn on_time(&self, node: u64) -> bool {
+        self.woke_late.get(&node).is_none_or(|until| *until <= self.transitions)
+    }
+    /// A timer of this node is due and has not run at this time on the run's clock: what goes before its other waits.
+    fn its_timer_waits(&self, node: u64) -> bool {
+        self.cluster.next_wakeup_ms(node) == Some(0) && self.timer_ran_at.get(&node) != Some(&self.cluster.elapsed_ms())
+    }
     /// Each up node's delay to its next timer, of the nodes no fault has made late.
     fn wakeups(&self) -> Vec<(u64, u64)> {
-        let on_time = |n: &u64| self.woke_late.get(n).is_none_or(|until| *until <= self.transitions);
         self.up()
             .into_iter()
-            .filter(on_time)
+            .filter(|n| self.on_time(*n))
             .filter_map(|n| Some((n, self.cluster.next_wakeup_ms(n)?)))
             .collect()
     }
-    /// A node's timer is due and has not run at this time on the run's clock.
+    /// A node's timer is due and has not run at this time on the run's clock. The other clock waits end at the step
+    /// their time comes, as a node's turn looks at them after each, so only a timer needs a step of its own.
     fn a_due_timer_waits(&self) -> bool {
-        let now = self.cluster.elapsed_ms();
-        self.wakeups()
+        self.clock_waits()
             .iter()
-            .any(|(n, ms)| *ms == 0 && self.timer_ran_at.get(n) != Some(&now))
+            .any(|(kind, n, ms)| *kind == WaitKind::Timer && *ms == 0 && self.its_timer_waits(*n))
     }
-    /// `by`, or less, so that the clock stops at the next timer of an on-time node, which then runs when it is due.
-    /// Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
-    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a timer can run late by one Advance: at most 350 ms,
+    /// `by`, or less, so that the clock stops at the next clock wait of an up node (`clock_waits`), which then ends when
+    /// it is due. Under SlowNetwork or SlowStore the cluster also pays time a slow trip owed, up to the step again
+    /// (`vendor/temperd/crates/dst/src/conditions.rs:53`), so such a wait can end late by one Advance: at most 350 ms,
     /// or lease/20 when pressing. That lateness is the declared slow fault's own: work runs late under it (the lead's
     /// ruling, 24 November).
-    fn up_to_the_next_timer(&self, by: u64) -> u64 {
-        let next = self.wakeups().into_iter().map(|(_, ms)| ms).filter(|ms| *ms > 0).min();
+    fn up_to_the_next_wait(&self, by: u64) -> u64 {
+        let next = self
+            .clock_waits()
+            .into_iter()
+            .map(|(_, _, ms)| ms)
+            .filter(|ms| *ms > 0)
+            .min();
         next.map_or(by, |ms| by.min(ms))
     }
-    /// A node's timer when it is due. With nothing else to do, time jumps to the next one due.
+    /// Each clock wait of an up node, its kind and how long it has left on its node's clock: the timers of the nodes no
+    /// fault has made late (`wakeups`); each node's own asks, as a timer of that node; a node's program asleep during its
+    /// start, as a production node's thread sleeps; each request a node's listener holds, given up at its deadline; and
+    /// a step of the outside world on the wire (`wire_wait`).
+    fn clock_waits(&self) -> Vec<(WaitKind, u64, u64)> {
+        let mut waits: Vec<(WaitKind, u64, u64)> = self
+            .wakeups()
+            .into_iter()
+            .map(|(node, ms)| (WaitKind::Timer, node, ms))
+            .collect();
+        let up = self.up();
+        let left = |node: u64, until: u64| until.saturating_sub(self.cluster.mono_ms(node));
+        waits.extend(self.asks_out.values().filter(|out| up.contains(&out.node)).map(|out| {
+            let until = out.asked_at_ms.saturating_add(ASK_HEARD_WITHIN_MS);
+            (WaitKind::Ask, out.node, left(out.node, until))
+        }));
+        waits.extend(
+            self.programs
+                .iter()
+                .filter(|(node, program)| up.contains(node) && program.boots == self.cluster.boots(**node))
+                .filter_map(|(node, program)| Some((WaitKind::Program, *node, left(*node, program.waits_until()?)))),
+        );
+        let held = self.held_requests.iter().map(|one| (one.node, one.held.until_ms()));
+        waits.extend(
+            held.chain(self.caller_held)
+                .filter(|(node, _)| up.contains(node))
+                .map(|(node, until)| (WaitKind::Held, node, left(node, until))),
+        );
+        waits.extend(self.wire_waits());
+        waits
+    }
+    /// Each up node with a step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), and the
+    /// run's own (node 0) if a step no node's turns poll is.
+    fn wire_waits(&self) -> Vec<(WaitKind, u64, u64)> {
+        let worlds = [
+            self.options.outside.as_ref().map(|work| &work.world),
+            self.options.vault.as_ref().map(|at| &at.world),
+        ];
+        let on_the_wire: BTreeSet<Option<u64>> = worlds
+            .into_iter()
+            .flatten()
+            .flat_map(outside::Outside::on_the_wire)
+            .collect();
+        let up = self.up();
+        on_the_wire
+            .into_iter()
+            .filter(|node| node.is_none_or(|node| up.contains(&node)))
+            .map(|node| (WaitKind::Wire, node.unwrap_or(0), WIRE_TURN_MS))
+            .collect()
+    }
+    /// Notes each clock wait but a timer that an ordinary move of `by` goes past: one due sooner than that, or due now
+    /// and not ended, which any move passes. A node a fault made late (`woke_late`) has its waits end late by that
+    /// fault, so none of its waits is noted; and the time a slow trip owed, which the cluster pays on top of `by`
+    /// (`conditions.rs:53`), is the slow fault's own lateness, so it is not counted.
+    fn note_passed_waits(&mut self, by: u64) {
+        let transition = self.transitions;
+        let waits: Vec<(WaitKind, u64, u64)> = self
+            .clock_waits()
+            .into_iter()
+            .filter(|(kind, node, _)| self.on_time(*node) && *kind != WaitKind::Timer)
+            .collect();
+        let met = waits.iter().filter(|(_, _, left)| *left > 0).count();
+        self.waits_met = self.waits_met.saturating_add(met as u64);
+        let passed: Vec<PassedWait> = waits
+            .into_iter()
+            .filter(|(_, _, left)| *left < by)
+            .map(|(kind, node, left_ms)| PassedWait {
+                kind,
+                node,
+                left_ms,
+                by_ms: by,
+                transition,
+            })
+            .collect();
+        self.passed_waits.extend(passed);
+    }
+    /// A node's timer when it is due. With nothing else to do, time jumps to the next clock wait due.
     fn timer_steps(&self) -> Vec<Step> {
-        let wakeups = self.wakeups();
-        let due: Vec<Step> = wakeups
+        let waits = self.clock_waits();
+        let due: Vec<Step> = waits
             .iter()
-            .filter(|(_, ms)| *ms == 0)
-            .map(|(n, _)| Step::Timer(*n))
+            .filter(|(kind, _, ms)| *kind == WaitKind::Timer && *ms == 0)
+            .map(|(_, node, _)| Step::Timer(*node))
             .collect();
         if !due.is_empty() || !self.work_steps().is_empty() {
             return due;
         }
-        // A node's own ask waits on its node's clock as a timer of that node does.
-        let up = self.up();
-        let asking = self.asks_out.values().filter(|out| up.contains(&out.node)).map(|out| {
-            let until = out.asked_at_ms.saturating_add(ASK_HEARD_WITHIN_MS);
-            until.saturating_sub(self.cluster.mono_ms(out.node))
-        });
-        // A node's program waits on its node's clock too, as a production node's thread sleeps, during its start.
-        let starting = self
-            .programs
+        waits
             .iter()
-            .filter(|(node, program)| up.contains(node) && program.boots == self.cluster.boots(**node))
-            .filter_map(|(node, program)| Some(program.waits_until()?.saturating_sub(self.cluster.mono_ms(*node))));
-        // A request a node's listener holds is given up at its deadline, on that node's clock.
-        let held = self.held_requests.iter().map(|one| (one.node, one.held.until_ms()));
-        let holding = held
-            .chain(self.caller_held)
-            .filter(|(node, _)| up.contains(node))
-            .map(|(node, until)| until.saturating_sub(self.cluster.mono_ms(node)));
-        wakeups
-            .iter()
-            .map(|(_, ms)| *ms)
-            .chain(asking.filter(|ms| *ms > 0))
-            .chain(starting.filter(|ms| *ms > 0))
-            .chain(holding.filter(|ms| *ms > 0))
+            .map(|(_, _, ms)| *ms)
+            .filter(|ms| *ms > 0)
             .min()
             .map(Step::Advance)
             .into_iter()
@@ -6213,6 +6339,8 @@ impl<M: MakesMachine> Sim<M> {
             vaults: &self.vaults,
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
+            passed_waits: &self.passed_waits,
+            waits_met: self.waits_met,
             doors_answered: &self.doors_answered,
             doors_listed: &self.doors_listed,
         };
@@ -6285,7 +6413,7 @@ impl<M: MakesMachine> Sim<M> {
         self.asked_of.retain(|call, _| asks_out.contains_key(call));
         self.asks_broken.retain(|call| asks_out.contains_key(call));
         let out_of_time = |out: &AskOut| {
-            cluster.next_wakeup_ms(out.node) != Some(0) && waited_out(out.asked_at_ms, cluster.mono_ms(out.node))
+            !self.its_timer_waits(out.node) && waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node))
         };
         let due: Vec<(u64, AskOut)> = self
             .asks_out
