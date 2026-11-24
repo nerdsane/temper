@@ -3,8 +3,9 @@
 # seeds and steps of vendor/temperd/crates/dst/tests/storm.rs (SEEDS, STEPS), built from the vendored tree. The CI job
 # since e0a208562a only builds temperd's tests, and from 43b1c2ca94 (14 Nov) to aee7569a7e they did not build at all, so
 # a red in them went unrun for nine days (DST-FINDINGS 290, storm seed 115). This runs the storm itself, so it fails
-# on its first bad seed, and the plants that reopen a temperd fix name it.
-# Exit 1 is a seed whose storm failed, and 2 that the storm could not be built.
+# on its first bad seed, and the plants that reopen a temperd fix name it. Then it runs the one storage case no seed has
+# reached, a log that lost a commit nothing copied after a rollback (review of 38570b342f).
+# Exit 1 is a seed whose storm failed or a failed case, and 2 that the storm or the case could not be built.
 # covers = ["C-13"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -26,3 +27,17 @@ if [ $status -ne 0 ]; then
   exit 1
 fi
 echo "temperd storm: 400 seeds of 1000 steps, audit clean"
+# The case no storm seed has reached: after a rollback, a log that lost a commit nothing copied is damage, not SQLite's
+# reset (review of 38570b342f). One test, in a process of its own as temperd's run_tests.py runs each.
+case=a_log_that_lost_frames_nothing_copied_after_a_rollback_is_damage
+if ! cargo test -q --release --locked -p temperd-dst --test actor_db --target-dir "$own" -- --exact "$case" \
+  --test-threads=1 >"$run/case.log" 2>&1; then
+  if grep -q 'panicked' "$run/case.log"; then
+    echo "temperd storage: $case failed"
+    grep -m1 -A2 'panicked' "$run/case.log"
+    exit 1
+  fi
+  tail -5 "$run/case.log"
+  exit 2
+fi
+echo "temperd storage: $case passed"

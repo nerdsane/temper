@@ -352,6 +352,45 @@ fn a_rolled_back_transaction_never_reaches_a_file_even_after_spilling() {
     });
 }
 
+// SQLite resets the log only once every frame is checkpointed, and the capturer lets only what it copied be
+// checkpointed. So after a handler that spilled and rolled back, a new log with no frame committed is SQLite's reset
+// only when the log before it was copied up to the writer's last commit; one that lost a commit nothing copied was
+// changed where it lay (review of 38570b342f).
+#[test]
+fn a_log_that_lost_frames_nothing_copied_after_a_rollback_is_damage() {
+    let bed = Bed::simulated();
+    let mut db = bed.fresh();
+    pass(&mut db, 1, true).unwrap();
+    write(&mut db, "a", b"1");
+    pass(&mut db, 2, false).unwrap();
+    // A header SQLite wrote, under salts the next log will not have.
+    let older = bed.disk.files.read(&db.wal_path())[..32].to_vec();
+    assert!(db.checkpoint().unwrap());
+    db.release().unwrap();
+    write(&mut db, "b", b"2");
+    assert_ne!(bed.disk.files.read(&db.wal_path())[..32], older[..]);
+    db.acquire().unwrap();
+    db.pass(3, false, WHEN).unwrap().unwrap();
+    // Committed after the last read, so not copied.
+    write(&mut db, "c", b"3");
+    db.begin().unwrap();
+    for i in 0..200 {
+        let key = format!("big/{i}");
+        db.txn().unwrap().put(key.as_bytes(), &[7; 4000]).unwrap();
+    }
+    db.rollback().unwrap();
+    // The log now begins with a valid header under other salts, so it parses as a new log with no frame.
+    let mut log = bed.disk.files.read(&db.wal_path());
+    log[..32].copy_from_slice(&older);
+    bed.disk.files.write(&db.wal_path(), &log).unwrap();
+    db.release().unwrap();
+    let held = db.acquire();
+    assert!(
+        held.is_err(),
+        "a log that lost commit c, which nothing copied, passed as SQLite's reset"
+    );
+}
+
 // `pass` refuses a page past the end of the database, because LTX cannot hold one. That
 // is only safe if nothing a handler can do makes a real database shrink.
 #[test]
