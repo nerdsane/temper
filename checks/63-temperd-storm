@@ -5,18 +5,19 @@
 # a red in them went unrun for nine days (DST-FINDINGS 290, storm seed 115). This runs the storm itself, so it fails
 # on its first bad seed, and the plants that reopen a temperd fix name it.
 # Exit 1 is a seed whose storm failed, and 2 that the storm could not be built.
-# covers = ["S-LOG-06"]
-# route = "dst"
+# covers = ["C-13"]
+# route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["vendor/temperd"]
 set -uo pipefail
+# temperd's build goes under the top target/, the one directory the checks' tree-unchanged leaves out, never into
+# vendor/temperd/target.
+own="$(mkdir -p "${CARGO_TARGET_DIR:-target}" && cd "${CARGO_TARGET_DIR:-target}" && pwd)/checks/${0##*/}"
 cd vendor/temperd || exit 2
-cargo build -q --release --locked -p temperd-dst || exit 2
-target=${CARGO_TARGET_DIR:-target}
+cargo build -q --release --locked -p temperd-dst --target-dir "$own" || exit 2
 run=$(mktemp -d)
 trap 'rm -rf "$run"' EXIT
-dst="$PWD/$target/release/temperd-dst"
-case "$target" in /*) dst="$target/release/temperd-dst" ;; esac
+dst="$own/release/temperd-dst"
 # The soak writes each failing seed's schedule where it runs, so it runs in a directory of its own.
 (cd "$run" && "$dst" soak 400 1000) >"$run/soak.log" 2>&1
 status=$?

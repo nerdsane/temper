@@ -1,6 +1,6 @@
 check: 63-temperd-storm
 line: seed 115
-why: DST-FINDINGS 290: takes back held_to's acceptance of a log SQLite reset under a handler that wrote and rolled back, so the log's count is held to the writer's last commit again and storm seed 115 reads its reset log as damage on a disk no fault changed.
+why: storm seed 115's defect in vendor/temperd storage (DST-FINDINGS 290), so the pinned runtime that ships is shown built and storm-tested (C-13): takes back held_to's acceptance of a log SQLite reset under a handler that wrote and rolled back, so the log's count is held to the writer's last commit again and storm seed 115 reads its reset log as damage on a disk no fault changed.
 
 diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
 index e4fa8ba6cf..02e161a7b2 100644
