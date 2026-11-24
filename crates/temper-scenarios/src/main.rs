@@ -32,6 +32,8 @@ mod status;
 mod suite;
 #[path = "../../../scenarios/taken_up/mod.rs"]
 mod taken_up;
+#[path = "../../../scenarios/telemetry/mod.rs"]
+mod telemetry;
 #[path = "../../../scenarios/timers/mod.rs"]
 mod timers;
 #[path = "../../../scenarios/upgrade/mod.rs"]
@@ -93,6 +95,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(migrate::SCENARIOS)
         .chain(upgrade::SCENARIOS)
         .chain(taken_up::SCENARIOS)
+        .chain(telemetry::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
