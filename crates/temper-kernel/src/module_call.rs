@@ -183,12 +183,16 @@ pub struct DoorRequest {
 pub enum DoorReply {
     /// A 2xx, with its body as text.
     Answered { status: u16, body: String },
-    /// Any other answer, or a 2xx whose body is not text or is past what a journal holds.
+    /// Any other answer, or a 2xx whose body is not text.
     Failed { status: u16 },
     /// The door refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
     Refused,
     /// What it did there is not known: the connection broke, the deadline came first, or the life that sent it is gone.
     Unknown,
+    /// A 2xx whose body is text longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its status and how
+    /// many bytes its body was, and none of the body. A module built against a door form with no such case is handed it
+    /// as `Failed` under its status, as it was before the case was there.
+    TooLarge { status: u16, bytes: u64 },
 }
 
 /// How a door call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
@@ -306,9 +310,10 @@ impl DoorRequest {
 }
 
 impl DoorReply {
-    /// The same end as its node would have heard it, which is how a journal spells it.
-    fn as_heard(&self) -> DoorHeard {
-        match self {
+    /// How a journal spells it: as its node would have heard it, and a reply too large to hand over as its own tag, with
+    /// its status and length, so a replay hands back the same whatever form of the door the module was built against.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        let heard = match self {
             Self::Answered { status, body } => DoorHeard::Answered {
                 status: *status,
                 body: body.as_bytes().to_vec(),
@@ -316,24 +321,28 @@ impl DoorReply {
             Self::Failed { status } => DoorHeard::Failed { status: *status },
             Self::Refused => DoorHeard::Refused,
             Self::Unknown => DoorHeard::Unknown,
-        }
-    }
-
-    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        self.as_heard().put(out)
+            Self::TooLarge { status, bytes } => {
+                out.push(b't');
+                temper_ir::encoding::write_u64(u64::from(*status), out);
+                temper_ir::encoding::write_u64(*bytes, out);
+                return Ok(());
+            }
+        };
+        heard.put(out)
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        Ok(match DoorHeard::read(reader)? {
-            DoorHeard::Answered { status, body } => Self::Answered {
+        Ok(match DoorHeard::read_or_too_large(reader)? {
+            Ok(DoorHeard::Answered { status, body }) => Self::Answered {
                 status,
                 body: String::from_utf8(body).map_err(|_| InputError::Malformed {
                     reading: "a door call's reply as text",
                 })?,
             },
-            DoorHeard::Failed { status } => Self::Failed { status },
-            DoorHeard::Refused => Self::Refused,
-            DoorHeard::Unknown => Self::Unknown,
+            Ok(DoorHeard::Failed { status }) => Self::Failed { status },
+            Ok(DoorHeard::Refused) => Self::Refused,
+            Ok(DoorHeard::Unknown) => Self::Unknown,
+            Err((status, bytes)) => Self::TooLarge { status, bytes },
         })
     }
 }
@@ -357,12 +366,23 @@ impl DoorHeard {
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        match Self::read_or_too_large(reader)? {
+            Ok(heard) => Ok(heard),
+            Err(_) => Err(InputError::Malformed {
+                reading: "how a door call was heard to end",
+            }),
+        }
+    }
+
+    /// An end as a journal spells it: one a node hears, or, as `Err`, the status and length of a reply too large to hand
+    /// over, which only a module's journal holds.
+    fn read_or_too_large(reader: &mut Reader<'_>) -> Result<Result<Self, (u16, u64)>, InputError> {
         let status = |reader: &mut Reader<'_>| {
             u16::try_from(reader.number()?).map_err(|_| InputError::Malformed {
                 reading: "a door call's status",
             })
         };
-        Ok(match reader.byte()? {
+        Ok(Ok(match reader.byte()? {
             b'a' => Self::Answered {
                 status: status(reader)?,
                 body: reader.bytes()?,
@@ -372,24 +392,27 @@ impl DoorHeard {
             },
             b'r' => Self::Refused,
             b'u' => Self::Unknown,
+            // A reply too large to hand over, which no end a node hears has.
+            b't' => return Ok(Err((status(reader)?, reader.number()?))),
             _ => {
                 return Err(InputError::Malformed {
                     reading: "how a door call was heard to end",
                 });
             }
-        })
+        }))
     }
 
     /// What the module is handed of this: an answer's body as text, within what a journal holds of one reply (C-04). A
-    /// body that is not text, or is longer, is a typed failure under its status.
+    /// body that is not text is a failure under its status, and text longer than that is too large, by how long it was.
     pub fn as_the_module_reads_it(self) -> DoorReply {
         match self {
             Self::Answered { status, body } => {
-                let length = u64::try_from(body.len()).unwrap_or(u64::MAX);
-                let fits = MODULE_REPLY_JOURNALED.within(Bytes(length)).is_ok();
+                let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
+                let fits = MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok();
                 match String::from_utf8(body) {
                     Ok(body) if fits => DoorReply::Answered { status, body },
-                    Ok(_) | Err(_) => DoorReply::Failed { status },
+                    Ok(_) => DoorReply::TooLarge { status, bytes },
+                    Err(_) => DoorReply::Failed { status },
                 }
             }
             Self::Failed { status } => DoorReply::Failed { status },

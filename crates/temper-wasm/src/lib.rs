@@ -180,6 +180,8 @@ struct RunsDoor {
     door: ModuleDoor,
     /// The destinations its contract declares, by which its requests name one.
     destinations: Vec<Name>,
+    /// The form of reply it was built against, which says how a reply too large to hand over reaches it.
+    reply_form: door::ReplyForm,
     /// The place of its next door call.
     place: u32,
     /// The instructions it started with, from which what it has run so far is told.
@@ -229,7 +231,7 @@ fn door_call<'a>(
         let spent = Count(runs.instructions.saturating_sub(left));
         let asked = (runs.door)(place, request, spent);
         match asked.await {
-            Ok(heard) => *reply = door::reply_to_val(&heard),
+            Ok(heard) => *reply = door::reply_to_val(&heard, runs.reply_form),
             Err(RunStopped) => {
                 if let Some(runs) = call.data_mut().door.as_mut() {
                     runs.stopped = true;
@@ -340,11 +342,16 @@ impl ModuleHost {
             NotLoaded::EngineRefused(why) => LoadRefused::WrongEngine(why),
         })?;
         imports::allowed(engine, &contract.form, &read).map_err(LoadRefused::Import)?;
-        if !door::is_of_the_door_form(engine, &contract.form, &read) {
-            return Err(LoadRefused::NotLinked(format!(
-                "its {DOOR_CALL} is not of the door's one form for its contract's destinations"
-            )));
-        }
+        let reply_form = match door::door_import(engine, &contract.form, &read) {
+            door::DoorImport::Of(form) => form,
+            // It makes no door call, so no reply is handed to it in any form.
+            door::DoorImport::None => door::ReplyForm::WithTooLarge,
+            door::DoorImport::NotOfTheForm => {
+                return Err(LoadRefused::NotLinked(format!(
+                    "its {DOOR_CALL} is not of the door's one form for its contract's destinations"
+                )));
+            }
+        };
         let pre = linker
             .instantiate_pre(&read)
             .map_err(|error| LoadRefused::NotLinked(error.to_string()))?;
@@ -354,6 +361,7 @@ impl ModuleHost {
             limits: CallLimits::for_module(app, &contract.name),
             answer: contract.answer.clone(),
             destinations,
+            reply_form,
         })
     }
 }
@@ -366,6 +374,8 @@ pub struct LoadedModule {
     answer: Type,
     /// A calling module's destinations, which a pure module has none of.
     destinations: Option<Vec<Name>>,
+    /// The form of the door's reply it was built against.
+    reply_form: door::ReplyForm,
 }
 
 impl LoadedModule {
@@ -414,6 +424,7 @@ impl LoadedModule {
         let runs = RunsDoor {
             door,
             destinations: self.destinations.clone().unwrap_or_default(),
+            reply_form: self.reply_form,
             place: 0,
             instructions,
             stopped: false,
