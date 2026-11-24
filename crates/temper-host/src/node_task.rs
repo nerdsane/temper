@@ -13,7 +13,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::limits::{
@@ -30,7 +31,7 @@ use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Worki
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
-use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
+use temper_kernel::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -806,4 +807,63 @@ async fn attempt_once(
         jitter: seam.random(),
     };
     ask_again(seam, actor, &ended).await
+}
+
+/// The apps' indexes this node's starts took up, each under its own scope with its epoch, as each start that ended well
+/// tells it, kept for the work off its handlers (`OutsideWork::took_up`, which moves only an index's pass) until that
+/// work turns with the index's app served, with that work's waker, which each one told wakes. One told before that
+/// work's first turn is told to no one, as a commit then is (`Node::run_off_handlers`).
+#[derive(Clone, Default)]
+pub struct TakenUp(Arc<Mutex<(ScopedMap<TakenUnder>, Option<Waker>)>>);
+
+/// The epoch a start here took an app's index up under, kept under that index's own scope (S-TENANT-01).
+pub struct TakenUnder(u64);
+
+impl Scoped for TakenUnder {
+    type Scope = ActorScope;
+}
+
+impl TakenUp {
+    /// A start of this actor here under this epoch ended well; only an app's index is kept.
+    pub fn told(&self, actor: &ScopeHandle<ActorScope>, epoch: u64) {
+        if actor.runtime_name() != index_of(&actor.app().app_key_prefix()) {
+            return;
+        }
+        let waker = {
+            let (taken, waker) = &mut *self.locked();
+            let Some(waker) = waker.clone() else {
+                return;
+            };
+            taken.insert(actor, TakenUnder(epoch));
+            waker
+        };
+        waker.wake();
+    }
+
+    /// Each of these indexes, of the apps the board serves, taken up since it was last heard, by the name the runtime
+    /// holds it under, with its epoch, looked up by its own scope; this turn's waker is the one told from now on. An index taken up before its app's pointer is on the board
+    /// stays kept until it is: the app is not served before then, so its index's pass starts when it is served (focus,
+    /// 23 Nov, a Forum post).
+    pub fn heard(&self, turn: &Context<'_>, served: &[ScopeHandle<ActorScope>]) -> Vec<(String, u64)> {
+        let (taken, waker) = &mut *self.locked();
+        if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
+            *waker = Some(turn.waker().clone());
+        }
+        served
+            .iter()
+            .filter_map(|index| {
+                let TakenUnder(epoch) = taken.remove(index)?;
+                Some((index.runtime_name(), epoch))
+            })
+            .collect()
+    }
+
+    fn locked(&self) -> MutexGuard<'_, (ScopedMap<TakenUnder>, Option<Waker>)> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The name the runtime holds an app's index under, by the app's key prefix.
+pub fn index_of(prefix: &str) -> String {
+    format!("{prefix}{INDEX_ACTOR}")
 }

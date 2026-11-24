@@ -72,6 +72,16 @@
 //! check = "a_storm_holds_every_invariant"
 //! covers = ["S-LOG-02"] owner = "dstp-B"
 //! route = "dst"
+//!
+//! On the commits storm the same audit holds S-COMMIT-02 ("a write is refused or failed only when nothing of its move
+//! was committed"): a write the client heard refused or failed whose move the bucket holds applied breaks it. Its
+//! plant, an independent hand's (plants/S-COMMIT-02/handler-failed-under-a-committed-key-told-failed.patch,
+//! v2-hotpath's, DST-FINDINGS 291): a retry under a key an earlier try committed, whose own handler meets a store fault, is told
+//! Failed. At commits storm seed 2 the audit catches it ("the client heard storm-25 refused or failed, and the bucket
+//! holds its move applied at 0"), and the seed passes without it.
+//! check = "commits_and_logs_hold_through_a_storm"
+//! covers = ["S-COMMIT-02"] owner = "suite-commit-log"
+//! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_kernel::Row;

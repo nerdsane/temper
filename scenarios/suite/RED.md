@@ -1001,3 +1001,18 @@ directories only, so `remote` is never set. Its refusals (a ref that is not a wh
 each object checked) are unproven until a check serves a pinned ref from a remote over HTTPS. It is main's, as the
 code is, and holds no landing. Owner: v2-kernel, who holds 261, the source path (focus-temper-v2, Forum
 a Forum post, 22 Nov).
+
+## A start that fails on its bundle is claimed on every ask (DST-FINDINGS 281; v2-hotpath's)
+
+`a_failed_start_costs_nothing_per_ask` at its scenario commit, before the door's fix: on every seed the control actor
+of an app whose bundle no node can read is claimed by a proposal, as `temper-v2 dst a_failed_start_costs_nothing_per_ask
+--seed 0 --seeds 8` printed it there on a clean tree (box p1r, yhszd2esoh58cl1m45jku):
+
+scenario=a_failed_start_costs_nothing_per_ask seed=0 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 16060: after ask 3 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=1 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 10117: after ask 2 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=2 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 13506: after ask 1 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(2), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=3 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 13508: after ask 1 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=4 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 9708: after ask 3 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=5 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 16425: after ask 19 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 0 of its files, 0 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=6 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 10284: after ask 4 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(1), and the bucket holds 1 of its files, 1 of them snapshots, for a start that could only fail
+scenario=a_failed_start_costs_nothing_per_ask seed=7 commit=cfeb92d18e3b030dbb85f05e25114ce133f32af2 assertion=transition 14224: after ask 1 of 200, the control actor of an app whose bundle no node can read was claimed: its owner record names epoch Some(3), and the bucket holds 0 of its files, 0 of them snapshots, for a start that could only fail
