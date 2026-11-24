@@ -30,6 +30,9 @@
 # - intents-and-a-child.qnt, a hive whose pull asks for an intent whose move writes the hive and puts its cell, and whose
 #   fill asks for an intent on that cell: admitted, each seed holding each commit an intent made to the record its asking
 #   commit named.
+# - stamped-import.qnt, cards brought in from V1 whose last move the kernel stamps with the commit's time and whose import
+#   a guard refuses unless it comes in open or done: admitted, each seed comparing a refusal only where it does not hang
+#   on the kernel's now, which the seed check never hears.
 # - pick-a-seat.qnt, a space whose `pick` takes a seat's id from its caller, guarded on a seat its space holds, a seat
 #   being a child of its space: admitted, its basis naming that input as tried at each child of the space's slots and
 #   each seat the state names, since a child's id is made of its parent's and no slot names one.
@@ -231,6 +234,17 @@ case "$first" in
     "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
     "admission: admitted "*) echo "vacuity-and-seeds: intents-and-a-child.qnt: admitted" ;;
     *) fail "intents-and-a-child.qnt, whose intents move a hive and its cell, was not admitted: $first" ;;
+esac
+
+# An import whose last move the kernel stamps with the commit's time, which a guard refuses unless it comes in open or
+# done: each seed compares a refusal only where it does not hang on the kernel's now, which it never hears (review
+# rv-8f26784eaf3cd2b90c9999587e819138f2429e7d).
+said="$(admit stamped-import.qnt)" || exit 2
+first="${said%%$'\n'*}"
+case "$first" in
+    "admission: will not run"*) echo "vacuity-and-seeds: $first"; exit 2 ;;
+    "admission: admitted "*) echo "vacuity-and-seeds: stamped-import.qnt: admitted" ;;
+    *) fail "stamped-import.qnt, whose import's last move is stamped with the commit's time, was not admitted: $first" ;;
 esac
 
 # A set that misses a kind of fault runs the seeds past it, one at a time, and is refused when they miss it too: so the
