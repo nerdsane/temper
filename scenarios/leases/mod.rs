@@ -47,9 +47,13 @@ impl Scenario for LeftAlone {
     fn heard(&mut self, event: &Event, world: &World<'_>) -> Result<(), String> {
         if let Event::Stopped { node, reason } = event {
             return Err(format!(
-                "node {node}'s runtime stopped at {} ms with no fault drawn, on a {} ms lease: {reason}",
+                "node {node}'s runtime stopped at {} ms with no fault drawn, on {}: {reason}",
                 world.elapsed_ms(),
-                self.lease_ms
+                if self.lease_ms == u64::MAX {
+                    "a lease not yet drawn".to_owned()
+                } else {
+                    format!("a {} ms lease", self.lease_ms)
+                }
             ));
         }
         Ok(())
