@@ -10,6 +10,7 @@ const GET: &str = "GET";
 const PUT: &str = "PUT";
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
+const AGENT_KINDS: &str = "agent-kinds";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
@@ -56,6 +57,10 @@ pub enum Route {
         path: String,
     },
     BindIssuer {
+        tenant: TenantId,
+    },
+    /// The platform sets the agent kinds of a pair this tenant has bound, the whole list (S-AUTH-08).
+    SetAgentKinds {
         tenant: TenantId,
     },
     MakeApp,
@@ -186,6 +191,7 @@ impl Route {
             Self::Status { app, .. } => *app,
             Self::MakeTenant
             | Self::BindIssuer { .. }
+            | Self::SetAgentKinds { .. }
             | Self::MakeApp
             | Self::Authorize
             | Self::KernelRoutes
@@ -368,6 +374,9 @@ fn post_route(segments: &[&str]) -> Option<Route> {
     match segments {
         [TENANTS] => Some(Route::MakeTenant),
         [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
+            tenant: tenant_named(id)?,
+        }),
+        [TENANTS, id, ISSUERS, AGENT_KINDS] => Some(Route::SetAgentKinds {
             tenant: tenant_named(id)?,
         }),
         [APPS] => Some(Route::MakeApp),
