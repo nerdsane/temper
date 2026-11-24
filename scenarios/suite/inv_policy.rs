@@ -84,6 +84,10 @@
 //! - A refusal a client heard is judged under the states its record stood in from the last look before its ask: a
 //!   tail a node lost after that look, unacknowledged, can leave the state it was decided on out of them.
 //! - Nothing yet asks a floor of how much a run judged.
+//! - The kinds counter's rows, the only ones that turn on an agent's kind, judge nothing yet: the one run that installs
+//!   it, agent_kinds_follow_the_binding, commits nothing there and only asks `POST /api/authorize`, an ask about a move
+//!   that changes nothing, which no table judges. Its table keeps that run from breaking on an app no table holds; a
+//!   row of it is held to the kernel only once a run moves a kinds counter.
 //! - A commit that a node's log held only between two reads of that log, gone at the next, is never read: while the run
 //!   goes on a look reads, after each transition, each log a commit or a restore of it changed or may have (decision
 //!   208: `Seen::shown`, `unread::Changed`), so only a change with neither, or a transition that both wrote a commit
