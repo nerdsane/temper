@@ -1203,7 +1203,9 @@ pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
     Reason::Resource("the runtime numbers each holding's files from one, the snapshot before its first reply first"),
 );
 
-/// How long a node waits before it feeds again what a feed of an app's index could not hand over (S-READ-04).
+/// How long a node waits before it asks again what a feed or a pass of an app's index could not hand over, the first
+/// time; each failure after that waits twice the wait before, up to `INDEX_PASS_EVERY` (S-READ-04, node_task's
+/// `ask_again_after`).
 pub const INDEX_FEED_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
     "the wait before a node feeds its app's index again what did not get through",
     Milliseconds(500),
