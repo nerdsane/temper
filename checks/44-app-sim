@@ -7,7 +7,8 @@
 # commits on its own clock and the runner on the request's, and a person's id, which the node makes from a key the runner
 # never holds, so the runner's subject may stand for any one id the node gave that subject.
 # The apps: docs/app-sim's notes (roles, a policy refusal, guards and statuses) and errands (a message between actors, how
-# it ended coming back, a move only a message may make, and a timer due with nothing asking), and, when APP_SIM_APPS
+# it ended coming back, a move only a message may make, and a timer due with nothing asking), helpers (a move only an
+# agent of one kind may make, refused for its person and for agents of another kind or of none), and, when APP_SIM_APPS
 # names a directory, each `<name>.request.json` there with its bundle beside it (`<name>.bundle` or `<name>.qnt`): on the
 # build box, Steerflow and Axia, whose sources stay out of this repo. Exit 1 means the runner and the node differ, and
 # exit 2 means this could not run.
@@ -41,7 +42,8 @@ built=${CARGO_TARGET_DIR:-target}/debug
 
 # docs/app-sim's notes app is the first run's own spec.
 apps=("notes|docs/first-run/spec.qnt|docs/app-sim/notes.request.json"
-    "errands|docs/first-run/errands.qnt|docs/app-sim/errands.request.json")
+    "errands|docs/first-run/errands.qnt|docs/app-sim/errands.request.json"
+    "helpers|docs/app-sim/helpers.qnt|docs/app-sim/helpers.request.json")
 if [ -n "${APP_SIM_APPS:-}" ]; then
     for request in "$APP_SIM_APPS"/*.request.json; do
         name=$(basename "$request" .request.json)
@@ -126,7 +128,9 @@ except ValueError as e:
     fail("the runner's answer is no JSON: %s" % e)
 request = json.load(open(here + "/sim-request.json"))
 subjects = {m["principal"]["subject"] for m in request["moves"]} | {g["subject"] for g in request.get("grants", [])}
-# A person's id on a node is a keyed digest of its issuer and subject (caller.rs), which the runner can't make, so where the
+subjects |= {m["principal"]["client_id"] for m in request["moves"] if "client_id" in m["principal"]}
+# A person's id on a node is a keyed digest of its issuer and subject, and an agent's of its issuer and client id
+# (caller.rs), which the runner can't make, so where the
 # runner holds a subject the node may hold any id, as long as each subject is always the same id and no two share one.
 person_of, subject_of = {}, {}
 def same(node, sim):

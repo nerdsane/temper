@@ -4,6 +4,8 @@
 # From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says. The request is what
 # temper-sim-app takes (docs/app-sim/README.md): its grants are given through the node's grant routes, then each move is
 # sent as the principal it names, in its order, and once the node has settled every record a move names is read back.
+# A principal with a `client_id` is an agent acting for its subject, signed in under a second binding of the same issuer
+# that signs no people in and lists every `agent_kind` the request names, so its person is the one the subject is.
 # <run directory>/out/answers.jsonl holds each move's answer, `{"code":<http status>,"said":<body>}`, and
 # out/records.jsonl each record as `{"record":"<Type>('<id>')","code":<http status>,"said":<body>}`. A bundle with a
 # `.stand-in` file beside it is admitted with that list of module hashes as the operator's stand-in passes (decision 143
@@ -26,18 +28,27 @@ python3 -I - "$request" "$base/out" <<'EOF' || exit 2
 import json, sys
 request = json.load(open(sys.argv[1]))
 out = sys.argv[2]
-people = {"subject-ann"}
+# Who calls: a name for each principal's token, then its subject, client id and agent kind, "-" for none.
+def caller(principal):
+    client, kind = principal.get("client_id", "-"), principal.get("agent_kind", "-")
+    name = principal["subject"] if client == "-" else "+".join((principal["subject"], client, kind))
+    return name, (name, principal["subject"], client, kind)
+people = {caller({"subject": "subject-ann"})[1]}
 for grant in request.get("grants", []):
-    people.add(grant["subject"])
+    people.add(caller({"subject": grant["subject"]})[1])
 for move in request["moves"]:
-    people.add(move["principal"]["subject"])
-open(out + "/people", "w").write("".join(p + "\n" for p in sorted(people)))
+    people.add(caller(move["principal"])[1])
+open(out + "/people", "w").write("".join(" ".join(p) + "\n" for p in sorted(people)))
+kinds = sorted({p[3] for p in people if p[3] != "-"})
+# The agents' binding, if any agent calls: its marks, with the kinds it lists when there are some.
+if any(p[2] != "-" for p in people):
+    open(out + "/agent-binding", "w").write('"signs_people_in":false' + (',"agent_kinds":' + json.dumps(kinds) if kinds else ""))
 with open(out + "/grants", "w") as f:
     for grant in request.get("grants", []):
         f.write("%s %s\n" % (grant["subject"], grant["role"]))
 with open(out + "/moves", "w") as f:
     for i, move in enumerate(request["moves"], 1):
-        f.write("%s %s %s\n" % (move["principal"]["subject"], move["record"], move["action"]))
+        f.write("%s %s %s\n" % (caller(move["principal"])[0], move["record"], move["action"]))
         open(out + "/body-%d" % i, "w").write(json.dumps(move["input"]))
 records = []
 for move in request["moves"]:
@@ -54,8 +65,12 @@ read -r sx sy < <($token key "$keys/site.pem")
 operator=https://operator.first-run.invalid/ site=https://site.first-run.invalid/
 printf '%s\nk1\n%s\n%s\n' "$operator" "$ox" "$oy" >"$keys/operator-issuer"
 $token sign "$keys/operator.pem" k1 "$operator" platform operator >"$keys/platform.token"
-while read -r subject; do
-    $token sign "$keys/site.pem" k1 "$site" records "$subject" >"$keys/$subject.token"
+while read -r who subject client kind; do
+    if [ "$client" = - ]; then
+        $token sign "$keys/site.pem" k1 "$site" records "$subject" >"$keys/$who.token"
+    else
+        $token sign "$keys/site.pem" k1 "$site" agents "$subject" "$client" ${kind#-} >"$keys/$who.token"
+    fi
 done <"$base/out/people"
 "$root/tools/first-run/node-keys.sh" "$keys"
 umask 022
@@ -106,6 +121,10 @@ call platform POST /tenants "$(body '{}')"
 tenant=$(said tenant)
 [ -n "$tenant" ] || { echo "no tenant: this needs a bucket no earlier run used"; kill -9 "$pid"; exit 2; }
 call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"records\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],\"signs_people_in\":true}")"
+if [ -f "$base/out/agent-binding" ]; then
+    call platform POST "/tenants/$tenant/issuers" "$(body "{\"issuer\":\"$site\",\"audience\":\"agents\",\"keys\":[{\"kid\":\"k1\",\"crv\":\"P-256\",\"x\":\"$sx\",\"y\":\"$sy\"}],$(cat "$base/out/agent-binding")}")"
+    [ "${code:0:1}" = 2 ] || { echo "the agents' binding was refused"; kill -9 "$pid"; exit 2; }
+fi
 call subject-ann POST /apps "$(body '{"readable_name":"app-sim"}')"
 app=$(said app)
 [ -n "$app" ] || { echo "no app"; kill -9 "$pid"; exit 2; }
