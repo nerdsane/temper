@@ -24,7 +24,8 @@
 //!   same update over that version's files hashed at a version two back, or over files that are not that version, is
 //!   refused as over no version it names;
 //! - (iii) under the seed's faults, each of the four deliveries is answered what IR 17 answered, its status and its
-//!   body, asked again a lease later while it is told 503, at most `ASKS` times;
+//!   body, asked again a lease later while it is told 503, at most `ASKS` times; one the faults kept from any answer
+//!   in those asks is asked again after the quiet phase, and must be answered so there;
 //! - (i) every tenant's counter is asked to start a record, under the seed's faults, whatever they make of it;
 //! - (ii) under the seed's faults, the platform's read of each upgraded app's status names no actor and no app failed
 //!   for a reason no fault explains: a fault can keep a start from its store (`store-cannot-write`,
@@ -112,9 +113,11 @@ const HOOKED_AT: usize = 7;
 /// What the freeze holds, read.
 struct Frozen {
     upgraded: Upgraded,
-    /// Each delivery's URL, whether it was signed, and what IR 17 answered it: its status and its body.
-    answers: Vec<(String, bool, u16, Vec<u8>)>,
+    answers: Vec<Delivery>,
 }
+
+/// A delivery's URL, whether it was signed, and what IR 17 answered it: its status and its body.
+type Delivery = (String, bool, u16, Vec<u8>);
 
 fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Ending {
     let frozen = match read_the_freeze(FREEZE) {
@@ -128,6 +131,9 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         return Ending::failed(String::new(), format!("(iv) {why}"));
     }
     let answers = frozen.answers;
+    if answers.is_empty() {
+        return Ending::failed(String::new(), "nothing tested: the freeze holds no delivery".to_owned());
+    }
     let hooked = match hooked_place(&frozen.upgraded) {
         Ok(place) => place,
         Err(why) => return Ending::failed(String::new(), why),
@@ -136,12 +142,21 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = each_delivery_answered_as_at_ir17(&mut run, &answers)
-        .err()
-        .or_else(|| each_counter_starts_a_record(&mut run).err())
-        .or_else(|| no_app_failed(&mut run).err())
-        .or_else(|| quiet::settle(&mut run).err())
-        .or_else(|| nothing_moved_by_a_delivery(&run, hooked).err());
+    let failure = each_delivery_answered_as_at_ir17(&mut run, answers)
+        .and_then(|unanswered| {
+            each_counter_starts_a_record(&mut run)?;
+            no_app_failed(&mut run)?;
+            quiet::settle(&mut run)?;
+            let still = each_delivery_answered_as_at_ir17(&mut run, unanswered)?;
+            match still.first() {
+                Some((url, ..)) => Err(failed(
+                    &run,
+                    format!("the delivery to {url} was told no answer after the quiet"),
+                )),
+                None => nothing_moved_by_a_delivery(&run, hooked),
+            }
+        })
+        .err();
     run.ended(failure)
 }
 
@@ -397,12 +412,12 @@ fn over_this(text: &str, parent: &str, replaced: &str) -> Result<Option<String>,
     Ok(verdict_on(&bundle_of_files(&files), vec![]).refused_at)
 }
 
-/// (iii): each delivery the freeze holds is answered what IR 17 answered it.
-fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: &[(String, bool, u16, Vec<u8>)]) -> Result<(), Failure> {
-    if answers.is_empty() {
-        return Err(failed(run, "nothing tested: the freeze holds no delivery".to_owned()));
-    }
-    for (url, signed, status, body) in answers {
+/// (iii): each delivery the freeze holds is answered what IR 17 answered it, or, while the faults keep every node from
+/// answering it, handed back to be asked again once they stop.
+fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: Vec<Delivery>) -> Result<Vec<Delivery>, Failure> {
+    let mut unanswered = vec![];
+    for delivery in answers {
+        let (url, signed, status, body) = &delivery;
         let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
         if *signed {
             headers.push(("x-signature".to_owned(), SIGNATURE.to_owned()));
@@ -417,6 +432,8 @@ fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: &[(String, bool, u1
         let how = if *signed { "signed" } else { "unsigned" };
         match said {
             Some(said) if said.status == *status && said.body == *body => {}
+            None => unanswered.push(delivery),
+            Some(said) if front::unavailable(&said) => unanswered.push(delivery),
             said => {
                 return Err(failed(
                     run,
@@ -429,7 +446,7 @@ fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: &[(String, bool, u1
             }
         }
     }
-    Ok(())
+    Ok(unanswered)
 }
 
 /// A request at the fronts, asked again a lease later while it is told 503 or nothing, at most `ASKS` times: its last
