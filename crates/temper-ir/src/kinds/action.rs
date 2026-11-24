@@ -52,9 +52,18 @@ pub enum Sources {
     Opening(Vec<Name>),
     /// An initial action that brings a record in from another system (S-EVOLVE-05): like `Absent`, the record must not
     /// exist. It is the one action that may carry the record's first and last move times, and the time it entered its
-    /// status, as its inputs `first_at`, `last_at` and `entered_at` (`import_times`). Until those times are carried, it
-    /// moves as `Absent` does.
+    /// status, as its inputs `first_at`, `last_at` and `entered_at` (`import_times`). Its record is created at its first
+    /// move and written at its last, and a timer on its status counts from its entry into it. The kernel refuses one
+    /// whose times are out of order, or after the move bringing it in, before the step.
     Imported,
+}
+
+/// Which of an imported record's times (`Sources::Imported`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportedTime {
+    First,
+    Last,
+    Entered,
 }
 
 /// One link of a guard: the library's `require(condition, sentence)`.
@@ -211,6 +220,18 @@ const IMPORT_TIMES: [&str; 3] = ["first_at", "last_at", "entered_at"];
 /// [`IMPORT_TIMES`], as names.
 pub fn import_times() -> impl Iterator<Item = Name> {
     IMPORT_TIMES.into_iter().map(Name::of_the_library)
+}
+
+impl ImportedTime {
+    /// The input that carries this time.
+    pub fn input(self) -> Name {
+        let [first, last, entered] = IMPORT_TIMES.map(Name::of_the_library);
+        match self {
+            Self::First => first,
+            Self::Last => last,
+            Self::Entered => entered,
+        }
+    }
 }
 
 impl OutcomePaths {

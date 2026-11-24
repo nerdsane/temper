@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::Sentence;
-use temper_ir::kinds::action::{Action, Effect, FollowOn, ModulePaths, OutcomePaths, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, ImportedTime, ModulePaths, OutcomePaths, Sources, Target};
 /*@ use temper_ir::kinds::action::Require; @*/
 /*@ use temper_ir::kinds::first_record; @*/
 /*@ use temper_ir::kinds::record::Field; @*/
@@ -2065,8 +2065,20 @@ spec fn effects_left<S: ValueSide>(
     }
 }
 
-/// When a timer armed by this move comes due, from the commit's time: its wait, a status's included, is read on what
-/// the move leaves.
+/// When a status's timer armed by this move starts: the commit's time, or an import's entry into its status.
+pub closed spec fn entered_means<S: ValueSide>(
+    answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    action: Action,
+    now: S::Term,
+) -> Option<S::Term> {
+    match action.sources {
+        Sources::Imported => answers(Asked::Imported(ImportedTime::Entered)),
+        Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => Some(now),
+    }
+}
+
+/// When a timer armed by this move comes due, from the commit's time or, a status's, from its entry: its wait is read
+/// on what the move leaves.
 pub closed spec fn timer_due_means<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
     app: App,
@@ -2079,7 +2091,10 @@ pub closed spec fn timer_due_means<S: ValueSide>(
     match answers(Asked::Now) {
         Some(now) => match timer.when {
             TimerWhen::Wait { after } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
-            TimerWhen::WhileIn { after, .. } => wait_due_means::<S>(answers, app, action, timer, id, next, levels, now, after),
+            TimerWhen::WhileIn { after, .. } => match entered_means::<S>(answers, action, now) {
+                Some(entered) => wait_due_means::<S>(answers, app, action, timer, id, next, levels, entered, after),
+                None => None,
+            },
             TimerWhen::Cron { schedule, zone } => answers(Asked::CronNext(schedule@, zone@, now)),
         },
         None => None,
@@ -2632,16 +2647,37 @@ spec fn started_as<S: ValueSide>(
     &&& began::<S>(answers, action, record, table, id, exists) == Some(Began::Goes(this))
 }
 
-/// What the move leaves of its own record before its effects: the time it changes, or a new record.
+/// When a move writes: the commit's time, or an import's last move (S-EVOLVE-05).
+pub closed spec fn written_means<S: ValueSide>(answers: spec_fn(Asked<S::Term>) -> Option<S::Term>, action: Action) -> Option<S::Term> {
+    match action.sources {
+        Sources::Imported => answers(Asked::Imported(ImportedTime::Last)),
+        Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => answers(Asked::Now),
+    }
+}
+
+/// What the move leaves of its own record before its effects: the time it changes, or a new record, which an import
+/// makes at its first move.
 spec fn own_row<S: ValueSide>(
     answers: spec_fn(Asked<S::Term>) -> Option<S::Term>,
+    action: Action,
     record: Record,
     this: Option<S::Term>,
     now: S::Term,
 ) -> Option<S::Term> {
     match this {
         Some(this) => answers(Asked::Stamped(this, Stamp::Updated, now)),
-        None => blank_means::<S>(answers, record, Map::empty(), now),
+        None => match action.sources {
+            Sources::Imported => match answers(Asked::Imported(ImportedTime::First)) {
+                Some(first) => match blank_means::<S>(answers, record, Map::empty(), first) {
+                    Some(made) => answers(Asked::Stamped(made, Stamp::Updated, now)),
+                    None => None,
+                },
+                None => None,
+            },
+            Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => {
+                blank_means::<S>(answers, record, Map::empty(), now)
+            },
+        },
     }
 }
 
@@ -2670,8 +2706,8 @@ pub closed spec fn decides_as<S: ValueSide>(
             &&& match stopped {
                 Some(sentence) => decided matches Decided::Refused(Refusal::Guard { sentence: said }) && said.0@ == sentence.0@,
                 None => {
-                    &&& answers(Asked::Now) matches Some(now)
-                    &&& own_row::<S>(answers, record, this, now) matches Some(own)
+                    &&& written_means::<S>(answers, action) matches Some(now)
+                    &&& own_row::<S>(answers, action, record, this, now) matches Some(own)
                     &&& put_row_left::<S>(answers, Left { next: before@, written: Seq::empty() }, action.record, id, own) matches Some(first)
                     &&& effects_left::<S>(answers, app, action, id, frame, now, levels, first, action.effects@.len()) matches Some(done)
                     &&& match done {
@@ -2787,6 +2823,53 @@ fn blank_record<S: ValueSide>(
     let made = side.make_record(fields)?;
     let made = side.stamped(&made, Stamp::Created, now)?;
     side.stamped(&made, Stamp::Updated, now)
+}
+
+fn written_at<S: ValueSide>(side: &mut S, action: &Action) -> Step<S::Term> /*@ named at @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        at matches Ok(at) ==> written_means::<S>(old(side).answers(), *action) == Some(at),
+@*/
+{
+    match &action.sources {
+        Sources::Imported => side.imported(ImportedTime::Last),
+        Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => side.now(),
+    }
+}
+
+fn new_row<S: ValueSide>(side: &mut S, action: &Action, record: &Record, now: &S::Term) -> Step<S::Term> /*@ named made @*/
+/*@
+    requires
+        names_are_ordered(),
+    ensures
+        final(side).answers() == old(side).answers(),
+        made matches Ok(made) ==> own_row::<S>(old(side).answers(), *action, *record, None, *now) == Some(made),
+@*/
+{
+    match &action.sources {
+        Sources::Imported => {
+            let first = side.imported(ImportedTime::First)?;
+            let made = blank_record(side, record, BTreeMap::new(), &first)?;
+            side.stamped(&made, Stamp::Updated, now)
+        }
+        Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => {
+            blank_record(side, record, BTreeMap::new(), now)
+        }
+    }
+}
+
+fn entered_at<S: ValueSide>(side: &mut S, action: &Action, now: S::Term) -> Step<S::Term> /*@ named at @*/
+/*@
+    ensures
+        final(side).answers() == old(side).answers(),
+        at matches Ok(at) ==> entered_means::<S>(old(side).answers(), *action, now) == Some(at),
+@*/
+{
+    match &action.sources {
+        Sources::Imported => side.imported(ImportedTime::Entered),
+        Sources::Absent | Sources::Statuses(_) | Sources::Opening(_) => Ok(now),
+    }
 }
 
 struct OnMove<'m, 'f, T> {
@@ -3115,7 +3198,7 @@ pub fn transition<S: ValueSide>(
         }
     }
 
-    let now = side.now()?;
+    let now = written_at(side, action)?;
     let mut writes = Writes::<S> {
         next: before.clone(),
         written: Vec::new(),
@@ -3131,7 +3214,7 @@ pub fn transition<S: ValueSide>(
     };
     let own_row_now = match &this {
         Some(this) => side.stamped(this, Stamp::Updated, &now)?,
-        None => blank_record(side, record, BTreeMap::new(), &now)?,
+        None => new_row(side, action, record, &now)?,
     };
     /*@ let ghost own_left = own_row_now; @*/
     writes.put_row(side, &action.record, &id, own_row_now)?;
@@ -3139,7 +3222,7 @@ pub fn transition<S: ValueSide>(
     /*@
     proof {
         assert(nothing_yet == (Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }));
-        assert(own_row::<S>(answers, *record, own, now) == Some(own_left));
+        assert(own_row::<S>(answers, *action, *record, own, now) == Some(own_left));
     }
     @*/
     for effect in /*@ it: @*/ action.effects.iter()
@@ -3152,8 +3235,8 @@ pub fn transition<S: ValueSide>(
             started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own),
             frame == frame_of_move(*app, *before, own, id),
             guard_stops::<S>(answers, action.guard@, frame, depth.levels(), action.guard@.len()) == Some(None::<Sentence>),
-            answers(Asked::Now) == Some(now),
-            own_row::<S>(answers, *record, own, now) == Some(own_left),
+            written_means::<S>(answers, *action) == Some(now),
+            own_row::<S>(answers, *action, *record, own, now) == Some(own_left),
             put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
             writes.now == &now,
             on.app == app,
@@ -3199,8 +3282,8 @@ pub fn transition<S: ValueSide>(
             started_as::<S>(answers, *app, *action, *before, *given_id, *record, *table, id, exists, own),
             frame == frame_of_move(*app, *before, own, id),
             guard_stops::<S>(answers, action.guard@, frame, depth.levels(), action.guard@.len()) == Some(None::<Sentence>),
-            answers(Asked::Now) == Some(now),
-            own_row::<S>(answers, *record, own, now) == Some(own_left),
+            written_means::<S>(answers, *action) == Some(now),
+            own_row::<S>(answers, *action, *record, own, now) == Some(own_left),
             put_row_left::<S>(answers, Left { next: before@, written: Seq::<(Name, S::Term)>::empty() }, action.record, id, own_left) == Some(first),
             effects_left::<S>(answers, *app, *action, id, frame, now, depth.levels(), first, action.effects@.len()) == Some(Ok::<Left<S::Term>, Refusal>(left_by(writes))),
             on.app == app,
@@ -3826,6 +3909,10 @@ fn timer_due<S: ValueSide>(
     let now = side.now()?;
     match &timer.when {
         TimerWhen::Wait { after } | TimerWhen::WhileIn { after, .. } => {
+            let since = match &timer.when {
+                TimerWhen::WhileIn { .. } => entered_at(side, action, now)?,
+                TimerWhen::Wait { .. } | TimerWhen::Cron { .. } => now,
+            };
             let own = if timer.record.same(&action.record) {
                 Some(side.get(table_of(next, &action.record)?, id)?)
             } else {
@@ -3836,7 +3923,7 @@ fn timer_due<S: ValueSide>(
                 None => Frame::over(app, next),
             };
             let after = evaluate(side, after, &frame, depth.child())?;
-            side.time_plus(&now, &after)
+            side.time_plus(&since, &after)
         }
         TimerWhen::Cron { schedule, zone } => side.cron_next(schedule, zone, &now),
     }
