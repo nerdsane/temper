@@ -11,6 +11,7 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Failed(status) => DoorReply::Failed(status),
         DoorReply::Refused => DoorReply::Refused,
         DoorReply::Unknown => DoorReply::Unknown,
+        DoorReply::TooLarge(too) => DoorReply::TooLarge(too),
     };
     Some(match reply {
         DoorReply::Answered(heard) => {
@@ -20,5 +21,6 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Failed(_) => -1,
         DoorReply::Refused => -2,
         DoorReply::Unknown => -3,
+        DoorReply::TooLarge(_) => -4,
     })
 }
