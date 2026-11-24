@@ -93,7 +93,7 @@ for entry in "${apps[@]}"; do
     # Each app on a bucket of its own, since a cluster's log keeps its first platform issuer.
     [ "$(s3 -X PUT "$endpoint/$name")" = 200 ] || { echo "app-sim: $name: no bucket"; exit 2; }
     FIRST_RUN_PORT=$listen tools/first-run/app-sim.sh "$work/$name" "$endpoint" "$name" "$work/secrets/keys" \
-        "$PWD/$bundle" "$PWD/$request" >"$work/$name.printed" 2>&1
+        "$(realpath "$bundle")" "$(realpath "$request")" >"$work/$name.printed" 2>&1
     ended=$?
     if [ "$ended" != 0 ]; then
         echo "app-sim: $name: the node's run ended $ended, so this can't run"
@@ -102,7 +102,7 @@ for entry in "${apps[@]}"; do
     fi
     verdicts=$(cat "$work/$name/out/verdicts")
     hash=$(cat "$work/$name/out/hash")
-    python3 -I - "$PWD/$request" "$verdicts" "$hash" "$work/$name/sim-request.json" <<'EOF' || exit 2
+    python3 -I - "$(realpath "$request")" "$verdicts" "$hash" "$work/$name/sim-request.json" <<'EOF' || exit 2
 import json, sys
 request = json.load(open(sys.argv[1]))
 request["bundle"], request["bundle_hash"] = sys.argv[2], sys.argv[3]
