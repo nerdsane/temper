@@ -277,8 +277,9 @@ type Passing = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// the order they were asked. What did not get through waits on the index's rule for its asks (`ask_again_after`), each
 /// cause on its own: an actor whose rows ask failed is set aside, by its own failures, until its wait ends, while the
 /// batches of what is heard meanwhile go on; and a feed the index did not take holds every batch until the index's own
-/// wait ends. So no holder, an actor's or the index's, is asked again sooner than its wait, and one that goes on
-/// failing holds back no other's rows past the batch its ask is in. What it holds dies with its node: a commit heard
+/// wait ends. So the index's holder is asked again no sooner than its wait, and an actor's no sooner than its own,
+/// but for a commit of it heard here, whose holder has just answered, and a batch the index refused, which counts
+/// against no actor of it; and one that goes on failing holds back no other's rows past the batch its ask is in. What it holds dies with its node: a commit heard
 /// here that no feed reached the index with is caught up by its index's next pass ([`catch_up`]), on this node's next
 /// life or any other's.
 struct IndexFeed<S> {
@@ -324,14 +325,18 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
         loop {
             if let Some(going) = self.going.as_mut() {
                 let Poll::Ready((again, fed)) = going.as_mut().poll(cx) else {
-                    self.wait_for_the_soonest(cx);
+                    let now = self.seam.mono_ms();
+                    self.wait_for_the_soonest(cx, now);
                     return;
                 };
                 self.going = None;
                 self.batch_ended(&again, fed);
                 continue;
             }
-            let index_waits = self.index_waited.is_some_and(|(_, until)| until > self.seam.mono_ms());
+            // One read of the clock decides both whether the index is waited on and what to wait for, so a wait that
+            // ends between two reads cannot leave the feed with nothing to wake it.
+            let now = self.seam.mono_ms();
+            let index_waits = self.index_waited.is_some_and(|(_, until)| until > now);
             if !self.heard.is_empty() && !index_waits {
                 let most = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
                 let batch: Vec<String> = self.heard.keys().take(most).cloned().collect();
@@ -343,7 +348,7 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
                 self.going = Some(Box::pin(async move { fed(&seam, &index, batch).await }));
                 continue;
             }
-            if !self.wait_for_the_soonest(cx) {
+            if !self.wait_for_the_soonest(cx, now) {
                 return;
             }
         }
@@ -378,9 +383,8 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
 
     /// The wait for the soonest of what is set aside and the index's own wait, begun if none is under way for it, and
     /// polled: whether it has ended, and so what it waited for is back to be heard, or the index waited on no more.
-    fn wait_for_the_soonest(&mut self, cx: &mut Context<'_>) -> bool {
+    fn wait_for_the_soonest(&mut self, cx: &mut Context<'_>, now: u64) -> bool {
         // The index's wait, once it has ended, is kept only for how long it was, which the next refusal doubles.
-        let now = self.seam.mono_ms();
         let soonest = self
             .aside
             .values()
@@ -433,7 +437,7 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> (Vec<Str
 /// The wait before the index's asks that did not get through are asked again (S-READ-04), one rule for its feed and
 /// its passes: `INDEX_ASK_AGAIN_AFTER` after a first failure, twice the wait before (`waited`) after each failure that
 /// follows, and never longer than `INDEX_PASS_EVERY`, the wait to a pass that lists every actor afresh. An actor whose
-/// rows ask fails every time is so asked a few times a pass.
+/// rows ask fails every time is so asked about nine times in its first 300 s, and then once each `INDEX_PASS_EVERY`.
 fn ask_again_after(waited: Option<Milliseconds>) -> Milliseconds {
     waited.map_or(INDEX_ASK_AGAIN_AFTER.value(), |Milliseconds(ms)| {
         Milliseconds(ms.saturating_add(ms).min(INDEX_PASS_EVERY.value().0))

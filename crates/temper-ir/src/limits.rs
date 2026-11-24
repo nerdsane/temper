@@ -1210,8 +1210,8 @@ pub const INDEX_ASK_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
     "the first wait before a node asks again what its app's index did not get",
     Milliseconds(500),
     Reason::Resource(
-        "a holder, an actor's or the index's, that does not answer is asked again no faster than this, and each \
-         failure after waits twice as long, up to the next pass",
+        "a holder, an actor's or the index's, that does not answer waits this long before its next ask, and each \
+         failure after twice as long, up to the next pass; a commit heard of an actor asks it at once",
     ),
 );
 
