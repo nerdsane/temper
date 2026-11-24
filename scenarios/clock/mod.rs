@@ -25,10 +25,18 @@
 use crate::suite;
 use crate::{Ending, Entry};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_clock_wait_ends_when_it_is_due",
-    run: a_clock_wait_ends_when_it_is_due,
-}];
+mod blocked;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_clock_wait_ends_when_it_is_due",
+        run: a_clock_wait_ends_when_it_is_due,
+    },
+    Entry {
+        name: "a_blocked_caller_lets_the_clock_reach_its_wait",
+        run: blocked::a_blocked_caller_lets_the_clock_reach_its_wait,
+    },
+];
 
 /// The storm of tenants and sign-ins, as the suite's entry runs it (`tenants_and_sign_in_hold_through_a_storm`), whose
 /// judges hold this at its end (storm.rs `tenants_judges`).
