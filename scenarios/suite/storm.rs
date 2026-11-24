@@ -1562,6 +1562,11 @@ impl Run {
             }
             None => (vec![], None, vec![]),
         };
+        let left_before: BTreeSet<String> = preloaded
+            .iter()
+            .filter_map(|(key, _)| key.strip_prefix("actors/")?.split('/').next())
+            .map(str::to_owned)
+            .collect();
         let store = BundleStore {
             at: at.clone(),
             read: apps::stored,
@@ -1658,6 +1663,9 @@ impl Run {
             looked: (0, 0, 0),
             floor_at_the_end: shape.asks_again_in_the_quiet,
         };
+        for invariant in &judge.invariants {
+            invariant.left_before(&left_before);
+        }
         let mut sim =
             start(seed, options, &mut judge).map_err(|failure| Ending::failed(failure.trace, failure.message))?;
         // A node's outside work reads a found app's modules from the storm's store, as serve's reads its `--stores`.
