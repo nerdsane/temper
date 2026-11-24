@@ -3,7 +3,8 @@
 #   tools/first-run/app-sim.sh <run directory> <bucket endpoint> <bucket name> <file of the bucket's keys> <bundle> <request>
 # From a checkout with temper-serve and temper-admission built, as tools/first-run/run.sh says. The request is what
 # temper-sim-app takes (docs/app-sim/README.md): its grants are given through the node's grant routes, then each move is
-# sent as the principal it names, in its order, and once the node has settled every record a move names is read back.
+# sent as the principal it names, in its order, and once the node has settled every record a move names is read back,
+# as the principal of the first move that names it.
 # A principal with a `client_id` is an agent acting for its subject, signed in under a second binding of the same issuer
 # that signs no people in and lists every `agent_kind` the request names, so its person is the one the subject is.
 # <run directory>/out/answers.jsonl holds each move's answer, `{"code":<http status>,"said":<body>}`, and
@@ -50,11 +51,11 @@ with open(out + "/moves", "w") as f:
     for i, move in enumerate(request["moves"], 1):
         f.write("%s %s %s\n" % (caller(move["principal"])[0], move["record"], move["action"]))
         open(out + "/body-%d" % i, "w").write(json.dumps(move["input"]))
-records = []
+# Each record a move names, read back as whoever first moved it, since an app's policy may let no one else read it.
+records = {}
 for move in request["moves"]:
-    if move["record"] not in records:
-        records.append(move["record"])
-open(out + "/records", "w").write("".join(r + "\n" for r in records))
+    records.setdefault(move["record"], caller(move["principal"])[0])
+open(out + "/records", "w").write("".join("%s %s\n" % (who, r) for r, who in records.items()))
 EOF
 
 # ---- what is made for this run ----
@@ -176,8 +177,8 @@ settle=${APP_SIM_SETTLE_SECONDS:-25}
 sleep "$settle"
 read_all() {
     : >"$1"
-    while read -r record; do
-        call subject-ann GET "/apps/$app/tdata/$record" >/dev/null
+    while read -r who record; do
+        call "$who" GET "/apps/$app/tdata/$record" >/dev/null
         answer_line "$record" >>"$1"
     done <"$base/out/records"
 }
