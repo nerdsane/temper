@@ -4814,7 +4814,8 @@ impl<M: MakesMachine> Sim<M> {
     }
     /// Each clock wait of an up node, its kind and how long it has left on its node's clock: the timers of the nodes no
     /// fault has made late (`wakeups`); each node's own asks, as a timer of that node; a node's program asleep during its
-    /// start, as a production node's thread sleeps; and each request a node's listener holds, given up at its deadline.
+    /// start, as a production node's thread sleeps; each request a node's listener holds, given up at its deadline; and
+    /// a step of the outside world on the wire (`wire_wait`).
     fn clock_waits(&self) -> Vec<(WaitKind, u64, u64)> {
         let mut waits: Vec<(WaitKind, u64, u64)> = self
             .wakeups()
@@ -4839,6 +4840,7 @@ impl<M: MakesMachine> Sim<M> {
                 .filter(|(node, _)| up.contains(node))
                 .map(|(node, until)| (WaitKind::Held, node, left(node, until))),
         );
+        waits.extend(self.wire_wait());
         waits
     }
     /// A step of the run's outside world on the wire, due a turn from now (`WaitKind::Wire`), if one is.
@@ -4862,7 +4864,6 @@ impl<M: MakesMachine> Sim<M> {
         let waits: Vec<(WaitKind, u64, u64)> = self
             .clock_waits()
             .into_iter()
-            .chain(self.wire_wait())
             .filter(|(kind, node, _)| self.on_time(*node) && *kind != WaitKind::Timer)
             .collect();
         let met = waits.iter().filter(|(_, _, left)| *left > 0).count();
