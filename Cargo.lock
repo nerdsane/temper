@@ -3532,6 +3532,7 @@ name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
  "p256",
+ "ring",
  "temper-api",
  "temper-check",
  "temper-egress",

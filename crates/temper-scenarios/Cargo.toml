@@ -8,6 +8,9 @@ publish.workspace = true
 
 [dependencies]
 p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+# A webhook provider's HMAC over what it delivers (scenarios/hooks): a provider is no part of a node, so it signs with
+# ring, as the simulated world's TLS does (temper-sim), and not with anything a node runs.
+ring = { version = "0.17", default-features = false }
 temper-api = { path = "../temper-api" }
 temper-check = { path = "../temper-check" }
 temper-egress = { path = "../temper-egress" }

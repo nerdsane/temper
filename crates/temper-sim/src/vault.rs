@@ -90,7 +90,8 @@ impl NodeVault {
     }
 
     /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell runs
-    /// `Vault::verifies`: `None` is a store that could not be read now. The delivery is its verifier's kind, then its body, what it carries and its signed time.
+    /// `Vault::verifies`: `None` is a store that could not be read now. The delivery is its verifier's kind, then its
+    /// body, what it carries and its signed time.
     pub fn verifying(
         &self,
         (key, version): (VaultKey, u64),
