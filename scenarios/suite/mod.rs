@@ -7,6 +7,7 @@ pub mod apps;
 mod audit;
 pub mod caller;
 mod callers_across;
+mod failed_starts;
 pub mod front;
 mod grants_cut_off;
 mod grants_wait;
@@ -80,6 +81,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: mbt::run,
     },
     Entry {
+        name: "a_failed_start_costs_nothing_per_ask",
+        run: a_failed_start_costs_nothing_per_ask,
+    },
+    Entry {
         name: "a_takeover_with_an_upload_in_flight",
         run: schedules::a_takeover_with_an_upload_in_flight,
     },
@@ -147,6 +152,15 @@ fn a_start_waits_for_its_apps_grants(seed: u64) -> Ending {
 fn a_refused_admission_names_its_refusal(seed: u64) -> Ending {
     match verdict_end::run_of(seed) {
         Ok(run) => then_quiet(run, verdict_end::refused),
+        Err(ending) => ending,
+    }
+}
+
+/// The proposals to the control actor of an app no node can read, under the seed's faults (failed_starts.rs), and then
+/// its quiet phase.
+fn a_failed_start_costs_nothing_per_ask(seed: u64) -> Ending {
+    match failed_starts::run_of(seed) {
+        Ok(run) => then_quiet(run, failed_starts::asked_and_never_claimed),
         Err(ending) => ending,
     }
 }

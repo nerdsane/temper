@@ -1,5 +1,6 @@
 //! What a node's door does with a caller's request for an actor it does not hold, before anything claims it
-//! (S-CLUSTER-02): it lists that actor's files, read-only. An actor with files loads as ever. On an actor with none, a
+//! (S-CLUSTER-02): it lists that actor's files, read-only. An actor with files loads as ever, unless its start would
+//! fail whatever it is asked (DST-FINDINGS 281). On an actor with none, a
 //! read, a move that is not a first move, or a first move the policy or the step refuses gets its answer here, under the
 //! door its actor would ask, with no claim, activation or snapshot. A listing that failed says nothing of what is there,
 //! so what a caller hears of it is a typed failure and never absent.
@@ -12,7 +13,7 @@ use temper_ir::values::Name;
 use temper_ir::views::{Shown, View};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
-use temper_kernel::served::FindsTables;
+use temper_kernel::served::{FindsTables, fails_at_its_start};
 use temper_kernel::{ActorMachine, MachineError, MakesMachine, NodeRow};
 
 use crate::grants::{GrantsAsk, NodeGrants};
@@ -32,6 +33,8 @@ pub enum AtTheDoor {
     ListingFailed,
     /// It does not read as anything an actor takes.
     Unreadable(MachineError),
+    /// Its actor's start fails on this node whatever it is asked, so nothing claims it (DST-FINDINGS 281).
+    FailsAtItsStart(MachineError),
 }
 
 /// What the door makes of this request for an actor of this scope, given what a listing of its files said: whether it
@@ -46,13 +49,19 @@ pub fn at_the_door<M: MakesMachine>(
     request: &[u8],
     (now_ms, mono_ms): (u64, u64),
 ) -> AtTheDoor {
+    let given = &AtItsTime(given, mono_ms);
+    let held = running.as_ref().ok();
+    let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
+    // An actor that would claim, restore and fail again on each ask is answered here, files or none.
+    if let (Some(_), Some(RunningScope::Actor(actor))) = (has_files, held)
+        && let Some(why) = fails_at_its_start(given, actor, pointer.as_deref())
+    {
+        return AtTheDoor::FailsAtItsStart(why);
+    }
     match has_files {
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
-            let given = &AtItsTime(given, mono_ms);
-            let held = running.as_ref().ok();
-            let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
             // A control actor says what its own log says, so it waits for no read of it.
             let waits = |actor: &ScopeHandle<ActorScope>| {
                 actor.scope().actor().as_str() != CONTROL_ACTOR && given.follows(&actor.app())
@@ -106,6 +115,14 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         AtTheDoor::ListingFailed => {
             tell_of(io, "door: a listing of an actor's files failed", &named);
             AskEnded::NeverRan
+        }
+        AtTheDoor::FailsAtItsStart(_) => {
+            tell_of(
+                io,
+                "door: an actor's start fails on this node's bundle, so its door answered",
+                &named,
+            );
+            AskEnded::HandlerFailed
         }
         AtTheDoor::Unreadable(_) => {
             tell_of(io, "door: what an actor was asked reads as nothing it takes", &named);
