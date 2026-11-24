@@ -2591,6 +2591,43 @@ Each entry's row is in audit G.
   fix at 77cb9bf23d green on all 200; each plant red on all of seeds 0-19 (the retry plant at b0af0ab4c8 on seed 17 by
   the first deploy's own line, its faults losing the answer as at main, and by its own line on the other 19).
 
+## 279. A V1 record brought in through its import action lost the times V1 kept of it
+
+- **Scenario:** `a_v1_record_comes_in_once_with_its_own_times` (`scenarios/migrate/imports.rs`, S-EVOLVE-05, S-COMMIT-03),
+  v2-migrator's import part adopted whole: twelve cards brought in through the cards' import action with the first move,
+  entry and last move times V1 kept, cut off by a node restart, five imports whose times V1 could not have kept, the
+  run resumed, then, with the run quiet, one more open card entered Open long ago, and the run a third time.
+- **Found at:** the red 47a89e40d5 on main 1d18b3197f, on all of seeds 0-19 (box n7smg79ciws3pk1wn4x7o):
+  `commit_time_moves_only_forward` (S-COMMIT-01) broke at the first import, its record stamped `created` and `updated`
+  at the commit's time where its ask carried first move 1000 and last move 5000.
+- **Cause:** the step stamped an import as any first move, at its commit's "now" (`blank_record` and `Writes.now` in
+  `temper-step` `transition`), and a timer on the record's status counted from that "now" too, so an overdue V1 card
+  became due a whole wait after it came in. Nothing refused an import whose times no V1 record has (an entry before
+  its first move, a last move after the move bringing it in).
+- **Wrong:** the step, and the kernel's boundary. SPEC's import default lets an import action alone set a record's
+  first and last move times, and its commit arms the timers its state declares as V1 would have them due.
+- **Fixed:** the step asks an import's three times of what it runs over (`Asked::Imported`, each side answering from
+  the import's inputs, so temper-check's model of the move follows): the record is created at `first_at`, written at
+  `last_at` (its `updated` and every write's stamp), and a status's timer counts from `entered_at`. Before the step,
+  `move_of` refuses an import whose `first_at`, `entered_at`, `last_at` and the move's own time are not in that order,
+  as `bad_input` naming the time (`InputRefusalReason::OutOfOrder`, `out_of_order`).
+- **Scenario fix on the way:** under the faults an ask could be told `not_ready` on all twenty tries (seeds 0-12 of 200
+  at 43d5120e22), and an overdue card's late was held back by a node down (seed 4: 140 s after it came in), which a
+  timer counted from now also gives. Both are liveness, so, as t-v2-dst-liveness asks, an ask goes on once the run is
+  quiet, and the card whose late is judged comes in with the run quiet: due at once, it must go late within half its
+  timer, where a timer counted from now takes the whole of it.
+- **Plants (caught by hand; the tool's verdict waits on the door_holds class):** on branch
+  `v2-host/imported-times-plants`, not on main, since `temper-v2 plant` answers error for each until the scenario
+  passes all 200 seeds: `plants/S-EVOLVE-05/`: `an-import-is-created-now`, `an-import-is-written-now`,
+  `an-imports-timer-counts-from-now` (each time dropped back to now), and `an-entry-before-the-first-move-comes-in`,
+  `an-entry-after-the-last-move-comes-in`, `an-import-after-now-comes-in` (each link of the refusal removed).
+- **Gate:** box n7smg79ciws3pk1wn4x7o: the head green on 198 of 200 seeds; seeds 76 and 110 red by `door_holds` at the
+  run's end (a log a disk I/O error left unread), the class scenarios/suite/RED.md holds for Sesh, so they are RED.md
+  lines here. Each plant applied by hand red on all of seeds 0-19 at 62c9e754cc: the timer plant by its own line, the
+  two entry plants by theirs on 17 and by `commit_time_moves_only_forward` on 3, the other three by that invariant. The
+  plant tool answers error for each, as a scenario outside the suite's storms must pass all 200 seeds without the plant
+  first, so they land once Sesh's door_holds ruling lets it. 60-dst at the head: no red that main's lacks.
+
 ## 280. A wake retried after a failed run comes a scan late, so an unloaded timer can be about two scans late against B-10's one
 
 - **Seen at:** fires seed 156 at b31ecaf413 (`a_retired_app_fires_and_calls_nothing`, trace c8d261e938cd0e33, v2-files'
@@ -2631,6 +2668,51 @@ Each entry's row is in audit G.
   what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
   this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
   the next unit serves.
+
+## 290. A handler that spilled into a log SQLite reset, then rolled back, read as damage on a disk no fault changed
+
+- **Seen at:** temperd's `storms_keep_the_audit_clean_and_reach_every_protocol_path` (`vendor/temperd/crates/dst/tests/storm.rs:67`),
+  seed 115, red at main since the vendored tests built again (aee7569a7e; scenarios/hotpath/RED.md, eb29459a0d), and as
+  `temperd-dst storm 115 1000` and `temperd-dst soak 400 1000` at 12a8dc9f50: "this database read back what this process
+  never wrote to it: the log reads as 0 committed frames, and SQLite wrote 4".
+- **Mechanism:** account/42's writer committed with 4 frames in the log, and the capturer copied and checkpointed all 4.
+  A handler then wrote enough to spill 76 frames past the 256 KiB cache. SQLite took that as its chance to reset the log
+  (new salts), and the handler rolled back, so no commit called the WAL hook: the writer still held 4, while the log now
+  held 76 frames, none of them committed. The next `acquire` held the read to the writer's 4 and found damage. The
+  database file held every commit (they were all checkpointed before the reset), so nothing was read back that the
+  process never wrote. `Capturer::held_to` (decision 216) named the case in its doc comment and let it cost a restore,
+  but the storm judges damage on a disk no fault changed as a bug.
+- **Fixed (W-temperd-direct, `t-v2-main-green`):** a rollback of a handler that wrote marks the writer's count as one SQLite
+  may have reset (`Writer::log_may_be_reset`, cleared by the next commit the hook counts). `held_to` then also takes a log
+  that has no committed frame and began after the one before it was copied whole (`Capturer::began_copied`, set as
+  `note_log` sees new salts). SQLite resets only once every frame is checkpointed, and the capturer lets only frames it
+  copied be checkpointed, so any other count still reads as damage. `temperd-dst soak 400 1000`: base fails at seed
+  115; with the fix all 400 pass, every one of the 23 `REACHED` paths is reached, and the probes never taken are exactly
+  `NEVER_TAKEN`'s 17.
+
+## 291. A keyed write whose handler failed on the store was told failed, though an earlier try under its key had committed
+
+- **Scenario:** `commits_and_logs_hold_through_a_storm` (`scenarios/suite`, S-COMMIT-02), the storm's audit of what the
+  client heard against the bucket.
+- **Found at:** P1(d) b049ccea23 (finding 286), seed 2 alone of seeds 0-15, transition 19507 (box 38cawlq3ried8fss1ndre;
+  proof 45265053543): Wait-r0's storm-25 was told `Failed { code: Store }` on call 323, but call 250 had already
+  committed its row; the asks under its key were 250, 292, 301 and 323. Main bc22253f47 passed all 16 seeds.
+- **Trace:** (box p1h, `--steps` and `--faults` at P1(d)) call 250 committed on node 2. The retries 292, 301 and 323
+  went to node 1, which, having confirmed a commit of the actor, listed none of its files (P1(d)). `FailReads(1)` at
+  steps 8374-8376 met 323's handler as it loaded the actor, so the call ended `HandlerFailed`.
+- **Cause:** `outcome_of_write` (temper-kernel `outcome.rs`) told `HandlerFailed` as `Failed { code: Store }` whether or
+  not the write was keyed. A failed handler left the actor as it was, so this call committed nothing, but an earlier try
+  under the same key may have: the case DST-FINDINGS 185 settled for a keyed call that never ran or ran before its key.
+  The arm is on main too; P1(d) only made it likelier, since a fault that once met the listing first, and ended as a
+  call that never ran, now meets the handler.
+- **Wrong:** the kernel. S-COMMIT-02 tells a write failed only when nothing of its move was committed.
+- **Fixed:** a keyed call whose handler failed is told `Unknown`, as a keyed one that never ran is; an unkeyed one is
+  still told `Failed { code: Store }`. The `write_is_told` spec block says the same.
+- **Plant:** `plants/S-COMMIT-02/handler-failed-under-a-committed-key-told-failed.patch` removes the keyed arm. The
+  audit catches it on `commits_and_logs_hold_through_a_storm` seed 2 (box p1k), which passes without it; under
+  `a_storm_holds_every_invariant` it is caught on none of the 200 seeds of `checks/dst-seeds` (boxes p1t and p1u). So
+  the audit declares S-COMMIT-02 on the commits storm too (scenarios/suite/audit.rs, owner suite-commit-log, Rita's yes
+  in hub chat, 24 Nov 2026 04:35Z), and the plant counts there.
 
 ## 281. A start that failed on its app's bundle claimed, restored and wrote two snapshots on every ask
 

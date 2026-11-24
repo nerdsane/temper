@@ -127,11 +127,12 @@ refused malformed_source: DST-FINDINGS 261, which v2-kernel's combo (77e1f89be6)
 scenario a new assertion, which failed 27 of the 200 seeds at dstc-combo 80ac4f485d (main 77e1f89be6's code), a
 deploy asked again under its own key not told its proposal and its ref: DST-FINDINGS 277, owner v2-kernel, closed by its
 fix (green on all 200), which put its waiting plant back in plants/. a_wait_answers_the_move_it_waits_for fails seeds 52 and 115, where
-a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. A plant of a scenario that is red on the clean tree
+a quiet wait is answered Lapsed with no poke: DST-FINDINGS 265, owner v2-index2. Its timer lapsed between the held read's
+stretch and the poke; at 4122894c80 a wait answered lapsed or closed with no poke is judged on that answer (its poke
+finds no move left, and a read once caught up finds it there), and on box edei12hbond4nva7mu404 (23 Nov) the scenario
+passes all 200 seeds, where at bd6e81c8dc it fails 52 and 115 by the assertion below, and its plant is caught. A plant of a scenario that is red on the clean tree
 cannot be caught, so each plant below waits out of plants/ until the push that makes its scenario green on all 200
 seeds, which puts it back (focus-temper-v2, a Forum post):
-plant waiting: S-READ-02/a-pass-feeds-nothing (lists_match_single_reads).
-plant waiting: S-WORK-04/a-read-past-its-position-is-not-held (a_wait_answers_the_move_it_waits_for).
 
 scenario=lists_match_single_reads seed=54 commit=1d18b3197f9288e691a1a1915f30fb144d9709fb owner=v2-index2 assertion=transition 144790: in 12 rounds after the faults ended the list never caught up with the single reads: [("lw-54-69", ""), ("lw-54-70", ""), ("lw-54-71", ""), ("lw-54-72", "")] behind after round 23
 
@@ -142,3 +143,29 @@ scenario=lists_match_single_reads seed=100 commit=1d18b3197f9288e691a1a1915f30fb
 scenario=a_wait_answers_the_move_it_waits_for seed=52 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 34781: the wait on ww-52-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-52-quiet","position":1,"chain_head":"261b0218b19824f5c24bfeb8dfa6496f45328c329d26b6a11c7156fd449301a0","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":2243069,"lapses":1,"pokes":0,"status":"Lapsed","updated":2273969}}
 
 scenario=a_wait_answers_the_move_it_waits_for seed=115 commit=c3f2de20704ea002c7a9f38ccf528f30e6ffc9d0 owner=v2-index2 assertion=transition 32766: the wait on ww-115-quiet was answered without its poke: Some(0) pokes at the first read, Some(0) in the answer, Lapsed: {"actor":"teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-ww-115-quiet","position":1,"chain_head":"f05dddc579a996ef2d1642eeea1dbdbafc45285515aac6f94d35ffaacdc0815d","bundle":"ed0ee2dc09bb1edf16c024e4cb75e941b58eee46804da6c46d30088fb420fe1d","fields":{"created":748714,"lapses":1,"pokes":0,"status":"Lapsed","updated":778933}}
+
+At 6f471ca59a (on main aac5fce6d0) a wait a read found lapsed or closed is judged on that read in later rounds, so a
+round's reads stay within a wait's 30 s timer: at main a round after the faults read every wait the run had opened and
+took 45-60 s of the run's clock, so every wait it kept waiting lapsed between its list and its read and no round could
+be caught up (seed 118: the index fed and folded each lapse; box c70p1zcu4irup1zeh9u44). There, on box
+m9suprsykx6adctdfdz4f, `lists_match_single_reads` passes 198 of the 200 seeds (main 8ac7f5c1a6: 191; seeds 54, 76, 97,
+100, 107, 118, 121, 126 and 186 now pass) and fails 38 and 154, each by `door_holds` at the run's end: a judge's read of a
+wait's log on node 2 met a disk I/O error and that copy was never read again, the class scenarios/suite/RED.md holds for
+Sesh (commits storm seeds 30, 48, 50 and 116), which this scenario's new schedule moved those seeds onto. With the unread guard (v2-host/dst-suite-unread-guard 74d02e4fa2) merged
+on 3b6ce42536, seed 38 passes and 154 still fails by the same line; the guard alone passes 154 (box jr2g9q92qp15wc8crqkb1,
+23 Nov, owner-effect probes on a scratch build). Seed 154's Wait-lw-154-0 on node 2: restored at epoch 5 (step 25394),
+unloaded "deadline elapsed" (28855), a read of node 2's disk failed (29649), restored at epoch 6 (32817), the node
+stopped "lease expired" (35132), failed its start probe three times, and was lost with its disk (35685), with no lease or
+move of node 2 after that to the run's end (72048); node 4 holds the actor from epoch 7 (37368) to epoch 10. Node 2
+never unloaded the copy as "storage failed", so the guard keeps it: the lease-lapse class of commits storm 116, which
+needs-sesh asks of Sesh ("Unread rule, second class"), and the rule proposed there (a copy whose node stopped and whose
+actor another node then holds at a later epoch) clears it: Rita said yes (23 Nov), and v2-dst-suite landed it as
+bc22253f47. Resolved there: at 8b54221452 (this unit on main bc22253f47, box vz2tmrdq6qc0ij14pzggz, 23 Nov)
+`lists_match_single_reads` and `a_wait_answers_the_move_it_waits_for` pass all 200 seeds each, and both waiting plants
+come back to plants/ caught: S-READ-02/a-pass-feeds-nothing (seed 0, the list never catching up; by hand at 6f471ca59a
+it failed 12 of seeds 0-29 where the clean tree passed all 30) and S-WORK-04/a-read-past-its-position-is-not-held
+(seed 0, a wait that polls).
+
+scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
+scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)

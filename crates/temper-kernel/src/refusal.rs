@@ -52,6 +52,8 @@ pub enum InputProblem {
     NoServerValue,
     /// Its value is past this limit.
     PastALimit { resource: String },
+    /// An import's time is out of order with its others or after now (S-EVOLVE-05).
+    OutOfOrder,
 }
 
 /// What refused a move or a read.
@@ -216,6 +218,7 @@ impl InputProblem {
                 out.push(b'l');
                 put_text(resource, out)?;
             }
+            Self::OutOfOrder => out.push(b'o'),
         }
         Ok(())
     }
@@ -231,6 +234,7 @@ impl InputProblem {
             b'l' => Self::PastALimit {
                 resource: reader.text()?,
             },
+            b'o' => Self::OutOfOrder,
             _ => return Err(malformed("what was wrong with an input")),
         })
     }
@@ -244,6 +248,7 @@ impl InputProblem {
             Self::Repeated => String::from("it was given twice"),
             Self::NoServerValue => String::from("this move has no value for it"),
             Self::PastALimit { resource } => alloc::format!("its value is past the limit on {resource}"),
+            Self::OutOfOrder => String::from("an imported time is before the one it follows, or after now"),
         }
     }
 }
@@ -842,6 +847,7 @@ fn of_input(action: &Name, refused: &InputRefusal) -> TypedRefusal {
         InputRefusalReason::Limit(reached) => InputProblem::PastALimit {
             resource: String::from(reached.resource),
         },
+        InputRefusalReason::OutOfOrder => InputProblem::OutOfOrder,
     };
     by_a_declaration(
         RefusedBy::Input {

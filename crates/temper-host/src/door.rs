@@ -9,6 +9,7 @@
 //! what came, on an S3 bucket or on the simulator's, so what a node makes of the answer is one piece of code.
 
 use temper_api::shell::AskEnded;
+use temper_ir::values::Name;
 use temper_ir::views::{Shown, View};
 use temper_kernel::control::CONTROL_ACTOR;
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
@@ -106,12 +107,13 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         adopt_grants(io, grants, &ask).await;
     }
     let listed = io.has_files(actor).await;
+    let named = scope_names(&running);
     let on_board = |key: &[u8]| io.board_get(key);
     match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
         AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,
         AtTheDoor::Answered(reply) => AskEnded::Replied(reply),
         AtTheDoor::ListingFailed => {
-            tell_of(io, "door: a listing of an actor's files failed", actor);
+            tell_of(io, "door: a listing of an actor's files failed", &named);
             AskEnded::NeverRan
         }
         AtTheDoor::FailsAtItsStart(_) => {
@@ -123,20 +125,39 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
             AskEnded::HandlerFailed
         }
         AtTheDoor::Unreadable(_) => {
-            tell_of(io, "door: what an actor was asked reads as nothing it takes", actor);
+            tell_of(io, "door: what an actor was asked reads as nothing it takes", &named);
             AskEnded::HandlerFailed
         }
     }
 }
 
-/// Tells the node's telemetry this of the actor's app, as a view: its tenant and app, and no text of the ask (S-DOOR-09).
-fn tell_of<N: NodeIo>(io: &N, what: &'static str, actor: &str) {
-    let named = named_app(actor);
-    let fields: Vec<_> = named
+/// Tells the node's telemetry this of the actor, as a view: the tenant and app its scope names, and no text of the ask
+/// (S-DOOR-09).
+fn tell_of<N: NodeIo>(io: &N, what: &'static str, (tenant, app): &(Option<Name>, Option<Name>)) {
+    let fields: Vec<_> = tenant
         .iter()
-        .flat_map(|(tenant, app)| [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))])
+        .map(|tenant| ("tenant", Shown::Name(tenant)))
+        .chain(app.iter().map(|app| ("app", Shown::Name(app))))
         .collect();
     io.tell(&View { what, fields: &fields });
+}
+
+/// The tenant and app the door made of an actor's name, each a name as a view shows it: an app's actor names both, a
+/// tenant's platform log its tenant alone, and the cluster's log, in no tenant, neither.
+fn scope_names(running: &Result<RunningScope, InputError>) -> (Option<Name>, Option<Name>) {
+    match running {
+        Ok(RunningScope::Actor(actor)) => {
+            named_app(&actor.app().app_key_prefix()).map_or((None, None), |(tenant, app)| (Some(tenant), Some(app)))
+        }
+        Ok(RunningScope::PlatformLog(tenant)) => {
+            let prefix = tenant.tenant_key_prefix();
+            (
+                prefix.split('-').next().and_then(|tenant| Name::parse(tenant).ok()),
+                None,
+            )
+        }
+        Err(_) => (None, None),
+    }
 }
 
 /// What a node's shell asks before it answers a request (S-POLICY-04): each ask `NodeGrants::before_a_request` says,

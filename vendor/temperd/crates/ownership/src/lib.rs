@@ -129,11 +129,24 @@ pub enum GiveUpResult {
     Unknown,
 }
 
+/// A read of an actor's owner record that a claim may start from instead of reading it again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerRead {
+    /// No record exists.
+    Absent,
+}
+
 #[derive(Clone, Debug)]
 pub enum Event {
     Start,
     Timer,
-    Claim(String),
+    /// Claim an actor. `known` is a read of its owner record made elsewhere on this node, such as
+    /// Messaging's lookup, for the claim to start from; `None` reads the record first. The claim's
+    /// write is conditional either way, so a read gone stale conflicts and the claim reads again.
+    Claim {
+        actor: String,
+        known: Option<OwnerRead>,
+    },
     Restored {
         activation: Activation,
         txid: u64,
@@ -466,7 +479,7 @@ impl Ownership {
             Event::Start if self.mode == Mode::New => self.start(now),
             Event::Timer => self.timer(now),
             Event::Completed(id, result) => self.complete(now, id, result),
-            Event::Claim(actor) => self.claim(now, actor),
+            Event::Claim { actor, known } => self.claim(now, actor, known),
             Event::Restored { activation, txid } => {
                 if let Some(a) = self.held_mut(&activation)
                     && !a.restored
@@ -533,7 +546,7 @@ impl Ownership {
         }
         std::mem::take(&mut self.out)
     }
-    fn claim(&mut self, now: Now, actor: String) {
+    fn claim(&mut self, now: Now, actor: String, known: Option<OwnerRead>) {
         if self.stops_at_expiry(now) {
             self.hit(Probe::LeaseExpiredAtClaim);
             self.stop("lease expired");
@@ -546,11 +559,17 @@ impl Ownership {
             });
         } else if !self.actors.contains_key(&actor) {
             self.actors.insert(actor.clone(), Slot::Claiming);
-            self.send(
-                now,
-                Operation::get(owner_key(&actor)),
-                Pending::OwnerRead(actor),
-            );
+            match known {
+                // What `owner_read` (actor.rs) does with a read that found no record.
+                Some(OwnerRead::Absent) => {
+                    self.propose_owner(now, actor, 0, store::Condition::Absent);
+                }
+                None => self.send(
+                    now,
+                    Operation::get(owner_key(&actor)),
+                    Pending::OwnerRead(actor),
+                ),
+            }
         }
     }
     fn held_mut(&mut self, a: &Activation) -> Option<&mut Actor> {

@@ -1581,6 +1581,7 @@ pub struct World<'a> {
     connections_cut: Option<((u64, u64), u64)>,
     grants_heard: &'a [GrantsHeard],
     doors_answered: &'a [DoorAnswered],
+    doors_listed: &'a [DoorListed],
 }
 
 /// A request a node's door answered itself, with no run of its actor (`temper_host::door::at_the_door`'s `Answered`):
@@ -1592,6 +1593,17 @@ pub struct DoorAnswered {
     pub node: u64,
     pub life: u64,
     pub mono_ms: u64,
+    pub transition: usize,
+}
+
+/// A listing a node's door made of an actor's files before it decided a request (`Node::has_files`, which lists no
+/// actor its life has seen a file of): which life of which node, of which actor by its runtime name, and at which
+/// transition it was asked. An observer counts the bucket trips a request's door paid.
+#[derive(Clone, Debug)]
+pub struct DoorListed {
+    pub node: u64,
+    pub life: u64,
+    pub actor: String,
     pub transition: usize,
 }
 
@@ -1624,6 +1636,11 @@ impl World<'_> {
     #[must_use]
     pub const fn doors_answered(&self) -> &[DoorAnswered] {
         self.doors_answered
+    }
+    /// Each listing a node's door made of an actor's files, in the order asked ([`DoorListed`]).
+    #[must_use]
+    pub const fn doors_listed(&self) -> &[DoorListed] {
+        self.doors_listed
     }
     /// Whether each node keeps a vault, as a node does that its program was told of one (`Options::vault`).
     #[must_use]
@@ -2230,6 +2247,8 @@ pub struct Sim<M: MakesMachine> {
     grants_heard: Vec<GrantsHeard>,
     /// Each request a node's door answered itself, with no run of its actor, for an observer (`World::doors_answered`).
     doors_answered: Vec<DoorAnswered>,
+    /// Each listing a node's door made of an actor's files, for an observer (`World::doors_listed`).
+    doors_listed: Vec<DoorListed>,
     /// The commits each node has heard are confirmed since its grants' following last looked, by actor: one of a control
     /// actor it follows is asked of again (`temper_host::grants::NodeGrants::on_commit`), as serve's `hear_grants` asks.
     grants_commits: Vec<(u64, String)>,
@@ -2681,6 +2700,7 @@ impl<M: MakesMachine> Sim<M> {
             door_grant_replies: BTreeMap::new(),
             grants_heard: vec![],
             doors_answered: vec![],
+            doors_listed: vec![],
             found: BTreeMap::new(),
             modules_store: None,
             kinds_on: vec![],
@@ -3479,6 +3499,12 @@ impl<M: MakesMachine> Sim<M> {
         self.door_asks += 1;
         let sequence = self.door_asks;
         let actor = actor.to_owned();
+        self.doors_listed.push(DoorListed {
+            node,
+            life: self.cluster.boots(node),
+            actor: actor.clone(),
+            transition: self.cluster.transitions(),
+        });
         self.take(Step::ListFiles { node, sequence, actor }, scenario)?;
         let id = IoId::Door(RequestId { process, sequence });
         let mut drop_one = std::mem::take(&mut self.drop_a_doors_next_ask);
@@ -4230,6 +4256,7 @@ impl<M: MakesMachine> Sim<M> {
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,
+            doors_listed: &self.doors_listed,
         }
     }
 
@@ -5701,6 +5728,11 @@ impl<M: MakesMachine> Sim<M> {
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
             self.trace.absorb(output);
+            // A commit its node confirmed is a file that node knows of, whether or not its program runs yet, as a
+            // production node's events thread marks it (`Node::start`'s `hear_events`).
+            if let (_, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output {
+                self.listed_on(activation.holder, &activation.actor, true);
+            }
             // A node hears the commits it confirms only once its program has begun to run off its handlers, as a
             // production node's does after its start: one confirmed before then is told to no one.
             if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output
@@ -6127,6 +6159,7 @@ impl<M: MakesMachine> Sim<M> {
             connections_cut: self.cut_now(),
             grants_heard: &self.grants_heard,
             doors_answered: &self.doors_answered,
+            doors_listed: &self.doors_listed,
         };
         // The library judges every event of every run, a damaged disk's included: it reads no rows from a node
         // whose disk was damaged, and the rest of what that node and every other does is held to every property.

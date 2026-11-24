@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::Action;
+use temper_ir::kinds::action::{Action, ImportedTime};
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{Record, STAMP_NAMES, Stamp};
@@ -1446,6 +1446,10 @@ impl ValueSide for OnSortedTerms<'_> {
                 self.given(&name, &[], &declared.ty, DepthLeft::of(RECURSION))
             }
         }
+    }
+
+    fn imported(&mut self, which: ImportedTime) -> Step<Term> {
+        self.input(&which.input())
     }
 
     fn now(&mut self) -> Step<Term> {
