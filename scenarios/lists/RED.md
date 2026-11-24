@@ -169,3 +169,7 @@ it failed 12 of seeds 0-29 where the clean tree passed all 30) and S-WORK-04/a-r
 scenario=lists_match_single_reads seed=38 commit=6f471ca59a owner=v2-index2 assertion=transition 315244: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-38-6 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
 scenario=lists_match_single_reads seed=154 commit=6f471ca59a owner=v2-index2 assertion=transition 72048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-afa17baaed1e118a5fd67fec683635861-Wait-lw-154-0 on node 2: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
+scenario=an_index_of_an_app_started_with_is_heard_with_no_pointer seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=a node started with t00000000000000000000000000000001-a00000000000000000000000000000001- and no pointer serves []
+
+scenario=a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=the board's adopting its app's pointer left the work asleep, its index's take-up kept

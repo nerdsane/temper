@@ -23,6 +23,7 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::views::{Shown, View};
+use temper_kernel::Row;
 use temper_kernel::commit::index::{
     INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, is_index_actor, pass_feed_of, rows_ask,
 };
@@ -858,9 +859,39 @@ impl TakenUp {
             .collect()
     }
 
+    /// These indexes' apps are served here now, as a pointer this node's board adopted says: a take-up kept for one of
+    /// them wakes the work off its handlers, so its pass starts with the adoption and not with whatever work comes
+    /// next (review rv-b6ae8fde55).
+    pub fn now_served(&self, served: &[ScopeHandle<ActorScope>]) {
+        let waker = {
+            let (taken, waker) = &*self.locked();
+            served
+                .iter()
+                .any(|index| taken.get(index).is_some())
+                .then(|| waker.clone())
+                .flatten()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
     fn locked(&self) -> MutexGuard<'_, (ScopedMap<TakenUnder>, Option<Waker>)> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The apps this node serves, by key prefix: each its board has a pointer for (`crate::status::served_on_board`), and
+/// each it was started with and holds from its start (`started_with`), which no pointer need name, as serve's `--app`
+/// with no `--stores` (review rv-b6ae8fde55).
+pub fn apps_served_here(board: &[Row], started_with: &[String]) -> Vec<String> {
+    let mut served: Vec<String> = started_with.to_vec();
+    for app in crate::status::served_on_board(board) {
+        if !served.contains(&app.actors) {
+            served.push(app.actors);
+        }
+    }
+    served
 }
 
 /// The name the runtime holds an app's index under, by the app's key prefix.

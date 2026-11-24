@@ -33,21 +33,41 @@ mod taken_up;
 #[path = "../../../scenarios/timers/mod.rs"]
 mod timers;
 
-/// A scenario's ending: its trace hash, and what failed if something did.
+/// A scenario's ending: its trace hash, and what failed if something did. Its trace is never empty: an ending whose run
+/// kept no trace of its own, as one that fails before its simulation starts or runs none, has the hash of what it says
+/// ([`trace_of`]), since a seed's line is `<scenario> seed <n> trace <hash>` and the comparison of a push's seeds with
+/// its base's drops a line with no hash, failed or not (review rv-b6ae8fde55).
 pub struct Ending {
     pub trace: String,
     pub failed: Option<String>,
 }
 impl Ending {
     pub fn passed(trace: String) -> Self {
-        Self { trace, failed: None }
-    }
-    pub fn failed(trace: String, message: impl Into<String>) -> Self {
         Self {
-            trace,
-            failed: Some(message.into()),
+            trace: or_the_hash_of(trace, ""),
+            failed: None,
         }
     }
+    pub fn failed(trace: String, message: impl Into<String>) -> Self {
+        let message = message.into();
+        Self {
+            trace: or_the_hash_of(trace, &message),
+            failed: Some(message),
+        }
+    }
+}
+
+/// A trace hash of this text, the same on every run and machine: 64-bit FNV-1a, in 16 hex digits as a simulation's.
+pub fn trace_of(text: &str) -> String {
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
+}
+
+/// This trace, or the hash of what the ending says when the run kept none.
+fn or_the_hash_of(trace: String, said: &str) -> String {
+    if trace.is_empty() { trace_of(said) } else { trace }
 }
 
 /// One runnable scenario.
