@@ -210,9 +210,17 @@ pub(crate) fn params_digest(set: &Name, record: &OpaqueId, input: &[(String, Val
     Ok(sha256(&fed).0.to_vec())
 }
 
-/// A request's digest: its set, its record and its params, as [`params_digest`] takes them. Only a request has one.
+/// A request's digest: its set, its record and its params, as [`params_digest`] takes them, and an upload's stored bytes,
+/// so that other bytes under its key are another request, a conflict (S-READ-08). Only a request has one.
 pub(crate) fn move_digest(request: &MoveRequest) -> Result<Vec<u8>, MachineError> {
-    params_digest(&request.set, &request.record, &request.input)
+    let params = params_digest(&request.set, &request.record, &request.input)?;
+    let Some(blob) = &request.stored_bytes else {
+        return Ok(params);
+    };
+    let mut fed = alloc::vec![b'u'];
+    put_bytes(&params, &mut fed)?;
+    write(&Value::Blob(blob.clone()), &mut fed)?;
+    Ok(sha256(&fed).0.to_vec())
 }
 
 /// What a repeat is compared by: the action, the digest of the params and the principal.

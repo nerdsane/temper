@@ -733,6 +733,7 @@ fn the_minted_ids_delivered(table: &TransitionTable, another: &TransitionTable) 
         key: format!("the caller's key for {record}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     };
     let mut desks = Rows::default();
     let mut desk = under_the_door(table.clone(), serving.clone());

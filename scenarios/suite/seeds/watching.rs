@@ -200,7 +200,7 @@ impl Watching {
         let server = ServerValues {
             principal: request.principal.clone(),
             commit_time: now.clone(),
-            stored_bytes: None,
+            stored_bytes: request.stored_bytes.clone(),
         };
         let input = declared
             .input
@@ -689,6 +689,7 @@ fn fire_behind(app: &App, commit: &CommitRecord, fold: &Fold) -> Result<MoveRequ
         key: String::new(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     })
 }
 

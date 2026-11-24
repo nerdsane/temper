@@ -866,6 +866,7 @@ fn request_of(table: &TransitionTable, breach: &Breach, keys: &[(&str, Value)], 
         key: key.to_string(),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     }
 }
 
@@ -1172,6 +1173,7 @@ fn moves_in_a_row(table: &TransitionTable, cause: Cause, broken: &mut Vec<String
             key: format!("{A_KEY} {index}"),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         };
         let this_cause = if reaches(cause, &held) { cause } else { Cause::Request };
         let (reply, position) = deliver(&mut machines, table, &request, this_cause, &mut rows)?;
@@ -1525,6 +1527,7 @@ fn a_view_reaches_no_commit_row(broken: &mut Vec<String>) {
         key: A_KEY.to_string(),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     };
     let table = TransitionTable::new(accounts());
     match deliver(&mut machines(&table), &table, &open, Cause::Request, &mut rows) {

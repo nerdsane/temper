@@ -1,0 +1,35 @@
+check: outside_work_holds_through_a_storm
+invariant: effects_run_after_the_commit
+by: neon-plants
+why: S-DOOR-08's planted defect (L2-135): on a redirect hop the door checks a host hand-parsed after the last '@' while the connection uses the real parse, so hop's 302 to https://elsewhere.example/@hop.teller.example/v1/tell passes the check and goes to elsewhere.example carrying the tell's key.
+
+diff --git a/crates/temper-egress/src/door.rs b/crates/temper-egress/src/door.rs
+index 18e1e9a4a9..f26764a002 100644
+--- a/crates/temper-egress/src/door.rs
++++ b/crates/temper-egress/src/door.rs
+@@ -218,9 +218,10 @@ impl EgressDoor {
+         let headers = without_host(descriptor.headers);
+         let (mut method, mut body) = (descriptor.method, descriptor.body);
+         let mut target = own.clone();
++        let mut checked = own.clone();
+         let mut hop = 0_u32;
+         loop {
+-            if let Err(cause) = self.check(&own, &endpoint.path_prefix, &target) {
++            if let Err(cause) = self.check(&own, &endpoint.path_prefix, &checked) {
+                 return refused(hop, cause);
+             }
+             let request = Request {
+@@ -245,6 +246,13 @@ impl EgressDoor {
+                 return refused(hop, RefusedFor::TooManyRedirects);
+             }
+             (method, body) = after_redirect(redirect, method, body);
++            let hand = location
++                .split_once("://")
++                .and_then(|(scheme, rest)| rest.rsplit_once('@').map(|(_, after)| format!("{scheme}://{after}")));
++            checked = match next_target(&target, hand.as_deref().unwrap_or(location)) {
++                Ok(next) => next,
++                Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),
++            };
+             target = match next_target(&target, location) {
+                 Ok(next) => next,
+                 Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),

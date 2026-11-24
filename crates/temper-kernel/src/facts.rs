@@ -387,6 +387,15 @@ pub(crate) enum RefusedWhy {
     DoesNotAdmit,
 }
 
+/// How an admission ended, in the kernel's own words: its bundle admitted, its version held back for the app's approver
+/// (S-EVOLVE-06), which admitted its bundle, or refused, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Ended {
+    Admitted,
+    Held,
+    Refused(RefusedWhy),
+}
+
 impl RefusedWhy {
     pub(crate) fn text(self) -> String {
         String::from(match self {
@@ -546,11 +555,10 @@ pub(crate) enum Fact {
         holder_epoch: u64,
         source: Option<PinnedSource>,
     },
-    /// The end of the admission of the proposal at this position: refused, and why, or whether its version is held back
-    /// for the approver (S-EVOLVE-06), which admitted its bundle if it is not.
+    /// The end of the admission of the proposal at this position.
     AdmissionEnded {
         proposal: u64,
-        ended: Result<bool, RefusedWhy>,
+        ended: Ended,
     },
     Pointer {
         bundle: BundleHash,
@@ -695,9 +703,9 @@ impl Fact {
                 PROPOSAL,
                 id_of_position(*proposal)?,
                 match ended {
-                    Err(why) => fields_of([(REFUSED_WHY, Value::Text(why.text().into()))])?,
-                    Ok(false) => fields_of([(ADMITTED, Value::Bool(true))])?,
-                    Ok(true) => fields_of([(HELD, Value::Bool(true))])?,
+                    Ended::Refused(why) => fields_of([(REFUSED_WHY, Value::Text(why.text().into()))])?,
+                    Ended::Admitted => fields_of([(ADMITTED, Value::Bool(true))])?,
+                    Ended::Held => fields_of([(HELD, Value::Bool(true))])?,
                 },
             ),
             Self::Pointer { bundle, parent } => (

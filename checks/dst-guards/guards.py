@@ -89,6 +89,7 @@ SEAMS = {
     "temper_io::listen::Turns": "how the listener's work takes its turns, which the run's scheduler gives it",
     "temper_host::program::ProgramSeam": "a node's program's I/O and threads as it starts: its clock, listings, asks, waits, and its long-running parts begun",
     "temper_api::shell::ShellsNode": "what a node's shell meets of its node while it answers one request: its clock, a nonce, waits, asks through its door and past it, its vault, the verdicts admission wrote",
+    "temper_api::FindsBundles": "where a node's store holds the verdict records admission wrote on a bundle, which the API reads a bundle deployed since the node started from; which verdict serves and the app it holds are temper_api's",
     "temperd_execution::facts::NodeReads": "what a node's pointer turn reads of its own node: its clock, what its execution holds, and its store's answer to a read; the rules over them are temperd_execution::facts'",
 }
 # Traits `copies` counts as production's although production implements them only over a type parameter (see copies()).
@@ -173,7 +174,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A version held for its app's approver (task t-v2-approver-move,
                                                 # focus-temper-v2, Forum a Forum post, 22 November).
                                                 ("scenarios/lists/approver.rs",
-                                                 "a_held_version_waits_for_its_approver")},
+                                                 "a_held_version_waits_for_its_approver"),
+                                                # A file read back as it went in, its uploads under the faults (task
+                                                # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
+                                                ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

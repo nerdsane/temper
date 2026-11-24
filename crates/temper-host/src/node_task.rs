@@ -423,9 +423,11 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     }
 }
 
-/// The tenant and the app of an app's key prefix (`t<tenant>-a<app>-`), each a name as a view shows it.
-fn named_app(prefix: &str) -> Option<(Name, Name)> {
-    let (tenant, app) = prefix.strip_suffix('-')?.split_once('-')?;
+/// The tenant and the app of a key that starts with an app's prefix (`t<tenant>-a<app>-`), an actor's key too, each a
+/// name as a view shows it.
+pub(crate) fn named_app(key: &str) -> Option<(Name, Name)> {
+    let mut parts = key.split('-');
+    let (tenant, app) = (parts.next()?, parts.next()?);
     Some((Name::parse(tenant).ok()?, Name::parse(app).ok()?))
 }
 

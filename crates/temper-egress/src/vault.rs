@@ -174,6 +174,24 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         }
     }
 
+    /// Puts a file's bytes on the store under this name, unless it holds that name already: a file's name ends with
+    /// the hash of its bytes, so what it holds there is these bytes (S-READ-08).
+    pub async fn put_file(&self, object: &str, bytes: &[u8]) -> Result<(), VaultFailed> {
+        let target = self.target(object)?;
+        let reply = self
+            .send(Method::Put, &target, &[("if-none-match", "*")], bytes)
+            .await?;
+        match store_said(reply.status) {
+            StoreSaid::Did | StoreSaid::HoldsItAlready => Ok(()),
+            StoreSaid::HoldsNothing | StoreSaid::Other => Err(misread("a store's answer")),
+        }
+    }
+
+    /// The bytes the store holds under this file's name, if any.
+    pub async fn file(&self, object: &str) -> Result<Option<Vec<u8>>, VaultFailed> {
+        self.get(object).await
+    }
+
     /// The data key this vault key's value is sealed under, its app's, as what the store holds of it opens under this
     /// cluster's wrapper. A key that is gone opens nothing.
     async fn data_key(&self, key: &VaultKey) -> Result<KeyMaterial, VaultFailed> {

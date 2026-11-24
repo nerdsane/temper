@@ -125,10 +125,6 @@ impl NodeIo for CallIo {
         work
     }
 
-    fn say(&self, said: &str) {
-        said.clone_into(&mut self.desk().said);
-    }
-
     /// A call's door tells nothing of a node's own work, so a view kept here is the last, as the last thing said is.
     fn tell(&self, view: &View<'_>) {
         self.desk().said = view.to_string();

@@ -12,6 +12,8 @@
 # none is ever admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the
 # first, proposed while the second is served, and one admitted as a first version,
 # naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
+# A version that changes an action is not additive, so admission holds it for the app's approver, its verdict naming
+# the action, and its deploy waits there, `held_for_approval`, while the app serves the version before it (S-EVOLVE-06).
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # It is a script, not agents using a live v2 as users, which is what SPEC's route for S-EVOLVE-13 and S-VERIFY-01,
@@ -108,7 +110,7 @@ case "$told" in
 "admission: refused "*) ;;
 *) wrong "admission did not refuse a version whose stored note would strand: ${told:0:300}" ;;
 esac
-for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note" "this version is not additive: the action write changes"; do
+for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note"; do
     grep -qF -- "$words" <<<"$told" || wrong "the stranding version's refusal does not say \"$words\": ${told:0:400}"
 done
 refused=$(answer_to "$deploys" 3)
@@ -172,6 +174,27 @@ case "$(answer_to "$deploys" 8)" in
 esac
 grep -qxF "\$ the status after the version compared with nothing names ${second_hash:-none}" "$printed" ||
     wrong "after the version compared with nothing was refused, the app does not serve the additive version"
+
+# A version that changes an action: not additive, so held for the app's approver, naming the action; it waits there.
+told=$(admission_of notes-rewritten.input)
+held_hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\): .*/\1/p' <<<"$told")
+held_verdict=$(find "$work/run/stores" -path "*/${held_hash:-none}/*.verdict" | head -n 1)
+if [ -z "$held_hash" ]; then
+    wrong "admission did not take a version that changes an action as one to hold: ${told:0:300}"
+elif [ -z "$held_verdict" ]; then
+    wrong "admission wrote no verdict on the version it held"
+else
+    for words in "this version is not additive: the action write changes" "held for the app's approver"; do
+        grep -qF -- "$words" "$held_verdict" ||
+            wrong "the held version's verdict does not say \"$words\": $(grep -F 'compared with the version' "$held_verdict" | head -n 1 | cut -c1-400)"
+    done
+fi
+case "$(answer_to "$deploys" 9)" in
+*'"code":"held_for_approval"'*) ;;
+*) wrong "a version that is not additive was not held for the app's approver at its route: $(answer_to "$deploys" 9 | cut -c1-300)" ;;
+esac
+grep -qxF "\$ the status after the held version names ${second_hash:-none}" "$printed" ||
+    wrong "while the version that changes an action waits for its approver, the app does not serve the additive version"
 
 if [ "$broken" = 0 ]; then
     echo "serve-evolves: ok"

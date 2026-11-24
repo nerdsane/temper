@@ -1097,8 +1097,129 @@ const WAITS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The filer's moves: a doc's, and a note's.
+const ATTACH: &[&str] = &["attach"];
+const KEEP: &[&str] = &["keep"];
+/// The filer's two statements of moves, in `scenarios/suite/apps/filer.qnt`'s module `filer` (its second and fourth are
+/// of reads, which no move is).
+const FILER_ATTACH: &str = "filer's first statement: Permit CallerPerson MovesOf Doc [attach] when Always";
+const FILER_KEEP: &str = "filer's third statement: Permit CallerPerson MovesOf Note [keep] when Always";
+
+/// The filer (`scenarios/suite/apps/filer.qnt`): each record's one move is its upload.
+const FILER: Table = Table {
+    name: "filer",
+    loaded: apps::filer,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: ATTACH,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FILER_ATTACH,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: ATTACH,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: ATTACH,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: ATTACH,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: ATTACH,
+            record: "Doc",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: FILER_KEEP,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: KEEP,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: ATTACH,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: KEEP,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+    ],
+    guards: &[],
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 8] = [&COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER];
+const TABLES: [&Table; 9] = [
+    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER,
+];
 
 /// A table, with the bundle the storm loads it as.
 struct Bundle {

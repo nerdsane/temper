@@ -147,6 +147,7 @@ impl Cluster {
             key: format!("moves-by-type-{}", self.keys),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         };
         let asked = move_request.to_bytes().map_err(|why| format!("{whole}: {why:?}"))?;
         let body = AskedOfASet { set: set.clone(), asked }

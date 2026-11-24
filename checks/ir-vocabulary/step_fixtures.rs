@@ -1063,6 +1063,7 @@ fn request(set: &str, action: &str, keys: &[(&str, Value)]) -> MoveRequest {
         key: format!("{action} {keys:?}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     }
 }
 

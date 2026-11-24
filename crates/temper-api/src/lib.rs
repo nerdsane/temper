@@ -15,19 +15,22 @@ mod status;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use temper_ir::encoding::write_u64;
-use temper_ir::hash::{bundle_hash, sha256};
+use temper_ir::encoding::{from_ir_bytes, write_u64};
+use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
-use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
 use temper_ir::kinds::principal::Principal;
+use temper_ir::kinds::record::Field;
+use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
     Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
     REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
 };
+use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::scope::{ActorId, AppId, TenantId};
-use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
-use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
+use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
+use temper_kernel::admitted::serving_verdict;
 use temper_kernel::asked::{AskedAnswer, AskedMove};
 use temper_kernel::asks::Asks;
 use temper_kernel::caller::{
@@ -67,8 +70,8 @@ use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
 use crate::query::{CHECK_ONLY, EXPAND, IndexAsk, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
-    Status, answer, by_policy, document, failed, of_caller, of_control, of_move, of_platform, refused, refused_for,
-    refused_naming, refused_past, telling, unavailable,
+    Status, answer, by_policy, document, failed, file as file_answer, of_caller, of_control, of_move, of_platform,
+    refused, refused_for, refused_naming, refused_past, telling, unavailable,
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
@@ -212,7 +215,24 @@ impl Asking {
 pub enum Turn {
     Ask(Asking),
     Admit(Admitting),
+    /// A file's bytes, for the node to put on the store under this name before the move that names them (S-READ-08).
+    Store(Storing),
+    /// A file a read was let through to, for the node to read off the store under this name (S-READ-08).
+    Fetch(Fetching),
     Done(ApiAnswer),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Storing {
+    pub object: String,
+    pub bytes: Vec<u8>,
+    writing: Box<Writing>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fetching {
+    pub object: String,
+    file: Box<FileRead>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,7 +291,7 @@ enum Job {
         request: Vec<(String, Value)>,
         set: Name,
         record: String,
-        action: Name,
+        action: MoveOf,
         key: String,
         conditions: Conditions,
         made: bool,
@@ -293,6 +313,8 @@ enum Job {
         pinned: Option<String>,
         least: Option<u64>,
         page: Option<PageAsked>,
+        /// It asks for the record's file, not its fields (S-READ-08).
+        file: bool,
     },
     Status(Box<StatusAsked>),
     AppStatus(Box<StatusAsked>),
@@ -517,6 +539,11 @@ enum At {
         served: MoveServed,
         code: &'static str,
     },
+    UploadDecided {
+        writing: Box<Writing>,
+        bytes: Vec<u8>,
+        object: String,
+    },
     AppToServe {
         serving: Box<Serving>,
     },
@@ -573,6 +600,35 @@ struct MoveServed {
     made: Option<String>,
 }
 
+/// What a move's path asks: the action it names, or a blob field's upload, these bytes, whose action is the one of its
+/// record type that takes stored bytes, as the version serving it declares (S-READ-08).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MoveOf {
+    Action(Name),
+    Upload(Vec<u8>),
+}
+
+/// A move's write, as its route starts it on the record's actor once all it waits on is done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Writing {
+    bare: String,
+    asked: Conditional,
+    actors: String,
+    actor: String,
+    served: MoveServed,
+}
+
+/// A read of a file the door let through: the bytes its record names, and the names they may stand under on the store,
+/// the one they are moved to first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileRead {
+    blob: Blob,
+    names: Vec<String>,
+    bundle: String,
+    /// The position of the read that let it through, its answer's ETag, which an upload's If-Match names.
+    position: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Serving {
     principal: Principal,
@@ -609,6 +665,7 @@ struct Reading {
     pinned: Option<String>,
     least: Option<u64>,
     page: Option<PageAsked>,
+    file: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -617,6 +674,8 @@ struct ReadAsked {
     set: Name,
     select: Vec<String>,
     least: Option<u64>,
+    /// It asks for the record's file, which its actor's read lets through only if it lets its blob field through.
+    file: bool,
     /// The read's request, which a read held past its least position asks again once its actor moves (S-WORK-04).
     body: Vec<u8>,
     /// When a held read stops waiting, on the node's clock, once it has been held.
@@ -652,7 +711,7 @@ struct Moving {
     request: Vec<(String, Value)>,
     set: Name,
     record: String,
-    action: Name,
+    action: MoveOf,
     key: String,
     conditions: Conditions,
     made: bool,
@@ -765,6 +824,16 @@ fn position_in(text: &str) -> Option<u64> {
         .ok()
 }
 
+/// The position a read waits for its record's actor to reach (`x-temper-min-position`), if its caller names one.
+fn least_of(request: &ApiRequest) -> Result<Option<u64>, ApiAnswer> {
+    one_header(request, MIN_POSITION_HEADER)?
+        .map(|text| {
+            position_in(text)
+                .ok_or_else(|| refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER))
+        })
+        .transpose()
+}
+
 fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
     let if_match = one_header(request, IF_MATCH_HEADER)?
         .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
@@ -819,6 +888,65 @@ fn source_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
         return Err(refused_naming(Status::Malformed, MALFORMED_SOURCE, SOURCE_HEADER));
     }
     Ok(Some(source.to_owned()))
+}
+
+/// Where a file's bytes stand on the store: unnamed, as an upload puts them, and named, once the move that names them
+/// has committed (S-READ-08).
+const UNNAMED: &str = "up";
+const NAMED: &str = "named";
+
+/// A file's name on the store: under its app's prefix, the actors' (kernel ids only, of fixed width and ending in `-`, so
+/// that no app's is the start of another's: S-TENANT-09), where it stands, its record's actor and the hash of its bytes.
+/// One listing of `files/<prefix>` finds every byte of an app.
+fn file_object(actors: &str, under: &str, bare: &str, blob: &Blob) -> String {
+    format!("files/{actors}/{under}/{bare}/{}", hex_of(&blob.hash))
+}
+
+/// The one action of this record type that takes stored bytes, which its upload route runs, and its file's size budget:
+/// the one its blob field declares, or else a request body's, which bounds every budget while the shell reads a whole
+/// request into memory (C-04).
+fn upload_of(app: &App, set: &Name) -> Option<(Name, Bytes)> {
+    let field = &file_field(app, set)?.name;
+    let stored = |key: &InputKey| key.source == InputSource::Server(ServerSource::StoredBytes);
+    let mut takes = app
+        .actions
+        .iter()
+        .filter(|one| one.record == *set && one.input.keys.iter().any(stored));
+    let (Some(action), None) = (takes.next(), takes.next()) else {
+        return None;
+    };
+    let declared = app.limits.iter().find_map(|limit| {
+        if let BundleLimit::BlobSize {
+            record,
+            field: named,
+            size,
+        } = limit
+            && record == set
+            && named == field
+        {
+            Some(*size)
+        } else {
+            None
+        }
+    });
+    Some((action.name.clone(), declared.unwrap_or(REQUEST_BODY.value())))
+}
+
+/// The one blob field of this record type, which its `$value` reads.
+pub(crate) fn file_field<'a>(app: &'a App, set: &Name) -> Option<&'a Field> {
+    let record = app.records.iter().find(|one| one.name == *set)?;
+    let mut blobs = record.fields.iter().filter(|field| field.ty == Type::Blob);
+    let (Some(one), None) = (blobs.next(), blobs.next()) else {
+        return None;
+    };
+    Some(one)
+}
+
+/// A personal file, which neither `$value` route serves yet: nothing seals a file under its user's key (S-LOG-08).
+fn personal_file(app: &App, set: &Name, bundle: &str) -> Option<Turn> {
+    let personal = file_field(app, set)?.personal_to.is_some();
+    let not_yet = refused_naming(Status::Unavailable, "not_served_yet", "a personal file");
+    personal.then(|| done(under_bundle(not_yet, bundle)))
 }
 
 fn under_bundle(mut served: ApiAnswer, bundle: &str) -> ApiAnswer {
@@ -1156,8 +1284,11 @@ struct Held {
     verdict: Option<VerdictRecord>,
 }
 
+/// Where a node's store holds what admission wrote on a bundle: its verdict records, which the API reads a bundle's
+/// description from for an app deployed since the node started. It does I/O only; which verdict serves, and the app it
+/// holds, are the API's (`held_of`).
 pub trait FindsBundles: Send + Sync {
-    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)>;
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord>;
 }
 
 pub struct Api {
@@ -1183,8 +1314,13 @@ impl Api {
         if let Some(held) = self.held.get(bundle) {
             return Some(Cow::Borrowed(held));
         }
-        let (app, verdict) = self.finds.as_ref()?.found(actors, bundle)?;
-        Some(Cow::Owned(Held { app, verdict }))
+        let records = self.finds.as_ref()?.verdicts(actors, bundle);
+        let verdict = serving_verdict(bundle, &THIS_RELEASE, records)?;
+        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
+        Some(Cow::Owned(Held {
+            app,
+            verdict: Some(verdict),
+        }))
     }
 
     pub fn hold(&mut self, bundle: &str, app: App, verdict: Option<VerdictRecord>) {
@@ -1294,13 +1430,7 @@ impl Api {
                 options.only(&[SELECT, EXPAND])?;
                 let ask = ListAsk::of(options)?;
                 let pinned = pin_of(request)?;
-                let least = one_header(request, MIN_POSITION_HEADER)?
-                    .map(|text| {
-                        position_in(text).ok_or_else(|| {
-                            refused_naming(Status::Malformed, "malformed_min_position", MIN_POSITION_HEADER)
-                        })
-                    })
-                    .transpose()?;
+                let least = least_of(request)?;
                 Ok(Read::Job(Job::Read {
                     app,
                     actor,
@@ -1310,6 +1440,27 @@ impl Api {
                     pinned,
                     least,
                     page: None,
+                    file: false,
+                }))
+            }
+            Route::FileOf {
+                app,
+                set,
+                record,
+                actor,
+            } => {
+                body_empty()?;
+                options.none()?;
+                Ok(Read::Job(Job::Read {
+                    app,
+                    actor,
+                    set,
+                    record,
+                    ask: ListAsk::default(),
+                    pinned: pin_of(request)?,
+                    least: least_of(request)?,
+                    page: None,
+                    file: true,
                 }))
             }
             Route::History {
@@ -1330,6 +1481,7 @@ impl Api {
                     pinned,
                     least: None,
                     page,
+                    file: false,
                 }))
             }
             Route::Commits { app, actor } => {
@@ -1436,6 +1588,7 @@ impl Api {
             | Route::WriteVaultKey { .. }
             | Route::ChangeGrant { .. }
             | Route::Move { .. }
+            | Route::Upload { .. }
             | Route::Create { .. }) => {
                 options.none()?;
                 Ok(Read::Write(write))
@@ -1539,7 +1692,23 @@ impl Api {
                 request: input_of(body)?,
                 set,
                 record,
-                action,
+                action: MoveOf::Action(action),
+                key,
+                conditions,
+                made: false,
+            },
+            Route::Upload {
+                app,
+                set,
+                record,
+                actor,
+            } => Job::Move {
+                app,
+                actor,
+                request: Vec::new(),
+                set,
+                record,
+                action: MoveOf::Upload(body.to_vec()),
                 key,
                 conditions,
                 made: false,
@@ -1557,6 +1726,7 @@ impl Api {
             | Route::List { .. }
             | Route::Events { .. }
             | Route::Read { .. }
+            | Route::FileOf { .. }
             | Route::History { .. }
             | Route::Commits { .. }
             | Route::NotServedYet { .. }
@@ -1630,7 +1800,7 @@ impl Api {
                     request,
                     set,
                     record,
-                    action,
+                    action: MoveOf::Action(action),
                     key,
                     conditions,
                     made: true,
@@ -1934,6 +2104,7 @@ impl Api {
                 pinned,
                 least,
                 page,
+                file,
             } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1947,6 +2118,7 @@ impl Api {
                     pinned,
                     least,
                     page,
+                    file,
                 };
                 let at = At::AppToRead {
                     reading: Box::new(reading),
@@ -2079,6 +2251,7 @@ impl Api {
             At::HolderInTenant { asked, log } => self.heard_holder_in_tenant(platform_reply(reply), asked, log),
             At::GrantChanged => Self::heard_grant_change(control_reply(reply), control_head(reply).as_ref()),
             At::UnlessARepeat { actor, served, code } => Self::heard_if_repeat(ended, &actor, &served, code),
+            At::UploadDecided { writing, bytes, object } => Self::heard_upload_decided(ended, writing, bytes, object),
             At::AppToRead { reading } => {
                 Self::ask_pointer_of_app(platform_reply(reply), |actors| At::PointerOfRead { reading, actors })
             }
@@ -2726,14 +2899,14 @@ impl Api {
         }
     }
 
-    fn refused_by_version(&self, actors: &str, bundle: &str, moving: &Moving) -> Option<&'static str> {
+    fn refused_by_version(&self, actors: &str, bundle: &str, (set, action): (&Name, &Name)) -> Option<&'static str> {
         let held = self.held_of(actors, bundle)?;
         let app = &held.app;
-        if app.action(&moving.set, &moving.action).is_none() {
-            let elsewhere = app.actions.iter().any(|one| one.name == moving.action);
+        if app.action(set, action).is_none() {
+            let elsewhere = app.actions.iter().any(|one| one.name == *action);
             return elsewhere.then_some("action_of_another_set");
         }
-        is_internal(&app.policy, (&moving.set, &moving.action)).then_some("internal_action")
+        is_internal(&app.policy, (set, action)).then_some("internal_action")
     }
 
     fn actor_serving(
@@ -2761,20 +2934,41 @@ impl Api {
         };
         let bare = self.actor_serving((actors, &bundle), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
-        let by_version = self.refused_by_version(actors, &bundle, &moving);
+        let (action, upload) = match &moving.action {
+            MoveOf::Action(action) => (action.clone(), None),
+            MoveOf::Upload(bytes) => {
+                let held = self.held_of(actors, &bundle);
+                let app = held.as_ref().map(|held| &held.app);
+                if let Some(turn) = app.and_then(|app| personal_file(app, &moving.set, &bundle)) {
+                    return turn;
+                }
+                match app.and_then(|app| upload_of(app, &moving.set)) {
+                    Some((_, Bytes(budget))) if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > budget => {
+                        let past = refused_naming(Status::BodyTooLong, "file_past_its_budget", moving.set.as_str());
+                        return done(under_bundle(past, &bundle));
+                    }
+                    Some((action, _)) => (action, Some(bytes.clone())),
+                    None => return done(under_bundle(refused(Status::NotFound, "no_upload_route"), &bundle)),
+                }
+            }
+        };
+        let by_version = self.refused_by_version(actors, &bundle, (&moving.set, &action));
         let Moving {
             principal,
             read,
             request,
             set,
             record,
-            action,
             key,
             conditions,
             made,
             ..
         } = *moving;
         let made = made.then(|| record.clone());
+        let stored_bytes = upload.as_ref().map(|bytes| Blob {
+            hash: sha256(bytes).0.to_vec(),
+            size: Bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+        });
         let asked = MoveRequest {
             set: set.clone(),
             action: action.clone(),
@@ -2784,6 +2978,7 @@ impl Api {
             key,
             trace_context: Vec::new(),
             platform_positions: read,
+            stored_bytes: stored_bytes.clone(),
         };
         let served = MoveServed {
             bundle,
@@ -2807,16 +3002,118 @@ impl Api {
             if_match: conditions.if_match,
             pinned: conditions.pinned,
         };
-        let Ok((task, first)) = ClaimedMove::start_by_route(bare.as_str(), set, asked, now_ms) else {
-            return done(unavailable());
-        };
-        let moving = MoveTask {
-            task,
+        let writing = Writing {
+            bare: bare.as_str().to_owned(),
+            asked,
             actors: actors.to_owned(),
             actor,
             served,
         };
+        match (upload, stored_bytes) {
+            (Some(bytes), Some(blob)) => Self::decide_upload(writing, bytes, &blob),
+            _ => Self::write(writing, now_ms),
+        }
+    }
+
+    /// A move's write, started on its record's actor.
+    fn write(writing: Writing, now_ms: u64) -> Turn {
+        let Writing {
+            bare,
+            asked,
+            actors,
+            actor,
+            served,
+        } = writing;
+        let set = asked.request.set.clone();
+        let Ok((task, first)) = ClaimedMove::start_by_route(&bare, set, asked, now_ms) else {
+            return done(unavailable());
+        };
+        let moving = MoveTask {
+            task,
+            actors,
+            actor,
+            served,
+        };
         Self::next_of_task(first, moving, CallEnded::MayHaveRun)
+    }
+
+    /// An upload's move, asked of its record's actor first, decided as its commit would be and with nothing written, so
+    /// that no bytes go on the store for a caller the door refuses (S-READ-08).
+    fn decide_upload(writing: Writing, bytes: Vec<u8>, blob: &Blob) -> Turn {
+        let asked = AskedMove {
+            request: writing.asked.request.clone(),
+            repeat_only: false,
+        };
+        let object = file_object(&writing.actors, UNNAMED, &writing.bare, blob);
+        let Ok(body) = asked.to_bytes() else {
+            return done(unavailable());
+        };
+        let actor = writing.actor.clone();
+        let at = At::UploadDecided {
+            writing: Box::new(writing),
+            bytes,
+            object,
+        };
+        asking(actor, body, at)
+    }
+
+    /// An upload its actor allows has its bytes stored under their unnamed name, and then its write runs. One whose key
+    /// a commit already took hears that commit's receipt, its bytes on the store before it committed, so a retry needs
+    /// no store; and one it refuses hears that refusal.
+    fn heard_upload_decided(ended: CallEnded<'_>, writing: Box<Writing>, bytes: Vec<u8>, object: String) -> Turn {
+        let heard = match ended.reply().map(AskedAnswer::from_bytes) {
+            Some(Ok(AskedAnswer::Allowed { .. })) => return Turn::Store(Storing { object, bytes, writing }),
+            Some(Ok(AskedAnswer::Repeat(first))) => first.to_bytes(None),
+            Some(Ok(AskedAnswer::Refused { reason, .. })) => MoveReply::Refused { reason }.to_bytes(None),
+            Some(Ok(AskedAnswer::NotARepeat) | Err(_)) | None => return done(unavailable()),
+        };
+        Self::heard_move(heard.ok().as_deref().into(), &writing.actor, &writing.served)
+    }
+
+    /// The node has put an upload's bytes on the store, or could not: its write runs only once they are there.
+    pub fn stored(&self, storing: Storing, stored: bool, now_ms: u64) -> Turn {
+        if stored {
+            Self::write(*storing.writing, now_ms)
+        } else {
+            done(unavailable())
+        }
+    }
+
+    /// A let-through file read's next name to read on the store, or, with none left, that none of them holds the bytes
+    /// a committed move names.
+    fn fetch(file: FileRead) -> Turn {
+        match file.names.first() {
+            Some(object) => Turn::Fetch(Fetching {
+                object: object.clone(),
+                file: Box::new(file),
+            }),
+            None => done(under_bundle(
+                refused(Status::Unavailable, "stored_bytes_missing"),
+                &file.bundle,
+            )),
+        }
+    }
+
+    /// What the store held under the name the node read: the bytes, answered only if they are the ones the record
+    /// names, by hash and size; nothing there, and the next name is read; or none if the store could not be read.
+    pub fn fetched(&self, fetching: Fetching, got: Option<Option<Vec<u8>>>) -> Turn {
+        let mut file = *fetching.file;
+        let bytes = match got {
+            Some(Some(bytes)) => bytes,
+            Some(None) => {
+                file.names.remove(0);
+                return Self::fetch(file);
+            }
+            None => return done(under_bundle(unavailable(), &file.bundle)),
+        };
+        let size = u64::try_from(bytes.len()).ok();
+        if sha256(&bytes).0.as_slice() != file.blob.hash.as_slice() || size != Some(file.blob.size.0) {
+            return done(under_bundle(
+                refused(Status::Unavailable, "stored_bytes_differ"),
+                &file.bundle,
+            ));
+        }
+        done(under_bundle(file_answer(bytes, file.position), &file.bundle))
     }
 
     fn heard_of_task(ended: CallEnded<'_>, mut moving: MoveTask) -> Turn {
@@ -2871,6 +3168,7 @@ impl Api {
             ask,
             least,
             page,
+            file,
             ..
         } = reading;
         if let Some(PageAsked { after, most }) = page {
@@ -2908,6 +3206,7 @@ impl Api {
             set,
             select: ask.select().to_vec(),
             least,
+            file,
             body: body.clone(),
             until_ms: None,
         };
@@ -2981,6 +3280,30 @@ impl Api {
             }
             ReadOutcome::Absent { reflects } if not_there_yet(reflects.position) => {
                 refused_naming(Status::Unavailable, "position_not_reached", &reflects.actor)
+            }
+            ReadOutcome::Found { fields, reflects } if ask.file => {
+                let held = self.held_of(&ask.actors, bundle);
+                let app = held.as_ref().map(|held| &held.app);
+                if let Some(turn) = app.and_then(|app| personal_file(app, &ask.set, bundle)) {
+                    return turn;
+                }
+                let field = app.and_then(|app| file_field(app, &ask.set));
+                let Some(Value::Blob(blob)) = field.and_then(|field| fields.get(&field.name)) else {
+                    // The actor's read let the field through only if the door lets its caller read it (S-READ-01).
+                    return done(under_bundle(refused(Status::NotAllowed, "not_allowed"), bundle));
+                };
+                let bare = actor.strip_prefix(ask.actors.as_str()).unwrap_or(actor);
+                let names = [NAMED, UNNAMED].map(|under| file_object(&ask.actors, under, bare, blob));
+                let Some(position) = reflects.position else {
+                    return done(under_bundle(unavailable(), bundle));
+                };
+                let file = FileRead {
+                    blob: blob.clone(),
+                    names: names.to_vec(),
+                    bundle: bundle.to_owned(),
+                    position,
+                };
+                return Self::fetch(file);
             }
             ReadOutcome::Found { mut fields, reflects } => {
                 if !ask.select.is_empty() {
@@ -3404,6 +3727,7 @@ impl Api {
             key: String::new(),
             trace_context: Vec::new(),
             platform_positions: authorizing.read.clone(),
+            stored_bytes: None,
         };
         let bare = self.actor_serving((&actors, &authorizing.bundle), &asked.set, &asked.id, &asked.actor);
         let actor = format!("{actors}{}", bare.as_str());

@@ -50,7 +50,7 @@ use crate::commit::{
     every_commit, kernel_request, kernel_set, platform_principal,
 };
 use crate::dedup::{fingerprint, move_digest};
-use crate::facts::{BundleHash, CallerKey, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
+use crate::facts::{BundleHash, CallerKey, Ended, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
 use crate::log::{
     Reader, put_list, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
 };
@@ -1366,19 +1366,20 @@ fn refusal_of(answer: &PolicyAnswer) -> Option<ControlRefusal> {
 
 /// How a verdict record's text ends the admission of this bundle, by what a serving node does with a bundle (C-15):
 /// refused, in the kernel's own words, since a commit holds the answer and no verdict's text; held back for what the
-/// evolution step holds it back for the approver (S-EVOLVE-06), `Ok(true)`; or admitted.
-fn end_of_verdict(bundle: BundleHash, text: &str) -> Result<bool, RefusedWhy> {
+/// evolution step holds it back for the approver (S-EVOLVE-06); or admitted.
+fn end_of_verdict(bundle: BundleHash, text: &str) -> Ended {
     let Some(record) = VerdictRecord::read(text) else {
-        return Err(RefusedWhy::NoVerdict);
+        return Ended::Refused(RefusedWhy::NoVerdict);
     };
     let bundle = bundle.hex();
     if record.key.bundle != bundle {
-        return Err(RefusedWhy::OnAnotherBundle);
+        return Ended::Refused(RefusedWhy::OnAnotherBundle);
     }
     let held = record.held;
     match decide_load(&bundle, &THIS_RELEASE, &[record]) {
-        Load::Serve { .. } => Ok(held),
-        Load::Refused => Err(RefusedWhy::DoesNotAdmit),
+        Load::Serve { .. } if held => Ended::Held,
+        Load::Serve { .. } => Ended::Admitted,
+        Load::Refused => Ended::Refused(RefusedWhy::DoesNotAdmit),
     }
 }
 
@@ -1436,6 +1437,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             key: String::from(key),
             trace_context: Vec::new(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         })
     }
 
@@ -1518,10 +1520,10 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             });
         }
         let ended = end_of_verdict(asked.bundle, verdict);
-        let outcome = match &ended {
-            Err(why) => AdmissionOutcome::Refused { why: why.text() },
-            Ok(false) => AdmissionOutcome::Admitted,
-            Ok(true) => AdmissionOutcome::Held,
+        let outcome = match ended {
+            Ended::Refused(why) => AdmissionOutcome::Refused { why: why.text() },
+            Ended::Admitted => AdmissionOutcome::Admitted,
+            Ended::Held => AdmissionOutcome::Held,
         };
         let fact = Fact::AdmissionEnded { proposal, ended };
         let request = MoveRequest {
@@ -1581,7 +1583,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         // Its row says the proposal is admitted, as its admission's end does.
         let fact = Fact::AdmissionEnded {
             proposal,
-            ended: Ok(false),
+            ended: Ended::Admitted,
         };
         self.append(position, &request, Cause::Request, fact, txn)?;
         Ok(ControlReply::Committed { position })

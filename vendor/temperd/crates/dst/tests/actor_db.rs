@@ -247,7 +247,8 @@ fn a_new_owner_and_a_reused_file_each_start_their_own_checksum_chain() {
         assert_eq!(keys(&[first.clone(), next]), ["a", "b", "c"]);
 
         // A reused local file is not trusted either. Its first file reads every page.
-        let mut reused = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default()).unwrap();
+        let mut reused =
+            ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default(), None).unwrap();
         let again = pass(&mut reused, 1, true).unwrap();
         assert_eq!((again.txid, again.pre_apply), (1, 0));
         // It need not equal the last epoch's snapshot, as SQLite may have written since.
@@ -634,7 +635,7 @@ fn a_clean_close_then_a_reopen_keeps_everything_and_copies_nothing_again() {
         write(&mut db, "a", b"1");
         pass(&mut db, 2, false).unwrap();
         drop(db);
-        let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default()).unwrap();
+        let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default(), None).unwrap();
         assert_eq!(db.seq(), 1);
         assert_eq!(pass(&mut db, 3, false), None, "already in a file");
         let first = pass(&mut db, 1, true).unwrap();
@@ -665,7 +666,7 @@ fn a_crash_keeps_commits_and_the_sequence_number_together() {
     }
     bed.sim.as_ref().unwrap().crash();
     drop(db);
-    let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default()).unwrap();
+    let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default(), None).unwrap();
     assert_eq!(rows(&mut db), (3, vec!["a".into(), "b".into(), "c".into()]));
 }
 
@@ -689,7 +690,7 @@ fn power_loss_keeps_commits_and_the_sequence_number_together() {
         }
         bed.sim.as_ref().unwrap().power_loss(seed);
         drop(db);
-        let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default()).unwrap();
+        let mut db = ActorDb::reopen(&bed.disk, &bed.dir("a"), &Config::default(), None).unwrap();
         let (seq, found) = rows(&mut db);
         assert_eq!(found.as_slice(), &names[..found.len()], "seed {seed}");
         assert_eq!(seq as usize, found.len(), "seed {seed}");

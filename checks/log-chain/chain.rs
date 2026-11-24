@@ -204,6 +204,7 @@ fn a_move(called: &str, id: &str, key: &str) -> Result<Vec<u8>, MachineError> {
         key: key.to_owned(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     }
     .to_bytes()
 }

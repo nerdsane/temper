@@ -371,6 +371,7 @@ impl<M: ActorMachine> World<M> {
             key: format!("key-{}", self.keys),
             trace_context: vec![],
             platform_positions: vec![],
+            stored_bytes: None,
         };
         self.machine.handle(&asked.to_bytes()?, &mut self.rows)
     }

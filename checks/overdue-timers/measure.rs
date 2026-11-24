@@ -251,6 +251,7 @@ fn move_of(called: &str, record: &str, key: &str) -> Vec<u8> {
         key: key.to_owned(),
         trace_context: vec![],
         platform_positions: vec![],
+        stored_bytes: None,
     }
     .to_bytes()
     .expect("a request of this app has a form")

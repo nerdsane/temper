@@ -28,7 +28,7 @@ use temper_step::authorized::{Authorized, NotAuthorized, WriteRecord};
 use temper_step::interpret::cedar_form::{ACTING_FOR, CAUSE, INPUT, NOW, PERSON, RESOURCE};
 
 use statements::{
-    Types, Weight, attributes, built_in_statements, of_the_record, policy_of, record_of, statement_name, value_of,
+    Types, attributes, built_in_statements, of_the_record, policy_of, record_of, statement_name, value_of,
 };
 
 #[derive(Clone, Debug)]
@@ -68,8 +68,10 @@ impl From<LimitReached> for Undecided {
 #[derive(Debug)]
 struct Compiled {
     types: Types,
-    set: cedar::PolicySet,
-    weights: Vec<Weight>,
+    groups: Vec<(cedar::PolicySet, u64)>,
+    by_action: BTreeMap<cedar::EntityUID, usize>,
+    nodes_by_action: BTreeMap<cedar::EntityUID, u64>,
+    statement_count: u64,
     on_condition: BTreeSet<String>,
     reads_the_record: BTreeSet<String>,
     declared: Option<BTreeMap<Name, Vec<Name>>>,
@@ -82,10 +84,15 @@ enum AskedOf {
 }
 
 impl Compiled {
+    /// Policies are grouped by the actions they cover, and a request is evaluated against its action's group only.
+    /// That is exact while no action entity has a parent (`Asked::parts` stores only the principal) and no
+    /// condition reads `action` (CedarForm has no action variable). Adding either breaks the grouping.
     fn of(app: &App, serving_in: &str, asked_of: AskedOf) -> Result<Self, Undecided> {
         let types = Types::new().ok_or(Undecided::TypesUnread)?;
-        let mut set = cedar::PolicySet::new();
-        let mut weights = Vec::new();
+        let mut policies: Vec<(String, cedar::StaticPolicy)> = Vec::new();
+        let mut covers_by_action: BTreeMap<cedar::EntityUID, Vec<usize>> = BTreeMap::new();
+        let mut nodes_by_action: BTreeMap<cedar::EntityUID, u64> = BTreeMap::new();
+        let mut statement_count = 0_u64;
         let mut named = BTreeSet::new();
         let mut on_condition = BTreeSet::new();
         let mut reads_the_record = BTreeSet::new();
@@ -101,20 +108,53 @@ impl Compiled {
             }
             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
-            weights.push(weight);
+            statement_count = statement_count.saturating_add(1);
+            for action in &weight.covers {
+                let entry = nodes_by_action.entry(action.clone()).or_insert(0);
+                *entry = entry.saturating_add(weight.nodes);
+            }
             if named.insert(name.clone()) {
-                set.add_static(policy)
-                    .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
+                let idx = policies.len();
+                for action in weight.covers {
+                    covers_by_action.entry(action).or_default().push(idx);
+                }
+                policies.push((name.clone(), policy));
             }
             if statement.condition.is_some() {
                 on_condition.insert(name);
             }
         }
+        let mut groups: Vec<(cedar::PolicySet, u64)> = Vec::new();
+        let mut by_signature: BTreeMap<Vec<usize>, usize> = BTreeMap::new();
+        let mut by_action: BTreeMap<cedar::EntityUID, usize> = BTreeMap::new();
+        for (action, indices) in covers_by_action {
+            let group = match by_signature.get(&indices).copied() {
+                Some(existing) => existing,
+                None => {
+                    let mut group_set = cedar::PolicySet::new();
+                    for &idx in &indices {
+                        if let Some((name, policy)) = policies.get(idx) {
+                            group_set
+                                .add_static(policy.clone())
+                                .map_err(|_| Undecided::StatementUnbuilt { name: name.clone() })?;
+                        }
+                    }
+                    let count = u64::try_from(indices.len()).unwrap_or(u64::MAX);
+                    let id = groups.len();
+                    groups.push((group_set, count));
+                    by_signature.insert(indices, id);
+                    id
+                }
+            };
+            by_action.insert(action, group);
+        }
         let declared = (asked_of == AskedOf::Nothing).then(|| declared_fields(app));
         Ok(Self {
             types,
-            set,
-            weights,
+            groups,
+            by_action,
+            nodes_by_action,
+            statement_count,
             on_condition,
             reads_the_record,
             declared,
@@ -135,12 +175,10 @@ impl Compiled {
     }
 
     fn work(&self, action: &cedar::EntityUID, values: u64) -> u64 {
-        let on_this = self.weights.iter().filter(|weight| weight.covers.contains(action));
-        let nodes = on_this.fold(0_u64, |total, weight| total.saturating_add(weight.nodes));
-        let statements = u64::try_from(self.weights.len()).unwrap_or(u64::MAX);
+        let nodes = self.nodes_by_action.get(action).copied().unwrap_or(0);
         values
             .saturating_mul(nodes.saturating_add(1))
-            .saturating_add(statements)
+            .saturating_add(self.statement_count)
     }
 }
 
@@ -152,6 +190,13 @@ fn declared_fields(app: &App) -> BTreeMap<Name, Vec<Name>> {
         (record.name.clone(), fields)
     });
     of_each.collect()
+}
+
+/// Counts of Cedar authorizer calls and policy evaluations made while answering a request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EvalCount {
+    pub authorizer_calls: u64,
+    pub statement_evaluations: u64,
 }
 
 #[derive(Debug)]
@@ -255,10 +300,24 @@ impl<'a> Asked<'a> {
 }
 
 fn person_of(types: &Types, principal: &RequestPrincipal, acting_for: &ActingFor) -> cedar::EntityUID {
-    match (principal.kind == CallerKind::Person, acting_for) {
-        (true, _) => types.user(&principal.id),
-        (false, ActingFor::Person(person)) => types.user(person),
-        (false, ActingFor::NoPerson) => types.no_person(),
+    match (principal.kind, acting_for) {
+        (CallerKind::Person, _) => types.user(&principal.id),
+        (
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook,
+            ActingFor::Person(person),
+        ) => types.user(person),
+        (
+            CallerKind::AgentForPerson
+            | CallerKind::App
+            | CallerKind::Platform
+            | CallerKind::Anonymous
+            | CallerKind::Hook,
+            ActingFor::NoPerson,
+        ) => types.no_person(),
     }
 }
 
@@ -297,6 +356,16 @@ impl CedarDoor {
         }
     }
 
+    /// Same answer as [`PolicyDoor::readable`], paired with the Cedar evaluation counts it took.
+    pub fn readable_counted(&self, request: &ReadRequest) -> (ReadAnswer, EvalCount) {
+        let mut count = EvalCount::default();
+        let answer = match self.fields_readable(request, &mut count) {
+            Ok(fields) => ReadAnswer::Fields(fields),
+            Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
+        };
+        (answer, count)
+    }
+
     fn afford(&self, work: u64) -> Result<(), Undecided> {
         POLICY_WORK.within(Count(work))?;
         if work > self.budget.0 {
@@ -309,7 +378,7 @@ impl CedarDoor {
     }
 
     fn decide_move(&self, request: &PolicyRequest) -> Result<bool, Undecided> {
-        Ok(self.reach_move(request)?.allowed)
+        Ok(self.reach_move(request, false)?.allowed)
     }
 
     /// What the policy says of one action on one resource, once the request is affordable: the action and resource are
@@ -317,6 +386,7 @@ impl CedarDoor {
     fn reach(
         &self,
         asked: &Asked<'_>,
+        need_forbids: bool,
         entities: impl FnOnce(&Types) -> (cedar::EntityUID, cedar::EntityUID),
     ) -> Result<Reached, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
@@ -324,16 +394,28 @@ impl CedarDoor {
         let (action, resource) = entities(&compiled.types);
         self.afford(compiled.work(&action, values))?;
         let (principal, context, held) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
-        reached(compiled, (principal, action, resource), context, &held)
+        let Some(group) = compiled.by_action.get(&action).copied() else {
+            return Ok(Reached::default());
+        };
+        let mut count = EvalCount::default();
+        reached(
+            compiled,
+            group,
+            (principal, action, resource),
+            context,
+            &held,
+            need_forbids,
+            &mut count,
+        )
     }
 
-    fn reach_move(&self, request: &PolicyRequest) -> Result<Reached, Undecided> {
+    fn reach_move(&self, request: &PolicyRequest, need_forbids: bool) -> Result<Reached, Undecided> {
         let asked = Asked {
             resource: Some(&request.resource),
             input: Some(&request.input),
             ..Asked::by(&request.principal, &request.acting_for, request.cause, &request.now)
         };
-        self.reach(&asked, |types| {
+        self.reach(&asked, need_forbids, |types| {
             (
                 types.action(&request.set, &request.action.0),
                 types.record(&request.resource.record, &request.resource.id),
@@ -345,7 +427,7 @@ impl CedarDoor {
         let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
         let part = request.part;
         Ok(self
-            .reach(&asked, |types| (types.read_of_part(part), types.part(part)))?
+            .reach(&asked, false, |types| (types.read_of_part(part), types.part(part)))?
             .allowed)
     }
 
@@ -353,15 +435,15 @@ impl CedarDoor {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked::by(&request.principal, &request.acting_for, request.cause, &request.now);
         let change = request.change;
-        let reached = self.reach(&asked, |types| (types.change_of_app(change), types.the_app()))?;
+        let reached = self.reach(&asked, true, |types| (types.change_of_app(change), types.the_app()))?;
         let own_key = request.own_key
             && request.change == AppChange::WriteVaultKey
             && request.principal.kind == CallerKind::Person;
         Ok(reached.allowed || (own_key && compiled.decided_by(&reached) == DecidedBy::NoStatement))
     }
 
-    fn fields_readable(&self, request: &ReadRequest) -> Result<Vec<Name>, Undecided> {
-        let each = self.reach_each_field(request)?;
+    fn fields_readable(&self, request: &ReadRequest, count: &mut EvalCount) -> Result<Vec<Name>, Undecided> {
+        let each = self.reach_each_field(request, false, count)?;
         Ok(each
             .into_iter()
             .filter(|(_, reached)| reached.allowed)
@@ -369,7 +451,12 @@ impl CedarDoor {
             .collect())
     }
 
-    fn reach_each_field(&self, request: &ReadRequest) -> Result<Vec<(Name, Reached)>, Undecided> {
+    fn reach_each_field(
+        &self,
+        request: &ReadRequest,
+        need_forbids: bool,
+        count: &mut EvalCount,
+    ) -> Result<Vec<(Name, Reached)>, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
         let asked = Asked {
             resource: Some(&request.resource),
@@ -391,17 +478,30 @@ impl CedarDoor {
         self.afford(work)?;
         let (principal, context, entities) = asked.parts(&compiled.types).ok_or(Undecided::RequestUnbuilt)?;
         let resource = compiled.types.record(&request.resource.record, &request.resource.id);
+        let mut seen: BTreeMap<usize, Reached> = BTreeMap::new();
         let mut each = Vec::new();
         for (field, read) in reads {
-            let parts = (principal.clone(), read, resource.clone());
-            each.push((field.clone(), reached(compiled, parts, context.clone(), &entities)?));
+            let outcome = match compiled.by_action.get(&read).copied() {
+                None => Reached::default(),
+                Some(group) => match seen.get(&group) {
+                    Some(cached) => cached.clone(),
+                    None => {
+                        let parts = (principal.clone(), read, resource.clone());
+                        let got = reached(compiled, group, parts, context.clone(), &entities, need_forbids, count)?;
+                        seen.insert(group, got.clone());
+                        got
+                    }
+                },
+            };
+            each.push((field.clone(), outcome));
         }
         Ok(each)
     }
 
     fn read_decision(&self, request: &ReadRequest) -> Result<DecidedBy, Undecided> {
         let compiled = self.compiled.as_ref().map_err(Clone::clone)?;
-        let each = self.reach_each_field(request)?;
+        let mut count = EvalCount::default();
+        let each = self.reach_each_field(request, true, &mut count)?;
         if each.iter().any(|(_, reached)| reached.allowed) {
             return Ok(DecidedBy::Permit);
         }
@@ -413,6 +513,7 @@ impl CedarDoor {
     }
 }
 
+#[derive(Clone, Default)]
 struct Reached {
     allowed: bool,
     forbids: Vec<String>,
@@ -420,14 +521,22 @@ struct Reached {
 
 fn reached(
     compiled: &Compiled,
+    group: usize,
     (principal, action, resource): (cedar::EntityUID, cedar::EntityUID, cedar::EntityUID),
     context: cedar::Context,
     entities: &Entities,
+    need_forbids: bool,
+    count: &mut EvalCount,
 ) -> Result<Reached, Undecided> {
+    let Some((set, set_size)) = compiled.groups.get(group) else {
+        return Ok(Reached::default());
+    };
     let known = |uid| cedar::EntityUIDEntry::known(uid, None);
     let request = cedar::Request::new_unchecked(known(principal), known(action), known(resource), Some(context));
     let authorizer = Authorizer::new();
-    let response = authorizer.is_authorized(request.clone(), &compiled.set, entities);
+    count.authorizer_calls = count.authorizer_calls.saturating_add(1);
+    count.statement_evaluations = count.statement_evaluations.saturating_add(*set_size);
+    let response = authorizer.is_authorized(request.clone(), set, entities);
     let failed = response
         .diagnostics
         .errors
@@ -443,7 +552,12 @@ fn reached(
             forbids: Vec::new(),
         },
         Decision::Deny => {
-            let core = authorizer.is_authorized_core(request, &compiled.set, entities);
+            if !need_forbids {
+                return Ok(Reached::default());
+            }
+            count.authorizer_calls = count.authorizer_calls.saturating_add(1);
+            count.statement_evaluations = count.statement_evaluations.saturating_add(*set_size);
+            let core = authorizer.is_authorized_core(request, set, entities);
             let holds_a_permit = core
                 .definitely_satisfied()
                 .any(|statement| statement.effect() == cedar::Effect::Permit);
@@ -496,7 +610,7 @@ impl PolicyDoor for CedarDoor {
     }
 
     fn decided_by(&self, request: &PolicyRequest) -> DecidedBy {
-        let (Ok(compiled), Ok(reached)) = (&self.compiled, self.reach_move(request)) else {
+        let (Ok(compiled), Ok(reached)) = (&self.compiled, self.reach_move(request, true)) else {
             return DecidedBy::Undecided;
         };
         compiled.decided_by(&reached)
@@ -507,10 +621,7 @@ impl PolicyDoor for CedarDoor {
     }
 
     fn readable(&self, request: &ReadRequest) -> ReadAnswer {
-        match self.fields_readable(request) {
-            Ok(fields) => ReadAnswer::Fields(fields),
-            Err(undecided) => ReadAnswer::EngineError { why: undecided.why() },
-        }
+        self.readable_counted(request).0
     }
 
     fn part_readable(&self, request: &PartRequest) -> PolicyAnswer {

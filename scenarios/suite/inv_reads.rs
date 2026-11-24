@@ -1,7 +1,15 @@
 //! A read's answer holds what its record's log gives at the position it names, written for S-LOG-03: "Every snapshot,
 //! projection, index ... and cache names, for each actor it holds, the position in that actor's log it reflects and holds
-//! exactly what applying that log up to that position gives". It names S-LOG-03 once another hand's plant of it is
-//! caught here (run/unit-notes/suite-coverage.md); until then it names none.
+//! exactly what applying that log up to that position gives".
+//!
+//! It names S-LOG-03 in `covers()` on v2-dst-claims's plant
+//! (plants/S-LOG-03/a-read-names-the-position-before-its-last), a record read that names the position before its log's
+//! last, so a read of a record the last commit wrote shows that commit's fields under a position whose log holds the
+//! record as an earlier commit left it. That plant is not SPEC's own defect, which the storm can't reach (below).
+//! check = "commits_and_logs_hold_through_a_storm"
+//! invariant = "a_read_holds_its_log_at_its_position"
+//! covers = ["S-LOG-03"] owner = "suite-commit-log"
+//! route = "dst"
 //!
 //! Of each record read the client heard answered (`ReadRequest`, its shell's ask of the record's actor): one found at a
 //! position holds, in each field it shows, what the last commit at or before that position that wrote the record left in
@@ -78,7 +86,7 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
         "a_read_holds_its_log_at_its_position"
     }
     fn covers(&self) -> &'static [SpecId] {
-        &[]
+        &["S-LOG-03"]
     }
     fn check(&self, seen: &Observed<'_>) -> Result<(), Broken> {
         self.look(seen)

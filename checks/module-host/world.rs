@@ -231,6 +231,7 @@ impl World {
             key: "key-1".to_owned(),
             trace_context: vec![],
             platform_positions: vec![],
+            stored_bytes: None,
         };
         let reply = world.machine.handle(&asked.to_bytes()?, &mut world.rows)?;
         match MoveReply::from_bytes(&reply)? {

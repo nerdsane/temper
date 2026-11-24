@@ -89,7 +89,7 @@ impl MoveTable for NoRecords {
 fn status_of(turn: Turn) -> Option<u16> {
     match turn {
         Turn::Done(answer) => Some(answer.status),
-        Turn::Ask(_) | Turn::Admit(_) => None,
+        Turn::Ask(_) | Turn::Admit(_) | Turn::Store(_) | Turn::Fetch(_) => None,
     }
 }
 

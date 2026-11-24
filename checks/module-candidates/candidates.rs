@@ -114,6 +114,7 @@ fn move_by_ann(
         key: format!("candidates-{set}-{id}-{action}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     };
     let asked = request.to_bytes().map_err(|why| format!("{set} {id}: {why:?}"))?;
     let body = AskedOfASet { set: name(set), asked }

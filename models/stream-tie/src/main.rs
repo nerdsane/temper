@@ -395,6 +395,7 @@ impl Real {
             key: self.key("move"),
             trace_context: vec![],
             platform_positions: vec![],
+            stored_bytes: None,
         };
         let mut after = self.holder.clone();
         let reply = MoveReply::from_bytes(&answer(&mut self.order, &self.given, &request.to_bytes()?, &mut after)?)?;

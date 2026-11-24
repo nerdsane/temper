@@ -73,7 +73,7 @@ use temper_ir::limits::{
     CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
-use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
+use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
 /*@ use temper_ir::values::{lemma_place_grows, magnitude_of, place}; @*/
 use temper_step::authorized::{
     Authorized, AuthorizedMove, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door,
@@ -176,6 +176,9 @@ pub struct MoveRequest {
     pub trace_context: Vec<u8>,
     /// How far the decision to let this request in read each platform log.
     pub platform_positions: Vec<PlatformPosition>,
+    /// On a blob field's upload route only, the hash and size the kernel computed from the bytes it stored, which the
+    /// action's stored-bytes key takes (S-READ-08). No caller gives it.
+    pub stored_bytes: Option<Blob>,
 }
 
 impl MoveRequest {
@@ -190,6 +193,10 @@ impl MoveRequest {
         PlatformPosition::put(&self.platform_positions, &mut out)?;
         // Last, so that what names a move's record after its kind and its action still does.
         write(&self.set, &mut out)?;
+        // Only an upload's request goes on past its set, so every other request's form is as it was.
+        if let Some(blob) = &self.stored_bytes {
+            write_value(&Value::Blob(blob.clone()), &mut out)?;
+        }
         Ok(out)
     }
 
@@ -209,6 +216,17 @@ impl MoveRequest {
         let trace_context = reader.bytes()?;
         let platform_positions = PlatformPosition::read(&mut reader)?;
         let set = reader.name()?;
+        let stored_bytes = if reader.finished().is_ok() {
+            None
+        } else {
+            let Value::Blob(blob) = read_value(&mut reader)? else {
+                return Err(InputError::Malformed {
+                    reading: "an upload's stored bytes",
+                }
+                .into());
+            };
+            Some(blob)
+        };
         reader.finished()?;
         Ok(Self {
             set,
@@ -219,6 +237,7 @@ impl MoveRequest {
             key,
             trace_context,
             platform_positions,
+            stored_bytes,
         })
     }
 
@@ -2169,7 +2188,7 @@ pub fn move_of(
     let server = ServerValues {
         principal: request.principal.clone(),
         commit_time: now.clone(),
-        stored_bytes: None,
+        stored_bytes: request.stored_bytes.clone(),
     };
     // A request's values come as their JSON forms from a route, which holds no table, and only what the kernel moves
     // itself is typed already.
@@ -2275,7 +2294,7 @@ impl MoveMachine {
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
-    fn converted_first(&self, position: u64, mut log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+    fn converted_first(&self, position: u64, log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
         let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
             return Ok(log);
@@ -2287,6 +2306,26 @@ impl MoveMachine {
         let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
         Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        Ok(Self::with_converted(log, written, position, commit_time))
+    }
+
+    /// This log as a write would find it once its converters ran, with nothing appended: what an asked move is decided
+    /// on, so that it is decided on the records its write would be (S-READ-08).
+    fn seen_converted(&self, log: LogSoFar, txn: &impl Txn) -> Result<LogSoFar, MachineError> {
+        let (position, commit_time) = (log.next_position, log.commit_time(txn.now()));
+        match self.conversions(position, &log, &commit_time)? {
+            Some(authorized) => Ok(Self::with_converted(
+                log,
+                written_records(&authorized)?,
+                position,
+                commit_time,
+            )),
+            None => Ok(log),
+        }
+    }
+
+    /// This log with these converted records written at this position.
+    fn with_converted(mut log: LogSoFar, written: Vec<WrittenRecord>, position: u64, commit_time: Time) -> LogSoFar {
         for one in written {
             log.records = log.records.with_stored(&one.record, &one.id, one.fields);
             let record = (one.record, one.id);
@@ -2295,7 +2334,7 @@ impl MoveMachine {
         }
         log.next_position = position.saturating_add(1);
         log.last_time = Some(commit_time);
-        Ok(log)
+        log
     }
 
     /// The policy of the bundle this machine serves.
@@ -2390,6 +2429,7 @@ impl MoveMachine {
             key: fire_key(armed_at, timer),
             trace_context: armed_by.trace_context.clone(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         })
     }
 
@@ -2464,28 +2504,32 @@ impl MoveMachine {
     }
 
     /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
-    /// is decided as its own commit would be, and nothing of that is kept: `decide` writes nothing.
+    /// is decided as its own commit would be, on the records its write would find, and nothing of that is kept: `decide`
+    /// writes nothing. A move whose key a commit already took is that commit's repeat, as its write would hear.
     fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
         let now = log.commit_time(txn.now());
-        let answer = if asked.repeat_only {
-            match self.heard_as_a_repeat(&log, &asked.request, &now)? {
-                Some(reply) => AskedAnswer::Repeat(reply),
-                None => AskedAnswer::NotARepeat,
-            }
-        } else {
-            match self.decide((&asked.request, None), Cause::Request, &now, &log) {
-                Ok(_moved) => AskedAnswer::Allowed { position },
-                Err(reason) => {
-                    let says =
-                        reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, &now, &log);
-                    let position = position.filter(|_| says);
-                    AskedAnswer::Refused { reason, position }
-                }
-            }
+        let log = self.seen_converted(log, txn)?;
+        let answer = match self.heard_as_a_repeat(&log, &asked.request, &now)? {
+            Some(reply) => AskedAnswer::Repeat(reply),
+            None if asked.repeat_only => AskedAnswer::NotARepeat,
+            None => self.decided_asked(asked, position, &now, &log),
         };
         answer.to_bytes()
+    }
+
+    /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
+    /// caller may hear it.
+    fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
+        match self.decide((&asked.request, None), Cause::Request, now, log) {
+            Ok(_moved) => AskedAnswer::Allowed { position },
+            Err(reason) => {
+                let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, now, log);
+                let position = position.filter(|_| says);
+                AskedAnswer::Refused { reason, position }
+            }
+        }
     }
 
     /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
@@ -3155,6 +3199,7 @@ impl MoveMachine {
                 key: key.clone(),
                 trace_context: call.trace_context.clone(),
                 platform_positions: Vec::new(),
+                stored_bytes: None,
             }
         };
         // Whatever becomes of the candidate taken, refused by the policy or anything else, is what the outcome comes to,
@@ -3495,6 +3540,7 @@ impl MoveMachine {
             key: effect_key_text(&effect_step_key(&effect.asked.key, b'o', 0)?),
             trace_context: effect.trace_context.clone(),
             platform_positions: Vec::new(),
+            stored_bytes: None,
         };
         let asked_by = Some(effect.position);
         self.commit_journaling(
@@ -4038,6 +4084,7 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
         key: String::new(),
         trace_context,
         platform_positions: Vec::new(),
+        stored_bytes: None,
     })
 }
 

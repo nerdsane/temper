@@ -233,6 +233,7 @@ fn a_move(id: &str, number: u64) -> Vec<u8> {
         key: format!("key-{number}"),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     };
     request.to_bytes().unwrap_or_default()
 }

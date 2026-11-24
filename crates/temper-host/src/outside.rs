@@ -12,7 +12,7 @@ use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
-use temper_ir::views::View;
+use temper_ir::views::{Shown, View};
 use temper_kernel::keys::VaultKey;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap};
 use temper_kernel::seal::KeyBytes;
@@ -21,8 +21,10 @@ use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact, run_in_i
 use crate::Jitter;
 use crate::grants::NodeGrants;
 use crate::modules::{FoundApp, FoundBundles, FoundIn};
-use crate::node_io::{Going, OutsideIo};
-use crate::node_task::{AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting};
+use crate::node_io::{Going, NodeIo, OutsideIo};
+use crate::node_task::{
+    AskFailed, Asking, Keying, Listing, NodeSeam, OutsideWork, Running, RunsDoor, Waiting, named_app,
+};
 
 /// What a node holds that its outside work reads: what its operator configured of it, and what this life follows of its
 /// apps' grants.
@@ -182,19 +184,16 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
                 Some(Self::of(self.io.clone(), &found.ir.doors, modules, made))
             }
             Err(Some(refused)) => {
-                self.io.say(&format!(
-                    "{} holds no sound artefact of module {}, so {} has no outside work here",
-                    found.bundle,
-                    refused.module.as_str(),
-                    found.prefix
-                ));
+                no_work_here(
+                    &self.io,
+                    found,
+                    "outside work: a bundle holds no sound artefact of a module",
+                    Some(&refused.module),
+                );
                 None
             }
             Err(None) => {
-                self.io.say(&format!(
-                    "no module engine for {}, so it has no outside work here",
-                    found.prefix
-                ));
+                no_work_here(&self.io, found, "outside work: no module engine for an app", None);
                 None
             }
         }
@@ -310,4 +309,15 @@ async fn tick_deadlines<N: OutsideIo>(io: N, clock: DeadlineClock) {
         io.sleep(MODULE_DEADLINE_TICK.value().0).await;
         clock.tick();
     }
+}
+
+/// Tells why this app has no outside work here, as a view: its tenant, its app and the module, if one is at fault.
+fn no_work_here<N: NodeIo>(io: &N, found: &FoundApp, what: &'static str, module: Option<&Name>) {
+    let named = named_app(&found.prefix);
+    let fields: Vec<_> = named
+        .iter()
+        .flat_map(|(tenant, app)| [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))])
+        .chain(module.map(|module| ("module", Shown::Name(module))))
+        .collect();
+    io.tell(&View { what, fields: &fields });
 }

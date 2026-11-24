@@ -152,7 +152,7 @@ mod target {
         }
 
         /// As a `Host` header says it.
-        pub(crate) fn authority(&self) -> String {
+        pub(super) fn authority(&self) -> String {
             let host = if self.host.contains(':') {
                 format!("[{}]", self.host)
             } else {
@@ -378,7 +378,8 @@ impl Client {
                 let now = (self.guard.as_ref().ok())
                     .and_then(|guard| guard.time_provider.current_time())
                     .ok_or(malformed("the clock a signed request is made at"))?;
-                let signed = keys.headers(request.method, request.target, request.body, now.as_secs());
+                let target = (request.target.authority(), request.target.path_and_query());
+                let signed = keys.headers(request.method, (&target.0, target.1), request.body, now.as_secs());
                 let mut headers = request.headers.to_vec();
                 headers.extend(signed.iter().map(|(name, value)| (*name, value.as_str())));
                 head_of(&Request {

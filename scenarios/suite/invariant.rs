@@ -232,6 +232,9 @@ pub trait Sees {
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
     /// the read failed if it failed (`Observed::log_rows`).
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread>;
+    /// This node's last copy of this actor is gone for good, and it has opened none since (`World::let_go_for_good`):
+    /// no read of that copy there is to come.
+    fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
     /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
     /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.
     fn commits_of(&self, node: u64, actor: &str, rows: &[temper_kernel::Row]) -> CommitsOf {
@@ -886,6 +889,9 @@ impl Sees for Observed<'_> {
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         Observed::log_rows(self, node, actor)
     }
+    fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
+        self.world.let_go_for_good(node, actor)
+    }
     fn actors(&self) -> &[String] {
         Observed::actors(self)
     }
@@ -1059,6 +1065,8 @@ pub struct Snapshot {
     wall_ms: u64,
     /// The quiet phase's pass with nothing asking, once it has run (quiet.rs `nothing_asking`).
     nothing_asked: Option<NothingAsked>,
+    /// Each node, up or not, and each actor it can name whose last copy there is gone for good (`Sees::let_go_for_good`).
+    let_go_for_good: BTreeSet<(u64, String)>,
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
     pub transition: usize,
@@ -1140,6 +1148,13 @@ impl Snapshot {
             names.extend(seen.held(node));
             names.extend(seen.holding(node));
         }
+        let let_go_for_good = seen
+            .world
+            .node_ids()
+            .iter()
+            .flat_map(|node| names.iter().map(move |name| (*node, name.clone())))
+            .filter(|(node, name)| seen.world.let_go_for_good(*node, name))
+            .collect();
         let stored = names.into_iter().filter(|name| Sees::stored(seen, name)).collect();
         Self {
             each_node,
@@ -1159,6 +1174,7 @@ impl Snapshot {
             vault: Sees::vault_configured(seen),
             wall_ms: seen.wall_ms(),
             nothing_asked: None,
+            let_go_for_good,
             seed,
             transition,
             trace,
@@ -1217,6 +1233,9 @@ impl Sees for Snapshot {
         self.node(node)
             .and_then(|seen| seen.rows.get(actor).cloned())
             .unwrap_or(Ok(None))
+    }
+    fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
+        self.let_go_for_good.contains(&(node, actor.to_owned()))
     }
     fn actors(&self) -> &[String] {
         &self.actors

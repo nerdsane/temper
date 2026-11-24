@@ -239,6 +239,7 @@ fn request(called: &str, key: &str) -> MoveRequest {
         key: key.to_string(),
         trace_context: Vec::new(),
         platform_positions: Vec::new(),
+        stored_bytes: None,
     }
 }
 

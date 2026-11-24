@@ -52,6 +52,24 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # Build temperd's own test targets so vendored API changes cannot leave them uncompiled.
+  temperd-tests:
+    name: temperd tests build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: vendor/temperd
+          shared-key: temperd-tests
+          cache-on-failure: true
+      - name: check temperd test targets
+        working-directory: vendor/temperd
+        run: cargo check --all-targets --locked
+
   dst:
     name: dst smoke at ${{ matrix.tree }} (seed 0 and each RED.md seed, twice)
     runs-on: ubuntu-24.04

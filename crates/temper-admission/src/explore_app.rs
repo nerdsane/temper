@@ -40,7 +40,7 @@ use std::sync::Arc;
 use temper_check::vacuity::inputs_nothing_reads;
 use temper_io::shared::{Once, Shared};
 use temper_ir::errors::LimitReached;
-use temper_ir::hash::{bytes_of_hex, hex_of};
+use temper_ir::hash::{bytes_of_hex, hex_of, sha256};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, ModulePaths, OutcomePaths, Sources};
 use temper_ir::kinds::expr::Expr;
@@ -1405,6 +1405,40 @@ fn search_time() -> Time {
     Time(Int::from_i128(0))
 }
 
+/// The world outside the app that a search stands in for: who calls its moves, and what only the kernel hands a move
+/// in. Two admission findings were this world drawn too small (docs/DST-FINDINGS.md): 284, where no move was handed
+/// stored bytes, so none that takes them was ever enabled; and 287, where no move was made by an importer's message.
+struct Outside {
+    /// Who every move a search tries runs as: a person. Finding 287 makes it each caller from outside the app, the
+    /// importers of a published move among them, once the search tries a move for each.
+    person: Principal,
+    /// What the kernel hands a move that takes stored bytes, as an upload route's kernel hands what it stored: an empty
+    /// file's. A move that takes none never reads them.
+    stored_bytes: Blob,
+}
+
+impl Outside {
+    fn of_a_search() -> Self {
+        Self {
+            person: Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None),
+            stored_bytes: Blob {
+                hash: sha256(&[]).0.to_vec(),
+                size: Bytes(0),
+            },
+        }
+    }
+
+    /// What the kernel hands a move in, at this commit time, for what caused it: stored bytes only to a caller's request,
+    /// the one move an upload route makes; a timer, a message or an answer is handed none at runtime, so none here.
+    fn server_values(&self, now: &Time, cause: Cause) -> ServerValues {
+        ServerValues {
+            principal: self.person.clone(),
+            commit_time: now.clone(),
+            stored_bytes: (cause == Cause::Request).then(|| self.stored_bytes.clone()),
+        }
+    }
+}
+
 // ---- the app ----
 
 /// An app's transition table, as the search and the reference checkers drive it.
@@ -1424,7 +1458,7 @@ pub struct AppOnTheStep {
     tries: Vec<Shared<ByBytes<Ran>>>,
     table: TransitionTable,
     facts: AppFacts<Pick>,
-    principal: Principal,
+    outside: Outside,
     now: Time,
 }
 
@@ -1547,8 +1581,8 @@ impl AppOnTheStep {
     }
 
     fn built(app: App, one_value: &BTreeSet<(Name, Name, Name)>, widened: bool) -> Self {
-        let principal = Principal::verified(CallerKind::Person, OpaqueId::new(SEARCH_PRINCIPAL.to_string()), None);
-        let facts = facts_of(&app, &principal, one_value, widened);
+        let outside = Outside::of_a_search();
+        let facts = facts_of(&app, &outside.person, one_value, widened);
         Self {
             read_rules: facts.rules.iter().map(|_| Shared::default()).collect(),
             offered: Shared::new(None),
@@ -1559,7 +1593,7 @@ impl AppOnTheStep {
             met: Met::default(),
             table: TransitionTable::new(app),
             facts,
-            principal,
+            outside,
             now: search_time(),
         }
     }
@@ -1575,12 +1609,9 @@ impl AppOnTheStep {
         }
     }
 
-    fn server_values(&self) -> ServerValues {
-        ServerValues {
-            principal: self.principal.clone(),
-            commit_time: self.now.clone(),
-            stored_bytes: None,
-        }
+    /// What the kernel hands a move in.
+    fn server_values(&self, cause: Cause) -> ServerValues {
+        self.outside.server_values(&self.now, cause)
     }
 
     /// One actor's records, as the store would give them to its move.
@@ -1741,7 +1772,7 @@ impl AppOnTheStep {
             .iter()
             .map(|(key, value)| (key.as_str().to_string(), value.clone()))
             .collect();
-        let Ok(input) = declared.input.check_request(&request, &self.server_values()) else {
+        let Ok(input) = declared.input.check_request(&request, &self.server_values(cause)) else {
             return Ran::Refused;
         };
         let actor = self.actor_of(&declared.record, record);
@@ -1751,7 +1782,7 @@ impl AppOnTheStep {
             record: record.clone(),
             input,
             now: self.now.clone(),
-            principal: self.principal.clone(),
+            principal: self.outside.person.clone(),
             cause,
         };
         // A delivered message's move reads the record that sent it, as the kernel hands it (decision 191 (j)).
@@ -2671,7 +2702,7 @@ impl AppOnTheStep {
 
     /// A rule's expression on these tables. What can't be read is not true.
     fn reads_true(&self, expr: &Expr, tables: &Tables<Value>, this: Option<(&Value, &Value)>) -> bool {
-        rule_reads_true(&self.table, expr, tables, this, &self.now, &self.principal)
+        rule_reads_true(&self.table, expr, tables, this, &self.now, &self.outside.person)
     }
 }
 

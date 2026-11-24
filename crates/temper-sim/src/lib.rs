@@ -99,7 +99,7 @@ use temperd_ownership::store::{Operation, Response};
 use temperd_ownership::{APP_MARK, Effect, Now, Process, RequestId, Timing};
 pub use temperd_storage::failure::{Failure as StoreFailure, FailureKind as StoreFailureKind};
 use temperd_storage::node::Notice;
-pub use vault::{NodeVault, VaultAt};
+pub use vault::{NodeVault, OnTheStore, VaultAt};
 pub use watch::{
     BootSeen, CutSeen, CutShape, ENDED_EARLY, FullBootSeen, FullSeen, HeldBack, InstallSeen, LossSeen, RollSeen,
     TurnSeen, Watch,
@@ -1180,6 +1180,8 @@ trait Peek {
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
+    fn let_go_damaged(&self, node: u64, actor: &str) -> bool;
+    fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64>;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
     fn owner_epoch(&self, actor: &str) -> Option<u64>;
     fn owner_node(&self, actor: &str) -> Option<u64>;
@@ -1283,6 +1285,15 @@ impl<A: SimActor> Peek for Peeked<A> {
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
             .map_err(ReadFailure::from)
+    }
+    /// The node unloaded its last copy of this actor because its storage of it failed (`Cluster::let_go_damaged`).
+    fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
+        Cluster::let_go_damaged(&self.cluster, node, &self.runtime(actor))
+    }
+    /// The epoch this node held its last copy of this actor under, when that copy left because the node stopped
+    /// (`Cluster::left_on_stop`).
+    fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64> {
+        Cluster::left_on_stop(&self.cluster, node, &self.runtime(actor))
     }
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String> {
         self.committed_timers(node, &self.runtime(actor))
@@ -1667,6 +1678,24 @@ impl World<'_> {
     #[must_use]
     pub fn handler_panics(&self) -> &[HandlerPanic] {
         self.panics
+    }
+    /// This node's last copy of this actor is gone for good, and the node has opened none since: it unloaded the copy
+    /// because its storage of it failed, as production drops a copy it finds bad; or the copy left because the node
+    /// stopped, and another node holds the actor now at a later epoch than the one it was held under, so the bucket's
+    /// owner record fences the old copy off (Rita, hub chat, 23 November 2026). A copy whose node stopped while no
+    /// other node has taken the actor since is not gone for good.
+    #[must_use]
+    pub fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
+        self.cluster.let_go_damaged(node, actor)
+            || self.cluster.left_on_stop(node, actor).is_some_and(|held_at| {
+                self.cluster.owner_node(actor).is_some_and(|holder| holder != node)
+                    && self.cluster.owner_epoch(actor).is_some_and(|epoch| epoch > held_at)
+            })
+    }
+    /// Every node of the run, up or not.
+    #[must_use]
+    pub fn node_ids(&self) -> &[u64] {
+        self.nodes
     }
     /// A fault has changed this node's own disk where it lay, since it was last lost with its disk.
     #[must_use]
@@ -3811,9 +3840,12 @@ impl<M: MakesMachine> Sim<M> {
     pub fn quiet(&mut self, scenario: &mut impl Scenario) -> Result<(), Failure> {
         self.options.faults.clear();
         // A destination armed to answer late answers on time from here, as quiet draws no fault: an answer already
-        // late on its way still comes when it was due.
+        // late on its way still comes when it was due. The outside world's own seeded failures end with the rest: left
+        // on, one step in 96 still failed, so a reply of a few KiB, read in pieces of up to 64 bytes, failed about half
+        // the time, and nothing that crossed it could be seen to end.
         if let Some(outside) = &self.options.outside {
             outside.world.answer_late(None);
+            outside.world.end_seeded_faults();
         }
         for (_, step) in std::mem::take(&mut self.later) {
             self.take(step, scenario)?;

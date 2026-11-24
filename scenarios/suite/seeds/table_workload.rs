@@ -10,7 +10,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::Bytes;
-use temper_ir::schema::{InputKey, InputSource};
+use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::claims::name_at_the_door;
@@ -115,6 +115,7 @@ impl Asks for TableAsks {
             key: key.to_owned(),
             trace_context: format!("trace of {key}").into_bytes(),
             platform_positions: vec![],
+            stored_bytes: stored_bytes_for(&action),
         };
         Some(request_of(&actor, &request))
     }
@@ -378,6 +379,17 @@ pub fn scripted(actor: &str, set: &str, action: &str, input: Vec<(String, Value)
     scripted_on(actor, actor, set, action, input, key)
 }
 
+/// What an upload route's kernel hands an action that takes stored bytes, as it would for a file it stored, and nothing
+/// for any other action.
+fn stored_bytes_for(action: &Action) -> Option<Blob> {
+    let mut keys = action.input.keys.iter();
+    keys.any(|key| key.source == InputSource::Server(ServerSource::StoredBytes))
+        .then(|| Blob {
+            hash: vec![7; 32],
+            size: Bytes(1),
+        })
+}
+
 /// The same, on this record of this actor, as the door names them.
 pub fn scripted_on(
     actor: &str,
@@ -397,6 +409,7 @@ pub fn scripted_on(
         key: key.to_owned(),
         trace_context: format!("trace of {key}").into_bytes(),
         platform_positions: vec![],
+        stored_bytes: None,
     };
     request_of(actor, &request)
 }

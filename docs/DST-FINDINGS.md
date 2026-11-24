@@ -2590,3 +2590,44 @@ Each entry's row is in audit G.
 - **Gate:** box tqaknn8n43oe2ky3sv2u3, all 200 seeds of `checks/dst-seeds`: main 77e1f89be6 red on the 27 above; the
   fix at 77cb9bf23d green on all 200; each plant red on all of seeds 0-19 (the retry plant at b0af0ab4c8 on seed 17 by
   the first deploy's own line, its faults losing the answer as at main, and by its own line on the other 19).
+
+## 280. A wake retried after a failed run comes a scan late, so an unloaded timer can be about two scans late against B-10's one
+
+- **Seen at:** fires seed 156 at b31ecaf413 (`a_retired_app_fires_and_calls_nothing`, trace c8d261e938cd0e33, v2-files'
+  box-only trace 77d0c83a12, box h3b2yurhmfuh6dtuarpjh, 23 November 2026), and reproduced directly on `arni/main`
+  (`f4f52ac3b0`) in `a_failed_first_wake_fires_within_one_scan` (`scenarios/timers/mod.rs`, seeds 0, 1 and 2 at red
+  commit `692cf86fc9`), `vendor/temperd/crates/timers/tests/core.rs`
+  (`a_failed_first_wake_retries_on_the_next_scan_even_when_that_listing_answers_faster`) and
+  `vendor/temperd/crates/dst/tests/wakes.rs` (`a_failed_first_wake_fires_within_one_scan_even_when_its_listing_was_slow`).
+- **Mechanism:** `vendor/temperd/crates/timers/src/lib.rs:44,48,49` sets `scan_ms: 60_000`, `rewake_ms: 60_000`,
+  `rewake_cap_ms: 600_000`. `Timers::start_listing` (`vendor/temperd/crates/timers/src/core.rs:727`) sets
+  `self.scan.next_at = now.mono_ms.saturating_add(self.config.scan_ms)` (`t0 + 60_000`) when the `List` request is sent.
+  `Timers::listed` (`core.rs:797-804`) sets `Rewake { at: now.mono_ms.saturating_add(wait), wait }` (`t0 + L1 + 60_000`)
+  when the `Listed` reply is handled after listing latency `L1`. The next scan starts at `t0 + 60_000` and answers at
+  `t0 + 60_000 + L2`. Whenever `L2 < L1` (by even 1 ms; 350 ms in seed 156: mono 82289 vs 81939), `r.at > now.mono_ms`
+  (`core.rs:777`) holds and `listed` hits `Probe::WakeBackedOff`, skipping the entry until scan 3 (`~2 * WAKE_SCAN_EVERY`
+  late against B-10's one scan). The same drift applied to doubled retries (`Some(r)`, `core.rs:784`).
+- **Fixed (W-temperd-direct, `t-v2-temperd-timer-280`):** `Scan::started_at` records `now.mono_ms` in `start_listing`,
+  and `listed` measures `Rewake::at` from `rewake_from = if now.mono_ms < self.scan.next_at { self.scan.started_at } else
+  { now.mono_ms }` for both first wakes and retries. A failed first wake now retries on the next scan within one
+  `WAKE_SCAN_EVERY`, repeated failures still double up to `rewake_cap_ms` (600 s), and a slow listing past `scan.next_at`
+  still backs off from `now.mono_ms` so it cannot busy-loop.
+- **Plant:** `plants/S-WORK-03/a-failed-first-wake-retries-a-scan-late.patch` restores `now.mono_ms.saturating_add(wait)`
+  in `Timers::listed` and is caught by `a_failed_first_wake_fires_within_one_scan`.
+
+## 284. Admission refused every app with an upload move, since its explorer handed no move stored bytes
+
+- **Scenario:** `a_file_reads_back_as_it_went_in` (`scenarios/files/upload.rs`, S-READ-08, task t-v2-value-splice): the
+  filer (`scenarios/suite/apps/filer.qnt`), whose two record types are each made by one move that takes a file's stored
+  bytes (`KeyStoredBytes`), installed through the front.
+- **Found at:** the scenario's red at fcb726c784 on main f4f52ac3b0, all of seeds 0-15 on box W1: admission refused the
+  filer, "action attach has no enabling state within the explorer's bounds, and no witness was given ... 1 states, 2
+  moves tried, 0 generated", so the run never reached its uploads.
+- **Wrong:** admission. The explorer gives each move it tries the server values a request's kernel would, and its
+  `server_values` gave no stored bytes, which only an upload route's kernel has. A key a move takes from them
+  (`ServerSource::StoredBytes`) then had no value (`InputRefusalReason::NoServerValue`), so no such move was ever
+  enabled and the vacuity check refused the bundle. No app with a file could be admitted at all.
+- **Fixed:** the explorer hands every move it tries the stored bytes of an empty file, as an upload route's kernel hands
+  what it stored; a move that takes none never reads them. At the fix (box W2, its explorer as at the commit that adds
+  this entry), check 85's refresh journals the filer admitted, and every one of seeds 0-15 goes on to its uploads, which
+  the next unit serves.

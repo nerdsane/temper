@@ -483,6 +483,7 @@ fn walk_over(app: &App) -> Result<Vec<Step>, String> {
                 key: format!("a walk's key {}", steps.len()),
                 trace_context: Vec::new(),
                 platform_positions: Vec::new(),
+                stored_bytes: None,
             },
         });
     }
@@ -508,6 +509,7 @@ fn renamed_walk(steps: &[Step], renaming: &Renaming) -> Result<Vec<Step>, String
                 key: step.request.key.clone(),
                 trace_context: step.request.trace_context.clone(),
                 platform_positions: step.request.platform_positions.clone(),
+                stored_bytes: None,
             },
         });
     }

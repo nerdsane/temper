@@ -349,9 +349,13 @@ impl DoorHolds {
             };
             let rows = match seen.served_rows(node, &actor) {
                 Ok(Some(rows)) => rows,
-                // A node serving no log of it now has shown none of what it held: an unread log stays unread, and one a
-                // commit or a restore changed is read again at a later look while its node has a place for its actor.
+                // A node serving no log of it now has shown none of what it held: an unread log stays unread, unless that
+                // node's copy is gone for good (unread.rs), and one a commit or a restore
+                // changed is read again at a later look while its node has a place for its actor.
                 Ok(None) => {
+                    if seen.let_go_for_good(node, &actor) {
+                        unread.remove(&(node, actor.clone()));
+                    }
                     if new.is_some() {
                         self.changed.read(seen, (node, &actor), false)?;
                     }

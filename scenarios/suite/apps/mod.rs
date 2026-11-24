@@ -15,6 +15,7 @@
 //! mix never asks of.
 use std::cell::RefCell;
 
+use temper_api::FindsBundles;
 use temper_check::gate::{bundle_hash, bundle_of_files};
 use temper_check::loader::{BundleFile, PARENT, generate_marked_part, load};
 use temper_check::loader_checks::Ceilings;
@@ -56,7 +57,7 @@ const KEYED_SOURCE: &str = include_str!("keyed.rs");
 const KEYED_VERDICT: &str = include_str!("keyed.verdict");
 /// What admission compiles of the keyed app's module.
 const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
-/// The teller's text: moves that each ask one plain outside effect of one of four destinations, each declaring what a
+/// The teller's text: moves that each ask one plain outside effect of one of five destinations, each declaring what a
 /// destination may of its target (S-WORK-07, S-DOOR-12).
 const TELLER: &str = include_str!("teller.qnt");
 /// What the production admission program journals on the teller's bundle.
@@ -83,6 +84,10 @@ const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
 const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
+/// The filer's text, whose docs and notes are filed by an upload (scenarios/files/upload.rs), and what admission journals
+/// on it.
+const FILER: &str = include_str!("filer.qnt");
+const FILER_VERDICT: &str = include_str!("filer.verdict");
 
 /// An app a storm can install, as the one loader made it, with what admission journals on it.
 pub struct Loaded {
@@ -111,6 +116,11 @@ pub fn relay() -> Result<Loaded, String> {
 /// The waits, through the one generator and the one loader.
 pub fn waits() -> Result<Loaded, String> {
     loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
+}
+
+/// The filer, through the one generator and the one loader.
+pub fn filer() -> Result<Loaded, String> {
+    loaded(("filer.qnt", FILER), &[], (FILER_VERDICT, &[]))
 }
 
 /// The waits app with its text edited by `edit`, as [`edited`] makes it.
@@ -343,6 +353,17 @@ pub fn stored(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec
     serving_verdict(bundle, &THIS_RELEASE, records)?.stored
 }
 
+/// Where the fronts' API finds the description of an app installed through them, as temper-serve's `AdmissionStores`
+/// does: the IR of the verdict that lets a node load the bundle, in the store at this name. Without it the API held no
+/// app's description, so it served only what the kernel decides alone: no upload route, no metadata.
+pub struct FoundIn(pub String);
+
+impl FindsBundles for FoundIn {
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
+        verdicts_among(bundle, &journaled(&self.0, actors, bundle))
+    }
+}
+
 /// The `module` lines of the verdict that lets a node load this bundle of this app from the store at `at`, as
 /// temper-serve's program reads them there, or nothing.
 pub fn modules_named(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>> {
@@ -451,6 +472,7 @@ pub fn a_move(
         key: key.to_owned(),
         trace_context: format!("trace of {key}").into_bytes(),
         platform_positions: vec![],
+        stored_bytes: None,
     };
     let body = request
         .to_bytes()

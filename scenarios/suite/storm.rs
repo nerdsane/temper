@@ -159,16 +159,23 @@ const TELL_SET: &str = "Tell";
 const ENTRY_SET: &str = "Entry";
 /// The role the ledger declares, which its policy lets post an entry (apps/ledger.qnt's `roles`): a name.
 const CLERK: &str = "clerk";
-/// The teller's four destinations, where each answers in the run's one outside world, as teller.qnt declares them: names,
-/// not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`, which honours
-/// keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, and then one more of
-/// `brief` (teller.qnt).
-const TELLER_DESTINATIONS: [(&str, [u8; 4]); 4] = [
+/// The teller's five destinations, where each answers in the run's one outside world, as teller.qnt declares them:
+/// names, not bounds. Each tell asks one effect of `brief`, which keeps keys for ten seconds, then one of `queried`,
+/// which honours keys and has a status query, `once`, which is at most once, and `bare`, which honours no keys, then
+/// one more of `brief`, and last one of `hop`, whose target redirects it to another host (teller.qnt).
+const TELLER_DESTINATIONS: [(&str, [u8; 4]); 5] = [
     ("queried.teller.example", [93, 184, 216, 70]),
     ("once.teller.example", [93, 184, 216, 71]),
     ("bare.teller.example", [93, 184, 216, 72]),
     ("brief.teller.example", [93, 184, 216, 73]),
+    ("hop.teller.example", [93, 184, 216, 74]),
 ];
+/// A host no app declares, which the outside world names so that a connection there can be made, and where `hop`'s
+/// target redirects each tell: written as SPEC's S-DOOR-08 writes it, so that a door reading the host after the `@` as
+/// the destination's would send the hop there. The door must refuse that hop, as another host than `hop` fixes.
+const TELL_ELSEWHERE: (&str, [u8; 4]) = ("elsewhere.example", [93, 184, 216, 75]);
+/// Where `hop`'s target redirects a tell: `TELL_ELSEWHERE`'s host, with `hop`'s own host written before an `@`.
+const TELL_HOP_LOCATION: &str = "https://elsewhere.example/@hop.teller.example/v1/tell";
 /// Where each teller destination's status query answers, below its prefix, as teller.qnt declares it.
 const TELL_STATUS: &str = "/v1/status";
 
@@ -177,8 +184,9 @@ const TELL_STATUS: &str = "/v1/status";
 /// breaks once the far side has read it, so its end is unknown, and then the target answers, so `queried` puts the unknown
 /// to its status query first and `bare`, with no query, sends it again; at `once` the first attempt is answered 503, a
 /// typed transient that says nothing was performed, which ends an at-most-once effect failed; and at `brief` every attempt
-/// is answered 503, so its resends run out at what its target keeps keys for. Each tell is a record of its own, so a
-/// target is that tell's alone; the seed's own faults come on top.
+/// is answered 503, so its resends run out at what its target keeps keys for; at `hop` every attempt is answered with a
+/// redirect to `TELL_HOP_LOCATION`. Each tell is a record of its own, so a target is that tell's alone; the seed's own
+/// faults come on top.
 fn tell_turns(destination: usize) -> Vec<Turn> {
     let (answered, busy) = (
         Turn::Answer(Answer::plain(200, "ok")),
@@ -187,6 +195,7 @@ fn tell_turns(destination: usize) -> Vec<Turn> {
     match destination {
         0 | 2 => vec![Turn::Break, answered],
         1 => vec![busy, answered],
+        4 => vec![Turn::Answer(Answer::redirect(302, TELL_HOP_LOCATION))],
         _ => vec![busy],
     }
 }
@@ -403,7 +412,7 @@ const TENANTS_READS: u32 = 2_000;
 /// window), every other family 1, none 0.
 const TENANTS_FAMILIES: [u32; 12] = [1, 1, 1, 2, 2, 1, 1, 1, 2, 1, 1, 1];
 /// The outside-work storm (decision 208, the design's storm 3: run/audit-13-nov/H-temperd-way-design.md in the
-/// records): one tenant's teller, whose moves each ask plain outside effects of four declared destinations, each
+/// records): one tenant's teller, whose moves each ask plain outside effects of five declared destinations, each
 /// scripted by `tell_turns`, its pager, whose move asks a calling module's run of a destination that honours no keys,
 /// and its keyed app, whose module calls its destination once with the key its bundle binds there and once with none;
 /// a few records of each, its callers' moves and reads at the nodes' fronts, and the seed's own schedule, leaning on
@@ -1515,6 +1524,8 @@ impl Run {
             let status = [Answer::plain(200, "ok"), Answer::plain(404, "")][statuses.choose(2)].clone();
             world.answer(at, TELL_STATUS, status);
         }
+        let (elsewhere, [a, b, c, d]) = TELL_ELSEWHERE;
+        world.name(elsewhere, vec![vec![IpAddr::V4(Ipv4Addr::new(a, b, c, d))]]);
         world.keeps_objects(STORE_ADDRESS);
         let outside = world.clone();
         let root = front::cluster_root(seed);
@@ -2401,7 +2412,11 @@ impl Run {
         if !told && keyed {
             self.told_nothing.push((to, request.clone()));
         }
-        let its_own = |heard: &Heard| heard.front_request == Some(caller) && heard.actor == request.actor;
+        // Its writes only: an ask about a move (`AskedMove`) changes nothing, and its reply is no write's, so a front that
+        // asks whether a move it refuses repeats a committed key, and hears that it does not, has written nothing.
+        let its_own = |heard: &Heard| {
+            heard.front_request == Some(caller) && heard.actor == request.actor && heard.is != Asks::Nothing
+        };
         if let Some(reach) = self.reach.as_mut().filter(|_| keyed) {
             reach.writes = reach.writes.saturating_add(1);
             reach.reached = reach
@@ -2679,6 +2694,10 @@ impl Run {
         } else if set == ENTRY_SET {
             // An entry's amend, which its policy refuses once it is posted: an answer all the same.
             ("amend", vec![])
+        } else if set == RUNNER_SET {
+            // A runner's landing, which its guard refuses to a request: an answer all the same, from its own actor. An
+            // action of another set is refused at the front before any actor decides it.
+            ("run_landed", vec![])
         } else {
             ("open_desk", vec![])
         };

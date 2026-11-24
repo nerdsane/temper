@@ -32,6 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_egress::vault::{object_named, opened};
+use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, What};
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -196,8 +197,9 @@ impl Invariant for MadeKeysInTheTable {
 ///   user the run named.
 /// - (d) The store holds what the commits the shell read put there and nothing else: each object is a key one of them
 ///   made or a value one of them sealed, as production's namers name them (`KeyTable::object_of`, `object_named`), and
-///   each value sealed is of a write the client heard applied, so (b) holds it to its decision. The storm destroys no key;
-///   one that does will read the log's `KeyDestroyed` here.
+///   each value sealed is of a write the client heard applied, so (b) holds it to its decision. Or it is a file an upload
+///   put there before the move that names it (S-READ-08), under an app the run made, holding the bytes the hash its name
+///   ends with is of. The storm destroys no key; one that does will read the log's `KeyDestroyed` here.
 ///
 /// So a person's write the policy refuses is refused and seals nothing, since nothing sealed rests on a decision that
 /// was not permitted, and one it permits is sealed at its version.
@@ -659,6 +661,36 @@ impl Invariant for ValuesSealedAtTheirVersion {
                     | OutsideChange::BlobRemoved { .. } => {}
                 }
             }
+        }
+        // (d), for files: an upload puts a file's bytes on the store before the move that names them, under a name that
+        // ends with their hash (S-READ-08), so no commit names them. Each is under an app this run made and holds the
+        // bytes its name's hash is of.
+        let prefixes: Vec<&str> = apps
+            .values()
+            .filter_map(|(control, _)| control.strip_suffix(CONTROL_ACTOR))
+            .collect();
+        for (target, bytes) in &stored {
+            let Some((_, file)) = target.split_once("/files/") else {
+                continue;
+            };
+            let mut parts = file.split('/');
+            let named = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next());
+            let (Some(prefix), Some("up" | "named"), Some(_), Some(hash), None) = named else {
+                return Err(Self::broken(format!(
+                    "the store holds {target}, under no name an upload gives a file"
+                )));
+            };
+            if !prefixes.contains(&prefix) {
+                return Err(Self::broken(format!(
+                    "the store holds the file {target}, under the prefix of no app this run made"
+                )));
+            }
+            if sha256(bytes).hex() != hash {
+                return Err(Self::broken(format!(
+                    "the store holds the file {target}, whose bytes are not the ones its name's hash is of"
+                )));
+            }
+            accounted.push(format!("/files/{file}"));
         }
         if let Some(target) = stored
             .keys()

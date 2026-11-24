@@ -206,8 +206,11 @@ impl Clone for OutcomePaths {
 
 /// The inputs an import action declares, each a Time (`Sources::Imported`): its record's first and last move times, and
 /// the time it entered its status, in that order.
-pub fn import_times() -> [Name; 3] {
-    ["first_at", "last_at", "entered_at"].map(Name::of_the_library)
+const IMPORT_TIMES: [&str; 3] = ["first_at", "last_at", "entered_at"];
+
+/// [`IMPORT_TIMES`], as names.
+pub fn import_times() -> impl Iterator<Item = Name> {
+    IMPORT_TIMES.into_iter().map(Name::of_the_library)
 }
 
 impl OutcomePaths {

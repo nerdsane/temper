@@ -48,13 +48,11 @@ use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
 use temper_ir::built_from;
-use temper_ir::encoding::from_ir_bytes;
 use temper_ir::hash::sha256;
-use temper_ir::kinds::App;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
-    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, DepthLeft, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    RECURSION, REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
+    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -356,10 +354,8 @@ fn artefact_in(stores: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle
 struct AdmissionStores(String);
 
 impl FindsBundles for AdmissionStores {
-    fn found(&self, actors: &str, bundle: &str) -> Option<(App, Option<VerdictRecord>)> {
-        let verdict = verdict_in(&self.0, actors, bundle)?;
-        let app = from_ir_bytes(verdict.stored.as_ref()?, DepthLeft::of(RECURSION)).ok()?;
-        Some((app, Some(verdict)))
+    fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
+        verdicts_on(bundle, &verdicts_of(&self.0, actors, bundle)).unwrap_or_default()
     }
 }
 
@@ -615,6 +611,21 @@ impl ShellsNode for Shell {
             .as_ref()
             .is_some_and(|vault| temper_io::listen::on_this_thread(vault.carry_out(&change, value)).is_ok());
         core::future::ready(carried)
+    }
+    /// As its vault's changes run, to their end on this connection's thread: a node told of no store stores nothing.
+    fn store_file(&self, object: &str, bytes: &[u8]) -> impl Future<Output = bool> {
+        let stored = self
+            .vault
+            .as_ref()
+            .is_some_and(|vault| temper_io::listen::on_this_thread(vault.put_file(object, bytes)).is_ok());
+        core::future::ready(stored)
+    }
+    fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
+        let read = self
+            .vault
+            .as_ref()
+            .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
+        core::future::ready(read)
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
@@ -1140,9 +1151,6 @@ impl NodeIo for ServeIo {
     }
     fn beside<T: Send + 'static>(&self, work: Going<T>) -> Going<T> {
         Box::pin(on_a_thread(move || run_here(work)))
-    }
-    fn say(&self, said: &str) {
-        say(&format!("serve: {said}"));
     }
     /// A typed view of the node's own work, said in its own text, `what label=value…`, the one form a view takes in
     /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it.
