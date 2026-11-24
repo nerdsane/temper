@@ -1,0 +1,17 @@
+check: a_stored_bundle_loads_once_per_life
+line: API path parsed the stored verdict
+by: neon-286-p0
+why: S-EVOLVE-03 / DST finding 286 (P0): the HTTP API must share the node's FoundBundles cache rather than re-parsing the stored verdict and IR on every request. This patch bypasses FoundBundles::peek_or_load inside StoreBundles::loaded and invokes the bundle loader directly per API lookup while leaving actor-side bundle and door caching intact; every describe route still answers HTTP 200, while the scenario catches four verdict parses across four describe routes on one node life.
+
+diff --git a/crates/temper-host/src/modules.rs b/crates/temper-host/src/modules.rs
+--- a/crates/temper-host/src/modules.rs
++++ b/crates/temper-host/src/modules.rs
+@@ -335,7 +335,7 @@
+ 
+     fn loaded(&self, actors: &str, bundle: &str) -> Option<LoadedBundle> {
+         let app = (self.app_of)(actors)?;
+-        self.found.peek_or_load(&app, bundle, &self.store)?.ok()
++        (self.found.load)(&self.store, &app, bundle)?.ok()
+     }
+ }
+ 

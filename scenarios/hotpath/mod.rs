@@ -63,6 +63,8 @@ use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_sim::{Event, Failure, NodeView, Request};
 
+mod bundles;
+
 pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "grants_kept_current_while_asked",
@@ -71,6 +73,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_record_is_listed_once_by_its_node",
         run: listings::a_record_is_listed_once_by_its_node,
+    },
+    Entry {
+        name: "a_stored_bundle_loads_once_per_life",
+        run: bundles::a_stored_bundle_loads_once_per_life,
     },
 ];
 

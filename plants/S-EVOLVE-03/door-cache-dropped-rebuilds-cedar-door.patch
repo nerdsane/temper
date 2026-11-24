@@ -1,0 +1,21 @@
+check: a_stored_bundle_loads_once_per_life
+line: compiled a fresh Cedar door instead of reusing its cached door
+by: neon-286-p0
+why: S-EVOLVE-03 / DST finding 286 (P0): a node's life must compile each stored bundle's CedarDoor at most once and reuse the shared CachedDoor thereafter. This patch bypasses FoundBundles::door_of inside CachedDoors::door_of_bundle and compiles a fresh CedarDoor on every actor start and door check while leaving bundle and API verdict caching intact; every move, read, and API route still succeeds, while the scenario catches distinct compiled door allocations for the same bundle.
+
+diff --git a/crates/temper-host/src/lib.rs b/crates/temper-host/src/lib.rs
+--- a/crates/temper-host/src/lib.rs
++++ b/crates/temper-host/src/lib.rs
+@@ -179,10 +179,7 @@
+         cached_door(serving_in, CedarDoor::serving(app, POLICY_WORK.value(), serving_in))
+     }
+ 
+-    fn door_of_bundle(&self, bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
+-        match &self.0.found {
+-            Some(found) if !bundle.is_empty() => found.door_of(serving_in, bundle, app),
+-            _ => self.door_of(app, serving_in),
+-        }
++    fn door_of_bundle(&self, _bundle: &str, app: &App, serving_in: &ScopeHandle<AppScope>) -> CachedDoor {
++        self.door_of(app, serving_in)
+     }
+ }
