@@ -2329,9 +2329,6 @@ pub struct Sim<M: MakesMachine> {
     held_requests: Vec<HeldRequest>,
     /// The node a scenario's own caller is held at now, and until when on its clock, so that time moves to then.
     caller_held: Option<(u64, u64)>,
-    /// Each request a front's caller has begun whose node's listener holds it, by the caller's count of its tries, at
-    /// its node (`Sim::before_a_request`).
-    front_holds: BTreeMap<u64, (u64, doorway::HeldAtItsNode)>,
     /// A node's program's turn is going, so what it does brings no other.
     in_start_turn: bool,
     /// The assertion library (C-10): every property judges every transition, whatever the scenario.
@@ -2705,7 +2702,6 @@ impl<M: MakesMachine> Sim<M> {
             booted_on: BTreeMap::new(),
             held_requests: vec![],
             caller_held: None,
-            front_holds: BTreeMap::new(),
             in_start_turn: false,
             bucket_work: BTreeMap::new(),
             assertions: assertions::Library::ready(assertions::Simulator::default()),
@@ -3202,60 +3198,36 @@ impl<M: MakesMachine> Sim<M> {
         self.handed_to_the_actor(from, actor, body, scenario)
     }
 
-    /// What a node's shell does once for each request, before it answers it, as serve's does, looked at once: the
-    /// request waits at its node's listener while that node is stalled and until its program has ended its start, by
-    /// the rule a node's listener holds each request by (`temper_io::listen::held_for_its_node`, S-CLUSTER-03, DST-FINDINGS
-    /// 169), on its node's clock, and then the node asks what `temper_host::grants::NodeGrants::before_a_request` says
-    /// (serve's `Shell::answer`, S-POLICY-04): how that ended, or `None` while it waits, for its caller to look again once
-    /// the run has moved. Its caller takes the run's steps between its looks, so the run's other callers go on meanwhile,
-    /// as serve's listener holds one connection and takes others: a hold that took the run's steps itself left the
-    /// other shells' steps on the outside world's wire unpolled, each a clock wait a turn away, so its node's clock moved
-    /// a turn at a time and the hold ran out of steps before its deadline (the line review of 2f1bfb6b35, 24 November).
-    /// While it waits, its deadline is a clock wait of its node (`WaitKind::Held`). `try_of` names the request among
-    /// those waiting. The request came to the node in `life` (its count of processes then, `None` if it had none): a
-    /// later life of the node never had its connection, so it is gone.
+    /// What a node's shell does once for each request, before it answers it, as serve's does: the request waits at its
+    /// node's listener until that node's program has ended its start (`held_at_its_node`), and then the node asks what
+    /// `temper_host::grants::NodeGrants::before_a_request` says (serve's `Shell::answer`, S-POLICY-04): how that ended.
+    /// The request came to the node in `life` (its count of processes then, `None` if it had none): a later life of the
+    /// node never had its connection, so it is gone.
     pub fn before_a_request(
         &mut self,
         node: u64,
         life: Option<u64>,
-        try_of: u64,
         scenario: &mut impl Scenario,
-    ) -> Result<Option<Begun>, Failure> {
+    ) -> Result<Begun, Failure> {
         self.refuse_while_held("Sim::before_a_request", &format!("node {node}'s front"), &[])?;
+        self.until_it_runs(node, scenario)?;
         if !self.cluster.booted(node) || Some(self.cluster.boots(node)) != life {
-            self.front_holds.remove(&try_of);
-            return Ok(Some(Begun::Gone));
+            return Ok(Begun::Gone);
         }
-        // A stalled node's listener looks at nothing.
-        if self.cluster.paused(node) {
-            return Ok(None);
-        }
-        let now_ms = self.cluster.mono_ms(node);
-        if !self.front_holds.contains_key(&try_of) {
-            let ready = self.ready_of(node);
-            self.front_holds
-                .insert(try_of, (node, doorway::HeldAtItsNode::from(now_ms, ready)));
-        }
-        let Some(ended) = self
-            .front_holds
-            .get_mut(&try_of)
-            .and_then(|(_, held)| held.look(now_ms))
-        else {
-            return Ok(None);
-        };
-        self.front_holds.remove(&try_of);
-        if ended == Held::NeverRuns {
-            return Ok(Some(Begun::NotReady));
+        match self.held_at_its_node(node, scenario)? {
+            None => return Ok(Begun::Gone),
+            Some(Held::NeverRuns) => return Ok(Begun::NotReady),
+            Some(Held::Goes) => {}
         }
         let Some(grants) = self.shells_grants.get(&node).map(Arc::clone) else {
-            return Ok(Some(Begun::Goes));
+            return Ok(Begun::Goes);
         };
         let io = CallIo::default();
         let asking = the_door::before_a_request(&io, &grants);
-        Ok(Some(match self.through_the_door(node, asking, &io, scenario)? {
+        Ok(match self.through_the_door(node, asking, &io, scenario)? {
             ThroughTheDoor::Ended(()) => Begun::Goes,
             ThroughTheDoor::HandedOn | ThroughTheDoor::Gone => Begun::Gone,
-        }))
+        })
     }
 
     /// What a node's shell hands its actor once it has done what it does before a request: the request, sent as the
@@ -4863,10 +4835,8 @@ impl<M: MakesMachine> Sim<M> {
                 .filter_map(|(node, program)| Some((WaitKind::Program, *node, left(*node, program.waits_until()?)))),
         );
         let held = self.held_requests.iter().map(|one| (one.node, one.held.until_ms()));
-        let fronts = self.front_holds.values().map(|(node, held)| (*node, held.until_ms()));
         waits.extend(
-            held.chain(fronts)
-                .chain(self.caller_held)
+            held.chain(self.caller_held)
                 .filter(|(node, _)| up.contains(node))
                 .map(|(node, until)| (WaitKind::Held, node, left(node, until))),
         );
