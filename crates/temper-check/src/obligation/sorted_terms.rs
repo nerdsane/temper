@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, ImportedTime};
+use temper_ir::kinds::action::{Action, ImportedTime, Sources};
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::kinds::principal::{CallerKind, Cause};
 use temper_ir::kinds::record::{Record, STAMP_NAMES, Stamp};
@@ -739,6 +739,28 @@ impl<'a> OnSortedTerms<'a> {
         self.in_a_move = true;
         self.under.clear();
         self.conditions.clear();
+        if action.sources == Sources::Imported {
+            self.imported_times_in_order();
+        }
+    }
+
+    /// An import's times reach its step only in order, first move, entry, last move and now, each no later than the
+    /// next: the kernel refuses any other import before its step (`CheckedInput::imported_times_in_order`). So each is
+    /// a condition of the move, as a guard's is.
+    fn imported_times_in_order(&mut self) {
+        let mut times = Vec::new();
+        for which in [ImportedTime::First, ImportedTime::Entered, ImportedTime::Last] {
+            times.push(self.imported(which));
+        }
+        times.push(self.now());
+        for pair in times.windows(2) {
+            if let [Ok(earlier), Ok(later)] = pair {
+                let in_order = Self::comparison(earlier, later, false);
+                if let Some(text) = self.truth_text(&in_order) {
+                    self.goes_through_only_if(&text);
+                }
+            }
+        }
     }
 
     pub fn end_move(&mut self) -> Vec<String> {
