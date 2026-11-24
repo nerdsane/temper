@@ -14,34 +14,58 @@ const UNRESERVED: &[u8] = b"-._~";
 /// one byte or two.
 const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
 
-/// Sends `request` with `key` attached in the one place its handle declares, in place of anything the caller put
-/// there, and with nothing of it anywhere else. What comes back holds nothing of the key, in any common encoding,
-/// whatever the far side chose to send (S-DOOR-02): each such form reads as the key's handle.
-pub async fn send_with_key(
+/// Sends `request` with each key attached in the one place its handle declares, in place of anything the caller put
+/// there, and with nothing of it anywhere else: the keys in the order given, each into the request the one before it
+/// left, which the door has checked hold no two in one place. What comes back holds nothing of any key, in any common
+/// encoding, whatever the far side chose to send (S-DOOR-02): each such form reads as its key's handle.
+pub async fn send_with_keys(
     client: &Client,
     request: &Request<'_>,
-    place: &KeyPlace,
-    key: &Secret,
+    keys: &[(&KeyPlace, &Secret)],
     bounds: Bounds,
 ) -> Result<Reply, ClientError> {
-    let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
-    let attached = attached(request, place, plain)?;
-    let keeping = |name: &&(&str, &str)| !attached.overrides.iter().any(|one| name.0.eq_ignore_ascii_case(one));
-    let mut headers: Vec<(&str, &str)> = request.headers.iter().filter(keeping).copied().collect();
-    let added: Vec<(&str, &str)> = attached
+    let mut headers: Vec<(String, String)> = request
         .headers
         .iter()
-        .map(|(name, value)| (*name, value.as_str()))
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    headers.extend(added);
+    let mut body = request.body.to_vec();
+    for (place, key) in keys {
+        let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
+        let held: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let so_far = Request {
+            method: request.method,
+            target: request.target,
+            headers: &held,
+            body: &body,
+        };
+        let attached = attached(&so_far, place, plain)?;
+        headers.retain(|(name, _)| !attached.overrides.iter().any(|one| name.eq_ignore_ascii_case(one)));
+        headers.extend(
+            attached
+                .headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone())),
+        );
+        if let Some(new) = attached.body {
+            body = new;
+        }
+    }
+    let held: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
     let sent = Request {
         method: request.method,
         target: request.target,
-        headers: &headers,
-        body: attached.body.as_deref().unwrap_or(request.body),
+        headers: &held,
+        body: &body,
     };
     let reply = client.send(&sent, bounds).await?;
-    Ok(scrubbed(reply, key))
+    Ok(keys.iter().fold(reply, |reply, (_, key)| scrubbed(reply, key)))
 }
 
 /// A request with a key in its place: the headers to add, the ones that replaces, and a new body if it has one.

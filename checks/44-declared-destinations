@@ -71,9 +71,9 @@ use reading::source::scan;
 use reading::{Result, finish, workspace};
 
 const DOOR_FILE: &str = "crates/temper-egress/src/door.rs";
-/// All that can be called on the door's types. Anything new here could take an address. `call_with_key` walks the same
-/// hops as `call` with a key bound to its destination (S-DOOR-10; Sesh, decision 143, item 4).
-const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_with_key", "new", "next_move", "word"];
+/// All that can be called on the door's types. Anything new here could take an address. `call_with_keys` walks the same
+/// hops as `call` with keys bound to its destination (S-DOOR-10; Sesh, decision 143, item 4).
+const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_with_keys", "new", "next_move", "word"];
 
 /// Every probe has these in hand, as a crate of its own that links the production ones.
 const PROBE_HEAD: &str = r#"#![allow(unused)]
