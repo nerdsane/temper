@@ -37,7 +37,7 @@ use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
 use temper_host::modules::{self, BesideABundle, FoundBundles, FoundIn, ModulesStore, NamedBytes};
 use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
-use temper_host::node_task::files_for_the_index;
+use temper_host::node_task::{TakenUp, files_for_the_index, index_of};
 use temper_host::outside::{self, OutsideBegins, outside_work};
 use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait};
 use temper_host::program::{ProgramSeam, node_program};
@@ -469,39 +469,6 @@ impl Scoped for ActorEnded {
 /// How the latest start of each actor here ended, each under its own scope.
 type StartsHere = Latest<ScopedMap<ActorEnded>>;
 
-/// The actors this node's starts took up, each under its epoch, as each start that ended well tells it, kept for the
-/// work off its handlers (`OutsideWork::took_up`) until that work's next turn, with that work's waker, which each one told
-/// wakes. One told before that work's first turn is told to no one, as a commit then is (`Node::run_off_handlers`).
-#[derive(Clone, Default)]
-struct TakenUp(Latest<(TakenActors, Option<core::task::Waker>)>);
-
-/// Each actor a start here took up, with the epoch it took it up under.
-type TakenActors = Vec<(String, u64)>;
-
-impl TakenUp {
-    /// A start of this actor here under this epoch ended well.
-    fn told(&self, actor: String, epoch: u64) {
-        let waker = self.0.with(|(taken, waker)| {
-            let waker = waker.clone()?;
-            taken.push((actor, epoch));
-            Some(waker)
-        });
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-    }
-
-    /// What was taken up since the work's last turn, which this turn is: its waker is the one told from now on.
-    fn heard(&self, turn: &core::task::Context<'_>) -> Vec<(String, u64)> {
-        self.0.with(|(taken, waker)| {
-            if !waker.as_ref().is_some_and(|kept| kept.will_wake(turn.waker())) {
-                *waker = Some(turn.waker().clone());
-            }
-            core::mem::take(taken)
-        })
-    }
-}
-
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
 fn actor_of(actor: &str) -> Option<ScopeHandle<ActorScope>> {
     match mint_running(actor) {
@@ -872,8 +839,13 @@ impl ProgramSeam for ServeSeam {
             .node
             .run_off_handlers(move |commit: Option<Confirmed>, turn: &mut core::task::Context<'_>| {
                 let _started = ticking.as_mut().poll(turn).is_ready();
-                works.serves(served_on_board(&io.node.board_rows()).into_iter().map(|app| app.actors));
-                for (actor, epoch) in taken_up.heard(turn) {
+                let served: Vec<String> = served_on_board(&io.node.board_rows())
+                    .into_iter()
+                    .map(|app| app.actors)
+                    .collect();
+                works.serves(served.iter().cloned());
+                let indexes: Vec<_> = served.iter().filter_map(|prefix| actor_of(&index_of(prefix))).collect();
+                for (actor, epoch) in taken_up.heard(turn, &indexes) {
                     works.took_up(&actor, epoch);
                 }
                 if let Some(commit) = commit {
@@ -945,7 +917,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             ended: Ok(_),
         } = &heard
         {
-            taking_up.told(actor.clone(), *epoch);
+            if let Some(actor) = actor_of(actor) {
+                taking_up.told(&actor, *epoch);
+            }
         }
         let actor = match &heard {
             StartHeard::Ended { actor, .. }
