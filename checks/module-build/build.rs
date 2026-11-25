@@ -938,9 +938,52 @@ fn made(op: u8, a: &Vec<Vec<u8>>) -> Option<Vec<u8>> {
         Some(verdict(slack_verify(
             a[0].as_slice(), a[1].as_slice(), a[2].as_slice(), a[3].as_slice(), number(&a[4]), number(&a[5]),
         )))
+    } else if op == 72 && n == 3 {
+        let mut one: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        match header(a[0].as_slice(), a[1].as_slice(), a[2].as_slice()) {
+            Some(h) => one.push(h),
+            None => return Some(copy_bytes(b"none")),
+        }
+        Some(lines(&one))
+    } else if op == 77 && n % 3 == 0 {
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        let mut prefixes: Vec<Vec<u8>> = Vec::new();
+        let mut secrets: Vec<Vec<u8>> = Vec::new();
+        let mut i: usize = 0;
+        while n - i >= 3
+            invariant n == a.len(), i <= n,
+            decreases n - i,
+        {
+            names.push(copy_bytes(a[i].as_slice()));
+            prefixes.push(copy_bytes(a[i + 1].as_slice()));
+            secrets.push(copy_bytes(a[i + 2].as_slice()));
+            i = i + 3;
+        }
+        match headers(&names, &prefixes, &secrets) {
+            Some(all) => Some(lines(&all)),
+            None => Some(copy_bytes(b"none")),
+        }
     } else {
         None
     }
+}
+
+// Each header as `name: value` and a line feed.
+fn lines(hs: &Vec<(Vec<u8>, Vec<u8>)>) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let n = hs.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant n == hs.len(), i <= n,
+        decreases n - i,
+    {
+        push_all(&mut out, hs[i].0.as_slice());
+        push_all(&mut out, b": ");
+        push_all(&mut out, hs[i].1.as_slice());
+        out.push(10);
+        i = i + 1;
+    }
+    out
 }
 
 pub fn call(input: Input) -> Option<Answer> {
@@ -1023,6 +1066,12 @@ fn middleware_vectors() -> Vec<(String, String)> {
         ("Slack's published example", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a5", b"1531420700", b"300"], &[1])),
         ("Slack's example 301 s after its timestamp, outside its window", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a5", b"1531420919", b"300"], &[0])),
         ("Slack's example under another secret", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a6", b"1531420700", b"300"], &[0])),
+        ("Railway's Project-Access-Token, no prefix", vector('H', &[b"Project-Access-Token", b"", b"rw-123"], b"Project-Access-Token: rw-123\n")),
+        ("Authorization with Bearer as a named header", vector('H', &[b"Authorization", b"Bearer ", b"sk-test"], b"Authorization: Bearer sk-test\n")),
+        ("a header name that is no token", vector('H', &[b"DD API KEY", b"", b"k"], b"none")),
+        ("a secret holding CR LF, which would start another header", vector('H', &[b"DD-API-KEY", b"", b"k\r\nX-Evil: 1"], b"none")),
+        ("A vendor's two keys on one request", vector('M', &[b"DD-API-KEY", b"", b"api1", b"DD-APPLICATION-KEY", b"", b"app2"], b"DD-API-KEY: api1\nDD-APPLICATION-KEY: app2\n")),
+        ("two headers where the second's secret holds a NUL", vector('M', &[b"DD-API-KEY", b"", b"api1", b"DD-APPLICATION-KEY", b"", b"a\0p"], b"none")),
     ]
     .into_iter()
     .map(|(label, says)| (label.to_string(), says))

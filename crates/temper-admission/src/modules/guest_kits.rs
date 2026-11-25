@@ -1500,6 +1500,68 @@ pub fn basic(user: &[u8], password: &[u8]) -> Vec<u8> {
     prefixed(b"Basic ", to_base64(pair.as_slice()).as_slice())
 }
 
+// Whether a byte may stand in a header's name: an RFC 9110 tchar.
+fn is_tchar(c: u8) -> bool {
+    (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 33 || c == 35 || c == 36
+        || c == 37 || c == 38 || c == 39 || c == 42 || c == 43 || c == 45 || c == 46 || c == 94 || c == 95
+        || c == 96 || c == 124 || c == 126
+}
+
+// Whether a byte may stand in a header's value (RFC 9110 field-value): tab, a visible byte, space or obs-text, so
+// never CR, LF, NUL or another control byte that could end the header or start another.
+fn is_field_byte(c: u8) -> bool {
+    c == 9 || (32 <= c && c <= 126) || c >= 128
+}
+
+fn all_are(b: &[u8], name: bool) -> bool {
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant n == b.len(), i <= n,
+        decreases n - i,
+    {
+        let ok = if name { is_tchar(b[i]) } else { is_field_byte(b[i]) };
+        if !ok {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+// One header from a secret: its name and the prefix (empty for none) before the secret, as Railway's
+// `Project-Access-Token`, a vendor's `DD-API-KEY` or `Authorization` with `Bearer `. None where the name is no
+// token or the value would hold a byte a header may not.
+pub fn header(name: &[u8], prefix: &[u8], secret: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let value = prefixed(prefix, secret);
+    if name.len() == 0 || !all_are(name, true) || !all_are(value.as_slice(), false) {
+        return None;
+    }
+    Some((copy_bytes(name), value))
+}
+
+// Several headers, one for each name with its prefix and secret at the same place, as a vendor's `DD-API-KEY` and
+// `DD-APPLICATION-KEY` on one request. None where the lists differ in length or any one header would be refused.
+pub fn headers(names: &Vec<Vec<u8>>, prefixes: &Vec<Vec<u8>>, secrets: &Vec<Vec<u8>>) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
+    let n = names.len();
+    if prefixes.len() != n || secrets.len() != n {
+        return None;
+    }
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut i: usize = 0;
+    while i < n
+        invariant n == names.len(), n == prefixes.len(), n == secrets.len(), i <= n,
+        decreases n - i,
+    {
+        match header(names[i].as_slice(), prefixes[i].as_slice(), secrets[i].as_slice()) {
+            Some(one) => out.push(one),
+            None => return None,
+        }
+        i = i + 1;
+    }
+    Some(out)
+}
+
 // A dotted path's names, or none where one is empty.
 fn path_names(path: &[u8]) -> Option<Vec<Vec<u8>>> {
     let mut names: Vec<Vec<u8>> = Vec::new();
