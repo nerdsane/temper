@@ -343,11 +343,13 @@ module temper {
   type Reach =
     | ReachEndpoint({ scheme: UrlScheme, host: str, port: int, path_prefix: str, streamed: Opt[StreamForm] })
     | ReachService({ service: str, tool: str })
-  /// `middleware` names a `SigningModule` every call here goes through at send time, and `keys` the `KeyDoor`s it alone
-  /// is handed; a destination with no middleware names no keys.
+  /// A door's plain parameters for its middleware, such as the header a key goes in: never a secret.
+  type DoorParam = { name: str, value: str }
+  /// `middleware` names a `SigningModule` every call here goes through at send time, `params` what it is handed in the
+  /// clear, and `keys` the `KeyDoor`s it alone is handed the values of; a destination with no middleware names neither.
   type DestinationDecl = {
     name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
-    status_query: Opt[str], at_most_once: bool, reach: Reach, middleware: Opt[str], keys: List[str],
+    status_query: Opt[str], at_most_once: bool, reach: Reach, middleware: Opt[str], params: List[DoorParam], keys: List[str],
   }
   /// Where a value sits in a webhook's delivery: a header by its name, or a value of its JSON body by its pointer.
   type HookPart = FromHeader(str) | FromBody(str)
@@ -355,10 +357,10 @@ module temper {
   type HookInput = { field: str, part: HookPart }
   /// `move` names a move of any record module, as a statement does. The first move whose `when` all hold runs.
   type HookMove = { when: List[HookIs], move: str, id: HookPart, inputs: List[HookInput] }
-  /// `verifier` names a `VerifyingModule`, which is handed the `KeyDoor`s `keys` names, accepts or refuses each delivery,
-  /// and may name its event; one that names none is its body's digest.
+  /// `verifier` names a `VerifyingModule`, which is handed `params` and the values of the `KeyDoor`s `keys` names,
+  /// accepts or refuses each delivery, and may name its event; one that names none is its body's digest.
   type DoorDecl =
-    | RouteDoor({ name: str, path: str, verifier: str, keys: List[str], moves: List[HookMove] })
+    | RouteDoor({ name: str, path: str, verifier: str, keys: List[str], params: List[DoorParam], moves: List[HookMove] })
     | KeyDoor({ name: str })
     | DestinationDoor(DestinationDecl)
 

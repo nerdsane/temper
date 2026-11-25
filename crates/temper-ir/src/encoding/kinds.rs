@@ -966,35 +966,34 @@ impl Canonical for AppMessage {
 }
 
 impl Canonical for Route {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.path, self.verifier, self.keys, self.moves) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.name, self.path, self.verifier) + fields3(self.keys, self.params, self.moves) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat) && self.moves.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.path.is_value((levels - 2) as nat) && self.verifier.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat) && self.params.is_value((levels - 2) as nat) && self.moves.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.keys.same_as(&other.keys) && self.moves.same_as(&other.moves) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.path.same_as(&other.path) && self.verifier.same_as(&other.verifier) && self.keys.same_as(&other.keys) && self.params.same_as(&other.params) && self.moves.same_as(&other.moves) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
-        write5(
-            &self.name,
-            &self.path,
-            &self.verifier,
-            &self.keys,
-            &self.moves,
-            out,
-            below.child(),
-        )
+        write3(&self.name, &self.path, &self.verifier, out, below.child())?;
+        write3(&self.keys, &self.params, &self.moves, out, below.child())?;
+        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
+        Ok(())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_name, got_path, got_verifier, got_keys, got_moves), next) =
-            read5::<Name, Text, Name, Vec<Name>, Vec<HookMove>>(input, at, below.child())?;
+        let ((got_name, got_path, got_verifier), n1) = read3::<Name, Text, Name>(input, at, below.child())?;
+        let ((got_keys, got_params, got_moves), next) =
+            read3::<Vec<Name>, SortedMap<Name, Text>, Vec<HookMove>>(input, n1, below.child())?;
+        //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
         Ok((
             Route {
                 name: got_name,
                 path: got_path,
                 verifier: got_verifier,
                 keys: got_keys,
+                params: got_params,
                 moves: got_moves,
             },
             next,
@@ -1226,11 +1225,11 @@ impl Canonical for Endpoint {
 }
 
 impl Canonical for Destination {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.deadline, self.honours_keys, self.may_carry_personal_data, self.keeps_keys_for) + fields5(self.status_query, self.at_most_once, self.reach, self.middleware, self.keys) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.deadline, self.honours_keys, self.may_carry_personal_data, self.keeps_keys_for) + fields3(self.status_query, self.at_most_once, self.reach) + fields3(self.middleware, self.params, self.keys) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat) && self.middleware.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat) && self.middleware.is_value((levels - 2) as nat) && self.params.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.deadline.same_as(&other.deadline) && self.honours_keys.same_as(&other.honours_keys) && self.may_carry_personal_data.same_as(&other.may_carry_personal_data) && self.keeps_keys_for.same_as(&other.keeps_keys_for) && self.status_query.same_as(&other.status_query) && self.at_most_once.same_as(&other.at_most_once) && self.reach.same_as(&other.reach) && self.middleware.same_as(&other.middleware) && self.keys.same_as(&other.keys) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.deadline.same_as(&other.deadline) && self.honours_keys.same_as(&other.honours_keys) && self.may_carry_personal_data.same_as(&other.may_carry_personal_data) && self.keeps_keys_for.same_as(&other.keeps_keys_for) && self.status_query.same_as(&other.status_query) && self.at_most_once.same_as(&other.at_most_once) && self.reach.same_as(&other.reach) && self.middleware.same_as(&other.middleware) && self.params.same_as(&other.params) && self.keys.same_as(&other.keys) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
@@ -1243,15 +1242,8 @@ impl Canonical for Destination {
             out,
             below.child(),
         )?;
-        write5(
-            &self.status_query,
-            &self.at_most_once,
-            &self.reach,
-            &self.middleware,
-            &self.keys,
-            out,
-            below.child(),
-        )?;
+        write3(&self.status_query, &self.at_most_once, &self.reach, out, below.child())?;
+        write3(&self.middleware, &self.params, &self.keys, out, below.child())?;
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -1261,9 +1253,11 @@ impl Canonical for Destination {
         let below = spent(depth.deeper())?;
         let ((got_name, got_deadline, got_honours_keys, got_may_carry_personal_data, got_keeps_keys_for), n1) =
             read5::<Name, Milliseconds, bool, bool, Option<Milliseconds>>(input, at, below.child())?;
-        let ((got_status_query, got_at_most_once, got_reach, got_middleware, got_keys), next) =
-            read5::<Option<StatusQuery>, bool, Reach, Option<Name>, Vec<Name>>(input, n1, below.child())?;
-        //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
+        let ((got_status_query, got_at_most_once, got_reach), n2) =
+            read3::<Option<StatusQuery>, bool, Reach>(input, n1, below.child())?;
+        let ((got_middleware, got_params, got_keys), next) =
+            read3::<Option<Name>, SortedMap<Name, Text>, Vec<Name>>(input, n2, below.child())?;
+        //@ proof { lemma_subrange_join(input@, at as int, n1 as int, n2 as int); lemma_subrange_join(input@, at as int, n2 as int, next as int); }
         Ok((
             Destination {
                 name: got_name,
@@ -1275,6 +1269,7 @@ impl Canonical for Destination {
                 at_most_once: got_at_most_once,
                 reach: got_reach,
                 middleware: got_middleware,
+                params: got_params,
                 keys: got_keys,
             },
             next,

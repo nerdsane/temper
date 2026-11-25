@@ -64,23 +64,30 @@ pub fn http_request() -> Type {
     ])
 }
 
-/// What a signing module is handed: the request its calling module made, the values of its destination's keys by
-/// handle, the time of the send in milliseconds since the Unix epoch, and fresh random bytes, both taken at the send and
-/// never journaled.
+/// The plain parameters a door hands its middleware, by name.
+fn params() -> Type {
+    Type::Map(Box::new(Type::Text), Box::new(Type::Text))
+}
+
+/// What a signing module is handed: the request its calling module made, its destination's parameters, the values of
+/// its destination's keys by handle, the time of the send in milliseconds since the Unix epoch, and fresh random bytes,
+/// both taken at the send and never journaled.
 pub fn signing_input() -> Type {
     record([
         ("request", http_request()),
+        ("params", params()),
         ("secrets", Type::Map(Box::new(Type::Text), Box::new(Type::Bytes))),
         ("now", Type::Time),
         ("random", Type::Bytes),
     ])
 }
 
-/// What a verifying module is handed: the delivery as it came, the values of its route's keys by handle, and the time it
-/// came.
+/// What a verifying module is handed: the delivery as it came, its route's parameters, the values of its route's keys by
+/// handle, and the time it came.
 pub fn verifying_input() -> Type {
     record([
         ("request", http_request()),
+        ("params", params()),
         ("secrets", Type::Map(Box::new(Type::Text), Box::new(Type::Bytes))),
         ("now", Type::Time),
     ])
@@ -116,4 +123,3 @@ impl ModuleForm {
         }
     }
 }
-

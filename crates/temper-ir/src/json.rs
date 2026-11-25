@@ -117,12 +117,18 @@ pub fn base64_of(bytes: &[u8]) -> String {
     };
     let mut text = String::new();
     for group in bytes.chunks(3) {
-        let held = group.iter().fold(0_u32, |held, byte| held.rotate_left(8) | u32::from(*byte));
-        let held = held.checked_shl(8_u32.saturating_mul(3_u32.saturating_sub(u32::try_from(group.len()).unwrap_or(3))))
+        let held = group
+            .iter()
+            .fold(0_u32, |held, byte| held.rotate_left(8) | u32::from(*byte));
+        let held = held
+            .checked_shl(8_u32.saturating_mul(3_u32.saturating_sub(u32::try_from(group.len()).unwrap_or(3))))
             .unwrap_or(0);
         for at in 0..4_u32 {
             if usize::try_from(at).unwrap_or(4) <= group.len() {
-                text.push(letter(held.checked_shr(18_u32.saturating_sub(at.saturating_mul(6))).unwrap_or(0)));
+                text.push(letter(
+                    held.checked_shr(18_u32.saturating_sub(at.saturating_mul(6)))
+                        .unwrap_or(0),
+                ));
             } else {
                 text.push('=');
             }

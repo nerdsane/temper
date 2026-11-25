@@ -27,7 +27,7 @@ use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
@@ -312,6 +312,23 @@ impl<'p, 'a> Reading<'p, 'a> {
             .into_iter()
             .map(|text| self.lowering.name_of(module, text, expr.span))
             .collect()
+    }
+
+    /// A door's plain parameters: a list of `{ name, value }`, each name once.
+    fn literal_params(&self, module: usize, payload: &'a Expr<'a>) -> Result<SortedMap<Name, Text>, Refusal> {
+        let listed = self.literal_field(module, payload, "params")?;
+        let Some(items) = list_items(listed) else {
+            return self.not_literal(module, listed.span, "params");
+        };
+        let mut params = SortedMap::default();
+        for item in items {
+            let name = self.literal_name(module, item, "name")?;
+            let value: Text = self.literal_text(module, item, "value")?.to_string().into();
+            if params.insert(name, value).is_some() {
+                return self.not_literal(module, item.span, "params");
+            }
+        }
+        Ok(params)
     }
 
     fn index_records(&mut self) -> Result<(), Refusal> {
@@ -2826,6 +2843,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     path: (self.literal_text(index, payload, "path")?.to_string()).into(),
                     verifier: self.literal_name(index, payload, "verifier")?,
                     keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
+                    params: self.literal_params(index, payload)?,
                     moves: self.read_hook_moves(index, payload)?,
                 }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
@@ -2977,6 +2995,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     Some(Err(_)) | None => self.not_literal(index, inner.span, "middleware"),
                 })
                 .transpose()?,
+            params: self.literal_params(index, payload)?,
             keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
         })
     }

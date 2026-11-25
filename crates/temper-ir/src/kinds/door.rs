@@ -74,6 +74,9 @@ pub struct Route {
     pub verifier: Name,
     /// The key handles the verifier is handed, and no other.
     pub keys: Vec<Name>,
+    /// What the verifier is handed besides, as plain text no one need keep secret, such as the header a signature
+    /// comes in: shown on the sheet and journaled like any other part of the bundle.
+    pub params: SortedMap<Name, Text>,
     /// In order: the first whose conditions all hold runs, and a delivery none matches moves nothing.
     pub moves: Vec<HookMove>,
 }
@@ -135,6 +138,10 @@ pub struct Destination {
     /// makes goes only to this destination's own host (S-DOOR-10). A call to a destination with none goes as its module
     /// made it.
     pub middleware: Option<Name>,
+    /// What the middleware is handed besides, as plain text no one need keep secret, such as the header a key goes in
+    /// and its prefix: shown on the sheet and journaled like any other part of the bundle. A destination with no
+    /// middleware has none.
+    pub params: SortedMap<Name, Text>,
     /// The key handles the middleware is handed, and no other. A destination with no middleware lists none.
     pub keys: Vec<Name>,
 }

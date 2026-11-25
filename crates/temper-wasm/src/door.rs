@@ -227,7 +227,11 @@ fn is_reply(ty: &Type) -> Option<ReplyForm> {
             .ty
             .as_ref()
             .is_some_and(|payload| is_record(payload, &[STATUS, BYTES], |_, field| is_unsigned(field)));
-    let form = if bytes { ReplyForm::Bytes } else { ReplyForm::WithTooLarge };
+    let form = if bytes {
+        ReplyForm::Bytes
+    } else {
+        ReplyForm::WithTooLarge
+    };
     (too_large && next().is_none()).then_some(form)
 }
 
@@ -349,7 +353,8 @@ pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
     let failed = |status: &u16| case(FAILED, Some(Val::U64(u64::from(*status))));
     let pairs = |headers: &[(String, String)]| {
-        let pair = |(name, value): &(String, String)| Val::Tuple(vec![Val::String(name.clone()), Val::String(value.clone())]);
+        let pair =
+            |(name, value): &(String, String)| Val::Tuple(vec![Val::String(name.clone()), Val::String(value.clone())]);
         Val::List(headers.iter().map(pair).collect())
     };
     match reply {

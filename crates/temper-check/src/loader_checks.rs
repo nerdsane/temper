@@ -110,8 +110,13 @@ pub enum Problem {
     /// This move of a route can never run: an earlier move's conditions are all among its own, so whatever lets this
     /// one through takes the earlier one first.
     RouteMoveNeverRuns(Name),
-    /// The header a route's verifier reads is no header's name: empty, or with a byte no field name holds (RFC 9110).
-    RouteHeaderNotAName,
+    /// A route's verifier or a destination's middleware names no module of the form it needs: a verifying module for a
+    /// route, a signing module for a destination.
+    NotMiddleware(Name),
+    /// A destination names keys or parameters but no middleware, which alone would be handed them (S-DOOR-10).
+    KeysWithoutMiddleware,
+    /// A middleware module's input or answer is not the one its form fixes.
+    MiddlewareTypes,
     /// A route's input names a key the action takes from the kernel, not its caller.
     RouteSetsAServerKey(Name),
     WrongKindOfDoor(Name),
@@ -1765,20 +1770,26 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
             }
         }
     }
-    refuse_if(
-        (kind, &route.name),
-        !is_field_name(&route.verifier.header),
-        Problem::RouteHeaderNotAName,
-    )?;
-    must_be_a_key((kind, &route.name), app, &route.verifier.key)
+    must_be_middleware(at, app, &route.verifier, &ModuleForm::Verifying)?;
+    no_repeats(kind, route.keys.iter())?;
+    for key in &route.keys {
+        must_be_a_key(at, app, key)?;
+    }
+    Ok(())
 }
 
-/// Is this a field name as HTTP writes one: one or more of RFC 9110's token bytes?
-fn is_field_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+/// A name a door uses as its middleware, which must be a module the bundle declares of this form.
+fn must_be_middleware(
+    (kind, within): (Kind, &Name),
+    app: &App,
+    module: &Name,
+    form: &ModuleForm,
+) -> Result<(), LoaderRefusal> {
+    let of_its_form = app
+        .module_contracts
+        .iter()
+        .any(|contract| contract.name == *module && contract.form == *form);
+    refuse_if((kind, within), !of_its_form, Problem::NotMiddleware(module.clone()))
 }
 
 /// A name a door uses as a key, which must be a key handle the bundle declares.
@@ -1796,6 +1807,14 @@ fn check_destination(app: &App, destination: &Destination, ceilings: &Ceilings) 
     let kind = Kind::Door;
     let name = &destination.name;
     let at = (kind, name);
+    match &destination.middleware {
+        Some(module) => must_be_middleware(at, app, module, &ModuleForm::Signing)?,
+        None => refuse_if(
+            at,
+            !destination.keys.is_empty() || !destination.params.is_empty(),
+            Problem::KeysWithoutMiddleware,
+        )?,
+    }
     no_repeats(kind, destination.keys.iter())?;
     for key in &destination.keys {
         must_be_a_key(at, app, key)?;
@@ -1863,8 +1882,15 @@ fn check_module_contract(app: &App, contract: &ModuleContract) -> Result<(), Loa
     let kind = Kind::ModuleContract;
     check_type(app, &contract.input, kind, &contract.name)?;
     check_type(app, &contract.answer, kind, &contract.name)?;
+    if let Some(fixed) = contract.form.fixed_types() {
+        refuse_if(
+            (kind, &contract.name),
+            (contract.input.clone(), contract.answer.clone()) != fixed,
+            Problem::MiddlewareTypes,
+        )?;
+    }
     match &contract.form {
-        ModuleForm::Pure => {}
+        ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => {}
         ModuleForm::Calling { destinations } => {
             for name in destinations {
                 check_destination_named(app, kind, &contract.name, name)?;

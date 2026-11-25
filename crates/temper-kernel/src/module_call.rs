@@ -476,9 +476,9 @@ impl DoorHeard {
     pub fn as_the_module_reads_it(self) -> DoorReply {
         match self {
             Self::Answered { status, headers, body } => {
-                let held = headers
-                    .iter()
-                    .fold(body.len(), |held, (name, value)| held.saturating_add(name.len()).saturating_add(value.len()));
+                let held = headers.iter().fold(body.len(), |held, (name, value)| {
+                    held.saturating_add(name.len()).saturating_add(value.len())
+                });
                 let bytes = u64::try_from(held).unwrap_or(u64::MAX);
                 if MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok() {
                     DoorReply::Answered { status, headers, body }
