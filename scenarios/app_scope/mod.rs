@@ -14,7 +14,8 @@
 //! the runs' own, never the tenant's person, so no permit that names the owner applies to them (t-v2-run-pass-one-app).
 //! What it holds the run to, as callers at the fronts see it:
 //! - the binding is done;
-//! - a pass starts a counter in `here`, which is done, and asking the front whether it may start another in `here` is allowed;
+//! - a pass starts a counter in `here`, which is done, and asking the front whether it may start another in `here` is
+//!   allowed;
 //! - the pass starting a counter in `there`, asking the front whether it may start one there (`POST /api/authorize`),
 //!   reading a counter there, and reading the kernel's routes (`GET /api/routes`, a route that names no app) are each
 //!   refused 403 `bound_to_another_app`, the one answer for them all;
