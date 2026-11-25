@@ -620,8 +620,11 @@ const HOST_PREFIXES: [(&str, &str); 2] = [
     ("app_bucket_prefix", "actor_prefix ( & app . app_key_prefix ( ) )"),
 ];
 /// How many hex digits a key writes an id in: a format spec that writes one value as this many, or may, writes an id
-/// as a key does (`KEY_FORM`).
+/// as a key does (`writes_key_form`).
 const KEY_DIGITS: usize = 32;
+/// The key's own spelling, matched as text too, so a brace written as an escape (`\x7b`, `\u{7b}`), which the reader
+/// keeps as it is in the source, can't hide it from `writes_key_form`.
+const KEY_SPELLED: &str = ":032x}";
 
 fn main() -> ExitCode {
     let built = std::env::args().nth(1).unwrap_or_default();
@@ -1536,8 +1539,10 @@ fn is_char_literal(token: &str) -> bool {
 /// Whether a literal holds a format spec that writes one value as `KEY_DIGITS` hex digits, or may: in hex of either
 /// case (`x`, `X`, and their `?` forms), with a name or a position before its colon, any fill and alignment, a sign, and
 /// a width of `KEY_DIGITS` or more (two more with `#`, whose `0x` counts), or a width the call gives (`$`), which could be
-/// that. A value written a byte at a time (`{byte:02x}`) is how a digest is written, and its bytes are not a scope's:
-/// what keeps an id's bits from being written so is the `.bits()` rule beside this one.
+/// that; a precision, which an integer ignores, changes nothing. What this can't tell from a digest's hex is left to the
+/// `.bits()` rule beside it, which keeps an id's bits from being read at all: a value written a byte at a time
+/// (`{byte:02x}`), and a width under `KEY_DIGITS` or none (`{id:x}`), which writes a random id's 128 bits as 32 digits
+/// whenever its top digit is not zero, 15 ids in 16.
 fn writes_key_form(text: &str) -> bool {
     let mut rest = text;
     while let Some(open) = rest.find('{') {
@@ -1559,7 +1564,7 @@ fn writes_key_form(text: &str) -> bool {
     false
 }
 
-/// One format spec, after its colon: `[[fill]align][sign]['#']['0'][width]` and a hex type.
+/// One format spec, after its colon: `[[fill]align][sign]['#']['0'][width]['.' precision]` and a hex type.
 fn key_spec(spec: &str) -> bool {
     let spec = spec.strip_suffix('?').unwrap_or(spec);
     let Some(mut body) = spec.strip_suffix(['x', 'X']) else {
@@ -1576,6 +1581,7 @@ fn key_spec(spec: &str) -> bool {
     body = body.strip_prefix(['+', '-']).unwrap_or(body);
     let prefixed = body.starts_with('#');
     body = body.strip_prefix('#').unwrap_or(body);
+    body = body.split_once('.').map_or(body, |(width, _)| width);
     if body.len() > 1 {
         body = body.strip_prefix('0').unwrap_or(body);
     }
@@ -1601,7 +1607,8 @@ fn hand_written_paths(source: &Source) -> Vec<String> {
                 ));
             }
         }
-        for literal in string_literals(&source.text).iter().filter(|literal| writes_key_form(&literal.text)) {
+        let writes_a_key = |text: &str| text.contains(KEY_SPELLED) || writes_key_form(text);
+        for literal in string_literals(&source.text).iter().filter(|literal| writes_a_key(&literal.text)) {
             found.push(format!(
                 "{:?} writes an id as a key does: key text comes only from a handle, in {KERNEL_FILE}, and the \
                  door would mint whatever scope this text named",
