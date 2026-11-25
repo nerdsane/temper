@@ -206,4 +206,4 @@ first `*` list `not_a_text_field` naming `pokes`. Were the index also to search 
 by its pokes; a door that answered `contains(pokes, '0')` with anything but that refusal fails the round's search of
 it.
 
-TODO-box: scenario=a_search_of_every_field_reads_only_text_fields seed=<n> commit=<red sha> assertion=<text>, pasted from `temper-v2 dst` on a box.
+scenario=a_search_of_every_field_reads_only_text_fields seed=0 commit=106bd77ad7aa4e21c863fa65427ee09e22e58cd5 assertion=transition 17494: the list contains(*, 'Word') and status eq 'Settled' answered 400: {"code":"unknown_property","names":"*"}
