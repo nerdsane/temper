@@ -1,5 +1,5 @@
-check: a_word_is_found_in_any_text_field
-line: not_a_text_field
+check: a_search_of_every_field_reads_only_text_fields
+line: reached pokes
 why: S-READ-02/S-READ-04: a search of every text field (*) reads the record's indexed text fields only; here it names every indexed field of the record, its status and counts too, so the index is asked to search fields that hold no text and refuses the list not_a_text_field, where a single read finds the word.
 by: v2-wake
 
