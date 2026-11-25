@@ -434,6 +434,11 @@ fn main() -> ExitCode {
         ("in_env", "{\"env\":{\"TOKEN\":\"x\",\"TOKEN\":\"y\"}}"),
         ("in_env", "{\"env\":{\"TOKEN\":\"x\"},\"env\":{}}"),
         ("deep", "{\"a\":{\"a\":{\"a\":{},\"a\":{}}}}"),
+        // A far side may match names without regard to case (Go's encoding/json does), so one that folds to the
+        // key's member reads as it.
+        ("in_json", "{\"SECRET\":\"c\"}"),
+        ("in_env", "{\"ENV\":{}}"),
+        ("in_json", "{\"\u{17f}ecret\":\"c\"}"),
     ] {
         let (outcome, heard) = call(door, VALUE, body, &[], &[]);
         holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
