@@ -197,7 +197,13 @@ TODO-box: scenario=a_word_is_found_in_any_text_field seed=<n> commit=<red sha> a
 ## A search of every field reads only text fields (S-READ-02, task t-v2-search-across-fields, 25 November 2026)
 
 On the red commit the old grammar reads `*` as one plain field, so `contains(*, 'Word')` is refused `unknown_property`
-naming `*`. With v2-wake's plant every-text-field-takes-every-indexed-field in the green code, `*` names the wait's
-indexed int field `pokes` beside its text fields, and the index refuses the list `not_a_text_field` naming `pokes`.
+naming `*` (or, by a node that holds no description yet, `not_a_text_field` naming `*` from the index); the search of
+`pokes`, `contains(pokes, '0')`, is refused `not_a_text_field` naming `pokes` there as at the fix, and is judged first
+in each round, so the run fails on the first `*` list. With v2-wake's plant every-text-field-takes-every-indexed-field
+in the green code, `*` names the wait's indexed int field `pokes` beside its text fields, and the index refuses the
+first `*` list `not_a_text_field` naming `pokes`. Were the index also to search `pokes` and read its `0` as text,
+`contains(*, '0')` would list the waits whose `pokes` alone renders `0`, which the scenario names as `*` finding a wait
+by its pokes; a door that answered `contains(pokes, '0')` with anything but that refusal fails the round's search of
+it.
 
 TODO-box: scenario=a_search_of_every_field_reads_only_text_fields seed=<n> commit=<red sha> assertion=<text>, pasted from `temper-v2 dst` on a box.

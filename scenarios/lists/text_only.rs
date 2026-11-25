@@ -7,18 +7,25 @@
 //! indexed too, and a first move, `write`, that writes the text fields and leaves the wait settled, so no timer moves
 //! it; installed by the storm's own setup with the seed's faults held, which then begin
 //! (`Run::start_set_up_before_the_faults`, decision 207). The run writes `WORDS.len()` waits, the word in a different
-//! field and a different case in some of them and in none of the rest. Then it reads, round after round,
-//! `contains(*, 'Word') and status eq 'Settled'` beside a single read of every wait.
+//! field and a different case in some of them and in none of the rest, and `DIGIT`, which is how `pokes` renders on
+//! every wait the run writes (each writes it 0), in a text field of a few of them and in no text field of the rest. Then
+//! it reads, round after round, beside a single read of every wait:
+//! - `contains(*, 'Word') and status eq 'Settled'`;
+//! - `contains(*, '0') and status eq 'Settled'`, which every wait's `pokes` would meet were it searched;
+//! - `contains(pokes, '0') and status eq 'Settled'`, a search of the one indexed field that is no text, which SPEC
+//!   S-READ-04 does not admit (a search is over one indexed text field, a list of them, or `*`).
 //!
 //! What it holds each list to, as an observer at the front sees it:
-//! - a list is answered (200) as a list of rows, and never refused `not_a_text_field`, which says `*` reached a field
-//!   that is no text;
-//! - every row meets the search on its own fields: it is settled and one of its text fields holds the word, ignoring
-//!   case;
+//! - each `*` list is answered (200) as a list of rows, and never refused `not_a_text_field`, which says `*` reached a
+//!   field that is no text;
+//! - the search of `pokes` is refused 400 `not_a_text_field` naming `pokes` whenever a front answers it at all, and
+//!   some front answers it before the run is judged caught up;
+//! - every row meets its search on its own fields: it is settled and one of its text fields holds the text, ignoring
+//!   case, so a wait whose `pokes` alone renders `0` is never listed by the second;
 //! - no row is ahead of its record: a single read of it, made after the list, reflects that position or a later one;
-//! - once the faults have ended (`Sim::quiet`, the run's liveness tail), the list catches up within `ROUNDS` rounds: it
-//!   holds exactly the waits whose single reads find them settled with the word in a text field, each at the position
-//!   that read reflects. Each round writes again each wait a read found no record of.
+//! - once the faults have ended (`Sim::quiet`, the run's liveness tail), each list catches up within `ROUNDS` rounds:
+//!   it holds exactly the waits whose single reads find them settled with the text in a text field, each at the
+//!   position that read reflects. Each round writes again each wait a read found no record of.
 //!
 //! check = "a_search_of_every_field_reads_only_text_fields"
 //! covers = ["S-READ-02"]
@@ -48,8 +55,15 @@ const WORDS: &[Option<(usize, &str)>] = &[
     Some((1, "a wOrD apart")),
     None,
 ];
-/// The word the list searches for, in the case a caller types it.
+/// The word the first list searches for, in the case a caller types it.
 const WORD: &str = "Word";
+/// Where each wait the run writes holds `DIGIT` in a text field, if it does, in a field the word is not in.
+const DIGITS: &[Option<(usize, &str)>] = &[None, Some((1, "room 0")), None, Some((2, "10 apples")), None];
+/// What the second list searches for: how `pokes` renders on every wait the run writes, which no text field holds but
+/// those `DIGITS` names.
+const DIGIT: &str = "0";
+/// What the text fields hold where neither the word nor `DIGIT` is: no digit, and no word the lists search for.
+const PLAIN: &[&str] = &["alpha", "beta", "gamma", "delta", "epsilon"];
 /// How many rows a page holds at most, so that a list takes several pages.
 const PAGE: usize = 2;
 /// How many rounds the list is read with the run's faults on, judged on what every list holds.
@@ -150,13 +164,17 @@ fn texts_app(run: &Run) -> Option<Waits> {
     })
 }
 
-/// The text the wait at this place in `WORDS` holds in each field.
+/// The text the wait at this place in `WORDS` and `DIGITS` holds in each field.
 fn texts_of(at: usize) -> Vec<(String, Value)> {
+    let plain = |number: usize| {
+        let of = |place: usize| PLAIN.get(place).copied().unwrap_or("omega");
+        format!("plain text {} {}", of(at), of(number))
+    };
     (0..FIELDS)
         .map(|number| {
-            let text = match WORDS.get(at).copied().flatten() {
-                Some((holds, text)) if holds == number => text.to_owned(),
-                _ => format!("plain text {at} {number}"),
+            let text = match (WORDS.get(at).copied().flatten(), DIGITS.get(at).copied().flatten()) {
+                (Some((holds, text)), _) | (_, Some((holds, text))) if holds == number => text.to_owned(),
+                _ => plain(number),
             };
             (field(number), apps::text(&text))
         })
@@ -177,9 +195,14 @@ fn written(run: &mut Run, texts: &Waits, id: &str, at: usize) -> Result<(), Fail
     run.ask(To::Any, &request).map(drop)
 }
 
-/// The filter the run lists by.
-fn every_text_field() -> String {
-    format!("contains(*, '{WORD}') and status eq 'Settled'")
+/// The filters the run lists by, each with the text it searches every text field for.
+fn every_text_field() -> [(String, &'static str); 2] {
+    [WORD, DIGIT].map(|text| (format!("contains(*, '{text}') and status eq 'Settled'"), text))
+}
+
+/// The search of the indexed field that is no text, which the door refuses.
+fn of_the_number() -> String {
+    format!("contains({NUMBER}, '{DIGIT}') and status eq 'Settled'")
 }
 
 /// A filter as a query's value holds it: its spaces as `%20`.
@@ -204,10 +227,14 @@ fn the_list(run: &mut Run, texts: &Waits, filter: &str) -> Result<Result<Option<
             return Ok(Ok(None));
         }
         let text = String::from_utf8_lossy(&answer.body).into_owned();
-        if front::said(&answer, "code").as_deref() == Some("not_a_text_field") {
+        // An index that hears `*` itself, from a node that held no description to name the text fields from, refuses
+        // it naming `*`; naming any other field, it says `*` was named as a field that is no text.
+        if front::said(&answer, "code").as_deref() == Some("not_a_text_field")
+            && let Some(named) = front::said(&answer, "names")
+            && named != "*"
+        {
             return Ok(Err(format!(
-                "`*` reached an indexed field that is no text ({NUMBER} is the wait's one): the list {filter} \
-                 answered {}: {text}",
+                "`*` reached {named}, an indexed field that is no text: the list {filter} answered {}: {text}",
                 answer.status
             )));
         }
@@ -247,13 +274,41 @@ fn text_in(fields: &str, name: &str) -> Option<String> {
     Some(quoted.strip_prefix('"')?.strip_suffix('"')?.to_owned())
 }
 
-/// Whether these fields meet the search: settled, and one of the text fields holds the word, ignoring case.
-fn meets(fields: &str) -> bool {
-    let word = WORD.to_ascii_lowercase();
+/// Whether these fields meet a search for this text: settled, and one of the text fields holds it, ignoring case.
+fn meets(fields: &str, searched: &str) -> bool {
+    let word = searched.to_ascii_lowercase();
     let settled = text_in(fields, "status").as_deref() == Some("Settled");
     settled
         && (0..FIELDS)
             .any(|number| text_in(fields, &field(number)).is_some_and(|text| text.to_ascii_lowercase().contains(&word)))
+}
+
+/// Whether `pokes` renders as holding this text on a record with these fields.
+fn number_holds(fields: &str, searched: &str) -> bool {
+    value_after(fields, NUMBER).is_some_and(|rendered| rendered.trim_matches('"').contains(searched))
+}
+
+/// The search of `pokes`, if a front answered it now: whether it was refused `not_a_text_field` naming `pokes`, or why
+/// it was something else.
+fn number_refused(run: &mut Run, texts: &Waits) -> Result<Result<bool, String>, Failure> {
+    let filter = of_the_number();
+    let Some(answer) = got(run, texts, &path_of(texts, &filter))? else {
+        return Ok(Ok(false));
+    };
+    if front::unavailable(&answer) {
+        return Ok(Ok(false));
+    }
+    let refused = answer.status == 400
+        && front::said(&answer, "code").as_deref() == Some("not_a_text_field")
+        && front::said(&answer, "names").as_deref() == Some(NUMBER);
+    if refused {
+        return Ok(Ok(true));
+    }
+    Ok(Err(format!(
+        "a search of the non-text field {NUMBER} was not refused not_a_text_field naming it: {filter} answered {}: {}",
+        answer.status,
+        String::from_utf8_lossy(&answer.body)
+    )))
 }
 
 fn searched(run: &mut Run, seed: u64) -> Result<(), Failure> {
@@ -264,7 +319,8 @@ fn searched(run: &mut Run, seed: u64) -> Result<(), Failure> {
         ));
     };
     let ids: Vec<String> = (0..WORDS.len()).map(|at| format!("to-{seed}-{at}")).collect();
-    let filter = every_text_field();
+    let searches = every_text_field();
+    let mut number_was_refused = false;
     let mut reads: Vec<Read> = Vec::new();
     let mut last = String::new();
     for round in 0..ROUNDS_UNDER_FAULTS.saturating_add(ROUNDS) {
@@ -282,59 +338,82 @@ fn searched(run: &mut Run, seed: u64) -> Result<(), Failure> {
         }
         let nodes: Vec<u64> = run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
         run.sim.pass(FEED_SETTLE_MS, &nodes, &mut run.judge)?;
-        let listed = match the_list(run, &texts, &filter)? {
-            Ok(listed) => listed,
+        match number_refused(run, &texts)? {
+            Ok(refused) => number_was_refused |= refused,
             Err(why) => return Err(failure_of(run, why)),
-        };
-        // Each wait's single read, made after the list, so no row may be ahead of it.
+        }
+        let mut lists = Vec::new();
+        for (filter, _) in &searches {
+            match the_list(run, &texts, filter)? {
+                Ok(listed) => lists.push(listed),
+                Err(why) => return Err(failure_of(run, why)),
+            }
+        }
+        // Each wait's single read, made after the lists, so no row may be ahead of it.
         reads.clear();
         for id in &ids {
             reads.push(read_of(run, &texts, id)?);
         }
-        let Some(rows) = listed else {
-            last = format!("after round {round}: a page of {filter} was not answered");
-            continue;
-        };
-        for row in &rows {
-            if !meets(&row.fields) {
-                let said = format!(
-                    "the list {filter} holds {} at {}, which does not meet it: {}",
-                    row.id, row.position, row.fields
-                );
-                return Err(failure_of(run, said));
-            }
-            let at = ids.iter().position(|id| *id == row.id);
-            if let Some(Read::Record(read)) = at.and_then(|at| reads.get(at))
-                && row.position > read.position
-            {
-                let said = format!(
-                    "the list {filter} holds {} at {}, past where a later single read finds its log: {}",
-                    row.id, row.position, read.position
-                );
-                return Err(failure_of(run, said));
-            }
-        }
         let mut behind = Vec::new();
-        let mut wanted: Vec<(String, u64)> = Vec::new();
-        for read in &reads {
-            match read {
-                Read::Record(read) if meets(&read.fields) => wanted.push((read.id.clone(), read.position)),
-                Read::Record(_) | Read::NoRecord => {}
-                Read::NotNow => behind.push("a single read was not answered".to_owned()),
+        for ((filter, searched), listed) in searches.iter().zip(&lists) {
+            let Some(rows) = listed else {
+                behind.push(format!("a page of {filter} was not answered"));
+                continue;
+            };
+            for row in rows {
+                if !meets(&row.fields, searched) {
+                    let said = if number_holds(&row.fields, searched) {
+                        format!(
+                            "`*` found a wait by its {NUMBER}, a field that holds no text: the list {filter} holds {} \
+                             at {}, whose text fields do not hold '{searched}': {}",
+                            row.id, row.position, row.fields
+                        )
+                    } else {
+                        format!(
+                            "the list {filter} holds {} at {}, which does not meet it: {}",
+                            row.id, row.position, row.fields
+                        )
+                    };
+                    return Err(failure_of(run, said));
+                }
+                let at = ids.iter().position(|id| *id == row.id);
+                if let Some(Read::Record(read)) = at.and_then(|at| reads.get(at))
+                    && row.position > read.position
+                {
+                    let said = format!(
+                        "the list {filter} holds {} at {}, past where a later single read finds its log: {}",
+                        row.id, row.position, read.position
+                    );
+                    return Err(failure_of(run, said));
+                }
             }
-        }
-        let held: Vec<(String, u64)> = rows.iter().map(|row| (row.id.clone(), row.position)).collect();
-        if held != wanted {
-            behind.push(format!("{filter} held {held:?} where single reads find {wanted:?}"));
+            let mut wanted: Vec<(String, u64)> = Vec::new();
+            for read in &reads {
+                match read {
+                    Read::Record(read) if meets(&read.fields, searched) => {
+                        wanted.push((read.id.clone(), read.position));
+                    }
+                    Read::Record(_) | Read::NoRecord => {}
+                    Read::NotNow => behind.push("a single read was not answered".to_owned()),
+                }
+            }
+            let held: Vec<(String, u64)> = rows.iter().map(|row| (row.id.clone(), row.position)).collect();
+            if held != wanted {
+                behind.push(format!("{filter} held {held:?} where single reads find {wanted:?}"));
+            }
         }
         if behind.is_empty() && !under_faults {
-            eprintln!("note: seed {seed}: the search of every text field caught up in round {round}");
+            if !number_was_refused {
+                last = format!("after round {round}: no front answered {}", of_the_number());
+                continue;
+            }
+            eprintln!("note: seed {seed}: the searches of every text field caught up in round {round}");
             return Ok(());
         }
         last = format!("after round {round}: {}", behind.join("; "));
     }
     Err(failure_of(
         run,
-        format!("in {ROUNDS} rounds after the faults ended the search never caught up with the single reads: {last}"),
+        format!("in {ROUNDS} rounds after the faults ended the searches never caught up with the single reads: {last}"),
     ))
 }
