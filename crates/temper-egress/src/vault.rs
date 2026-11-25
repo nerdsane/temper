@@ -10,13 +10,14 @@
 //! (S-LOG-04), and that commit holds the key's name and never the value.
 
 use temper_ir::errors::InputError;
+use temper_ir::kinds::door::VerifierKind;
 use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
 
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
-use crate::secret::inbound::presented;
+use crate::secret::inbound::{self, Delivery, presented};
 use crate::secret::vault::{send_sealed, unsealed};
 use crate::{effects::DoorCall, secret::Secret};
 
@@ -171,6 +172,23 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
             Ok(secret) => Some(call.with_key(secret)),
             Err(VaultFailed::Store(_)) => None,
             Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(call),
+        }
+    }
+
+    /// Whether a delivery to an inbound route carries what this key at this version signs, or the key itself for a
+    /// shared token (S-DOOR-05), over the value `read` reads: false when the store holds no value that opens for that
+    /// key, and nothing when the store could not be read now, so the delivery is told to come again.
+    pub async fn verifies(
+        &self,
+        key: &VaultKey,
+        version: u64,
+        kind: &VerifierKind,
+        delivery: &Delivery<'_>,
+    ) -> Option<bool> {
+        match self.read(key, version).await {
+            Ok(kept) => Some(inbound::verifies(&kept, kind, delivery)),
+            Err(VaultFailed::Store(_)) => None,
+            Err(VaultFailed::NoSuchValue | VaultFailed::DoesNotOpen | VaultFailed::NotWhatWasJournaled) => Some(false),
         }
     }
 

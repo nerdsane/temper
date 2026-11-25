@@ -390,6 +390,15 @@ pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
     Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
 );
 
+/// How far a delivery's signed time may be from the node's clock, either way, and still be taken (S-DOOR-05's
+/// freshness window): a captured delivery replayed later than this is refused, while a provider's own retries, which
+/// sign each attempt afresh, are not.
+pub const HOOK_FRESHNESS: Limit<Milliseconds> = Limit::new(
+    "time between a hook delivery's signed time and its arrival",
+    Milliseconds(300_000),
+    Reason::Spec("S-DOOR-05: a signed time past five minutes is a replay, as GitHub's and Stripe's checks hold"),
+);
+
 /// How long a node's shell holds a wait on a status that nothing has moved before it reads that status again
 /// (S-CLUSTER-07, S-WORK-04). A wait that nothing moves for this long is answered again with what it waited on, and the
 /// caller waits again: what it costs is one read of the platform logs this often, not one each time it is asked.
@@ -1203,11 +1212,16 @@ pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
     Reason::Resource("the runtime numbers each holding's files from one, the snapshot before its first reply first"),
 );
 
-/// How long a node waits before it feeds again what a feed of an app's index could not hand over (S-READ-04).
-pub const INDEX_FEED_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
-    "the wait before a node feeds its app's index again what did not get through",
+/// How long a node waits before it asks again what a feed or a pass of an app's index could not hand over, the first
+/// time; each failure after that waits twice the wait before, up to `INDEX_PASS_EVERY` (S-READ-04, node_task's
+/// `ask_again_after`).
+pub const INDEX_ASK_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
+    "the first wait before a node asks again what its app's index did not get",
     Milliseconds(500),
-    Reason::Resource("an index actor's holder that does not answer is asked again no faster than this"),
+    Reason::Resource(
+        "a holder, an actor's or the index's, that does not answer waits this long before its next ask, and each \
+         failure after twice as long, up to the next pass; a commit heard of an actor asks it at once",
+    ),
 );
 
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next

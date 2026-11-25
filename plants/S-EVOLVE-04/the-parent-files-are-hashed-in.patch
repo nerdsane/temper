@@ -15,4 +15,4 @@ index a2cc80bac7..46778569f4 100644
 +    sha256(crate::encoding::bytes_under(version, &bundle.to_vec()).as_slice()).hex()
  }
  
- /// HMAC's pads (RFC 2104): each byte of the key's block is XORed with the first before the inner hash, the second
+ /// The SHA-256 of these bytes.
