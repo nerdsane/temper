@@ -502,6 +502,7 @@ fn a_commit_makes_a_ticket_with_its_sends_and_holds_it() {
         work: w,
         result: RunResult::Ok(b"ok".to_vec()),
         sends: vec![send.clone()],
+        notes: vec![],
         timers: Default::default(),
     });
     let t = b.commit(w, 7);
@@ -580,6 +581,7 @@ fn a_failure_holds_its_error_and_rebuilds_before_the_next_message() {
             limit_ms: None,
             kept: None,
         }],
+        notes: vec![],
         timers: Default::default(),
     });
     b.step(Event::RolledBack { work: w, seq: 4 });
