@@ -51,6 +51,6 @@ index c6a20a1855..9950d0f93b 100644
 -    }
 -}
 -
- fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+ pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
      Outcome::Refused(Refused { hop, cause })
  }
