@@ -188,7 +188,8 @@ scenario=a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass seed=0 commit=
 
 ## A word found in any text field (S-READ-02, task t-v2-search-across-fields, 24 November 2026)
 
-On the red commit `contains(*, 'Word')` and `contains((line0, line3, line6), 'Word')` are not in the filter's grammar,
-so each list is refused `bad_query_value` and the 17-comparison filter is refused for its form, not its length.
+On the red commit the old grammar reads `*` as one plain field, so `contains(*, 'Word')` is refused `unknown_property`
+naming `*`, and `contains((line0, line3, line6), 'Word')` is not in the grammar, so it is refused `bad_query_value`; the
+17-comparison filter parses and is refused `filter_past_its_bounds` for its length, as at the fix.
 
 TODO-box: scenario=a_word_is_found_in_any_text_field seed=<n> commit=<red sha> assertion=<text>, pasted from `temper-v2 dst` on a box.
