@@ -197,9 +197,9 @@ fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize, 
             b'"' => {
                 let end = past_value(body, at)?;
                 let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
-                // A name written with an escape can't be compared without decoding it, so a body naming one here
-                // sends nothing.
-                if key.contains(&b'\\') {
+                // A name written with an escape can't be compared without decoding it, and a far side may match names
+                // without regard to case, so a body naming either here sends nothing.
+                if key.contains(&b'\\') || (key != name.as_bytes() && folded(key) == folded(name.as_bytes())) {
                     return None;
                 }
                 at = past_blank(body, end);
@@ -215,6 +215,15 @@ fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize, 
             _ => return None,
         }
     }
+}
+
+/// A name as a far side that matches names without regard to case reads it (Go's encoding/json): ASCII letters lower, and
+/// the two other letters whose simple folding reaches them, a long s and the Kelvin sign.
+fn folded(name: &[u8]) -> String {
+    String::from_utf8_lossy(name)
+        .replace('\u{17f}', "s")
+        .replace('\u{212a}', "k")
+        .to_ascii_lowercase()
 }
 
 fn past_blank(body: &[u8], at: usize) -> usize {
