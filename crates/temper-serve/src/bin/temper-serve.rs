@@ -63,7 +63,7 @@ use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
+use temper_kernel::keys::{KeyId, KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
@@ -672,7 +672,8 @@ impl ShellsNode for Shell {
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
         // As `carry_out`'s, the vault's read runs to its end here, on this connection's thread.
         let said = (|| {
-            let (vault, key) = (self.vault.as_ref()?, check.key(control)?);
+            let app = KeyId::of_app(&actor_of(control)?.app());
+            let (vault, key) = (self.vault.as_ref()?, check.key(&app)?);
             let delivery = Delivery {
                 body: &check.body,
                 carried: &check.carried,

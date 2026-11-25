@@ -10,7 +10,6 @@ use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::{PlatformAction, PlatformReply, PlatformRequest, changes_in_commit, commit_ask};
-use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::Nonce;
 use temper_kernel::status::NodeReport;
 
@@ -29,14 +28,11 @@ pub struct HookCheck {
 }
 
 impl HookCheck {
-    /// The vault key this check reads: the route's key handle in the app whose control actor asked. None when the
-    /// name is no app actor's.
+    /// The vault key this check reads: the route's key handle in this app, the app of the control actor that asked,
+    /// which the caller reads of that actor's name through the door (`mint_running`, which only the door's callers name).
     #[must_use]
-    pub fn key(&self, control: &str) -> Option<VaultKey> {
-        let Ok(RunningScope::Actor(actor)) = mint_running(control) else {
-            return None;
-        };
-        VaultKey::of_app(&KeyId::of_app(&actor.app()), self.handle.clone())
+    pub fn key(&self, app: &KeyId) -> Option<VaultKey> {
+        VaultKey::of_app(app, self.handle.clone())
     }
 }
 

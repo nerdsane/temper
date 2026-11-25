@@ -40,9 +40,11 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
+use temper_kernel::keys::KeyId;
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::platform::PlatformMachine;
+use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport};
 use temper_sim::{
@@ -1025,7 +1027,11 @@ impl ShellsNode for OnNode {
             check.carried.clone(),
             check.signed_time.clone(),
         );
-        match check.key(control) {
+        let key = match mint_running(control) {
+            Ok(RunningScope::Actor(actor)) => check.key(&KeyId::of_app(&actor.app())),
+            Ok(RunningScope::PlatformLog(_)) | Err(_) => None,
+        };
+        match key {
             Some(key) => self.on_the_vault(|vault| vault.verifying((key, version), delivery)),
             None => self.on_the_vault(|_| Box::pin(async { None })),
         }
