@@ -4,7 +4,7 @@ by: door-mw-simapp
 why: S-DOOR-10: a signing module that fails ends its call with the one cause `signing`, which says nothing of why. The patch has the signer say why it failed, its trap or limit or what it answered, and the door hands that text back as the call's answer, so the failure's own words, which can hold what the module was handed, reach the calling module and its journal.
 
 diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
-index 132056b03a..3e087b55c9 100644
+index d8fab80ce6..70f4f09adc 100644
 --- a/crates/temper-egress/src/secret/door.rs
 +++ b/crates/temper-egress/src/secret/door.rs
 @@ -89,8 +89,8 @@ pub async fn send(
@@ -27,8 +27,8 @@ index 132056b03a..3e087b55c9 100644
      let mut params = SortedMap::default();
      for (name, value) in signing.params.iter() {
          params.insert(Value::Text(name.as_str().into()), Value::Text(value.clone()));
-@@ -147,14 +147,15 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
-         secrets.insert(Value::Text(key.handle().as_str().into()), Value::Bytes(key.open().to_vec()));
+@@ -150,14 +150,15 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
+         );
      }
      let input = record(vec![
 -        ("request", request_value(made)?),
