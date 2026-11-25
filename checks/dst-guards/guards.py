@@ -205,7 +205,11 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # An agent's kinds as its binding lists them now (task
                                                 # t-v2-set-agent-kinds, focus-temper-v2, Forum a Forum post,
                                                 # 24 November).
-                                                ("scenarios/issuers/mod.rs", "agent_kinds_follow_the_binding")},
+                                                ("scenarios/issuers/mod.rs", "agent_kinds_follow_the_binding"),
+                                                # A binding's keys as the platform last named them (task
+                                                # t-v2-run-tokens, focus-temper-v2, Forum a Forum post,
+                                                # 25 November).
+                                                ("scenarios/keys/mod.rs", "keys_follow_the_binding")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

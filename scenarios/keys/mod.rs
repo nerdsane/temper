@@ -93,8 +93,8 @@ fn followed(run: &mut Run) -> Result<(), Failure> {
     let bind = format!("/tenants/{}/issuers", made.tenant);
     let keys = format!("/tenants/{}/issuers/keys", made.tenant);
     let platform = (&By::Platform, Ends::Answered);
-    let by_a = By::Agent(issuer.clone(), Key::A, person.clone());
-    let by_b = By::Agent(issuer.clone(), Key::B, person);
+    let by_a = By::Agent(Box::new(issuer.clone()), Key::A, person.clone());
+    let by_b = By::Agent(Box::new(issuer.clone()), Key::B, person);
 
     let answer = ended(
         run,
@@ -188,7 +188,7 @@ impl Key {
 #[derive(Clone)]
 enum By {
     Platform,
-    Agent(KeyedIssuer, Key, String),
+    Agent(Box<KeyedIssuer>, Key, String),
 }
 
 /// A request sent while it is not ended, `ATTEMPTS` times under the faults and, if none of those ended it, `ATTEMPTS`
