@@ -263,6 +263,13 @@ fn main() -> ExitCode {
         Authorities::from_pem("-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n").is_err(),
         "taken".to_string(),
     );
+    // The roots every node is given when its operator names none (deploy/roots/mozilla.pem): one block TLS takes as no
+    // authority would leave a node that will not serve, so each must be one.
+    expect(
+        "the public roots a node is given by default are each an authority",
+        Authorities::from_pem(include_str!("../../deploy/roots/mozilla.pem")).is_ok(),
+        "refused".to_string(),
+    );
 
     // A far side that speaks plain HTTP to a TLS handshake, one that takes the handshake's first flight and closes,
     // and one that takes it and never answers: none is a reply, and nothing of the request left.

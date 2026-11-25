@@ -16,7 +16,8 @@
 # boundary is not held to a proof, and a rule resting on a score staying under 100, with neither a guard nor a constraint,
 # is rejected as false. A Verus that can't run, or that proves nothing and exits 0, passes nothing. A tool run by admission
 # sees no environment and Verus needs one, so this runs the production step with a Verus that has its environment back
-# (docs/NOT-WIRED.md).
+# (docs/NOT-WIRED.md). A guest kit is proved with each module that starts from it: a call that keeps to a kit function's
+# requires proves through its ensures, and the same call past them is refused on that precondition.
 # covers = ["S-MODULE-08"]
 # route = "proven"
 set -euo pipefail

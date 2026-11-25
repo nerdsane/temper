@@ -19,7 +19,9 @@
 # clock, a file or a map's order each read as taking their one import alone, the clocks stop the call, the file is
 # unsupported, and the order is one on every call and load. The rebuild of each built-in in a clean
 # store must come to what ships, the repository holds no compiled module, a bundle can't bring one, and what serves links
-# nothing that could build one.
+# nothing that could build one. A module that starts from admission's guest kit, its first line naming the kit by its
+# sha256, is admitted through the install checks and its build answers what the kit and its body say, and one naming a
+# kit admission holds none of is refused at the modules' step.
 # covers = ["S-MODULE-03"]
 # route = "structure"
 set -euo pipefail
