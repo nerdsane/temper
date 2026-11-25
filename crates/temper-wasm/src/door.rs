@@ -216,9 +216,7 @@ fn is_reply(ty: &Type) -> Option<ReplyForm> {
     let failed = next().is_some_and(|case| case.name == FAILED && case.ty.as_ref().is_some_and(is_unsigned));
     let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
     let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
-    let Some(bytes) = answered.filter(|_| failed && refused && unknown) else {
-        return None;
-    };
+    let bytes = answered.filter(|_| failed && refused && unknown)?;
     let Some(fifth) = next() else {
         return (!bytes).then_some(ReplyForm::FourCases);
     };
@@ -288,10 +286,7 @@ fn bytes_of(value: &Val) -> Option<Vec<u8>> {
     };
     items
         .iter()
-        .map(|item| match item {
-            Val::U8(byte) => Some(*byte),
-            _ => None,
-        })
+        .map(|item| if let Val::U8(byte) = item { Some(*byte) } else { None })
         .collect()
 }
 

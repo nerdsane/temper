@@ -465,7 +465,9 @@ impl Asking {
     fn fresh(&mut self) -> Option<Vec<u8>> {
         if self.draws.is_none() {
             let asked = ["-c", "32", "/dev/urandom"].map(str::to_owned);
-            let drawn = run_for_bytes("head", &asked).ok().filter(|drawn| drawn.code == Some(0))?;
+            let drawn = run_for_bytes("head", &asked)
+                .ok()
+                .filter(|drawn| drawn.code == Some(0))?;
             let seed: [u8; 32] = drawn.output.as_slice().try_into().ok()?;
             self.draws = Some(Jitter::from_seed(seed));
         }
@@ -1121,9 +1123,11 @@ fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<
         let Door::Destination(declared) = door else {
             continue;
         };
-        let (Some(oracle), Reach::Endpoint(endpoint)) = (named.get(&declared.name), &declared.reach) else {
+        let (Some(oracle), Reach::Endpoint(Endpoint { streamed, .. })) = (named.get(&declared.name), &declared.reach)
+        else {
             continue;
         };
+        let streamed = *streamed;
         let target = Target::parse(&oracle.url)
             .map_err(|_| will_not(format!("the oracle {}'s url is no url", declared.name.as_str())))?;
         let scheme = match target.scheme() {
@@ -1136,7 +1140,7 @@ fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<
             host: target.host().into(),
             port: target.port(),
             path_prefix: path.into(),
-            streamed: endpoint.streamed,
+            streamed,
         });
     }
     Ok(reached)

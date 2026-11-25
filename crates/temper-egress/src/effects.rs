@@ -242,10 +242,7 @@ impl DoorCall {
     /// This call, through this door, signed if it is to be. A call missing a value of any key it is signed with sends
     /// nothing.
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
-        let added = self
-            .headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()));
+        let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
         let descriptor = EffectDescriptor {
             destination: &self.destination,

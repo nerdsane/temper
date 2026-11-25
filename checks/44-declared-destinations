@@ -175,7 +175,7 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 25] = [
     ("a target is made past the parse", "let _ = Target { host: url, ..target };", "E0451"),
     ("a target's host is changed", "target.host = url;", "E0616"),
     ("a target's path is changed", "target.path_and_query = url;", "E0616"),
-    ("the door is made past its constructor", "let _ = EgressDoor { client, destinations: vec![], cluster_api_names: vec![] };", "E0451"),
+    ("the door is made past its constructor", "let _ = EgressDoor { client, destinations: vec![], contracts: vec![], cluster_api_names: vec![] };", "E0451"),
     ("the door's destinations are changed", "door.destinations = vec![];", "E0616"),
     ("the door's client is reached", "let _ = &door.client;", "E0616"),
 ];
