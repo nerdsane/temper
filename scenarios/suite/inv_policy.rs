@@ -1223,6 +1223,99 @@ const WAITS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The notes' moves: the waits', and `write`, which the edit adds to the waits' first statement.
+const NOTE_MOVES: &[&str] = &["open", "write", "poke", "settle", "reopen", "close", "lapse"];
+const NOTES_STATEMENT: &str = "the notes' first statement: Permit CallerPerson MovesOf Wait [open, write, poke, settle, \
+                               reopen, close, lapse] when Always";
+/// The notes' moves no route makes.
+const NOTE_UNHOOKED_MOVES: &[&str] = &["write", "reopen", "close", "lapse"];
+
+/// The notes (scenarios/lists' a_word_is_found_in_any_text_field): the waits with indexed text fields on its wait and a
+/// first move, `write`, that its person may make. Its loader is that scenario's, so the table holds the bundle the
+/// scenario installs: an edit that no longer makes it fails the load, which breaks the run rather than passing unjudged.
+const NOTES: Table = Table {
+    name: "notes",
+    loaded: crate::lists::searches::notes,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: NOTE_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: NOTES_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: NOTE_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: NOTE_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: NOTE_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: NOTE_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: NOTE_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: NOTE_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: WAIT_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// The filer's moves: a doc's, and a note's.
 const ATTACH: &[&str] = &["attach"];
 const KEEP: &[&str] = &["keep"];
@@ -1556,8 +1649,8 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 11] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS,
+const TABLES: [&Table; 12] = [
+    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES,
 ];
 
 /// A table, with the bundle the storm loads it as.
