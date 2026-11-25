@@ -29,7 +29,10 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 // phases 1 and 2, the 281 door and 48-scope about 43) and the Automaton's (K4 messages between apps, K6 file bytes,
 // K12 and K13). The ceiling leaves room for that work and no more. Each diff is still read for size: room in the
 // budget is not a reason to add lines.
-const IMPLEMENTATION_LINES_BELOW: u64 = 95_000;
+// Raised again on 25 November 2026 (Approved: Rita, "Yes all 1-7", item 2, standing in for Sesh) from 95,000, for
+// typed telemetry (about 383), issuer-keys, index-skew and the search leak fixes, alongside 59 lines of dead and
+// duplicate code taken out (t-v2-budget-subtract). Each diff is still read for size.
+const IMPLEMENTATION_LINES_BELOW: u64 = 95_500;
 const NODE_CRATES: [&str; 12] = [
     "temper-serve",
     "temper-api",
