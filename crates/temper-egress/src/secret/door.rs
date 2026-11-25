@@ -120,8 +120,12 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
 /// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
 /// it. The path is walked and written in loops, not by recursion, so its length bounds no stack. Each member after the
 /// one written is read once on the way back out, at every depth: one more of the same name, or one with an escape, would
-/// leave the far side to choose which it reads, so such a body sends nothing.
+/// leave the far side to choose which it reads, so such a body sends nothing. So does a field named outside ASCII:
+/// [`folded`] reads names as a far side that ignores case does only for ASCII letters.
 fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+    if !field.is_ascii() {
+        return None;
+    }
     let path: Vec<&str> = field.split('.').collect();
     let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
         return Some(nested(&path, plain).into_bytes());
