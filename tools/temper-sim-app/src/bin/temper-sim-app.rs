@@ -36,7 +36,7 @@ use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
-use temper_ir::kinds::door::{Door, KeyPlace, Reach, Scheme};
+use temper_ir::kinds::door::{Door, Reach, Scheme};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION, REPLY_THROUGH_THE_DOOR};
@@ -45,7 +45,9 @@ use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::actor_at_the_door;
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
-use temper_kernel::module_call::{DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input};
+use temper_kernel::module_call::{
+    DoorHeard, DoorReply, DoorRequest, Encoding, ModuleEnded, Piece, RunStopped, answer_as_input,
+};
 use temper_kernel::policy::{Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
 use temper_step::authorized::{Authorized, NotAuthorized, PolicySide, WriteAsked, WriteRecord, through_the_door};
@@ -214,6 +216,7 @@ fn reply_json(reply: &DoorReply) -> Json {
         )]),
         DoorReply::Failed { status: code } => texts(&[("failed", texts(&[("status", status(code))]))]),
         DoorReply::Refused => said_text("refused"),
+        DoorReply::KeyWithoutPieces => said_text("key_without_pieces"),
         DoorReply::Unknown => said_text("unknown"),
         DoorReply::TooLarge { status: code, bytes } => texts(&[(
             "too_large",
@@ -235,6 +238,7 @@ fn reply_of(json: &Json) -> Option<DoorReply> {
     match json {
         Json::Text(word) if word == "refused" => Some(DoorReply::Refused),
         Json::Text(word) if word == "unknown" => Some(DoorReply::Unknown),
+        Json::Text(word) if word == "key_without_pieces" => Some(DoorReply::KeyWithoutPieces),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
                 let Some(Json::Text(body)) = member(answered, "body") else {
@@ -331,51 +335,54 @@ impl Oracles {
 /// One door call sent to its oracle by this program's own client, and how it ended as the node's door tells a module
 /// ([`DoorCall::heard_by_a_module`]). The oracle is the request's own endpoint, so any address may be reached.
 fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest) -> DoorReply {
-    let url = format!("{}{}", oracle.url, request.path.trim_start_matches('/'));
+    // A key goes only to a destination the app lists it for, and only as this program can write it: raw, from the one
+    // key an oracle is given. A call that asks for another key, or for one encoded, sends nothing.
+    let lists = |handle| {
+        doors.iter().any(|door| match door {
+            Door::Destination(declared) => declared.name == request.destination && declared.keys.contains(handle),
+            Door::KeyHandle(..) | Door::Route(..) | Door::Mark(..) => false,
+        })
+    };
+    let handles = request.handles();
+    let key = match (handles.as_slice(), &oracle.key) {
+        ([], _) => None,
+        ([handle], Some(key)) if lists(*handle) => Some(key.as_str()),
+        ([..], _) => return DoorReply::Failed { status: 0 },
+    };
+    let written = |pieces: &[Piece]| -> Option<String> {
+        pieces
+            .iter()
+            .map(|piece| match piece {
+                Piece::Text(text) => Some(text.clone()),
+                Piece::Secret(secret) if secret.encoding == Encoding::Raw => key.map(str::to_owned),
+                Piece::Secret(_) | Piece::Encoded { .. } => None,
+            })
+            .collect()
+    };
+    let (Some(path), Some(body)) = (written(&request.path), written(&request.body)) else {
+        return DoorReply::Failed { status: 0 };
+    };
+    let Some(headers) = request
+        .headers
+        .iter()
+        .map(|(name, value)| Some((name.clone(), written(value)?)))
+        .collect::<Option<Vec<(String, String)>>>()
+    else {
+        return DoorReply::Failed { status: 0 };
+    };
+    let url = format!("{}{}", oracle.url, path.trim_start_matches('/'));
     let Ok(target) = Target::parse(&url) else {
         return DoorReply::Refused;
     };
-    // The key goes where the app's handle places it for this destination; a place this program can't fill sends nothing.
-    // An oracle is given one key, so a call that asks for two or more is one this program can't fill either.
-    let key = match (request.keys.as_slice(), &oracle.key) {
-        ([_, _, ..], _) => return DoorReply::Failed { status: 0 },
-        ([handle], Some(key)) => {
-            let place = doors.iter().find_map(|door| match door {
-                Door::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
-                Door::KeyHandle(..) | Door::Route(..) | Door::Destination(..) | Door::Mark(..) => None,
-            });
-            match place {
-                Some(KeyPlace::HeaderOf {
-                    destination,
-                    header,
-                    prefix,
-                }) if *destination == request.destination => {
-                    Some((header.as_str().to_string(), format!("{}{key}", prefix.as_str())))
-                }
-                Some(
-                    KeyPlace::Header(_)
-                    | KeyPlace::QueryParameter(_)
-                    | KeyPlace::HeaderOf { .. }
-                    | KeyPlace::BasicPasswordOf { .. }
-                    | KeyPlace::JsonFieldOf { .. }
-                    | KeyPlace::FormFieldOf { .. },
-                )
-                | None => return DoorReply::Failed { status: 0 },
-            }
-        }
-        ([_], None) | ([], _) => None,
-    };
-    let headers: Vec<(&str, &str)> = request
-        .headers
+    let headers: Vec<(&str, &str)> = headers
         .iter()
-        .chain(key.iter())
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
     let asked = Request {
         method: request.method,
         target: &target,
         headers: &headers,
-        body: request.body.as_bytes(),
+        body: body.as_bytes(),
     };
     let bounds = Bounds {
         reply: REPLY_THROUGH_THE_DOOR,
