@@ -193,3 +193,11 @@ naming `*`, and `contains((line0, line3, line6), 'Word')` is not in the grammar,
 17-comparison filter parses and is refused `filter_past_its_bounds` for its length, as at the fix.
 
 scenario=a_word_is_found_in_any_text_field seed=0 commit=204903a0c2e5c978d3c17ab21ce53f90af4966e0 assertion=transition 22072: the list contains((line0, line3, line6), 'Word') and status eq 'Settled' answered 400: {"code":"bad_query_value","names":"$filter"}
+
+## A search of every field reads only text fields (S-READ-02, task t-v2-search-across-fields, 25 November 2026)
+
+On the red commit the old grammar reads `*` as one plain field, so `contains(*, 'Word')` is refused `unknown_property`
+naming `*`. With v2-wake's plant every-text-field-takes-every-indexed-field in the green code, `*` names the wait's
+indexed int field `pokes` beside its text fields, and the index refuses the list `not_a_text_field` naming `pokes`.
+
+TODO-box: scenario=a_search_of_every_field_reads_only_text_fields seed=<n> commit=<red sha> assertion=<text>, pasted from `temper-v2 dst` on a box.
