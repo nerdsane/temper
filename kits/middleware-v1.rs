@@ -117,7 +117,7 @@ pub fn sha256(msg: &[u8]) -> (r: Vec<u8>)
     let mut shift: u64 = 72057594037927936;
     let mut j: usize = 0;
     while j < 8
-        invariant j <= 8,
+        invariant j <= 8, shift >= 1,
         decreases 8 - j,
     {
         m.push(((bits / shift) % 256) as u8);
@@ -405,7 +405,9 @@ pub fn headers(names: &Vec<Vec<u8>>, prefixes: &Vec<Vec<u8>>, secrets: &Vec<Vec<
 }
 
 // A dotted path's names, or none where one is empty.
-fn path_names(path: &[u8]) -> Option<Vec<Vec<u8>>> {
+fn path_names(path: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
+    ensures r matches Some(names) ==> names.len() >= 1,
+{
     let mut names: Vec<Vec<u8>> = Vec::new();
     let mut name: Vec<u8> = Vec::new();
     let n = path.len();
