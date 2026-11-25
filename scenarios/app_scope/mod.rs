@@ -1,19 +1,21 @@
-//! A credential that names an app acts only in that app (S-AUTH-02: "the request then acts only in that tenant ... and is
-//! refused if a header, path, body or field names another", and its clause for an app a credential names). A run's pass is
-//! an agent's credential from the tenant's own issuer, acting for its person, so without this it acts in every app of the
-//! tenant that lets that person's agents in: on Rita's node the pass Axia's agent holds could move Steerflow's records
-//! (t-v2-run-pass-one-app, focus-temper-v2, 25 November).
+//! A credential verified under a binding bound to one app acts only in that app (S-AUTH-02, its default until Sesh
+//! answers: "an issuer and audience pair may be bound to one app, and such a credential is refused elsewhere with a typed
+//! reason"). A run's pass is an agent's credential acting for its person, so verified under the tenant's site binding it
+//! acts in every app of the tenant that lets that person's agents in: on Rita's node the pass Axia's agent holds could
+//! move Steerflow's records. Under a pair of its own bound to Axia it can't (t-v2-run-pass-one-app, focus-temper-v2, 25
+//! November). Until this unit the platform's binding route took no app, so no binding made through the front was bound to
+//! one, and a credential bound to one went through on a route that names no app.
 //!
 //! The run installs two kinds counters in the first tenant through the front with the seed's faults held, `here` and
 //! `there`, each of whose `start` is permitted to an agent of the kind `fixer`, and the faults then begin. The platform
-//! binds an issuer of agents to that tenant for an audience of its own, one key, its list `fixer`. Its credentials are
-//! each an agent of the kind `fixer` acting for the tenant's person, and a pass names the app `here` in its `app` claim.
-//! What it holds the run to, as callers at the fronts see it:
-//! - the pass starts a counter in `here`, which is done;
+//! binds an issuer of agents to that tenant for an audience of its own, one key, its list `fixer`, bound to `here`. Its
+//! credentials are each an agent of the kind `fixer` acting for the tenant's person. What it holds the run to, as callers
+//! at the fronts see it:
+//! - the binding is done;
+//! - a pass starts a counter in `here`, which is done;
 //! - the pass starting a counter in `there`, asking the front whether it may start one there (`POST /api/authorize`),
-//!   and reading a counter there are each refused, 403 `credential_for_another_app`, the one answer for them all;
-//! - a credential from the same issuer that names no app starts a counter in `there`, which is done: the claim scopes
-//!   the credential that carries it, and the issuer's others act in the tenant as before.
+//!   reading a counter there, and reading the kernel's routes (`GET /api/routes`, a route that names no app) are each
+//!   refused 403 `bound_to_another_app`, the one answer for them all.
 //!
 //! After the binding the run lets the window a node's door may answer a binding from what it last heard pass, under the
 //! faults while they are on, as keys_follow_the_binding does. Each request is sent again while it is told 503 or nothing,
@@ -47,8 +49,8 @@ const RUNS_ISSUER: &str = "https://runs.example/";
 const RUNS_AUDIENCE: &str = "app-scoped-runs";
 /// The kind its credentials claim, which its binding lists and both counters permit to start.
 const FIXER: &str = "fixer";
-/// The one refusal of a credential on a route of an app it does not name.
-const ANOTHER_APP: &str = "credential_for_another_app";
+/// The one refusal of a credential bound to one app, on any route that does not name that app.
+const ANOTHER_APP: &str = "bound_to_another_app";
 /// How long a credential the issuer signs is good for, in seconds: the issuer's own choice, outside v2.
 const CREDENTIAL_LIFE_S: u64 = 3_600;
 /// How many times a request is sent while it is not ended, under the faults and again once quiet.
@@ -91,8 +93,7 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
     let person = person_of(0, &made.tenant);
     let mut asking = Asking { quiet: false };
     let platform = (&By::Platform, Ends::Answered);
-    let pass = By::Agent(Box::new(issuer.clone()), Some(here.clone()), person.clone());
-    let unscoped = By::Agent(Box::new(issuer.clone()), None, person);
+    let pass = By::Agent(Box::new(issuer.clone()), here.clone(), person);
     let start = r#"{"from_count":0}"#;
 
     let bind = format!("/tenants/{}/issuers", made.tenant);
@@ -101,7 +102,7 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         &mut asking,
         platform,
         (&bind, &format!("bind-runs-{seed}")),
-        &issuer.binding(),
+        &issuer.binding(&here),
     )?;
     expect(
         run,
@@ -123,7 +124,7 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         run,
         answer.as_ref(),
         "",
-        "a pass naming here, starting a counter in here,",
+        "a pass bound to here, starting a counter in here,",
     )?;
 
     let in_there = move_path(&there, "Counter", &format!("pass-there-{seed}"), "start");
@@ -134,7 +135,11 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         (&in_there, &format!("there-{seed}")),
         start,
     )?;
-    another_app(run, answer.as_ref(), "a pass naming here, starting a counter in there,")?;
+    another_app(
+        run,
+        answer.as_ref(),
+        "a pass bound to here, starting a counter in there,",
+    )?;
 
     let ask = format!(
         r#"{{"app":"{there}","moves":[{{"set":"Counter","id":"ask-{seed}","action":"start","input":{{"from_count":0}}}}]}}"#
@@ -143,30 +148,26 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
     another_app(
         run,
         answer.as_ref(),
-        "a pass naming here, asking whether it may start a counter in there,",
+        "a pass bound to here, asking whether it may start a counter in there,",
     )?;
 
     let read = format!("/apps/{there}/tdata/Counter('pass-here-{seed}')");
     let answer = ended(run, &mut asking, (&pass, Ends::Answered), (&read, ""), "")?;
-    another_app(run, answer.as_ref(), "a pass naming here, reading a counter in there,")?;
-
-    let free = move_path(&there, "Counter", &format!("free-there-{seed}"), "start");
-    let answer = ended(
-        run,
-        &mut asking,
-        (&unscoped, Ends::Answered),
-        (&free, &format!("free-{seed}")),
-        start,
-    )?;
-    expect(
+    another_app(
         run,
         answer.as_ref(),
-        "",
-        "a credential naming no app, starting a counter in there,",
+        "a pass bound to here, reading a counter in there,",
+    )?;
+
+    let answer = ended(run, &mut asking, (&pass, Ends::Answered), ("/api/routes", ""), "")?;
+    another_app(
+        run,
+        answer.as_ref(),
+        "a pass bound to here, reading the kernel's routes, which name no app,",
     )
 }
 
-/// That an answer came and is the one refusal of a credential on another app's route: 403 `credential_for_another_app`.
+/// That an answer came and is the one refusal of a credential bound to one app elsewhere: 403 `bound_to_another_app`.
 fn another_app(run: &Run, answer: Option<&ApiAnswer>, what: &str) -> Result<(), Failure> {
     if answer.is_some_and(|answer| answer.status == 403 && String::from_utf8_lossy(&answer.body).contains(ANOTHER_APP))
     {
@@ -181,12 +182,11 @@ fn another_app(run: &Run, answer: Option<&ApiAnswer>, what: &str) -> Result<(), 
     ))
 }
 
-/// Who signs a request: the platform, or the issuer's agent acting for this subject, its credential naming this app or
-/// none.
+/// Who signs a request: the platform, or the issuer's agent running for this app, acting for this subject.
 #[derive(Clone)]
 enum By {
     Platform,
-    Agent(Box<RunsIssuer>, Option<String>, String),
+    Agent(Box<RunsIssuer>, String, String),
 }
 
 /// A request sent while it is not ended, `ATTEMPTS` times under the faults and, if none of those ended it, `ATTEMPTS`
@@ -228,7 +228,7 @@ fn told(
         let request = Box::new(move |now_ms: u64| {
             let credential = match &by {
                 By::Platform => platform.signed(&Claims::of("platform", "operator", now_ms)),
-                By::Agent(issuer, app, subject) => issuer.signed(app.as_deref(), subject, now_ms),
+                By::Agent(issuer, app, subject) => issuer.signed(app, subject, now_ms),
             };
             if body.is_empty() {
                 front::get(&path, Some(&credential))
@@ -265,27 +265,23 @@ impl RunsIssuer {
         }
     }
 
-    /// What binds it to a tenant for its audience with its key, its agents of the kind `fixer`.
-    fn binding(&self) -> String {
+    /// What binds it to a tenant for its audience with its key, its agents of the kind `fixer`, bound to this app.
+    fn binding(&self, app: &str) -> String {
         let point = self.key.verifying_key().to_sec1_point(false);
         let (x, y) = point.as_bytes()[1..].split_at(32);
         format!(
-            r#"{{"issuer":"{RUNS_ISSUER}","audience":"{RUNS_AUDIENCE}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"]}}"#,
+            r#"{{"issuer":"{RUNS_ISSUER}","audience":"{RUNS_AUDIENCE}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"],"app":"{app}"}}"#,
             hex(x),
             hex(y)
         )
     }
 
-    /// A credential for an agent of the kind `fixer` acting for this subject, naming this app if one.
-    fn signed(&self, app: Option<&str>, subject: &str, now_ms: u64) -> String {
+    /// A credential given to the program running for this app, for an agent of the kind `fixer` acting for this subject.
+    fn signed(&self, app: &str, subject: &str, now_ms: u64) -> String {
         let expires = (now_ms / 1_000).saturating_add(CREDENTIAL_LIFE_S);
         let header = r#"{"alg":"ES256","kid":"r"}"#;
-        let (client, named) = app.map_or_else(
-            || ("run:any:fixer".to_owned(), String::new()),
-            |app| (format!("run:{app}:{FIXER}"), format!(r#","app":"{app}""#)),
-        );
         let payload = format!(
-            r#"{{"iss":"{RUNS_ISSUER}","aud":"{RUNS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"{client}","agent_kind":"{FIXER}"{named}}}"#
+            r#"{{"iss":"{RUNS_ISSUER}","aud":"{RUNS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"run:{app}:{FIXER}","agent_kind":"{FIXER}"}}"#
         );
         let signing_input = format!("{}.{}", base64url(header.as_bytes()), base64url(payload.as_bytes()));
         let signature: Signature = self.key.sign(signing_input.as_bytes());
