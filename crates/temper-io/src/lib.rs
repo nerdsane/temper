@@ -101,7 +101,7 @@ pub struct Lines(std::sync::Arc<File>);
 impl Lines {
     pub fn open(path: &str) -> Result<Self, IoFailure> {
         let file = fs::OpenOptions::new().create(true).append(true).open(path);
-        Ok(Self(std::sync::Arc::new(file.map_err(failed("opening a file to add lines to"))?)))
+        Ok(Self(file.map_err(failed("opening a file to add lines to"))?.into()))
     }
 
     /// Adds this line in one write, so two threads' lines never interleave, and drops it if the file can't take it.
