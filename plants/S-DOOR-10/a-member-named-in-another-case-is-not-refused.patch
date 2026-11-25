@@ -1,0 +1,21 @@
+check: 44-key-places
+line: a JSON body naming the key's member twice was not refused
+by: plants-run-tokens
+why: S-DOOR-10 (v2-run-tokens review, finding A): the door compares member names byte for byte only and no longer refuses one that matches the field's name under case folding. Go's encoding/json matches names without regard to case, so {"SECRET":"c"} beside the key's secret, ENV beside env, or a long s (U+017F) in place of s, is read by Go as the key's member, and the caller's value wins.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index 8f60d54f57..5e5ea25d72 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -216,10 +216,7 @@ fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize,
+ /// A name as a far side that matches names without regard to case reads it (Go's encoding/json): ASCII letters lower, and
+ /// the two other letters whose simple folding reaches them, a long s and the Kelvin sign.
+ fn folded(name: &[u8]) -> String {
+-    String::from_utf8_lossy(name)
+-        .replace('\u{17f}', "s")
+-        .replace('\u{212a}', "k")
+-        .to_ascii_lowercase()
++    String::from_utf8_lossy(name).into_owned()
+ }
+ 
+ fn past_blank(body: &[u8], at: usize) -> usize {
