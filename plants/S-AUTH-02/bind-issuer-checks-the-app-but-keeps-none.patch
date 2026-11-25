@@ -1,0 +1,28 @@
+check: a_pass_acts_only_in_its_app
+line: a pass bound to here, starting a counter in there, was told
+by: plants-app-scope
+why: S-AUTH-02 (SPEC.md:911, its default): an issuer and audience pair may be bound to one app, and such a credential is refused elsewhere. The patch is the platform's half of the binding route dropping the app, apart from the front's (the-binding-route-drops-its-app): bind_issuer still checks the app it is given is a live app and refuses one that is not, but writes the binding with no app, so the binding is answered done, the door finds no app in it, and its credential acts in every app of the tenant. Planted from SPEC and the fix's code before reading the scenario; the line was read from it after.
+
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index d906ad00a1..c29271ac70 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -1233,6 +1233,9 @@ impl Asked<'_> {
+             self.live_app(app)?;
+             app_in(app).ok_or_else(|| bad_input("this input must be an app's id"))
+         };
++        if let Some(app) = app {
++            bound_to(app)?;
++        }
+         let binding = Binding {
+             issuer,
+             audience,
+@@ -1240,7 +1243,7 @@ impl Asked<'_> {
+             signs_people_in,
+             manages_apps,
+             agent_kinds,
+-            app: app.map(bound_to).transpose()?,
++            app: None,
+         };
+         Ok(Decided::Moved {
+             writes: vec![Fact::Binding(binding)],

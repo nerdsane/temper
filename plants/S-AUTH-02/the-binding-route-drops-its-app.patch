@@ -1,0 +1,33 @@
+check: a_pass_acts_only_in_its_app
+line: a pass bound to here, starting a counter in there, was told
+by: plants-app-scope
+why: S-AUTH-02 (SPEC.md:911, its default): an issuer and audience pair may be bound to one app, and such a credential is refused elsewhere with a typed reason. The patch has POST /tenants/{t}/issuers (binding_of) read the body's "app" and check it is text, but leave it out of the platform's request, so bind_issuer records the binding bound to no app and the route still answers done. A credential verified under that binding is then good in every app of the tenant that lets its kind in: it starts a counter in an app other than the one it was bound to. Planted from SPEC and the fix's code before reading the scenario; the line was read from it after.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 612eaaf242..46a8435ec2 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -1084,12 +1084,13 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
+     let mut audience = None;
+     let mut keys = None;
+     let mut kinds = None;
+-    let mut app = None;
+     let mut marks = Vec::new();
+     for (name, value) in fields_of(body)? {
+         match name.as_str() {
+             field::ISSUER => issuer = Some(some_text(value)?),
+-            field::APP => app = Some(Value::Text(some_text(value)?.into())),
++            field::APP => {
++                some_text(value)?;
++            }
+             field::AUDIENCE => audience = Some(some_text(value)?),
+             field::KEYS => keys = Some(as_value(value)?),
+             field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),
+@@ -1109,7 +1110,6 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
+     ];
+     input.extend(marks);
+     input.extend(kinds.map(|kinds| (field::AGENT_KINDS.to_owned(), kinds)));
+-    input.extend(app.map(|app| (field::APP.to_owned(), app)));
+     Some(Binding {
+         issuer,
+         audience,
