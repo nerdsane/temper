@@ -123,51 +123,60 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
     }
 }
 
-/// This body with this field first in its object. A field written `a.b` is `b` first in the object member `a` holds,
-/// that member made first in the body's object when the body has none, as a process's `env` takes one variable. A body
-/// that holds no object, or whose `a` holds something else, has nowhere to put it.
+/// This body with this field in its object: in place of the value it held, or first when it held none. A field written
+/// `a.b` is `b` in the object member `a` holds, that member made first in the body's object when the body has none, as a
+/// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
+/// it. The path is walked and written in loops, not by recursion, so its length bounds no stack.
 fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
     let path: Vec<&str> = field.split('.').collect();
-    let Some(open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+    let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
         return Some(nested(&path, plain).into_bytes());
     };
-    in_object(body, open, &path, plain)
-}
-
-/// `body` with the path's last name first in the object that opens at `open`, under the path's other names in order.
-fn in_object(body: &[u8], open: usize, path: &[&str], plain: &str) -> Option<Vec<u8>> {
-    if body.get(open) != Some(&b'{') {
-        return None;
+    for (depth, name) in path.iter().enumerate() {
+        if body.get(open) != Some(&b'{') {
+            return None;
+        }
+        let inner_at = open.saturating_add(1);
+        let rest = path.get(depth.saturating_add(1)..)?;
+        match member_value(body, inner_at, name)? {
+            Some(value) if !rest.is_empty() => open = value,
+            Some(value) => {
+                let mut out = body.get(..value)?.to_vec();
+                out.extend_from_slice(json_text(plain).as_bytes());
+                out.extend_from_slice(body.get(past_value(body, value)?..)?);
+                return Some(out);
+            }
+            None => {
+                let inner = body.get(inner_at..)?;
+                let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
+                let mut out = body.get(..inner_at)?.to_vec();
+                out.extend_from_slice(format!("{}:{}", json_text(name), nested(rest, plain)).as_bytes());
+                if !empty {
+                    out.push(b',');
+                }
+                out.extend_from_slice(inner);
+                return Some(out);
+            }
+        }
     }
-    let (first, rest) = path.split_first()?;
-    let inner_at = open.saturating_add(1);
-    if !rest.is_empty()
-        && let Some(value) = member_value(body, inner_at, first)?
-    {
-        return in_object(body, value, rest, plain);
-    }
-    let pair = format!("{}:{}", json_text(first), nested(rest, plain));
-    let inner = body.get(inner_at..)?;
-    let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
-    let mut out = body.get(..inner_at)?.to_vec();
-    out.extend_from_slice(pair.as_bytes());
-    if !empty {
-        out.push(b',');
-    }
-    out.extend_from_slice(inner);
-    Some(out)
+    None
 }
 
 /// The value under these names, innermost last, as JSON: the value itself under none.
 fn nested(path: &[&str], plain: &str) -> String {
-    match path.split_first() {
-        None => json_text(plain),
-        Some((first, rest)) => format!("{{{}:{}}}", json_text(first), nested(rest, plain)),
+    let mut out = String::new();
+    for name in path {
+        out.push('{');
+        out.push_str(&json_text(name));
+        out.push(':');
     }
+    out.push_str(&json_text(plain));
+    out.extend(path.iter().map(|_| '}'));
+    out
 }
 
 /// Where the value of the object's member `name` starts, its members read from `at`: None inside when it has no such
-/// member, and None outside when the object does not read as JSON up to it.
+/// member, and None outside when the object does not read as JSON up to it or names a member with an escape.
 fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Option<usize>> {
     loop {
         at = past_blank(body, at);
@@ -177,6 +186,11 @@ fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Option<usize>>
             b'"' => {
                 let end = past_value(body, at)?;
                 let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
+                // A name written with an escape can't be compared without decoding it, and a second member of the
+                // same name would leave the far side to choose one, so a body naming one here sends nothing.
+                if key.contains(&b'\\') {
+                    return None;
+                }
                 at = past_blank(body, end);
                 if body.get(at) != Some(&b':') {
                     return None;
