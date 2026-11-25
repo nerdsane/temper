@@ -13,7 +13,7 @@ tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
 tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
 tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
 tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
-tool seeds development-build 590255d9db28fc48bd6ee8511248af2f5c043d122e5a61b554fe694d25942bdc
+tool seeds development-build 425fff0817e39f3d7e83eda7eb38da04c39d0a9ef0140835b491626008928bc2
 tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
 tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
 trusted-base every kernel crate outside the core, checked by simulation and QA
@@ -36,14 +36,14 @@ bound the evolution check against stored records: compared with the version of h
 bound vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled
 bound vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded)
 bound seeds: seeds bundle bcc511abdc5fd46dfa31e6bf3c01944773255c3ab9c4204cda9f779d494104d9
-bound seeds: seed 1 passed trace e44638eb06f7c771 commits 62 module calls 0 takeovers 1
-bound seeds: seed 2 passed trace 71e6470a8a5cafc2 commits 23 module calls 0 takeovers 0
-bound seeds: seed 3 passed trace da4915ac0b90c14b commits 63 module calls 0 takeovers 2
-bound seeds: seed 4 passed trace 7e267a5771e5c541 commits 60 module calls 0 takeovers 0
-bound seeds: seed 5 passed trace e5b06672ce78cce1 commits 83 module calls 0 takeovers 0
-bound seeds: seed 6 passed trace 0cd2d397243bd57c commits 58 module calls 0 takeovers 0
-bound seeds: seed 7 passed trace d699fc4064bded3b commits 41 module calls 0 takeovers 6
-bound seeds: seed 8 passed trace 0fc51829090292ea commits 77 module calls 0 takeovers 1
+bound seeds: seed 1 passed trace 6e9f41d13fc4992a commits 62 module calls 0 takeovers 1
+bound seeds: seed 2 passed trace f68b8b1dcee3c94b commits 23 module calls 0 takeovers 0
+bound seeds: seed 3 passed trace 46d805cff2ee72e4 commits 63 module calls 0 takeovers 2
+bound seeds: seed 4 passed trace d72ee20d2cd1e4a4 commits 60 module calls 0 takeovers 0
+bound seeds: seed 5 passed trace ae0c70a0ae1bba65 commits 83 module calls 0 takeovers 0
+bound seeds: seed 6 passed trace 7d48c7b681e6dd57 commits 58 module calls 0 takeovers 0
+bound seeds: seed 7 passed trace 5311ac879d41a2db commits 41 module calls 0 takeovers 6
+bound seeds: seed 8 passed trace c1af4859a7de08d1 commits 77 module calls 0 takeovers 1
 bound seeds: landed CrashRestart 16
 bound seeds: landed CrashInCommit 7
 bound seeds: landed CrashBetweenWrites 7
@@ -139,7 +139,7 @@ sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86c
 sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
 sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
 sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
-sheet | seeds development-build 590255d9db28fc48bd6ee8511248af2f5c043d122e5a61b554fe694d25942bdc |
+sheet | seeds development-build 425fff0817e39f3d7e83eda7eb38da04c39d0a9ef0140835b491626008928bc2 |
 sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
 sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
 sheet 
@@ -177,14 +177,14 @@ sheet | the evolution check against stored records: compared with the version of
 sheet | vacuity: each of 1 rules reads what some move writes, and each of 3 actions is enabled |
 sheet | vacuity: the actions of Counter: stopped, with no run found: it ran out of states per rule; explored to depth 15: 911 states, 15000 moves tried, 2763 generated, 162 bytes per state; bounds: 2 records of Counter; from_count of start in [-1, 0, 1, 2]; amount of bump in [-1, 0, 1, 2]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Counter; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 795 of 911 states it expanded); branches never taken: none (only over the 795 of 911 states it expanded) |
 sheet | seeds: seeds bundle bcc511abdc5fd46dfa31e6bf3c01944773255c3ab9c4204cda9f779d494104d9 |
-sheet | seeds: seed 1 passed trace e44638eb06f7c771 commits 62 module calls 0 takeovers 1 |
-sheet | seeds: seed 2 passed trace 71e6470a8a5cafc2 commits 23 module calls 0 takeovers 0 |
-sheet | seeds: seed 3 passed trace da4915ac0b90c14b commits 63 module calls 0 takeovers 2 |
-sheet | seeds: seed 4 passed trace 7e267a5771e5c541 commits 60 module calls 0 takeovers 0 |
-sheet | seeds: seed 5 passed trace e5b06672ce78cce1 commits 83 module calls 0 takeovers 0 |
-sheet | seeds: seed 6 passed trace 0cd2d397243bd57c commits 58 module calls 0 takeovers 0 |
-sheet | seeds: seed 7 passed trace d699fc4064bded3b commits 41 module calls 0 takeovers 6 |
-sheet | seeds: seed 8 passed trace 0fc51829090292ea commits 77 module calls 0 takeovers 1 |
+sheet | seeds: seed 1 passed trace 6e9f41d13fc4992a commits 62 module calls 0 takeovers 1 |
+sheet | seeds: seed 2 passed trace f68b8b1dcee3c94b commits 23 module calls 0 takeovers 0 |
+sheet | seeds: seed 3 passed trace 46d805cff2ee72e4 commits 63 module calls 0 takeovers 2 |
+sheet | seeds: seed 4 passed trace d72ee20d2cd1e4a4 commits 60 module calls 0 takeovers 0 |
+sheet | seeds: seed 5 passed trace ae0c70a0ae1bba65 commits 83 module calls 0 takeovers 0 |
+sheet | seeds: seed 6 passed trace 7d48c7b681e6dd57 commits 58 module calls 0 takeovers 0 |
+sheet | seeds: seed 7 passed trace 5311ac879d41a2db commits 41 module calls 0 takeovers 6 |
+sheet | seeds: seed 8 passed trace c1af4859a7de08d1 commits 77 module calls 0 takeovers 1 |
 sheet | seeds: landed CrashRestart 16 |
 sheet | seeds: landed CrashInCommit 7 |
 sheet | seeds: landed CrashBetweenWrites 7 |
