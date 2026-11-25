@@ -3449,6 +3449,7 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-step",
+ "temper-wasm",
 ]
 
 [[package]]
