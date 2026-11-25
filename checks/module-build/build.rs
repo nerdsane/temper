@@ -17,7 +17,7 @@ use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path,
 use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
 use temper_check::checker::basis::TRUSTED_BASE;
-use temper_check::gate::{ModuleStepFailed, ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
+use temper_check::gate::{MODULES, ModuleStepFailed, ModuleSteps, ModuleTools, PARSE, bundle_of_files, verdict_on, verdict_with_modules};
 use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
@@ -787,9 +787,93 @@ fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// A module that starts from admission's JSON and calendar guest kit, named on its first line by the sha256 of the kit's
+/// text: what is in the bundle is this, and what Verus proves and rustc builds is the kit and then the body. It answers
+/// the integer at `"n"` of the JSON object its text holds.
+const ON_THE_KIT: &str = r#"// temper-guest-kit-sha256: d5d61a830a13fa633bd98b9929adfde68f3dd4143d2587a96d4c327637c62202
+pub fn call(input: Input) -> Option<Answer> {
+    let mut key: Vec<u8> = Vec::new();
+    key.push(110);
+    match parse(&input.says) {
+        Some(read) => as_i64(field(&read, key.as_slice())),
+        None => None,
+    }
+}
+"#;
+
+/// A bundle whose module starts from the guest kit is admitted through the install checks, and its build runs on the
+/// node's engine answering what the kit and its body say; a kit no hash of admission's names is refused at the modules'
+/// step.
+fn a_guest_kit_builds_with_its_module(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let files = app_files("true", "", "", "", ON_THE_KIT);
+    let mut builder = found.builder("guest-kit");
+    let mut reviewer = PassesAll;
+    let steps = ModuleSteps {
+        tools: &mut builder,
+        reviewer: Some(&mut reviewer),
+        stored: &[],
+    };
+    let verdict = verdict_with_modules(&bundle_of_files(&files), Vec::new(), steps);
+    if !verdict.is_admitting() {
+        broken.push(format!("a module on the guest kit should be admitted, and it says {:?}", verdict.refused_at));
+        return Ok(());
+    }
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let app = load(&files, &ceilings)
+        .map_err(|why| format!("the guest kit's app did not load: {why:?}"))?
+        .ir;
+    let contract = app
+        .module_contracts
+        .first()
+        .ok_or("the guest kit's app has no module")?
+        .clone();
+    let compiled = compiler.compile(&built_bytes("guest-kit", found, &contract)?);
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module on the guest kit did not load: {why:?}"))?;
+    let cases = [
+        (r#"{"n": 7}"#, Some(7)),
+        (r#" {"m": [1, {"n": 2}], "n": -42 } "#, Some(-42)),
+        (r#"{"n": "7"}"#, None),
+        ("[7]", None),
+        (r#"{"n": 7} and more"#, None),
+        (r#"{"n": 99999999999999999999}"#, None),
+    ];
+    for (says, expected) in cases {
+        let given: BTreeMap<Name, Given<'_>> = [(name("says"), Given::Built(Value::Text(says.into())))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let expected = expected.map(int);
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(answer) if *answer == expected) {
+            broken.push(format!("a module on the guest kit given {says:?} came to {ended:?}, not {expected:?}"));
+        }
+    }
+    let unknown = ON_THE_KIT.replacen("d5d61a83", "00000000", 1);
+    let mut builder = found.builder("guest-kit-unknown");
+    let mut reviewer = PassesAll;
+    let steps = ModuleSteps {
+        tools: &mut builder,
+        reviewer: Some(&mut reviewer),
+        stored: &[],
+    };
+    let verdict = verdict_with_modules(&bundle_of_files(&app_files("true", "", "", "", &unknown)), Vec::new(), steps);
+    let refused_so = |why: &String| why.starts_with(MODULES) && why.contains("unknown guest kit hash");
+    if verdict.is_admitting() || !verdict.refused_at.as_ref().is_some_and(refused_so) {
+        broken.push(format!(
+            "a module naming a guest kit admission holds no kit of should be refused at the modules' step as unknown, and it says {:?}",
+            verdict.refused_at
+        ));
+    }
+    Ok(())
+}
+
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
+    a_guest_kit_builds_with_its_module(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;
     of_alloc_too(found, compiler, broken)?;

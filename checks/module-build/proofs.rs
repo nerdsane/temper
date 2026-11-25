@@ -240,6 +240,7 @@ fn run(found: &Found, solvers: &str, verus_says_nothing: &str, broken: &mut Vec<
     }
 
     the_place_is_not_read(&mut builder, broken);
+    the_kit_is_proved(&mut builder, broken);
     through_the_gate(found, solvers, broken);
     if !BUILT_IN_MODULES.is_empty() {
         for one in BUILT_IN_MODULES {
@@ -260,6 +261,30 @@ const THE_RULE: &str =
     "val score_stays_small: bool = rule(every(score_record_rows, one => one.score < 100), \"A score stays under 100.\")";
 const SCORES: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a < 100,\n{\n    Some(1)\n}\n";
 const SCORES_TOO_HIGH: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures true,\n{\n    Some(1000)\n}\n";
+
+/// The first line of a source that starts from admission's JSON and calendar guest kit, which names the kit by the sha256
+/// of its text.
+const ON_THE_KIT: &str = "// temper-guest-kit-sha256: d5d61a830a13fa633bd98b9929adfde68f3dd4143d2587a96d4c327637c62202\n";
+
+/// The kit is proved with each module that starts from it, nothing of it taken on trust: a call that keeps to its
+/// `weekday`'s `requires` proves through its `ensures`, and the same call past them is refused.
+fn the_kit_is_proved(builder: &mut ModuleBuilder, broken: &mut Vec<String>) {
+    let within = format!(
+        "{ON_THE_KIT}pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{{\n    if 0 <= input && input <= 3_000_000 {{ Some(weekday(input)) }} else {{ None }}\n}}\n"
+    );
+    if let Err(why) = builder.prove_and_build(&at_least_zero(&within), &within) {
+        broken.push(format!("a module that keeps to its guest kit's requires was refused: {why}"));
+    }
+    let past = format!(
+        "{ON_THE_KIT}pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a >= 0,\n{{\n    Some(weekday(input))\n}}\n"
+    );
+    match builder.prove_and_build(&at_least_zero(&past), &past) {
+        Err(why) if why.to_string().contains("precondition not satisfied") => {}
+        other => broken.push(format!(
+            "a module that calls its guest kit past a requires should be refused by Verus on that precondition, and it was {other:?}"
+        )),
+    }
+}
 
 /// The install checks' verdict with these tools and a reviewer that passes each module.
 fn reviewed(bundle: &[u8], builder: &mut ModuleBuilder) -> VerdictRecord {
