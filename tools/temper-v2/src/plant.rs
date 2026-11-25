@@ -97,6 +97,9 @@ struct Clean {
     /// The answers' keeping, by this scenarios binary, for the seed that catches a plant to run on the clean tree again.
     answers: Answers,
     secs: u64,
+    /// The seeds the scenario's whole run failed on at this commit, when that is why it is judged on its seeds (empty if
+    /// its run named none): none for a storm.
+    whole_red: Option<Vec<u64>>,
 }
 
 impl Clean {
@@ -467,9 +470,12 @@ impl Bench {
         if storm {
             return self.clean_seeds(check).map(Base::Seeds);
         }
-        let first = self.base(check, results)?;
+        let (code, said, whole_red) = self.base(check, results)?;
+        let first = (code, said);
         if first.0 == 1 && !self.is_script(check) {
-            return self.clean_seeds(check).map(Base::Seeds);
+            let seeded = self.clean_seeds(check)?;
+            let whole_red = Some(whole_red);
+            return Ok(Base::Seeds(Clean { whole_red, ..seeded }));
         }
         if first.0 == 0 || first.0 == 1 || !by_line || !self.is_script(check) {
             return Ok(Base::Whole(first.0, first.1));
@@ -479,16 +485,21 @@ impl Bench {
         Ok(Base::NoAnswer { first, again })
     }
 
-    fn base(&self, check: &str, results: &[DstLine]) -> Result<(i32, String)> {
+    /// The check's whole run on the clean tree: its exit, what it said, and the seeds it failed on.
+    fn base(&self, check: &str, results: &[DstLine]) -> Result<(i32, String, Vec<u64>)> {
         let seeds_needed = self.seeds.parse().unwrap_or(u64::MAX);
         let repeated = |l: &DstLine| l.repeated_enough(self.twice_first);
         let is_it = |l: &&DstLine| l.scenario == check && repeated(l) && l.seeds >= seeds_needed;
         let found: Vec<&DstLine> = results.iter().filter(is_it).collect();
         if !found.is_empty() {
-            return Ok((i32::from(!found.iter().all(|l| l.clean())), String::new()));
+            let lists = found.iter().flat_map(|l| [&l.assertion, &l.crash, &l.mismatch]);
+            let red: BTreeSet<u64> = lists.flatten().copied().collect();
+            return Ok((i32::from(!red.is_empty()), String::new(), red.into_iter().collect()));
         }
         self.reset()?;
-        self.run_check(check, false)
+        let (code, said) = self.run_check(check, false)?;
+        let red = red_seeds(check, &said);
+        Ok((code, said, red))
     }
 
     /// A count kept in a file under `checks/` at this commit, as `checks/dst-seeds` keeps the seeds'.
@@ -572,6 +583,7 @@ impl Bench {
             of,
             answers,
             secs: started.elapsed().as_secs(),
+            whole_red: None,
         })
     }
 
@@ -990,6 +1002,14 @@ impl Bench {
                     ("missed", false) => format!("its named seeds {} reach it no more: {why}", listed(&named)),
                     _ => why,
                 };
+                let red = clean.whole_red.as_deref().map(|red| match red {
+                    [] => "seeds it did not name".to_string(),
+                    red => listed(red),
+                });
+                let why = match red {
+                    None => why,
+                    Some(red) => format!("judged on seeds {}; clean tree red on {}: {why}", listed(&seeds), red),
+                };
                 ((verdict, why), seed)
             }
         };
@@ -1277,6 +1297,22 @@ pub fn judged(
         (0, _, _) => ("missed", "the check passes with the bug in".to_string()),
         _ => ("error", format!("exit {code}, not an assertion: {detail}")),
     }
+}
+
+/// The seeds a scenario's run says it failed on, in order, each once.
+fn red_seeds(check: &str, said: &str) -> Vec<u64> {
+    let seed = |line: &str| {
+        line.strip_prefix(&format!("{check} seed "))?
+            .split_once(' ')?
+            .0
+            .parse()
+            .ok()
+    };
+    let red = said
+        .lines()
+        .filter(|line| failed_seed(line, check).is_some())
+        .filter_map(seed);
+    red.collect::<BTreeSet<u64>>().into_iter().collect()
 }
 
 pub(crate) fn failed_seed<'a>(line: &'a str, check: &str) -> Option<&'a str> {
