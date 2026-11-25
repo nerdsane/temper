@@ -333,7 +333,7 @@ impl ModuleHost {
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
         let (engine, linker, destinations) = match &contract.form {
-            ModuleForm::Pure => (&self.engine, &self.linker, None),
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => (&self.engine, &self.linker, None),
             ModuleForm::Calling { destinations } => (&self.calling, &self.calling_linker, Some(destinations.clone())),
         };
         let read = load_what_was_named(engine, named, artefact).map_err(|not_loaded| match not_loaded {

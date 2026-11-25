@@ -1482,6 +1482,7 @@ fn digits_in(value: &Value) -> usize {
         | Value::Text(_)
         | Value::Time(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::List(_)
         | Value::Set(_)

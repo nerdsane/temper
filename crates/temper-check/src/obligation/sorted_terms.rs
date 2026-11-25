@@ -258,6 +258,7 @@ fn literal_written(value: &Value) -> Option<Written> /*@ named made @*/
         | Value::List(_)
         | Value::Set(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Map(_)
         | Value::Id { .. }
         | Value::ForeignId { .. }
@@ -1242,6 +1243,7 @@ impl<'a> OnSortedTerms<'a> {
                 Term::Items(made)
             }
             Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Map(_)
             | Value::Id { .. }
             | Value::ForeignId { .. }

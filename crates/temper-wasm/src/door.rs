@@ -7,31 +7,25 @@
 //
 //   variant door-destination { <each destination its contract declares, in order> }
 //   variant door-method { get, head, post, put, patch, delete }
-//   variant door-encoding { raw, json-string, url, base64, hex }
-//   record door-secret { handle: string, encoding: door-encoding }
-//   variant door-leaf { text(string), secret(door-secret) }
-//   record door-encoded { encoding: door-encoding, pieces: list<door-leaf> }
-//   variant door-piece { text(string), secret(door-secret), encoded(door-encoded) }
-//   record door-request { destination: door-destination, method: door-method, path: list<door-piece>,
-//                         headers: list<tuple<string, list<door-piece>>>, body: list<door-piece> }
-//   record door-answer { status: u64, body: string }
+//   record door-request { destination: door-destination, method: door-method, path: string,
+//                         headers: list<tuple<string, string>>, body: list<u8> }
+//   record door-answer { status: u64, headers: list<tuple<string, string>>, body: list<u8> }
 //   record door-too-large { status: u64, bytes: u64 }
 //   variant door-reply { answered(door-answer), failed(u64), refused, unknown, too-large(door-too-large) }
 //   import door-call: func(request: door-request) -> door-reply;
 //
-// A module built before `too-large` was a case has the four cases before it, and is handed a reply too large to hand over
-// as `failed` under its status, as it was when it was admitted ([`ReplyForm`]).
-//
-// A module admitted under IR 18 or before has the form before pieces: `path: string`, `headers: list<tuple<string,
-// string>>` and `body: string`, then `keys: list<string>`, or, older still, `key: option<string>`. A node runs a deployed
-// module's stored wasm as it was admitted and never builds it again, so those forms stay loadable: each text is one text
-// piece, and the keys it names, which say nothing of where they go, are kept aside, so a call that names any is refused
-// with nothing sent ([`DoorRequest::old_form_keys`]). When no deployed module is of those forms, the reading goes (task
-// t-v2-drop-old-key-abi).
+// An answer is any status the far side sent, with its headers and its body as bytes. A module built before bodies were
+// bytes (IR 18 and before) has a request whose body is a string and that ends with `keys: list<string>`, or before that
+// `key: option<string>`, and an answer of a status and a string body, a 2xx alone: it is handed any other status as
+// `failed`, and a body that is not text as `failed` too, as it was when it was admitted ([`ReplyForm`]), and a call of
+// its that names a key is refused, since only a signing module is handed one now. A module built before `too-large` was
+// a case has the four cases before it, and is handed a reply too large to hand over as `failed` under its status. Those
+// forms stay loadable only because a node runs a deployed module's stored wasm as it was admitted and never builds it
+// again (task t-v2-drop-old-key-abi).
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
-use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest, Encoding, Leaf, Piece, SecretPiece};
+use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
 use wasmtime::component::{Component, Val};
@@ -44,24 +38,10 @@ const METHOD: &str = "method";
 const PATH: &str = "path";
 const HEADERS: &str = "headers";
 const BODY: &str = "body";
-/// The keys a module of the form before pieces asks to go with, by their handles (task t-v2-drop-old-key-abi).
+/// The keys a module built before bodies were bytes asked to go with (task t-v2-drop-old-key-abi).
 const KEYS: &str = "keys";
-/// The one key, or none, of a module built before a call could ask for more (task t-v2-drop-old-key-abi).
+/// The one key, or none, of a module built before a call could ask for more.
 const KEY: &str = "key";
-const TEXT: &str = "text";
-const SECRET: &str = "secret";
-const ENCODED: &str = "encoded";
-const HANDLE: &str = "handle";
-const ENCODING: &str = "encoding";
-const PIECES: &str = "pieces";
-/// The labels of the closed set of encodings, in the order the form's variant lists them.
-const ENCODINGS: [(&str, Encoding); 5] = [
-    ("raw", Encoding::Raw),
-    ("json-string", Encoding::JsonString),
-    ("url", Encoding::Url),
-    ("base64", Encoding::Base64),
-    ("hex", Encoding::Hex),
-];
 const STATUS: &str = "status";
 const ANSWERED: &str = "answered";
 const FAILED: &str = "failed";
@@ -70,14 +50,17 @@ const UNKNOWN: &str = "unknown";
 const TOO_LARGE: &str = "too-large";
 const BYTES: &str = "bytes";
 
-/// Which form of the door's reply a calling module was built against. Both stay loadable, so a module admitted before
-/// `too-large` was a case runs as it was admitted.
+/// Which form of the door's reply a calling module was built against. Each stays loadable, so a module admitted before
+/// a form changed runs as it was admitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyForm {
-    /// Answered, failed, refused and unknown: a reply too large to hand over is `failed` under its status.
+    /// Answered (a 2xx with a text body), failed, refused and unknown: a reply too large to hand over is `failed` under
+    /// its status.
     FourCases,
     /// Those and `too-large`, with the reply's status and how many bytes its body was.
     WithTooLarge,
+    /// Answered with any status, its headers and its body as bytes, and the other four.
+    Bytes,
 }
 
 /// What a component imports of the door, as its form reads.
@@ -100,6 +83,7 @@ fn method_label(method: DoorMethod) -> String {
 /// Each of the engine's cases is named, so one it gains is no part of the form until this names it.
 enum Part<'a> {
     Text,
+    Byte,
     Unsigned,
     List(&'a List),
     Record(&'a Record),
@@ -111,6 +95,7 @@ enum Part<'a> {
 fn part_of(ty: &Type) -> Part<'_> {
     match ty {
         Type::String => Part::Text,
+        Type::U8 => Part::Byte,
         Type::U64 => Part::Unsigned,
         Type::List(list) => Part::List(list),
         Type::Record(record) => Part::Record(record),
@@ -118,7 +103,6 @@ fn part_of(ty: &Type) -> Part<'_> {
         Type::Variant(variant) => Part::Variant(variant),
         Type::Bool
         | Type::S8
-        | Type::U8
         | Type::S16
         | Type::U16
         | Type::S32
@@ -141,6 +125,10 @@ fn part_of(ty: &Type) -> Part<'_> {
 
 fn is_text(ty: &Type) -> bool {
     matches!(part_of(ty), Part::Text)
+}
+
+fn is_bytes(ty: &Type) -> bool {
+    matches!(part_of(ty), Part::List(list) if matches!(part_of(&list.ty()), Part::Byte))
 }
 
 fn is_unsigned(ty: &Type) -> bool {
@@ -173,91 +161,37 @@ fn is_record(ty: &Type, fields: &[&str], of: impl Fn(&str, &Type) -> bool) -> bo
     all && held.next().is_none()
 }
 
-/// Is this a list whose items are what `item` says?
-fn is_list_of(ty: &Type, item: impl Fn(&Type) -> bool) -> bool {
-    matches!(part_of(ty), Part::List(list) if item(&list.ty()))
-}
-
-/// Is this a variant of these cases, in order, each with the payload `payload` says a case of its name has?
-fn is_cases(ty: &Type, labels: &[&str], payload: impl Fn(&str, &Type) -> bool) -> bool {
-    let Part::Variant(variant) = part_of(ty) else {
+fn is_string_pairs(ty: &Type) -> bool {
+    let Part::List(list) = part_of(ty) else {
         return false;
     };
-    let mut cases = variant.cases();
-    let all = labels.iter().all(|label| {
-        cases
-            .next()
-            .is_some_and(|case| case.name == *label && case.ty.as_ref().is_some_and(|ty| payload(label, ty)))
-    });
-    all && cases.next().is_none()
-}
-
-fn is_encoding(ty: &Type) -> bool {
-    let labels: Vec<String> = ENCODINGS.iter().map(|(label, _)| (*label).to_owned()).collect();
-    is_named_cases(ty, &labels)
-}
-
-fn is_secret(ty: &Type) -> bool {
-    is_record(ty, &[HANDLE, ENCODING], |name, field| match name {
-        HANDLE => is_text(field),
-        _ => is_encoding(field),
-    })
-}
-
-fn is_leaf(ty: &Type) -> bool {
-    is_cases(ty, &[TEXT, SECRET], |label, payload| match label {
-        TEXT => is_text(payload),
-        _ => is_secret(payload),
-    })
-}
-
-fn is_piece(ty: &Type) -> bool {
-    is_cases(ty, &[TEXT, SECRET, ENCODED], |label, payload| match label {
-        TEXT => is_text(payload),
-        SECRET => is_secret(payload),
-        _ => is_record(payload, &[ENCODING, PIECES], |name, field| match name {
-            ENCODING => is_encoding(field),
-            _ => is_list_of(field, is_leaf),
-        }),
-    })
-}
-
-fn is_pieces(ty: &Type) -> bool {
-    is_list_of(ty, is_piece)
-}
-
-/// A list of pairs of a header's name and its value, as `value` says the value is written.
-fn is_header_list(ty: &Type, value: impl Fn(&Type) -> bool) -> bool {
-    is_list_of(ty, |item| {
-        let Part::Tuple(pair) = part_of(item) else {
-            return false;
-        };
-        let mut types = pair.types();
-        let both = types.next().is_some_and(|one| is_text(&one)) && types.next().is_some_and(|other| value(&other));
-        both && types.next().is_none()
-    })
+    let item = list.ty();
+    let Part::Tuple(pair) = part_of(&item) else {
+        return false;
+    };
+    let mut types = pair.types();
+    let both = types.next().is_some_and(|one| is_text(&one)) && types.next().is_some_and(|other| is_text(&other));
+    both && types.next().is_none()
 }
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
-    let pieces = |name: &str, field: &Type| match name {
-        DESTINATION => is_named_cases(field, destinations),
-        METHOD => is_named_cases(field, &methods),
-        HEADERS => is_header_list(field, is_pieces),
-        _ => is_pieces(field),
+    let of = |bytes: bool| {
+        let methods = &methods;
+        move |name: &str, field: &Type| match name {
+            DESTINATION => is_named_cases(field, destinations),
+            METHOD => is_named_cases(field, methods),
+            HEADERS => is_string_pairs(field),
+            KEYS => matches!(part_of(field), Part::List(list) if is_text(&list.ty())),
+            KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
+            BODY if bytes => is_bytes(field),
+            _ => is_text(field),
+        }
     };
-    let before_pieces = |name: &str, field: &Type| match name {
-        DESTINATION => is_named_cases(field, destinations),
-        METHOD => is_named_cases(field, &methods),
-        HEADERS => is_header_list(field, is_text),
-        KEYS => is_list_of(field, is_text),
-        KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
-        _ => is_text(field),
-    };
-    is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY], pieces)
+    is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY], of(true))
         || [KEYS, KEY]
             .into_iter()
-            .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], before_pieces))
+            .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], of(false)))
 }
 
 fn is_reply(ty: &Type) -> Option<ReplyForm> {
@@ -266,30 +200,35 @@ fn is_reply(ty: &Type) -> Option<ReplyForm> {
     };
     let mut cases = variant.cases();
     let mut next = || cases.next();
-    let answered = next().is_some_and(|case| {
-        case.name == ANSWERED
-            && case.ty.as_ref().is_some_and(|answer| {
-                is_record(answer, &[STATUS, BODY], |name, field| match name {
-                    STATUS => is_unsigned(field),
-                    _ => is_text(field),
-                })
-            })
+    let answered = next().and_then(|case| {
+        let answer = case.ty.as_ref().filter(|_| case.name == ANSWERED)?;
+        let bytes = is_record(answer, &[STATUS, HEADERS, BODY], |name, field| match name {
+            STATUS => is_unsigned(field),
+            HEADERS => is_string_pairs(field),
+            _ => is_bytes(field),
+        });
+        let text = is_record(answer, &[STATUS, BODY], |name, field| match name {
+            STATUS => is_unsigned(field),
+            _ => is_text(field),
+        });
+        (bytes || text).then_some(bytes)
     });
     let failed = next().is_some_and(|case| case.name == FAILED && case.ty.as_ref().is_some_and(is_unsigned));
     let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
     let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
-    if !(answered && failed && refused && unknown) {
+    let Some(bytes) = answered.filter(|_| failed && refused && unknown) else {
         return None;
-    }
+    };
     let Some(fifth) = next() else {
-        return Some(ReplyForm::FourCases);
+        return (!bytes).then_some(ReplyForm::FourCases);
     };
     let too_large = fifth.name == TOO_LARGE
         && fifth
             .ty
             .as_ref()
             .is_some_and(|payload| is_record(payload, &[STATUS, BYTES], |_, field| is_unsigned(field)));
-    (too_large && next().is_none()).then_some(ReplyForm::WithTooLarge)
+    let form = if bytes { ReplyForm::Bytes } else { ReplyForm::WithTooLarge };
+    (too_large && next().is_none()).then_some(form)
 }
 
 fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
@@ -307,7 +246,7 @@ fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
 pub fn destination_labels(form: &ModuleForm) -> Vec<String> {
     match form {
         ModuleForm::Calling { destinations } => destinations.iter().map(label_of).collect(),
-        ModuleForm::Pure => Vec::new(),
+        ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => Vec::new(),
     }
 }
 
@@ -339,70 +278,23 @@ fn text_of(value: &Val) -> Option<String> {
     Some(text.clone())
 }
 
-/// A key's handle and encoding, as the form's record holds them. Text that is no handle's name, or a label no encoding
-/// has, is no piece.
-fn secret_of(value: &Val) -> Option<SecretPiece> {
-    let Val::Record(fields) = value else {
+fn bytes_of(value: &Val) -> Option<Vec<u8>> {
+    let Val::List(items) = value else {
         return None;
     };
-    let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);
-    let handle = Name::parse(&text_of(field(HANDLE)?)?).ok()?;
-    let Val::Variant(label, None) = field(ENCODING)? else {
-        return None;
-    };
-    let encoding = ENCODINGS
+    items
         .iter()
-        .find(|(one, _)| one == label)
-        .map(|(_, encoding)| *encoding)?;
-    Some(SecretPiece { handle, encoding })
+        .map(|item| match item {
+            Val::U8(byte) => Some(*byte),
+            _ => None,
+        })
+        .collect()
 }
 
-fn leaf_of(value: &Val) -> Option<Leaf> {
-    match value {
-        Val::Variant(label, Some(payload)) if label == TEXT => Some(Leaf::Text(text_of(payload)?)),
-        Val::Variant(label, Some(payload)) if label == SECRET => Some(Leaf::Secret(secret_of(payload)?)),
-        _ => None,
-    }
-}
-
-fn piece_of(value: &Val) -> Option<Piece> {
-    let Val::Variant(label, Some(payload)) = value else {
-        return None;
-    };
-    match label.as_str() {
-        TEXT => Some(Piece::Text(text_of(payload)?)),
-        SECRET => Some(Piece::Secret(secret_of(payload)?)),
-        ENCODED => {
-            let Val::Record(fields) = payload.as_ref() else {
-                return None;
-            };
-            let field = |name: &str| fields.iter().find(|(held, _)| held == name).map(|(_, value)| value);
-            let Val::Variant(encoding, None) = field(ENCODING)? else {
-                return None;
-            };
-            let encoding = ENCODINGS.iter().find(|(one, _)| one == encoding).map(|(_, one)| *one)?;
-            let Val::List(leaves) = field(PIECES)? else {
-                return None;
-            };
-            let pieces = leaves.iter().map(leaf_of).collect::<Option<Vec<_>>>()?;
-            Some(Piece::Encoded { encoding, pieces })
-        }
-        _ => None,
-    }
-}
-
-/// A list of pieces in the form's, or, from a module of the form before pieces, its text as one text piece.
-fn pieces_of(value: &Val) -> Option<Vec<Piece>> {
-    match value {
-        Val::List(pieces) => pieces.iter().map(piece_of).collect(),
-        Val::String(text) => Some(vec![Piece::Text(text.clone())]),
-        _ => None,
-    }
-}
-
-/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and each key by
-/// the handle a piece names. What the form checked at load makes this always read but for a key's text that is no
-/// handle's name, and a value it does not read is no request, which is refused with nothing sent.
+/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and, from a
+/// module of a form before bodies were bytes, the keys it asks by the handles it names. What the form checked at load
+/// makes this always read but for a key's text that is no handle's name, and a value it does not read is no request,
+/// which is refused with nothing sent.
 pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Record(fields) = value else {
         return None;
@@ -427,27 +319,27 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         let [name, value] = both.as_slice() else {
             return None;
         };
-        headers.push((text_of(name)?, pieces_of(value)?));
+        headers.push((text_of(name)?, text_of(value)?));
     }
-    // A module of the form before pieces names its keys in a list of text, or in an option of one; text that is no
-    // handle's name is no request.
-    let handles: Vec<&Val> = match (field(KEYS), field(KEY)) {
-        (None, None) => Vec::new(),
-        (Some(Val::List(keys)), None) => keys.iter().collect(),
-        (None, Some(Val::Option(key))) => key.as_deref().into_iter().collect(),
+    // An old form's key handles: a list of text names, or the one an option names, if it names one; text that is no
+    // handle's name is no request. The form now names none, and its body is bytes.
+    let (handles, body): (Vec<&Val>, Vec<u8>) = match (field(KEYS), field(KEY), field(BODY)?) {
+        (None, None, body) => (Vec::new(), bytes_of(body)?),
+        (Some(Val::List(keys)), None, body) => (keys.iter().collect(), text_of(body)?.into_bytes()),
+        (None, Some(Val::Option(key)), body) => (key.as_deref().into_iter().collect(), text_of(body)?.into_bytes()),
         _ => return None,
     };
-    let old_form_keys = handles
+    let keys = handles
         .into_iter()
         .map(|key| Name::parse(&text_of(key)?).ok())
         .collect::<Option<Vec<_>>>()?;
     Some(DoorRequest {
         destination,
         method,
-        path: pieces_of(field(PATH)?)?,
+        path: text_of(field(PATH)?)?,
         headers,
-        body: pieces_of(field(BODY)?)?,
-        old_form_keys,
+        body,
+        old_form_keys: keys,
     })
 }
 
@@ -455,26 +347,45 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
 /// form, and `failed` under its status to one built before the case was there.
 pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
+    let failed = |status: &u16| case(FAILED, Some(Val::U64(u64::from(*status))));
+    let pairs = |headers: &[(String, String)]| {
+        let pair = |(name, value): &(String, String)| Val::Tuple(vec![Val::String(name.clone()), Val::String(value.clone())]);
+        Val::List(headers.iter().map(pair).collect())
+    };
     match reply {
-        DoorReply::Answered { status, body } => case(
-            ANSWERED,
-            Some(Val::Record(vec![
-                (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                (BODY.to_owned(), Val::String(body.clone())),
-            ])),
-        ),
-        DoorReply::Failed { status } => case(FAILED, Some(Val::U64(u64::from(*status)))),
-        DoorReply::Refused | DoorReply::KeyWithoutPieces => case(REFUSED, None),
+        DoorReply::Answered { status, headers, body } => match form {
+            ReplyForm::Bytes => case(
+                ANSWERED,
+                Some(Val::Record(vec![
+                    (STATUS.to_owned(), Val::U64(u64::from(*status))),
+                    (HEADERS.to_owned(), pairs(headers)),
+                    (BODY.to_owned(), Val::List(body.iter().copied().map(Val::U8).collect())),
+                ])),
+            ),
+            // A form before bodies were bytes was answered only a 2xx with a text body, and failed under its status else.
+            ReplyForm::FourCases | ReplyForm::WithTooLarge => match core::str::from_utf8(body) {
+                Ok(text) if (200..300).contains(status) => case(
+                    ANSWERED,
+                    Some(Val::Record(vec![
+                        (STATUS.to_owned(), Val::U64(u64::from(*status))),
+                        (BODY.to_owned(), Val::String(text.to_owned())),
+                    ])),
+                ),
+                Ok(_) | Err(_) => failed(status),
+            },
+        },
+        DoorReply::Failed { status } => failed(status),
+        DoorReply::Refused | DoorReply::KeyWithoutMiddleware => case(REFUSED, None),
         DoorReply::Unknown => case(UNKNOWN, None),
         DoorReply::TooLarge { status, bytes } => match form {
-            ReplyForm::WithTooLarge => case(
+            ReplyForm::WithTooLarge | ReplyForm::Bytes => case(
                 TOO_LARGE,
                 Some(Val::Record(vec![
                     (STATUS.to_owned(), Val::U64(u64::from(*status))),
                     (BYTES.to_owned(), Val::U64(*bytes)),
                 ])),
             ),
-            ReplyForm::FourCases => case(FAILED, Some(Val::U64(u64::from(*status)))),
+            ReplyForm::FourCases => failed(status),
         },
     }
 }

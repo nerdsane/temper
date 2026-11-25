@@ -332,6 +332,7 @@ fn shape_of(
         Type::Int | Type::Time => Shape::Signed,
         Type::Milliseconds => Shape::Unsigned,
         Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => Shape::Text,
+        Type::Bytes => Shape::List(Box::new(Shape::Byte)),
         Type::Blob | Type::Principal if answer => {
             return Err(ModuleStepFailed::NoForm(
                 "its answer holds a blob or a principal, which only the kernel makes".to_string(),
@@ -510,77 +511,31 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
             name: "DoorMethod".to_string(),
             cases: no_payload(&["Get", "Head", "Post", "Put", "Patch", "Delete"]),
         },
-        // How a key's value, or an encoded run, is written: the kernel's closed set (S-DOOR-10).
-        Declared::Sum {
-            name: "DoorEncoding".to_string(),
-            cases: no_payload(&["Raw", "JsonString", "Url", "Base64", "Hex"]),
-        },
-        // A key by its handle, which only the door fills in, on a request to the destination's own host.
-        Declared::Record {
-            name: "DoorSecret".to_string(),
-            fields: vec![
-                ("handle".to_string(), Shape::Text),
-                ("encoding".to_string(), Shape::Sum("DoorEncoding".to_string())),
-            ],
-        },
-        Declared::Sum {
-            name: "DoorLeaf".to_string(),
-            cases: vec![
-                ("Text".to_string(), Some(Shape::Text)),
-                ("Secret".to_string(), Some(Shape::Record("DoorSecret".to_string()))),
-            ],
-        },
-        // A run of text and keys, joined, then written in one encoding, as basic auth writes `user:password` in base64.
-        Declared::Record {
-            name: "DoorEncoded".to_string(),
-            fields: vec![
-                ("encoding".to_string(), Shape::Sum("DoorEncoding".to_string())),
-                (
-                    "pieces".to_string(),
-                    Shape::List(Box::new(Shape::Sum("DoorLeaf".to_string()))),
-                ),
-            ],
-        },
-        Declared::Sum {
-            name: "DoorPiece".to_string(),
-            cases: vec![
-                ("Text".to_string(), Some(Shape::Text)),
-                ("Secret".to_string(), Some(Shape::Record("DoorSecret".to_string()))),
-                ("Encoded".to_string(), Some(Shape::Record("DoorEncoded".to_string()))),
-            ],
-        },
-        // The path and query below the destination's prefix, each header's value and the body, each a list of pieces.
-        // Text is only ever text, so nothing a record holds can name a key.
         Declared::Record {
             name: "DoorRequest".to_string(),
             fields: vec![
                 ("destination".to_string(), Shape::Sum("DoorDestination".to_string())),
                 ("method".to_string(), Shape::Sum("DoorMethod".to_string())),
-                (
-                    "path".to_string(),
-                    Shape::List(Box::new(Shape::Sum("DoorPiece".to_string()))),
-                ),
+                ("path".to_string(), Shape::Text),
                 (
                     "headers".to_string(),
-                    Shape::List(Box::new(Shape::Pair(
-                        Box::new(Shape::Text),
-                        Box::new(Shape::List(Box::new(Shape::Sum("DoorPiece".to_string())))),
-                    ))),
+                    Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
                 ),
-                (
-                    "body".to_string(),
-                    Shape::List(Box::new(Shape::Sum("DoorPiece".to_string()))),
-                ),
+                ("body".to_string(), Shape::List(Box::new(Shape::Byte))),
             ],
         },
         Declared::Record {
             name: "DoorAnswer".to_string(),
             fields: vec![
                 ("status".to_string(), Shape::Unsigned),
-                ("body".to_string(), Shape::Text),
+                (
+                    "headers".to_string(),
+                    Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
+                ),
+                ("body".to_string(), Shape::List(Box::new(Shape::Byte))),
             ],
         },
-        // A 2xx whose body is text longer than a journal holds of one reply: its status and how many bytes it was.
+        // An answer whose headers and body are longer than a journal holds of one reply: its status and how many bytes.
         Declared::Record {
             name: "DoorTooLarge".to_string(),
             fields: vec![
@@ -610,7 +565,8 @@ impl Interface {
     fn of(contract: &ModuleContract) -> Result<Interface, ModuleStepFailed> {
         let mut declared = Vec::new();
         let calls = match &contract.form {
-            ModuleForm::Pure => false,
+            // Middleware is pure as a module: it calls nothing, and what it makes the kernel sends.
+            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => false,
             ModuleForm::Calling { destinations } => {
                 if destinations.is_empty() {
                     return Err(ModuleStepFailed::NoForm(
@@ -1108,21 +1064,19 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
-        let lists = take_room(24, 4);
-        path.store(lists);
-        headers.store(lists.add(8));
-        body.store(lists.add(16));
-        let at = |offset: usize| (lists.add(offset) as *const u32).read();
+        let items = take_room(8, 4);
+        headers.store(items);
+        let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
             *case.add(1) as i32,
-            at(0) as *const u8,
-            at(4) as usize,
-            at(8) as *const u8,
-            at(12) as usize,
-            at(16) as *const u8,
-            at(20) as usize,
+            path.as_ptr(),
+            path.len(),
+            (items as *const u32).read() as *const u8,
+            (items.add(4) as *const u32).read() as usize,
+            body.as_ptr(),
+            body.len(),
             reply,
         );
         <DoorReply as Crosses>::load(reply)

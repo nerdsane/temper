@@ -163,93 +163,62 @@ pub enum DoorMethod {
 }
 
 /// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
-/// destination's fixed prefix, the rest of the path and the query, the headers and the body, each a list of pieces. A
-/// piece is text, or a key by its handle in one of a closed set of encodings, which only the door fills in, on a request
-/// to that destination's own host (S-DOOR-10). It holds no secret, since a module can't read one, and no text in it is
-/// ever read as a key, so what a record holds can't summon one.
+/// destination's fixed prefix, the rest of the path and the query, the headers and the body, as bytes. It holds no
+/// secret, since a module can't read one: a destination that names a signing module has it sign the call at send time
+/// with the destination's keys (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorRequest {
     pub destination: Name,
     pub method: DoorMethod,
-    pub path: Vec<Piece>,
-    pub headers: Vec<(String, Vec<Piece>)>,
-    pub body: Vec<Piece>,
-    /// The keys a module admitted under IR 18 or before asked to go with, by their handles, in a form that says nothing of
-    /// where each goes. Since IR 19 no bundle says so either, so a call that names any is refused with nothing sent, and
-    /// its reply says why ([`DoorReply::KeyWithoutPieces`]); one that names none goes as any other.
+    pub path: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// The keys a module admitted under IR 18 or before asked to go with, by their handles. Since IR 19 only a signing
+    /// module is handed a key, so a call that names any is refused with nothing sent, and its reply says why
+    /// ([`DoorReply::KeyWithoutMiddleware`]); one that names none goes as any other.
     pub old_form_keys: Vec<Name>,
-}
-
-/// One piece of a door request's path and query, a header's value, or its body.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Piece {
-    Text(String),
-    Secret(SecretPiece),
-    /// A run of text and keys, joined and then written in one encoding, as basic auth writes `user:password` in base64.
-    Encoded {
-        encoding: Encoding,
-        pieces: Vec<Leaf>,
-    },
-}
-
-/// What an encoded run is made of.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Leaf {
-    Text(String),
-    Secret(SecretPiece),
-}
-
-/// A key by its handle, and how its value is written where it goes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SecretPiece {
-    pub handle: Name,
-    pub encoding: Encoding,
-}
-
-/// The closed set of standard ways a key's value, or an encoded run, is written (S-DOOR-10).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Encoding {
-    /// As it is. A value holding a carriage return, a line feed or a NUL is refused with nothing sent, so a key can't
-    /// end a header or start another.
-    Raw,
-    /// As the inside of a JSON string: its quote, backslash and control characters escaped.
-    JsonString,
-    /// Percent-escaped, every byte but ASCII letters, digits and `-._~`.
-    Url,
-    /// Base64 with its padding (RFC 4648).
-    Base64,
-    /// Lower-case hex.
-    Hex,
 }
 
 /// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
 /// (S-MODULE-11). A status of 0 says there was no answer to read one from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorReply {
-    /// A 2xx, with its body as text.
-    Answered { status: u16, body: String },
-    /// Any other answer, or a 2xx whose body is not text.
+    /// What the far side answered, whatever its status: its headers, with nothing of any key in them (S-DOOR-02), and its
+    /// body as bytes.
+    Answered {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+    /// No answer came to read: nothing was sent, or nothing could be (status 0). A journal of a release before also holds
+    /// a non-2xx answer so, under its status.
     Failed { status: u16 },
     /// The door refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
     Refused,
     /// What it did there is not known: the connection broke, the deadline came first, or the life that sent it is gone.
     Unknown,
-    /// A 2xx whose body is text longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its status and how
-    /// many bytes its body was, and none of the body. A module built against a door form with no such case is handed it
-    /// as `Failed` under its status, as it was before the case was there.
+    /// An answer whose headers and body are longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its
+    /// status and how many bytes they were, and none of them. A module built against a door form with no such case is
+    /// handed it as `Failed` under its status, as it was before the case was there.
     TooLarge { status: u16, bytes: u64 },
-    /// Refused with nothing sent: the module was admitted under IR 18 or before and asks for a key in a form that names no
-    /// place for it ([`DoorRequest::old_form_keys`]), so its app must be admitted again with pieces. The module is handed
-    /// `Refused`; the journal keeps why.
-    KeyWithoutPieces,
+    /// Refused with nothing sent: the module was admitted under IR 18 or before and asks for a key in its call
+    /// ([`DoorRequest::old_form_keys`]), which only a signing module is handed now, so its app must be admitted again with
+    /// a middleware destination. The module is handed `Refused`; the journal keeps why.
+    KeyWithoutMiddleware,
 }
 
 /// How a door call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
 /// it, and what it journals is what the module gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorHeard {
-    Answered { status: u16, body: Vec<u8> },
-    Failed { status: u16 },
+    Answered {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+    Failed {
+        status: u16,
+    },
     Refused,
     Unknown,
 }
@@ -309,228 +278,74 @@ impl DoorMethod {
     }
 }
 
-impl Encoding {
-    const ALL: [Self; 5] = [Self::Raw, Self::JsonString, Self::Url, Self::Base64, Self::Hex];
-
-    const fn tag(self) -> u8 {
-        match self {
-            Self::Raw => b'r',
-            Self::JsonString => b'j',
-            Self::Url => b'u',
-            Self::Base64 => b'b',
-            Self::Hex => b'h',
-        }
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        let tag = reader.byte()?;
-        Self::ALL
-            .into_iter()
-            .find(|one| one.tag() == tag)
-            .ok_or(InputError::Malformed {
-                reading: "a door piece's encoding",
-            })
-    }
-}
-
-impl SecretPiece {
-    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        put_text(self.handle.as_str(), out)?;
-        out.push(self.encoding.tag());
-        Ok(())
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        Ok(Self {
-            handle: reader.name()?,
-            encoding: Encoding::read(reader)?,
-        })
-    }
-}
-
-impl Leaf {
-    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        match self {
-            Self::Text(text) => {
-                out.push(b't');
-                put_text(text, out)
-            }
-            Self::Secret(secret) => {
-                out.push(b's');
-                secret.put(out)
-            }
-        }
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        match reader.byte()? {
-            b't' => Ok(Self::Text(reader.text()?)),
-            b's' => Ok(Self::Secret(SecretPiece::read(reader)?)),
-            _ => Err(InputError::Malformed {
-                reading: "a door piece",
-            }),
-        }
-    }
-}
-
-impl Piece {
-    fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        match self {
-            Self::Text(text) => Leaf::Text(text.clone()).put(out),
-            Self::Secret(secret) => {
-                out.push(b's');
-                secret.put(out)
-            }
-            Self::Encoded { encoding, pieces } => {
-                out.push(b'e');
-                out.push(encoding.tag());
-                put_list(pieces, out, Leaf::put)
-            }
-        }
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        match reader.byte()? {
-            b't' => Ok(Self::Text(reader.text()?)),
-            b's' => Ok(Self::Secret(SecretPiece::read(reader)?)),
-            b'e' => Ok(Self::Encoded {
-                encoding: Encoding::read(reader)?,
-                pieces: reader.many(Leaf::read)?,
-            }),
-            _ => Err(InputError::Malformed {
-                reading: "a door piece",
-            }),
-        }
-    }
-
-    /// This piece's text, if it is text and nothing else.
-    fn text(&self) -> Option<&str> {
-        match self {
-            Self::Text(text) => Some(text),
-            Self::Secret(_) | Self::Encoded { .. } => None,
-        }
-    }
-
-    /// The handle of each key this piece holds, in order.
-    pub fn handles(&self) -> Vec<&Name> {
-        match self {
-            Self::Text(_) => Vec::new(),
-            Self::Secret(secret) => alloc::vec![&secret.handle],
-            Self::Encoded { pieces, .. } => pieces
-                .iter()
-                .filter_map(|leaf| match leaf {
-                    Leaf::Secret(secret) => Some(&secret.handle),
-                    Leaf::Text(_) => None,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// These pieces as the text they are, if each is text.
-fn all_text(pieces: &[Piece]) -> Option<String> {
-    pieces.iter().map(Piece::text).collect()
-}
+/// A request with two keys or more names them under a tag of its own, after none (0) and one (1).
+const MANY_KEYS: u8 = 2;
 
 impl DoorRequest {
-    /// A request whose path, headers and body are each this text, as one piece, and that asks for no key.
-    pub fn of_text(
-        destination: Name,
-        method: DoorMethod,
-        (path, headers, body): (&str, &[(&str, &str)], &str),
-    ) -> Self {
-        let text = |text: &str| alloc::vec![Piece::Text(text.into())];
-        Self {
-            destination,
-            method,
-            path: text(path),
-            headers: headers
-                .iter()
-                .map(|(name, value)| ((*name).into(), text(value)))
-                .collect(),
-            body: text(body),
-            old_form_keys: Vec::new(),
-        }
-    }
-
-    /// The handle of each key its pieces name, in the order they name them, each once.
-    pub fn handles(&self) -> Vec<&Name> {
-        let mut handles: Vec<&Name> = Vec::new();
-        let parts = self.headers.iter().map(|(_, value)| value.as_slice());
-        for piece in [self.path.as_slice()]
-            .into_iter()
-            .chain(parts)
-            .chain([self.body.as_slice()])
-            .flatten()
-        {
-            for handle in piece.handles() {
-                if !handles.contains(&handle) {
-                    handles.push(handle);
-                }
-            }
-        }
-        handles
-    }
-
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         put_text(self.destination.as_str(), out)?;
         out.push(self.method.tag());
-        put_list(&self.path, out, Piece::put)?;
+        put_text(&self.path, out)?;
         put_list(&self.headers, out, |(header, value), out| {
             put_text(header, out)?;
-            put_list(value, out, Piece::put)
+            put_text(value, out)
         })?;
-        put_list(&self.body, out, Piece::put)?;
-        put_list(&self.old_form_keys, out, |key, out| put_text(key.as_str(), out))
+        put_bytes(&self.body, out)?;
+        match self.old_form_keys.as_slice() {
+            [] => {
+                out.push(0);
+                Ok(())
+            }
+            [one] => {
+                out.push(1);
+                put_text(one.as_str(), out)
+            }
+            many => {
+                out.push(MANY_KEYS);
+                put_list(many, out, |key, out| put_text(key.as_str(), out))
+            }
+        }
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let destination = reader.name()?;
+        let method = DoorMethod::from_tag(reader.byte()?)?;
+        let path = reader.text()?;
+        let headers = reader.many(|reader| Ok((reader.text()?, reader.text()?)))?;
         Ok(Self {
-            destination: reader.name()?,
-            method: DoorMethod::from_tag(reader.byte()?)?,
-            path: reader.many(Piece::read)?,
-            headers: reader.many(|reader| Ok((reader.text()?, reader.many(Piece::read)?)))?,
-            body: reader.many(Piece::read)?,
-            old_form_keys: reader.many(Reader::name)?,
+            destination,
+            method,
+            path,
+            headers,
+            body: reader.bytes()?,
+            old_form_keys: match reader.byte()? {
+                0 => Vec::new(),
+                1 => alloc::vec![reader.name()?],
+                MANY_KEYS => reader.many(Reader::name)?,
+                _ => {
+                    return Err(InputError::Malformed {
+                        reading: "a door call's keys",
+                    });
+                }
+            },
         })
     }
 
     /// What the journal holds of this request: a digest of all of it, each part framed so two can't read as one. A
-    /// request holds no secret, only keys' handles, so nothing here needs a handle in a secret's place.
-    ///
-    /// A request whose every piece is text is digested as a request was before pieces, its path, each header and its body
-    /// as the text they join to, so a run journaled by a release before replays to the same digest: the four parts, two
-    /// a header and the body, an even count, and the old form's keys after, one a handle, an odd count, or two and more as
-    /// one last part that starts with a zero byte, which starts no handle. Any other request is two parts, `pieces` and
-    /// all it holds as an ask writes it, which no request of four parts or more can read as.
+    /// request holds no secret, so nothing here needs a handle in a secret's place. Its parts are the four, then two a
+    /// header, then the body, an even count, as before bodies were bytes, so a run journaled by a release before replays
+    /// to the same digest; an old form's key's handle is fed last, an odd count, and two keys or more are one last part
+    /// that starts with a zero byte, which starts no handle.
     pub fn digest(&self) -> Vec<u8> {
         let mut fed = Vec::new();
-        let texts = all_text(&self.path).zip(all_text(&self.body)).and_then(|(path, body)| {
-            let headers: Option<Vec<(&str, String)>> = self
-                .headers
-                .iter()
-                .map(|(header, value)| all_text(value).map(|value| (header.as_str(), value)))
-                .collect();
-            headers.map(|headers| (path, headers, body))
-        });
-        let Some((path, headers, body)) = texts else {
-            let mut written = Vec::new();
-            feed(b"pieces", &mut fed);
-            // A request too large to write is digested as such, by what could be written of it.
-            if self.put(&mut written).is_err() {
-                feed(b"unwritten", &mut fed);
-            }
-            feed(&written, &mut fed);
-            return sha256(&fed).0.to_vec();
-        };
         feed(self.destination.as_str().as_bytes(), &mut fed);
         feed(self.method.word().as_bytes(), &mut fed);
-        feed(path.as_bytes(), &mut fed);
-        for (header, value) in &headers {
+        feed(self.path.as_bytes(), &mut fed);
+        for (header, value) in &self.headers {
             feed(header.as_bytes(), &mut fed);
             feed(value.as_bytes(), &mut fed);
         }
-        feed(body.as_bytes(), &mut fed);
+        feed(&self.body, &mut fed);
         match self.old_form_keys.as_slice() {
             [] => {}
             [one] => feed(one.as_str().as_bytes(), &mut fed),
@@ -544,17 +359,18 @@ impl DoorRequest {
     }
 }
 
-/// How a journal spells [`DoorReply::KeyWithoutPieces`], which no end a node hears has.
-const KEY_WITHOUT_PIECES: u8 = b'k';
+/// How a journal spells [`DoorReply::KeyWithoutMiddleware`], which no end a node hears has.
+const KEY_WITHOUT_MIDDLEWARE: u8 = b'k';
 
 impl DoorReply {
     /// How a journal spells it: as its node would have heard it, and a reply too large to hand over as its own tag, with
     /// its status and length, so a replay hands back the same whatever form of the door the module was built against.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let heard = match self {
-            Self::Answered { status, body } => DoorHeard::Answered {
+            Self::Answered { status, headers, body } => DoorHeard::Answered {
                 status: *status,
-                body: body.as_bytes().to_vec(),
+                headers: headers.clone(),
+                body: body.clone(),
             },
             Self::Failed { status } => DoorHeard::Failed { status: *status },
             Self::Refused => DoorHeard::Refused,
@@ -565,8 +381,8 @@ impl DoorReply {
                 temper_ir::encoding::write_u64(*bytes, out);
                 return Ok(());
             }
-            Self::KeyWithoutPieces => {
-                out.push(KEY_WITHOUT_PIECES);
+            Self::KeyWithoutMiddleware => {
+                out.push(KEY_WITHOUT_MIDDLEWARE);
                 return Ok(());
             }
         };
@@ -575,16 +391,11 @@ impl DoorReply {
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         let tag = reader.byte()?;
-        if tag == KEY_WITHOUT_PIECES {
-            return Ok(Self::KeyWithoutPieces);
+        if tag == KEY_WITHOUT_MIDDLEWARE {
+            return Ok(Self::KeyWithoutMiddleware);
         }
         Ok(match DoorHeard::read_or_too_large(tag, reader)? {
-            Ok(DoorHeard::Answered { status, body }) => Self::Answered {
-                status,
-                body: String::from_utf8(body).map_err(|_| InputError::Malformed {
-                    reading: "a door call's reply as text",
-                })?,
-            },
+            Ok(DoorHeard::Answered { status, headers, body }) => Self::Answered { status, headers, body },
             Ok(DoorHeard::Failed { status }) => Self::Failed { status },
             Ok(DoorHeard::Refused) => Self::Refused,
             Ok(DoorHeard::Unknown) => Self::Unknown,
@@ -594,11 +405,16 @@ impl DoorReply {
 }
 
 impl DoorHeard {
+    /// An answer is written with its headers under `b`; a release before wrote one with none under `a`, a 2xx alone.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
-            Self::Answered { status, body } => {
-                out.push(b'a');
+            Self::Answered { status, headers, body } => {
+                out.push(b'b');
                 temper_ir::encoding::write_u64(u64::from(*status), out);
+                put_list(headers, out, |(name, value), out| {
+                    put_text(name, out)?;
+                    put_text(value, out)
+                })?;
                 put_bytes(body, out)?;
             }
             Self::Failed { status } => {
@@ -632,6 +448,12 @@ impl DoorHeard {
         Ok(Ok(match tag {
             b'a' => Self::Answered {
                 status: status(reader)?,
+                headers: Vec::new(),
+                body: reader.bytes()?,
+            },
+            b'b' => Self::Answered {
+                status: status(reader)?,
+                headers: reader.many(|reader| Ok((reader.text()?, reader.text()?)))?,
                 body: reader.bytes()?,
             },
             b'f' => Self::Failed {
@@ -649,17 +471,19 @@ impl DoorHeard {
         }))
     }
 
-    /// What the module is handed of this: an answer's body as text, within what a journal holds of one reply (C-04). A
-    /// body that is not text is a failure under its status, and text longer than that is too large, by how long it was.
+    /// What the module is handed of this: an answer whole, its headers and body within what a journal holds of one reply
+    /// (C-04), and one longer than that too large, by how long it was.
     pub fn as_the_module_reads_it(self) -> DoorReply {
         match self {
-            Self::Answered { status, body } => {
-                let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
-                let fits = MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok();
-                match String::from_utf8(body) {
-                    Ok(body) if fits => DoorReply::Answered { status, body },
-                    Ok(_) => DoorReply::TooLarge { status, bytes },
-                    Err(_) => DoorReply::Failed { status },
+            Self::Answered { status, headers, body } => {
+                let held = headers
+                    .iter()
+                    .fold(body.len(), |held, (name, value)| held.saturating_add(name.len()).saturating_add(value.len()));
+                let bytes = u64::try_from(held).unwrap_or(u64::MAX);
+                if MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok() {
+                    DoorReply::Answered { status, headers, body }
+                } else {
+                    DoorReply::TooLarge { status, bytes }
                 }
             }
             Self::Failed { status } => DoorReply::Failed { status },
@@ -1145,6 +969,7 @@ impl DeclaredInputs {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(..)
             | Type::Set(..)
             | Type::Map(..)
@@ -1177,6 +1002,7 @@ impl DeclaredInputs {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(..)
             | Type::Set(..)
             | Type::Map(..)

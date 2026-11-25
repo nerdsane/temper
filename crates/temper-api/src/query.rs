@@ -840,6 +840,7 @@ fn expansion_target<'a>(app: &'a App, record: &Record, name: &str) -> Option<&'a
         | Type::Time
         | Type::Milliseconds
         | Type::Blob
+        | Type::Bytes
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)

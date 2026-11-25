@@ -1,5 +1,5 @@
-//! Door: a route with its verifier, a key handle, a destination with the keys it may use, or a mark on what
-//! crosses one (S-IR-04).
+//! Door: a route with the middleware that verifies it, a key handle, a destination with the middleware that signs its
+//! calls and the keys that middleware may use, or a mark on what crosses one (S-IR-04).
 //!
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
@@ -47,26 +47,6 @@ pub enum DoorMark {
 /*~ } ~*/
 //@ } // verus!
 
-impl VerifierKind {
-    /// What a spec and the sheet call this one.
-    pub const fn word(&self) -> &'static str {
-        match self {
-            Self::RequestSignature { .. } => "hmac",
-            Self::Token => "token",
-        }
-    }
-}
-
-impl Digest {
-    /// What a spec and the sheet call this one.
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Sha256 => "sha256",
-            Self::Sha1 => "sha1",
-        }
-    }
-}
-
 impl Door {
     /// What a route, a key handle or a destination is called. A mark is none of them, and has no name.
     pub fn name(&self) -> Option<&Name> {
@@ -83,17 +63,17 @@ impl Door {
 
 /*~ data { ~*/
 
-/// An inbound route: a provider's webhook at `/apps/<app>/hooks/<name>`, which its verifier checks, and which runs
-/// the first of its moves whose conditions all hold over the delivery, or none (S-DOOR-05).
+/// An inbound route: a provider's webhook at `/apps/<app>/hooks/<name>`, which its verifying middleware checks with
+/// the route's keys, and which runs the first of its moves whose conditions all hold over the delivery, or none
+/// (S-DOOR-05).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
     pub name: Name,
     pub path: Text,
-    pub verifier: Verifier,
-    /// What names one delivery, which the move's key holds, so a redelivery is the same move (S-COMMIT-03). None is
-    /// the digest of the body the verifier checked, so two deliveries of one body are one event whatever else differs,
-    /// a signed time included: a provider whose distinct events can share a body names its event id here.
-    pub event_id: Option<Part>,
+    /// The verifying module that accepts or refuses each delivery, and may name its event (S-DOOR-05).
+    pub verifier: Name,
+    /// The key handles the verifier is handed, and no other.
+    pub keys: Vec<Name>,
     /// In order: the first whose conditions all hold runs, and a delivery none matches moves nothing.
     pub moves: Vec<HookMove>,
 }
@@ -127,38 +107,7 @@ pub enum Part {
     Body(Text),
 }
 
-/// What checks a route's caller: a verifier the kernel ships, the key handle it checks with, and the header of the
-/// delivery it reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Verifier {
-    pub kind: VerifierKind,
-    pub key: Name,
-    pub header: Text,
-}
-
-/// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
-/// declared and then run by nothing (S-IR-02). Each is a scheme the route fills in, never a provider's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VerifierKind {
-    /// A spec's `hmac`: the header holds `prefix` then the hex of an HMAC of the raw body under the route's key. A
-    /// signed time, where the scheme has one, must be within the freshness limit of the door's clock.
-    RequestSignature {
-        digest: Digest,
-        prefix: Text,
-        signed_time: Option<Part>,
-    },
-    /// A spec's `token`: the header's whole value is the route's key, for providers that sign nothing.
-    Token,
-}
-
-/// The hash an HMAC is over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Digest {
-    Sha256,
-    Sha1,
-}
-
-/// A secret by its handle. Where its value goes is the calling module's to say, piece by piece (S-DOOR-10).
+/// A secret by its handle. Only a middleware module a route or a destination names is handed its value (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyHandle {
     pub name: Name,
@@ -182,8 +131,11 @@ pub struct Destination {
     /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
     pub at_most_once: bool,
     pub reach: Reach,
-    /// The key handles a call to this destination may fill in, and no other: the door fills one only on a request to
-    /// this destination's own host (S-DOOR-10).
+    /// The signing module every call here goes through at send time, if any: it alone is handed the keys, and what it
+    /// makes goes only to this destination's own host (S-DOOR-10). A call to a destination with none goes as its module
+    /// made it.
+    pub middleware: Option<Name>,
+    /// The key handles the middleware is handed, and no other. A destination with no middleware lists none.
     pub keys: Vec<Name>,
 }
 

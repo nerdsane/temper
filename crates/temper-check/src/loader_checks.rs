@@ -2130,6 +2130,7 @@ fn names_in_type(ty: &Type) -> Vec<&Name> {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(_)
             | Type::Set(_)
             | Type::Map(..)
@@ -2151,6 +2152,7 @@ fn is_personal(ty: &Type) -> bool {
         | Type::Time
         | Type::Milliseconds
         | Type::Blob
+        | Type::Bytes
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)

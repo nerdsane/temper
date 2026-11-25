@@ -176,6 +176,7 @@ fn renamed_value(value: &Value, renaming: &Renaming, depth: DepthLeft) -> Result
         | Value::Time(_)
         | Value::Milliseconds(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::ForeignId { .. }
         | Value::User(_)
         | Value::Principal(_) => value.clone(),
@@ -219,6 +220,7 @@ impl Pick {
             Value::Bool(_)
             | Value::Text(_)
             | Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Record(_)
             | Value::List(_)
             | Value::Set(_)
@@ -244,6 +246,7 @@ impl Pick {
                 | Type::Time
                 | Type::Milliseconds
                 | Type::Blob
+                | Type::Bytes
                 | Type::Record(_)
                 | Type::List(_)
                 | Type::Set(_)
@@ -910,6 +913,7 @@ impl Compared {
             Value::Text(_) => &mut self.texts,
             Value::Bool(_)
             | Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Record(_)
             | Value::List(_)
             | Value::Set(_)
@@ -979,6 +983,7 @@ impl Compared {
             Type::Text => self.texts.clone(),
             Type::Bool
             | Type::Blob
+            | Type::Bytes
             | Type::Record(_)
             | Type::List(_)
             | Type::Set(_)
@@ -1287,6 +1292,7 @@ fn kind_of_key(
             None => InputKind::Wide { small_set: Vec::new() },
         },
         Type::Blob
+        | Type::Bytes
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)
@@ -2946,6 +2952,7 @@ fn put_value_renamed(met: &Met, value: &Value, renaming: &Renaming, out: &mut Ve
         | Value::Time(_)
         | Value::Milliseconds(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::ForeignId { .. }
         | Value::User(_)
         | Value::Principal(_)

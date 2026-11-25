@@ -3194,10 +3194,10 @@ impl MoveMachine {
             let refused = DoorEntry::Ended {
                 key: run.asked.key.clone(),
                 place,
-                reply: DoorReply::KeyWithoutPieces,
+                reply: DoorReply::KeyWithoutMiddleware,
             };
             self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
-            return Ok(DoorGoAhead::Reply(DoorReply::KeyWithoutPieces));
+            return Ok(DoorGoAhead::Reply(DoorReply::KeyWithoutMiddleware));
         }
         let go = DoorGoAhead::Send {
             key: door_call_key(&run.asked.key, place)?,

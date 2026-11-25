@@ -8,6 +8,7 @@
 //! | `Time` | a number, milliseconds since the Unix epoch |
 //! | `Milliseconds` | a number, never below zero |
 //! | `Blob` | `{"hash": "<lower-case hex>", "size": <number>}`, out only |
+//! | `Bytes` | a string, the bytes in base64 with padding (RFC 4648 section 4) |
 //! | `Record` | an object with exactly its fields, an optional one as a key holds an option |
 //! | `List` | an array, in order |
 //! | `Set` | an array in the values' order, with no value twice |
@@ -105,6 +106,68 @@ fn principal_form(principal: &Principal) -> Json {
     Json::Object(form)
 }
 
+/// The letters base64 writes six bits each as (RFC 4648 section 4).
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// These bytes in base64, padded to whole groups of four letters.
+pub fn base64_of(bytes: &[u8]) -> String {
+    let letter = |bits: u32| {
+        let at = usize::try_from(bits & 63).unwrap_or(0);
+        char::from(BASE64.get(at).copied().unwrap_or(b'A'))
+    };
+    let mut text = String::new();
+    for group in bytes.chunks(3) {
+        let held = group.iter().fold(0_u32, |held, byte| held.rotate_left(8) | u32::from(*byte));
+        let held = held.checked_shl(8_u32.saturating_mul(3_u32.saturating_sub(u32::try_from(group.len()).unwrap_or(3))))
+            .unwrap_or(0);
+        for at in 0..4_u32 {
+            if usize::try_from(at).unwrap_or(4) <= group.len() {
+                text.push(letter(held.checked_shr(18_u32.saturating_sub(at.saturating_mul(6))).unwrap_or(0)));
+            } else {
+                text.push('=');
+            }
+        }
+    }
+    text
+}
+
+/// The bytes this base64 holds, if it is base64 padded to whole groups of four letters with each group's unused bits
+/// zero, so bytes have one form.
+pub fn bytes_of_base64(text: &str) -> Option<Vec<u8>> {
+    let letters = text.as_bytes();
+    if letters.len().checked_rem(4) != Some(0) {
+        return None;
+    }
+    let mut groups = letters.chunks(4).peekable();
+    let mut bytes = Vec::new();
+    while let Some(group) = groups.next() {
+        let padding = group.iter().rev().take_while(|letter| **letter == b'=').count();
+        if padding > 2 || (padding > 0 && groups.peek().is_some()) {
+            return None;
+        }
+        let mut held = 0_u32;
+        for letter in group {
+            let bits = if *letter == b'=' {
+                0
+            } else {
+                u32::try_from(BASE64.iter().position(|one| one == letter)?).ok()?
+            };
+            held = held.checked_shl(6)? | bits;
+        }
+        let kept = 3_usize.saturating_sub(padding);
+        let unused_bits = 8_u32.saturating_mul(u32::try_from(padding).ok()?);
+        let unused = held & 1_u32.checked_shl(unused_bits)?.saturating_sub(1);
+        if unused != 0 {
+            return None;
+        }
+        for at in 0..kept {
+            let shift = 16_u32.saturating_sub(8_u32.saturating_mul(u32::try_from(at).ok()?));
+            bytes.push(u8::try_from(held.checked_shr(shift)? & 0xff).ok()?);
+        }
+    }
+    Some(bytes)
+}
+
 fn blob_form(blob: &Blob) -> Json {
     let Bytes(size) = blob.size;
     Json::Object(vec![
@@ -121,6 +184,7 @@ pub fn to_json(value: &Value, depth: DepthLeft) -> Result<Json, LimitReached> {
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => Json::Number(number.clone()),
         Value::Text(text) => Json::Text(text.as_str().to_string()),
         Value::Blob(blob) => blob_form(blob),
+        Value::Bytes(bytes) => Json::Text(base64_of(bytes)),
         Value::Record(fields) => {
             let mut made = Vec::new();
             for (name, held) in fields {
@@ -292,6 +356,7 @@ pub fn from_json(json: &Json, expected: &Type, depth: DepthLeft) -> Result<Value
         Type::Time => Value::Time(Time(number_of(json)?.clone())),
         Type::Milliseconds => milliseconds(number_of(json)?.clone())?,
         Type::Blob | Type::Principal => return Err(JsonRefusal::OnlyTheKernelGives),
+        Type::Bytes => Value::Bytes(bytes_of_base64(text_of(json)?).ok_or(JsonRefusal::NotOfItsType)?),
         Type::Record(fields) => record_from(fields, json, below.child())?,
         Type::List(item) => {
             let mut made = Vec::new();
@@ -406,6 +471,7 @@ pub fn field_to_json(app: &App, record: &Name, field: &Field, value: &Value) -> 
             Value::Bool(_)
             | Value::Text(_)
             | Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Record(_)
             | Value::List(_)
             | Value::Set(_)
@@ -436,6 +502,7 @@ pub fn field_from_json(app: &App, record: &Name, field: &Field, json: &Json) -> 
         Type::Bool
         | Type::Text
         | Type::Blob
+        | Type::Bytes
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)

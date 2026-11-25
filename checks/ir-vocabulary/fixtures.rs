@@ -4329,6 +4329,7 @@ fn type_places(ty: &Type) -> usize {
         | Type::Time
         | Type::Milliseconds
         | Type::Blob
+        | Type::Bytes
         | Type::Id(_)
         | Type::ForeignId(_)
         | Type::User
@@ -5752,6 +5753,7 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(_)
             | Type::Set(_)
             | Type::Map(..)
