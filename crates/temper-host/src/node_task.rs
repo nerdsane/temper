@@ -553,13 +553,14 @@ fn feeds_within<'a, T: Clone>(
 /// on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an actor by
 /// its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the index's
 /// wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on beside the
-/// pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest due first, each begun as the last ends once the
+/// pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as the last ends once the
 /// soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the next pass, which lists
 /// every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after the wait of up to 10 s
 /// for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's slowest ask, so an actor
 /// whose holder has come back, with no more than a batch due before it and the index taking feeds, is fed within 150 s
-/// of its own wait's end, the feeds of the batch then under way and its own, and the scan's feeds that take the pass's
-/// turn at the index between them; each further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
+/// of its own wait's end, the feeds of the batch then under way and its own, and the scan's feeds and asks of which
+/// actors are behind that take the pass's turn at the index between them, a page's ask each (a run of pages with none
+/// behind takes the turn page after page, so each such page adds an ask of up to 65 s); each further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
 /// 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed
 /// stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after this one's own batches end.
 ///
