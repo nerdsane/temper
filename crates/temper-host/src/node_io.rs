@@ -45,7 +45,8 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
 /// are `temper_egress`'s, made by the node over its own network, so this crate reaches neither.
 pub trait OutsideIo: NodeIo {
     /// Ends this many milliseconds from when it is first polled, on the node's clock, and, dropped before then, waits no
-    /// more: no thread of the node's sleeps on for a wait that nothing reads (`NodeSeam::after`).
+    /// more: a thread that holds the wait ends as it is dropped (`NodeSeam::after`). A node with no thread to spare holds
+    /// the wait where it is first polled, to its end, as it does all its work beside (`NodeIo::beside`).
     fn after(&self, ms: u64) -> Going<()>;
     /// The node keeps this actor loaded, or stops doing so, by its engine's own pin.
     fn keep_loaded(&self, actor: &str, keep: bool);

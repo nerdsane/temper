@@ -1171,7 +1171,8 @@ impl NodeIo for ServeIo {
 
 impl OutsideIo for ServeIo {
     /// On a thread of its own, which a gate ends early: dropped, the wait opens its gate, so the thread ends at once
-    /// rather than sleeping on to the wait's end (`on_a_thread` runs what is dropped on to its end).
+    /// rather than sleeping on to the wait's end (`on_a_thread` runs what is dropped on to its end). With no thread to be
+    /// had, `on_a_thread` runs the wait where it is first polled, to its end, as it runs every call beside.
     fn after(&self, ms: u64) -> Going<()> {
         let dropped = OpensWhenDropped(Ready::not_yet());
         let gate = dropped.0.clone();
