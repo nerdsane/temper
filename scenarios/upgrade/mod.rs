@@ -300,7 +300,10 @@ fn as_said_at_19(spec: &str) -> Result<String, String> {
         }
         said.push_str(line);
         said.push('\n');
-        if let Some(key) = trimmed.strip_prefix("key: \"").and_then(|rest| rest.strip_suffix("\",")) {
+        if let Some(key) = trimmed
+            .strip_prefix("key: \"")
+            .and_then(|rest| rest.strip_suffix("\","))
+        {
             let (_, header) = headers
                 .iter()
                 .find(|(name, _)| name == key)

@@ -144,7 +144,10 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
     }
     let mut secrets = SortedMap::default();
     for key in signing.keys {
-        secrets.insert(Value::Text(key.handle().as_str().into()), Value::Bytes(key.open().to_vec()));
+        secrets.insert(
+            Value::Text(key.handle().as_str().into()),
+            Value::Bytes(key.open().to_vec()),
+        );
     }
     let input = record(vec![
         ("request", request_value(made)?),
