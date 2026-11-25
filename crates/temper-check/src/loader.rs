@@ -117,9 +117,9 @@ pub fn with_kits(source: &str, files: &[BundleFile]) -> Result<String, &'static 
     let (mut rest, mut pasted) = (source, String::new());
     while let Some(named) = rest.strip_prefix(NAMES_A_KIT) {
         let (digest, body) = named.split_once('\n').ok_or(NO_KIT)?;
-        let held = files.iter().find(|file| {
-            file.path.strip_prefix(KITS) == Some(digest) && sha256(file.text.as_bytes()).hex() == digest
-        });
+        let held = files
+            .iter()
+            .find(|file| file.path.strip_prefix(KITS) == Some(digest) && sha256(file.text.as_bytes()).hex() == digest);
         pasted.push_str(&held.ok_or(NO_KIT)?.text);
         pasted.push('\n');
         rest = body;
