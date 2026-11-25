@@ -86,7 +86,7 @@ impl SpanId {
 /// Each as lower-case hex, two digits a byte, as W3C Trace Context and OTLP's JSON write one.
 impl fmt::Display for TraceId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{:032x}", self.0)
+        self.0.to_be_bytes().iter().try_for_each(|byte| write!(out, "{byte:02x}"))
     }
 }
 

@@ -141,7 +141,7 @@ pub enum Event {
     Confirmed {
         actor: String,
         epoch: u64,
-        /// What the run behind it noted (`Ctx::note`).
+        /// What the run behind it noted (`Actor::told`).
         notes: Vec<Vec<u8>>,
     },
     /// A call this node's code made through Messaging has ended.
@@ -1292,8 +1292,8 @@ impl<A: Actor> Executor<A> {
         spawn::task(&self.control(), async move {
             let mut notes = Vec::new();
             let (result, sends, change, instance) = match handler.await {
-                Ok(Ok(Ok((instance, mut ctx, reply)))) => {
-                    notes = ctx.take_notes();
+                Ok(Ok(Ok((mut instance, mut ctx, reply)))) => {
+                    notes = instance.told();
                     let sends = ctx.take_sends();
                     let change = ctx.take_change();
                     (RunResult::Ok(reply), sends, change, Some((actor, instance)))
@@ -1394,9 +1394,9 @@ impl<A: Actor> Executor<A> {
                     report.change = Some(change);
                     (RunResult::NothingDue, vec![], Some((owner, instance)))
                 }
-                Ok(Ok(Firing::Ran(Ok((instance, mut ctx, reply))))) => {
+                Ok(Ok(Firing::Ran(Ok((mut instance, mut ctx, reply))))) => {
                     report.change = ctx.take_change();
-                    notes = ctx.take_notes();
+                    notes = instance.told();
                     let sends = ctx.take_sends();
                     (RunResult::Ok(reply), sends, Some((owner, instance)))
                 }

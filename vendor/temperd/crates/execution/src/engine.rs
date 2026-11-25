@@ -187,7 +187,7 @@ pub enum Done {
         work: u64,
         result: RunResult,
         sends: Vec<Outgoing>,
-        /// What the handler noted (`Ctx::note`), told with its commit once confirmed.
+        /// What the handler noted (`Actor::told`), told with its commit once confirmed.
         notes: Vec<Vec<u8>>,
         timers: TimerReport,
     },

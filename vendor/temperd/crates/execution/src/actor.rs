@@ -89,6 +89,12 @@ pub trait Actor: Send + Sized + 'static {
             Ok(())
         }
     }
+    /// What the run that just returned `Ok` asks to be told with its commit once that commit passes its ownership
+    /// check, and never if it does not: like a send, it goes with the run's changes or not at all. The runtime asks
+    /// once after each such run, and drops an instance whose run failed, with whatever it held.
+    fn told(&mut self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
     /// What a node with this shared value can run. None says nothing, and the node takes every message.
     #[must_use]
     fn release(shared: &Shared) -> Option<Arc<dyn Release>> {
@@ -183,8 +189,6 @@ pub struct Ctx {
     shared: Shared,
     board: Arc<NodeBoard>,
     sends: Vec<Outgoing>,
-    /// What the handler asks to be told with its commit once that commit passes its ownership check.
-    notes: Vec<Vec<u8>>,
     read_only: bool,
     change: Option<TimerChange>,
     /// An activation's hook has yet to read, so what its connection holds cached is what a restore's check or anyone
@@ -213,7 +217,6 @@ impl Ctx {
             shared,
             board,
             sends: vec![],
-            notes: vec![],
             read_only: false,
             change: None,
             forgets_first: false,
@@ -238,7 +241,6 @@ impl Ctx {
             shared,
             board,
             sends: vec![],
-            notes: vec![],
             read_only: true,
             change: None,
             forgets_first: true,
@@ -370,20 +372,6 @@ impl Ctx {
     #[must_use]
     pub fn take_sends(&mut self) -> Vec<Outgoing> {
         std::mem::take(&mut self.sends)
-    }
-    /// Something to be told with this handler's commit once it passes its ownership check, and never if it does not:
-    /// like a send, it goes with this handler's changes or not at all. A read-only context refuses, as it refuses a send.
-    pub fn note(&mut self, note: Vec<u8>) -> Result {
-        if self.read_only {
-            return Err("this context is read-only".into());
-        }
-        self.notes.push(note);
-        Ok(())
-    }
-    /// What this handler noted, for the executor.
-    #[must_use]
-    pub fn take_notes(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.notes)
     }
     /// The database this context works on, for the executor.
     #[must_use]

@@ -172,7 +172,7 @@ type Waiting = Arc<Mutex<BTreeMap<u64, Sender<Heard>>>>;
 pub struct Confirmed {
     pub actor: String,
     pub epoch: u64,
-    /// What the run behind the commit noted (`Ctx::note`), told once and only once it is confirmed.
+    /// What the run behind the commit noted (`Actor::told`), told once and only once it is confirmed.
     pub notes: Vec<Vec<u8>>,
 }
 

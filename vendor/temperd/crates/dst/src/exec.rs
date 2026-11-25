@@ -203,6 +203,9 @@ impl<A: Actor> Actor for Opaque<A> {
     fn fire_pace(&self) -> Option<temperd_execution::FirePace> {
         self.0.fire_pace()
     }
+    fn told(&mut self) -> Vec<Vec<u8>> {
+        self.0.told()
+    }
     fn release(shared: &Shared) -> Option<Arc<dyn Release>> {
         A::release(shared)
     }
@@ -2408,9 +2411,9 @@ fn finish_handler<A: SimActor>(
     let mut change = None;
     let mut notes = Vec::new();
     let (result, sends) = match output {
-        Ok(Ok((instance, mut ctx, reply))) => {
+        Ok(Ok((mut instance, mut ctx, reply))) => {
             let sends = ctx.take_sends();
-            notes = ctx.take_notes();
+            notes = instance.told();
             for send in &sends {
                 exec.sent_by.entry(send.id).or_default().push(message);
             }

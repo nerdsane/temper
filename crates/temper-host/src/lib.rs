@@ -15,7 +15,6 @@ use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
-use temper_kernel::moved::MoveTold;
 use temper_kernel::policy::MakesDoors;
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -37,6 +36,9 @@ use crate::modules::{CachedDoor, FoundBundles, cached_door};
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
+/// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
+pub mod told;
+
 pub mod grants;
 pub mod modules;
 pub mod node_io;
@@ -46,7 +48,6 @@ pub mod pointers;
 pub mod program;
 pub mod start;
 pub mod status;
-pub mod told;
 
 /// What the kernel hears of what the runtime says a failure of a store came to.
 pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
@@ -325,16 +326,6 @@ impl<'a> HandlerTxn<'a> {
         let now = Now::sample();
         let scope = running_scope(ctx);
         Self { ctx, scope, now }
-    }
-    /// What the run's moves did, kept with its commit so the node is told it once the runtime confirms that commit
-    /// (`Confirmed::notes`), as a send leaves with the commit or not at all. What is told never fails or changes the
-    /// move: a form that can't be written is not told.
-    fn tell(&mut self, told: Vec<MoveTold>) {
-        for one in told {
-            if let Ok(note) = one.to_bytes() {
-                let _kept = self.ctx.note(note);
-            }
-        }
     }
 }
 
@@ -660,6 +651,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
+    /// What the moves of a run that returned did, which the runtime tells the node once it confirms that run's commit,
+    /// as a send leaves with the commit or not at all. A form that can't be written is not told.
+    fn told(&mut self) -> Vec<Vec<u8>> {
+        self.0.take_told().iter().filter_map(|one| one.to_bytes().ok()).collect()
+    }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
         let at_first = &AtItsTime(given, txn.now.mono_ms);
@@ -687,32 +683,19 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Some(replied) => replied,
             None => self.0.handle(&message, &mut txn),
         };
-        // What its moves did is told with a run that returned, and with no other.
-        let told = self.0.take_told();
-        if replied.is_ok() {
-            txn.tell(told);
-        }
         replied.map_err(|e| e.0)
     }
     async fn on_timer(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
-        let fired = self.0.on_timer(&timer, &mut txn);
-        let told = self.0.take_told();
-        if fired.is_ok() {
-            txn.tell(told);
-        }
-        fired.map_err(|e| e.0)
+        self.0.on_timer(&timer, &mut txn).map_err(|e| e.0)
     }
     async fn on_give_up(&mut self, given: &Given, ctx: &mut Ctx, timer: Timer) -> Result<(), String> {
         let timer = due(timer);
         let mut txn = HandlerTxn::new(ctx);
         following_the_pointer(&mut self.0, &AtItsTime(given, txn.now.mono_ms), &txn).map_err(|e| e.0)?;
-        let journaled = self.0.on_give_up(&timer, &mut txn);
-        let told = self.0.take_told();
-        let journaled = journaled.map_err(|e| e.0)?;
-        txn.tell(told);
+        let journaled = self.0.on_give_up(&timer, &mut txn).map_err(|e| e.0)?;
         if journaled {
             txn.ctx.forget_give_up(&timer.name)?;
         }
