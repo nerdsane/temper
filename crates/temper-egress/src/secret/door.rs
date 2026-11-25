@@ -367,23 +367,12 @@ impl Form {
 /// text, without the letters at its two ends that the text around it also decides. Longest first, so no shorter form
 /// breaks up a longer one.
 fn forms_of(plain: &[u8]) -> Vec<Form> {
+    let form = |bytes, any_case| Form { bytes, any_case };
     let mut forms = vec![
-        Form {
-            bytes: plain.to_vec(),
-            any_case: false,
-        },
-        Form {
-            bytes: hex(plain),
-            any_case: true,
-        },
-        Form {
-            bytes: url_escaped(plain, false),
-            any_case: true,
-        },
-        Form {
-            bytes: url_escaped(plain, true),
-            any_case: true,
-        },
+        form(plain.to_vec(), false),
+        form(hex(plain), true),
+        form(url_escaped(plain, false), true),
+        form(url_escaped(plain, true), true),
     ];
     for lead in LEADS {
         let aligned = [lead, plain].concat();
@@ -392,10 +381,7 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
             // The last two letters can hold what comes after it, and each byte before it reads into one more.
             let end = written.len().saturating_sub(1).saturating_sub(1);
             let inner = written.get(lead.len().saturating_add(1)..end).unwrap_or_default();
-            forms.push(Form {
-                bytes: inner.to_vec(),
-                any_case: false,
-            });
+            forms.push(form(inner.to_vec(), false));
         }
     }
     forms.retain(|form| !form.bytes.is_empty());

@@ -14,7 +14,7 @@ use temper_ir::kinds::door::VerifierKind;
 use temper_ir::limits::{REPLY_THROUGH_THE_DOOR, VAULT_STORE_STEP};
 use temper_kernel::keys::{KeyTable, KeyTableError, KeyWrapper, ObjectStep, VaultKey};
 use temper_kernel::outside::{Journaled, OutsideChange};
-use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce, NonceBytes, open};
+use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes, open};
 
 use crate::client::{Addresses, Bounds, Client, ClientError, Method, ParseRefused, Request, Target};
 use crate::secret::inbound::{self, Delivery, presented};
@@ -115,8 +115,11 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
         if self.get(&self.table.object_of(key)).await?.is_some() {
             return Ok(());
         }
-        let plain = KeyMaterial::from_bytes(self.drawn_key());
-        let step = self.table.make(made, &plain, &self.drawn_nonce()).map_err(from_table)?;
+        let plain = KeyMaterial::from_bytes(self.drawn());
+        let step = self
+            .table
+            .make(made, &plain, &Nonce(self.drawn()))
+            .map_err(from_table)?;
         self.moved(&step, &[("if-none-match", "*")]).await
     }
 
@@ -144,7 +147,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
             headers: &[],
             body: &[],
         };
-        let nonce = self.drawn_nonce();
+        let nonce = Nonce(self.drawn());
         let bound = bound_to(key, version);
         let sealing = (&data_key, &nonce, bound.as_slice());
         let reply = send_sealed(&self.client, &request, value, sealing, STORE_BOUNDS).await;
@@ -268,26 +271,14 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
             .map_err(VaultFailed::Store)
     }
 
-    /// Fills these bytes from the shell's randomness.
-    fn drawn_into(&self, bytes: &mut [u8]) {
-        for part in bytes.chunks_mut(size_of::<u64>()) {
+    /// Bytes filled from the shell's randomness, a key's or a nonce's.
+    fn drawn<B: Default + AsMut<[u8]>>(&self) -> B {
+        let mut bytes = B::default();
+        for part in bytes.as_mut().chunks_mut(size_of::<u64>()) {
             let drawn = self.draw.draw().to_be_bytes();
-            for (to, from) in part.iter_mut().zip(drawn) {
-                *to = from;
-            }
+            part.iter_mut().zip(drawn).for_each(|(to, from)| *to = from);
         }
-    }
-
-    fn drawn_key(&self) -> KeyBytes {
-        let mut bytes = KeyBytes::default();
-        self.drawn_into(&mut bytes);
         bytes
-    }
-
-    fn drawn_nonce(&self) -> Nonce {
-        let mut bytes = NonceBytes::default();
-        self.drawn_into(&mut bytes);
-        Nonce(bytes)
     }
 }
 

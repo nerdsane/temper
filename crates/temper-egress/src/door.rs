@@ -326,7 +326,7 @@ fn one_place(one: &KeyPlace, other: &KeyPlace) -> bool {
     }
 }
 
-fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
     Outcome::Refused(Refused { hop, cause })
 }
 
