@@ -864,6 +864,9 @@ fn far_door() -> Door {
         keeps_keys_for: None,
         status_query: None,
         at_most_once: false,
+        middleware: None,
+        params: Default::default(),
+        keys: Vec::new(),
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
             host: FAR_HOST.into(),

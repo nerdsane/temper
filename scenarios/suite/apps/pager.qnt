@@ -58,7 +58,7 @@ module pager {
     DestinationDoor({
       name: "keeper", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "keeper.declared.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "keeper.declared.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
   ]
   pure val modules: List[ModuleDecl] = [

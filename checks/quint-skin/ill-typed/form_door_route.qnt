@@ -33,5 +33,5 @@ module thing_record {
 module app {
   import temper.* from "./temper"
   import thing_record as thing_record
-  pure val doors: List[DoorDecl] = [RouteDoor({ name: "r", path: 1, verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "k", event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })]
+  pure val doors: List[DoorDecl] = [RouteDoor({ name: "r", path: 1, verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "k", header: "x-signature", event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })]
 }

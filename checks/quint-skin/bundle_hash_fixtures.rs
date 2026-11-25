@@ -47,7 +47,7 @@ module routes_as_records {
 /// The app module's lines that hold a route where no form looks.
 const A_LIST_OF_DOORS_NO_FORM_READS: &str = "  import route_record as route_record
   pure val doors_not_read: List[DoorDecl] = [
-    RouteDoor({ name: \"in\", path: \"/in\", verifier: SignedBody({ digest: HmacSha256, prefix: \"sha256=\", signed_time: None }), key: \"k\", event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
+    RouteDoor({ name: \"in\", path: \"/in\", verifier: SignedBody({ digest: HmacSha256, prefix: \"sha256=\", signed_time: None }), key: \"k\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"go\", id: FromBody(\"/id\"), inputs: [] }] }),
   ]
 ";
 

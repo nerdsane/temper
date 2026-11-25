@@ -33,5 +33,5 @@ module thing_record {
 module app {
   import temper.* from "./temper"
   import thing_record as thing_record
-  pure val doors: List[DoorDecl] = [DestinationDoor({ name: "d", deadline: seconds(1), honours_keys: true, may_carry_personal_data: true, keeps_keys_for: None, status_query: None, at_most_once: false, reach: ReachService({ service: 1, tool: "t" }) })]
+  pure val doors: List[DoorDecl] = [DestinationDoor({ name: "d", deadline: seconds(1), honours_keys: true, may_carry_personal_data: true, keeps_keys_for: None, status_query: None, at_most_once: false, middleware: None, params: [], keys: [], reach: ReachService({ service: 1, tool: "t" }) })]
 }
