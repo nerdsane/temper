@@ -23,12 +23,13 @@ use std::time::Duration;
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, StatusHeard, StatusMoved, newly_served};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, HookCheck, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
+use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
 use temper_egress::vault::Vault;
 use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
@@ -667,6 +668,19 @@ impl ShellsNode for Shell {
     }
     fn mono_ms(&self) -> u64 {
         temper_host::mono_ms()
+    }
+    fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
+        // As `carry_out`'s, the vault's read runs to its end here, on this connection's thread.
+        let said = (|| {
+            let (vault, key) = (self.vault.as_ref()?, check.key(control)?);
+            let delivery = Delivery {
+                body: &check.body,
+                carried: &check.carried,
+                signed_time: check.signed_time.as_deref(),
+            };
+            temper_io::listen::on_this_thread(vault.verifies(&key, version, &check.kind, &delivery))
+        })();
+        core::future::ready(said)
     }
 }
 

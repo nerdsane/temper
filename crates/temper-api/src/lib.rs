@@ -2,6 +2,7 @@
 
 mod clients;
 mod described;
+mod hooks;
 pub mod http;
 pub mod json;
 pub mod kernel_routes;
@@ -75,6 +76,7 @@ use crate::refusal::{
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
+pub use crate::shell::HookCheck;
 use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURCE, SOURCE_HEADER, names_a_pin};
 pub use crate::status::{NodeAsk, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use crate::status::{StatusAsked, StatusAt};
@@ -164,7 +166,22 @@ impl Asking {
         if let At::Status(at) = self.at.as_ref() {
             return at.of_the_node();
         }
+        if self.hook_check().is_some() {
+            return Some(NodeAsk::Verify);
+        }
         matches!(self.at.as_ref(), At::Held { .. }).then_some(NodeAsk::Change)
+    }
+
+    /// What the node is asked to check of a delivery to an inbound route: the control actor of its app, the version of
+    /// the route's key and the check itself.
+    pub fn hook_check(&self) -> Option<(String, u64, &HookCheck)> {
+        let At::Hook(at) = self.at.as_ref() else {
+            return None;
+        };
+        let hooks::HookAt::Verify(checking) = at.as_ref() else {
+            return None;
+        };
+        Some(checking.asked())
     }
 
     /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
@@ -408,6 +425,8 @@ struct Proposing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
+    /// A delivery to an inbound route on its way (S-DOOR-05).
+    Hook(Box<hooks::HookAt>),
     Verifying {
         door: VerifyingAsk,
         job: Job,
@@ -795,6 +814,8 @@ enum KeyOf {
     Key(String),
     Missing,
     PastItsLimit,
+    /// A key under the hooks door's own prefix, which only a hook's move is kept under.
+    Reserved,
 }
 
 fn key_of(request: &ApiRequest) -> KeyOf {
@@ -812,6 +833,11 @@ fn key_of(request: &ApiRequest) -> KeyOf {
     let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
     if IDEMPOTENCY_KEY.within(length).is_err() {
         return KeyOf::PastItsLimit;
+    }
+    // A caller's Idempotency-Key could collide with a key the hooks door reserves; keys under the door's prefix are
+    // refused (S-DOOR-05, S-COMMIT-03).
+    if key.starts_with(hooks::HOOK_KEYS) {
+        return KeyOf::Reserved;
     }
     KeyOf::Key(key.to_owned())
 }
@@ -1403,6 +1429,7 @@ impl Api {
                 let key = match key_of(request) {
                     KeyOf::Key(key) => key,
                     KeyOf::Missing => return done(refused(Status::Malformed, "no_idempotency_key")),
+                    KeyOf::Reserved => return done(refused(Status::Malformed, "reserved_idempotency_key")),
                     KeyOf::PastItsLimit => {
                         return done(refused_past(
                             Status::Malformed,
@@ -1418,8 +1445,20 @@ impl Api {
                 }
             }
             Ok(Read::Job(job)) => self.go_on_from(first, job, nonce.0),
+            Ok(Read::Hook { tenant, app, path }) => Self::begin_hook(tenant, app, path, request, now_ms),
             Err(refusal) => done(refusal),
         }
+    }
+
+    /// What the node said of a delivery's signature ([`Asking::hook_check`]): `None` is that it could not read the key.
+    pub fn hook_checked(&self, asked: Asking, said: Option<bool>) -> Turn {
+        let At::Hook(at) = *asked.at else {
+            return done(unavailable());
+        };
+        let hooks::HookAt::Verify(checking) = *at else {
+            return done(unavailable());
+        };
+        self.heard_hook_checked(said, *checking)
     }
 
     fn read_of(route: Route, request: &ApiRequest, options: &Options) -> Result<Read, ApiAnswer> {
@@ -1610,6 +1649,10 @@ impl Api {
                     rest: path_after(&rest, request),
                 }))
             }
+            Route::Hook { tenant, app, path } => {
+                options.none()?;
+                Ok(Read::Hook { tenant, app, path })
+            }
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
             | Route::SetAgentKinds { .. }
@@ -1772,7 +1815,8 @@ impl Api {
             | Route::KernelClient
             | Route::Named { .. }
             | Route::Status { .. }
-            | Route::AppStatus { .. } => return None,
+            | Route::AppStatus { .. }
+            | Route::Hook { .. } => return None,
         })
     }
 
@@ -2277,6 +2321,7 @@ impl Api {
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::OwnProposal { proposing, deploy } => Self::heard_own_proposal(control_reply(reply), deploy, proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
+            At::Hook(at) => self.heard_hook(*at, reply),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
             At::DeployAnswer { proposing } => {
@@ -3014,6 +3059,11 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        self.move_under(actors, bundle, moving, now_ms)
+    }
+
+    /// A move under the app's deployed bundle, by the actors' names its tenant's log gave.
+    fn move_under(&self, actors: &str, bundle: String, moving: Box<Moving>, now_ms: u64) -> Turn {
         let held = self.held_of(actors, &bundle);
         let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
@@ -3944,6 +3994,12 @@ impl Api {
 enum Read {
     Write(Route),
     Job(Job),
+    /// A delivery to an inbound route, which goes its own way from here (`hooks`).
+    Hook {
+        tenant: TenantId,
+        app: AppId,
+        path: String,
+    },
 }
 
 fn routes_answer() -> ApiAnswer {

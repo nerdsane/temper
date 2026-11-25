@@ -40,7 +40,7 @@ Run by `checks/44-serve-runs` on `workspace-temper-v2-5`, 9 November 2026, about
 
 ## Retrying a write
 
-- Every write takes an `Idempotency-Key` header of at most 255 bytes (`IDEMPOTENCY_KEY`). An empty one, two of them and none are each `400 no_idempotency_key`; a longer one is `400 key_past_its_limit`, naming the limit.
+- Every write takes an `Idempotency-Key` header of at most 255 bytes (`IDEMPOTENCY_KEY`). An empty one, two of them and none are each `400 no_idempotency_key`; a longer one is `400 key_past_its_limit`, naming the limit. A key that starts `hook/` is `400 reserved_idempotency_key`: only a hook's move is kept under that prefix (S-DOOR-05).
 - The same key with the same request from the same caller is answered with its first receipt, on a platform route (`POST /tenants`, `/tenants/<id>/issuers`, `/apps`, `/apps/<id>/vault/<handle>`) as on a move. The same key with another body, or from another caller who may make that write, is `409 key_conflict`, and nothing is written. A key belongs to the log it reaches: a tenant's for `/apps`, the cluster's for `/tenants`.
 - `If-Match` is a record's position, bare (`8`) or quoted (`"8"`). `W/"8"`, or anything else, is `400 malformed_if_match`. A repeat of a committed move gets its first receipt before `If-Match` is read.
 - A request pins the bundle it was built for with `x-temper-pinned-version: <hash>`. An empty one is `400 malformed_pin`.

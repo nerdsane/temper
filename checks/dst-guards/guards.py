@@ -198,6 +198,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/hotpath/listings.rs",
                                                  "a_record_is_listed_once_by_its_node"),
+                                                # The hooks door's three, delivered under the faults (task t-v2-hooks,
+                                                # focus-temper-v2, Forum a Forum post; Rita, standing in for
+                                                # Sesh, hub chat, 24 November 18:35 ET).
+                                                ("scenarios/hooks/deliveries.rs", "judged"),
                                                 # An agent's kinds as its binding lists them now (task
                                                 # t-v2-set-agent-kinds, focus-temper-v2, Forum a Forum post,
                                                 # 24 November).
