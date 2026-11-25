@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ring::hmac::{HMAC_SHA256, Key, sign};
 use temper_ir::hash::{hex_of, sha256};
-use temper_ir::kinds::expr::CalendarPart;
+use temper_ir::kinds::expr::CalendarPart as Part;
 use temper_ir::values::Int;
 use temper_step::calendar::part_of;
 
@@ -55,10 +55,8 @@ impl StoreKeys {
             escaped(path),
         );
         let scope = format!("{day}/{}/s3/aws4_request", self.region);
-        let to_sign = format!(
-            "AWS4-HMAC-SHA256\n{time}\n{scope}\n{}",
-            sha256(canonical.as_bytes()).hex()
-        );
+        let hash = sha256(canonical.as_bytes()).hex();
+        let to_sign = format!("AWS4-HMAC-SHA256\n{time}\n{scope}\n{hash}");
         let mut key = format!("AWS4{}", self.secret).into_bytes();
         for part in [day.as_str(), self.region.as_str(), "s3", "aws4_request"] {
             key = sign(&Key::new(HMAC_SHA256, &key), part.as_bytes()).as_ref().to_vec();
@@ -95,16 +93,8 @@ fn escaped(path: &str) -> String {
 fn utc_of(seconds: u64) -> Option<(String, String)> {
     let moment = Int::of_count(u64::try_from(Duration::from_secs(seconds).as_millis()).ok()?);
     let part = |part| part_of(part, &moment).ok();
-    let (year, month, day) = (
-        part(CalendarPart::Year)?,
-        part(CalendarPart::Month)?,
-        part(CalendarPart::Day)?,
-    );
-    let (hour, minute, second) = (
-        part(CalendarPart::Hour)?,
-        part(CalendarPart::Minute)?,
-        part(CalendarPart::Second)?,
-    );
+    let (year, month, day) = (part(Part::Year)?, part(Part::Month)?, part(Part::Day)?);
+    let (hour, minute, second) = (part(Part::Hour)?, part(Part::Minute)?, part(Part::Second)?);
     let day = format!("{year:04}{month:02}{day:02}");
     let time = format!("{day}T{hour:02}{minute:02}{second:02}Z");
     Some((day, time))

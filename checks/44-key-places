@@ -200,6 +200,12 @@ fn key(called: &str, place: KeyPlace) -> Door {
     })
 }
 
+/// How many names the deep key's field has: far more frames than a serving thread's stack holds, were each one a call.
+const DEEP: usize = 200_000;
+/// How long the deep walk may take: about 10 ms when each byte is read once, and about 157 s when the body is read once
+/// a name, so a door that rereads it with even a small constant still runs past this bound.
+const WALK_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn doors() -> Vec<Door> {
     let api = || name("api");
     vec![
@@ -232,6 +238,27 @@ fn doors() -> Vec<Door> {
             KeyPlace::JsonFieldOf {
                 destination: api(),
                 field: "env.TOKEN".into(),
+            },
+        ),
+        key(
+            "in_accented",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "cl\u{e9}".into(),
+            },
+        ),
+        key(
+            "in_env_whole",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "env".into(),
+            },
+        ),
+        key(
+            "deep",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: format!("{}a", "a.".repeat(DEEP - 1)).into(),
             },
         ),
         key(
@@ -391,6 +418,78 @@ fn main() -> ExitCode {
     let (outcome, heard) = call("in_env", VALUE, "{\"env\":\"text\"}", &[], &[]);
     holds(refused_for(&outcome, RefusedFor::Header), "a nested JSON field under no object was not refused");
     holds(heard.is_empty(), "a nested JSON field under no object was sent");
+    // The field's value is replaced where it was, so the far side reads one, the key.
+    let (_, heard) = call("in_env", "plain", "{\"env\":{\"A\":\"1\",\"TOKEN\":\"x\"}}", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"env\":{\"A\":\"1\",\"TOKEN\":\"plain\"}}")),
+        "a key in a nested JSON field the body already names is not its one value",
+    );
+    let (_, heard) = call("in_json", "plain", "{\"secret\":\"x\",\"a\":1}", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"secret\":\"plain\",\"a\":1}")),
+        "a key in a JSON field the body already names is not its one value",
+    );
+    // A name written with an escape can't be compared, so it sends nothing rather than a second member of that name.
+    let (outcome, heard) = call("in_env", VALUE, "{\"\\u0065nv\":{}}", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming a member with an escape was not refused");
+    holds(heard.is_empty(), "a JSON body naming a member with an escape was sent");
+    // Nor after the member the key goes in, at any depth: one more of its name, or one with an escape, sends nothing.
+    for (door, body) in [
+        ("in_env", "{\"env\":{\"A\":\"1\"},\"\\u0065nv\":{}}"),
+        ("in_json", "{\"secret\":\"x\",\"secret\":\"y\"}"),
+        ("in_env", "{\"env\":{},\"env\":{}}"),
+        ("in_env", "{\"env\":{\"TOKEN\":\"x\",\"TOKEN\":\"y\"}}"),
+        ("in_env", "{\"env\":{\"TOKEN\":\"x\"},\"env\":{}}"),
+        ("deep", "{\"a\":{\"a\":{\"a\":{},\"a\":{}}}}"),
+        // A far side may match names without regard to case (Go's encoding/json does), so one that folds to the
+        // key's member reads as it.
+        ("in_json", "{\"SECRET\":\"c\"}"),
+        ("in_env", "{\"ENV\":{}}"),
+        ("in_json", "{\"\u{17f}ecret\":\"c\"}"),
+        ("in_json", "{\"secret\":\"x\",\"SECRET\":\"c\"}"),
+        ("in_env", "{\"env\":{\"TO\u{212a}EN\":\"c\"}}"),
+    ] {
+        let (outcome, heard) = call(door, VALUE, body, &[], &[]);
+        holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
+        holds(heard.is_empty(), "a JSON body naming the key's member twice was sent");
+    }
+    // A field named outside ASCII can't be folded as a case-ignoring far side (Go) folds it: its door sends nothing.
+    let (outcome, heard) = call("in_accented", VALUE, "{\"CL\u{c9}\":\"c\"}", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a key in a JSON field named outside ASCII was not refused");
+    holds(heard.is_empty(), "a key in a JSON field named outside ASCII was sent");
+    // A field one inside another is one place, in either order.
+    for keys in [[("in_env_whole", VALUE), ("in_env", VALUE)], [("in_env", VALUE), ("in_env_whole", VALUE)]] {
+        let (outcome, heard) = call_with(&keys, "{}", &[], &[]);
+        holds(
+            refused_for(&outcome, RefusedFor::KeysSharePlace),
+            "two keys whose JSON fields are one inside the other were not refused as one place",
+        );
+        holds(heard.is_empty(), "two keys whose JSON fields are one inside the other were sent");
+    }
+    // A field of any depth is placed: the door walks and writes it without a call per name.
+    let (outcome, heard) = call("deep", "plain", "{}", &[], &[]);
+    holds(answered(&outcome), "a key in a JSON field of 200,000 names was not answered");
+    holds(
+        heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
+        "a key in a JSON field of 200,000 names is not that deep",
+    );
+    // And walked: a body already holding all but its last name is read once, not once a name. A door that reads it
+    // once a name takes minutes here and one that reads each byte once takes milliseconds, so a door still walking
+    // after WALK_BOUND fails the check rather than hanging it.
+    let held = format!("{}{{}}{}", "{\"a\":".repeat(DEEP - 1), "}".repeat(DEEP - 1));
+    let (walked, walking) = std::sync::mpsc::channel();
+    std::thread::spawn(move || walked.send(call("deep", "plain", &held, &[], &[])));
+    let walked = walking.recv_timeout(WALK_BOUND);
+    holds(
+        walked.as_ref().is_ok_and(|(outcome, _)| answered(outcome)),
+        "a key in a JSON field of 200,000 names the body holds was not answered within the bound",
+    );
+    holds(
+        walked.is_ok_and(|(_, heard)| {
+            heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP))))
+        }),
+        "a key in a JSON field of 200,000 names the body holds is not in its innermost object",
+    );
 
     let (outcome, heard) = call("in_form", VALUE, "a=1", &[], &[]);
     holds(answered(&outcome), "a key in a form body was not answered");

@@ -12,7 +12,7 @@ index ce7a4be0d..3ae7de064 100644
          };
          let version = sealed.position();
 -        let data_key = self.data_key(key).await?;
-+        let data_key = KeyMaterial::from_bytes(self.drawn_key());
++        let data_key = KeyMaterial::from_bytes(self.drawn());
          let target = self.target(&object_named(key, version))?;
          let request = Request {
              method: Method::Put,

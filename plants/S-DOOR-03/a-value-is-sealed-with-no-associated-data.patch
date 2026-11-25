@@ -10,7 +10,7 @@ index ce7a4be0d..2207b6638 100644
 @@ -134,8 +134,7 @@ impl<W: KeyWrapper, D: Draws> Vault<W, D> {
              body: &[],
          };
-         let nonce = self.drawn_nonce();
+         let nonce = Nonce(self.drawn());
 -        let bound = bound_to(key, version);
 -        let sealing = (&data_key, &nonce, bound.as_slice());
 +        let sealing = (&data_key, &nonce, [].as_slice());
