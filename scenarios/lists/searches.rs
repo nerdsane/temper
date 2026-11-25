@@ -97,7 +97,7 @@ fn field(at: usize) -> String {
 
 /// The waits app with `FIELDS` indexed text fields on its wait, each empty when a wait opens, and a first move, `write`,
 /// that its person may make, which writes them all and leaves the wait settled.
-fn notes() -> Result<Loaded, String> {
+pub(crate) fn notes() -> Result<Loaded, String> {
     const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
     const ASKS: &str = "type Ask = NoAsks";
     const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;

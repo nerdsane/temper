@@ -53,7 +53,7 @@ mod checkpoints;
 mod converges;
 mod passes;
 mod restarts;
-mod searches;
+pub(crate) mod searches;
 mod sources;
 mod started_with;
 mod starting;
