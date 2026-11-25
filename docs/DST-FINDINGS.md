@@ -2752,3 +2752,33 @@ Each entry's row is in audit G.
   beside it, passes all of seeds 0-31; the plant fails on all of seeds 0-7 by the same line. `ASKS` is 200, since at 40
   seed 10's faults kept every proposal from a door (each ask ended as a fault did: the connection broke, the node
   stopped, the caller's node died), so the run said "nothing tested" there.
+
+## 292. The hooks door named an undeclared route by its path under the app, not by the request's own path
+
+- **Scenario:** `a_cluster_upgraded_from_the_release_before_serves_its_apps` (S-EVOLVE-04), seeds 0 to 2, at the merge
+  of main into the hooks door (bc3b74924b, verdicts refreshed at 2f0020a0dd): the unsigned delivery to the IR 17 hooked
+  app's `/hooks/bumped` was answered 404 `{"code":"undeclared_route","names":"POST /bumped"}` where IR 17 answered 404
+  `undeclared_route` naming `POST /tenants/<t>/apps/<a>/hooks/bumped`.
+- **Cause:** the door answered a path its app's bundle declares no route at with the route path it looked for, under
+  the app's `hooks/`, while the shell names an undeclared route by the method and the request's own path. A route read
+  from IR 17 is read as dropped, so the upgraded cluster's door had no route there and said so in words of its own.
+- **Wrong:** the door. An undeclared route is one answer wherever it is decided, so a caller learns nothing from it of
+  whether the hooks door or the shell turned it away, and a cluster upgraded in place answers as the release before.
+- **Fixed:** the delivery keeps the request's path (`Hooking::asked`), which the door's undeclared-route answer names.
+- **Gate:** box ncypu0mus44ip21lk0w4g, the red above on seeds 0, 1 and 2; the fix's seeds in the hooks-ring-5 gate.
+
+## 293. A caller's Idempotency-Key could collide with a hook's reserved key
+
+- **Scenario:** `a_delivery_moves_once_per_event` (S-DOOR-05, S-COMMIT-03), seeds 0 to 15 at 25859c541e (scenarios/hooks/RED.md): a verified delivery was answered 409 `key_conflict`, not recorded or replayed.
+- **Cause:** a caller's Idempotency-Key could collide with a key the hooks door reserves for a hook's move.
+- **Wrong:** the API. A key the door reserves belongs to the hook's move, never to a caller's request.
+- **Fixed:** `key_of` refuses a caller's key under the door's prefix (`HOOK_KEYS`), `400 reserved_idempotency_key`; the door's own key is not read from a request, so it is not refused.
+- **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.
+
+## 294. The hooks door's ignored answer was not JSON
+
+- **Scenario:** `a_delivery_no_move_takes_is_ignored` (S-DOOR-05), seeds 0 to 15 at 25859c541e (scenarios/hooks/RED.md): a delivery of an event no move takes was answered 200 `{"outcome":ignored,"route":opened}`.
+- **Cause:** the door wrote the answer's two values into the object raw, where every other answer quotes a text value (`quoted`).
+- **Wrong:** the door. A provider reads the outcome of what it delivered, and that answer could not be parsed.
+- **Fixed:** both values are quoted.
+- **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.

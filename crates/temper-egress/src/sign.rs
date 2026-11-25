@@ -5,7 +5,8 @@
 
 use std::time::Duration;
 
-use temper_ir::hash::{hmac_sha256, sha256};
+use ring::hmac::{HMAC_SHA256, Key, sign};
+use temper_ir::hash::{hex_of, sha256};
 use temper_ir::kinds::expr::CalendarPart;
 use temper_ir::values::Int;
 use temper_step::calendar::part_of;
@@ -60,9 +61,9 @@ impl StoreKeys {
         );
         let mut key = format!("AWS4{}", self.secret).into_bytes();
         for part in [day.as_str(), self.region.as_str(), "s3", "aws4_request"] {
-            key = hmac_sha256(&key, part.as_bytes()).0.to_vec();
+            key = sign(&Key::new(HMAC_SHA256, &key), part.as_bytes()).as_ref().to_vec();
         }
-        let signature = hmac_sha256(&key, to_sign.as_bytes()).hex();
+        let signature = hex_of(sign(&Key::new(HMAC_SHA256, &key), to_sign.as_bytes()).as_ref());
         let authorization = format!(
             "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={signature}",
             self.access

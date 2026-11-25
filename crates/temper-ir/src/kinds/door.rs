@@ -104,7 +104,8 @@ pub struct Route {
     pub path: Text,
     pub verifier: Verifier,
     /// What names one delivery, which the move's key holds, so a redelivery is the same move (S-COMMIT-03). None is
-    /// the digest of the body the verifier checked.
+    /// the digest of the body the verifier checked, so two deliveries of one body are one event whatever else differs,
+    /// a signed time included: a provider whose distinct events can share a body names its event id here.
     pub event_id: Option<Part>,
     /// In order: the first whose conditions all hold runs, and a delivery none matches moves nothing.
     pub moves: Vec<HookMove>,

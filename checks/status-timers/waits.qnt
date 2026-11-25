@@ -141,6 +141,48 @@ module waits {
       when: Always,
     },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Wait", fields: AllFields }), when: Always },
+    { decide: Permit, who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle"] }), when: Always },
+  ]
+  // Four inbound routes for scenarios/hooks, three of them one of each verifier: a delivery signed over its body that
+  // opens a wait once per event, one signed over its time and body that settles one, and one that carries a shared token
+  // and pokes one; and a fourth that carries a token under a key the platform never writes, so nothing it carries verifies.
+  pure val doors: List[DoorDecl] = [
+    KeyDoor({ name: "signing_key", place: InHeader("x-hub-signature-256") }),
+    KeyDoor({ name: "stamping_key", place: InHeader("x-stamp-signature") }),
+    KeyDoor({ name: "token_key", place: InHeader("x-hook-token") }),
+    KeyDoor({ name: "unwritten_key", place: InHeader("x-unwritten-token") }),
+    RouteDoor({
+      name: "opened",
+      path: "/opened",
+      verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }),
+      key: "signing_key",
+      event_id: Some(FromHeader("x-github-delivery")),
+      moves: [{ when: [{ part: FromHeader("x-github-event"), is: "opened" }], move: "open", id: FromBody("/wait/id"), inputs: [] }],
+    }),
+    RouteDoor({
+      name: "stamped",
+      path: "/stamped",
+      verifier: SignedBody({ digest: HmacSha1, prefix: "", signed_time: Some(FromHeader("x-signed-at")) }),
+      key: "stamping_key",
+      event_id: None,
+      moves: [{ when: [], move: "settle", id: FromBody("/id"), inputs: [] }],
+    }),
+    RouteDoor({
+      name: "poked",
+      path: "/poked",
+      verifier: SharedToken,
+      key: "token_key",
+      event_id: Some(FromBody("/event")),
+      moves: [{ when: [], move: "poke", id: FromBody("/id"), inputs: [] }],
+    }),
+    RouteDoor({
+      name: "unkeyed",
+      path: "/unkeyed",
+      verifier: SharedToken,
+      key: "unwritten_key",
+      event_id: Some(FromBody("/event")),
+      moves: [{ when: [], move: "poke", id: FromBody("/id"), inputs: [] }],
+    }),
   ]
   // temper:generated begin
   var now: Time
