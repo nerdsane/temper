@@ -185,3 +185,10 @@ scenario=lists_match_single_reads seed=76 commit=521eaa3bbd0c46b68be7cef5316d38f
 scenario=an_index_of_an_app_started_with_is_heard_with_no_pointer seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=a node started with t00000000000000000000000000000001-a00000000000000000000000000000001- and no pointer serves []
 
 scenario=a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=the board's adopting its app's pointer left the work asleep, its index's take-up kept
+
+## A word found in any text field (S-READ-02, task t-v2-search-across-fields, 24 November 2026)
+
+On the red commit `contains(*, 'Word')` and `contains((line0, line3, line6), 'Word')` are not in the filter's grammar,
+so each list is refused `bad_query_value` and the 17-comparison filter is refused for its form, not its length.
+
+TODO-box: scenario=a_word_is_found_in_any_text_field seed=<n> commit=<red sha> assertion=<text>, pasted from `temper-v2 dst` on a box.
