@@ -548,21 +548,23 @@ fn feeds_within<'a, T: Clone>(
 /// the app's actors as the store names their files, each with its newest file; asks the index, a page at a time, which
 /// of them it has not caught up with since their newest file; asks those, a batch at a time and each beside the others,
 /// for their records as they stand; and feeds each batch's answers with where their files stood, in feeds that fit in
-/// an ask ([`feeds_within`]), so the index asks again only an actor that has a newer file. What a pass has fed stays fed
-/// when its node ends. An actor whose ask failed, or whose rows were in a feed that did not get through, is asked again
-/// on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an actor by
-/// its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the index's
-/// wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on beside the
-/// pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as the last ends once the
-/// soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the next pass, which lists
-/// every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after the wait of up to 10 s
-/// for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's slowest ask, so an actor
-/// whose holder has come back, with no more than a batch due before it and the index taking feeds, is fed within 150 s
-/// of its own wait's end, the feeds of the batch then under way and its own, and the scan's feeds and asks of which
-/// actors are behind that take the pass's turn at the index between them, a page's ask each (a run of pages with none
-/// behind takes the turn page after page, so each such page adds an ask of up to 65 s); each further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
-/// 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed
-/// stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after this one's own batches end.
+/// an ask ([`feeds_within`]), so the index asks again only an actor that has a newer file. What a pass has fed stays
+/// fed when its node ends. An actor whose ask failed, or whose rows were in a feed that did not get through, is asked
+/// again on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an
+/// actor by its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the
+/// index's wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on
+/// beside the pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as
+/// the last ends once the soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the
+/// next pass, which lists every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after
+/// the wait of up to 10 s for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's
+/// slowest ask, so an actor whose holder has come back, with no more than a batch due before it and the index taking
+/// feeds, is fed within 150 s of its own wait's end, the feeds of the batch then under way and its own, and the scan's
+/// feeds and asks of which actors are behind that take the pass's turn at the index between them, a page's ask each (a
+/// run of pages with none behind takes the turn page after page, so each such page adds an ask of up to 65 s); each
+/// further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass
+/// (lists_match_single_reads seed 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their
+/// holders, and their rows stayed stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after
+/// this one's own batches end.
 ///
 /// Each round that listed any actor is told as a view (S-OBSERVE-01, DST-FINDINGS 258): how many it listed, how many of
 /// those the index was behind on and were asked for their rows, how many feeds it sent and got through, and how many
