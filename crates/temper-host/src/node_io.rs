@@ -44,6 +44,9 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
 /// by and its vault over the network, its store's listing, and a watcher of its module calls. The door and the vault
 /// are `temper_egress`'s, made by the node over its own network, so this crate reaches neither.
 pub trait OutsideIo: NodeIo {
+    /// Ends this many milliseconds from when it is first polled, on the node's clock, and, dropped before then, waits no
+    /// more: no thread of the node's sleeps on for a wait that nothing reads (`NodeSeam::after`).
+    fn after(&self, ms: u64) -> Going<()>;
     /// The node keeps this actor loaded, or stops doing so, by its engine's own pin.
     fn keep_loaded(&self, actor: &str, keep: bool);
     /// The scope the node's runtime holds this actor under, as the door (`mint_running`) reads the runtime's name for it:

@@ -115,7 +115,7 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
     }
 
     fn after(&self, wait: Milliseconds) -> Waiting<'_> {
-        self.io.beside(self.io.sleep(wait.0))
+        self.io.after(wait.0)
     }
 
     fn mono_ms(&self) -> u64 {
