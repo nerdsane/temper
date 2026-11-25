@@ -4,14 +4,15 @@
 # a call that may reach public addresses alone, and a key that goes out in its header and is checked against
 # what is kept. And its TLS against rustls's own server with certificates openssl made here: a certificate the
 # operator's authority signed, one no trusted authority signed, one for another name and one whose time has
-# ended, an authority file that is no certificate, a far side that answers TLS in plain HTTP, and a handshake
-# cut or left unanswered (decision 143, item 12). A scenario runs the client over the simulator's network, so
-# without this no check runs `OsNetwork`, nor the client's TLS on an OS socket.
+# ended, an authority file that is no certificate, the public roots a node is given by default
+# (deploy/roots/mozilla.pem), a far side that answers TLS in plain HTTP, and a handshake cut or left unanswered
+# (decision 143, item 12). A scenario runs the client over the simulator's network, so without this no check runs
+# `OsNetwork`, nor the client's TLS on an OS socket.
 # Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/real-socket", "crate:temper-egress", "crate:temper-io", "crate:temper-ir", ".cargo", "version:python3"]
+# reads = ["checks/real-socket", "deploy/roots", "crate:temper-egress", "crate:temper-io", "crate:temper-ir", ".cargo", "version:python3"]
 set -uo pipefail
 command -v openssl >/dev/null || { echo "real-socket: openssl is not here, so this can't run"; exit 2; }
 built="$(mktemp -d)" || exit 2

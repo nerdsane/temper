@@ -33,6 +33,9 @@ use temper_ir::values::{Name, Type};
 
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
+use guest_kits::expanded;
+
+mod guest_kits;
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The door's function and the stand-ins of f64's and
@@ -247,7 +250,9 @@ fn opaque_named(source: &str) -> Result<Vec<Opaque>, ModuleStepFailed> {
 /// calls (Sesh, decision 175), and none for a source that is refused or names none.
 pub fn trusted_lines(contract: &ModuleContract, source: &str) -> Vec<String> {
     let module = contract.name.as_str();
-    let named = opaque_named(source).unwrap_or_default();
+    let named = expanded(source)
+        .and_then(|source| opaque_named(&source))
+        .unwrap_or_default();
     named
         .iter()
         .map(|one| {
@@ -1126,7 +1131,8 @@ pub fn proof_file_given(
     source: &str,
     given: &[StandIn],
 ) -> Result<String, ModuleStepFailed> {
-    let named = opaque_named(source)?;
+    let source = expanded(source)?;
+    let named = opaque_named(&source)?;
     let interface = Interface::of(contract)?;
     let door = if interface.calls { DOOR_PRELUDE } else { "" };
     Ok(format!(
@@ -1134,7 +1140,7 @@ pub fn proof_file_given(
         interface.rust_types()?,
         proof_text(&named),
         stand_ins_text(given),
-        module_source_text(source),
+        module_source_text(&source),
         the_obligation(contract)?,
     ))
 }
@@ -1142,7 +1148,8 @@ pub fn proof_file_given(
 /// What rustc reads of this module: the generated glue around the same source. The functions of f64's and f32's it calls
 /// are core's and the standard library's own, which rustc builds as it builds any.
 pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
-    if let Some(why) = module_source_refusal(source) {
+    let source = expanded(source)?;
+    if let Some(why) = module_source_refusal(&source) {
         return Err(why);
     }
     let interface = Interface::of(contract)?;
@@ -1150,7 +1157,7 @@ pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, Mod
     Ok(format!(
         "{BUILD_RUNTIME}verus! {{\n{}{}}}\n{}{door}{}",
         interface.rust_types()?,
-        module_source_text(source),
+        module_source_text(&source),
         interface.crossings()?,
         interface.export()?,
     ))
