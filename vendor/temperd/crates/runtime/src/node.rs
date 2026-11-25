@@ -33,7 +33,7 @@ use temperd_execution::FailureKind;
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
 /// send goes with, defined beside that send in `temperd_messaging::retry`, so there is one of each.
 pub use temperd_messaging::retry::{ASK_WITHIN_MS, HEAR_ITS_END_MS};
-/// How long a thread that holds a wait's steps waits before it looks again.
+/// How long at most a thread that holds a wait's steps waits before it looks again, if nothing it waits on wakes it.
 const TURN_AGAIN_MS: u64 = 200;
 
 /// All a node is started on.
@@ -781,13 +781,25 @@ where
     })
 }
 
-/// This work to its end, on this thread, whose steps hold it: what a thread of its own runs.
+/// Wakes the thread `run_here` holds parked.
+struct Unpark(std::thread::Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// This work to its end, on this thread, whose steps hold it: what a thread of its own runs. Between looks the thread
+/// is parked until what the work waits on wakes it, as `on_a_thread` does when its work lands, or `TURN_AGAIN_MS` at
+/// most, for a step that wakes nothing. A wake that comes before the park leaves its token, so the park ends at once.
 pub fn run_here<T>(mut work: Pin<Box<dyn Future<Output = T> + Send>>) -> T {
-    let mut turn = Context::from_waker(Waker::noop());
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut turn = Context::from_waker(&waker);
     loop {
         if let Poll::Ready(done) = work.as_mut().poll(&mut turn) {
             return done;
         }
-        std::thread::sleep(Duration::from_millis(TURN_AGAIN_MS));
+        std::thread::park_timeout(Duration::from_millis(TURN_AGAIN_MS));
     }
 }

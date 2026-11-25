@@ -1,0 +1,19 @@
+check: 44-key-places
+line: a key in a JSON field named outside ASCII was not refused
+by: plants-run-tokens
+why: S-DOOR-10 (v2-run-tokens review): the door no longer refuses a JSON field named outside ASCII. Its case folding is Go's only for ASCII letters, so a body naming CLÉ beside the key's clé is not seen as the key's member, though a far side that folds case beyond ASCII reads it as one, and the call goes out with the caller's value beside the key.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index 8f60d54f57..83da4baab1 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -123,9 +123,6 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
+ /// leave the far side to choose which it reads, so such a body sends nothing. So does a field named outside ASCII:
+ /// [`folded`] reads names as a far side that ignores case does only for ASCII letters.
+ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+-    if !field.is_ascii() {
+-        return None;
+-    }
+     let path: Vec<&str> = field.split('.').collect();
+     let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+         return Some(nested(&path, plain).into_bytes());

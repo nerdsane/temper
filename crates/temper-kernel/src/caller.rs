@@ -22,16 +22,14 @@ use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::mem::size_of;
 
 use temper_ir::encoding::write_u64;
-use temper_ir::kinds::policy::{Decision, Policy, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::scope::{AppId, TenantId};
 use temper_ir::values::{Int, Name, OpaqueId, Value};
 
-use crate::commit::{MoveRequest, PlatformPosition, platform_principal};
-use crate::keys::{bytes_of_hex, hex_of};
+use crate::commit::{PlatformPosition, platform_principal};
+use crate::keys::hex_of;
 use crate::log::{put_bytes, put_text};
 use crate::platform::{
     CLUSTER_LOG, IssuerAudience, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, a_position, app_in,
@@ -39,7 +37,7 @@ use crate::platform::{
 };
 use crate::presentation::{Presented, presented_in};
 use crate::scope::{ClusterScope, ScopeHandle, Scoped, ScopedMap, TenantScope, mint_claimed_tenant, mint_cluster};
-use crate::seal::{KeyMaterial, Nonce, NonceBytes, keyed_digest, open, seal};
+use crate::seal::{KeyMaterial, Nonce, keyed_digest, seal};
 
 const AUTHORIZATION: &str = "authorization";
 const TENANT_HEADER: &str = "x-tenant-id";
@@ -456,38 +454,6 @@ fn asking(log: &str, body: Option<Vec<u8>>, reading: Reading, stage: Stage) -> V
     })
 }
 
-/// Whether a served policy holds a permit for this kind of caller on this action. No kind holds one by being
-/// that kind, the platform included (S-AUTH-03), so a statement says so or nothing does. A statement by group,
-/// role or owner is read when the move is, from the grants of whoever this is. The platform holds no grant.
-fn holds_permit(served: &Policy, caller: &Principal, (set, action): (&Name, &Name)) -> bool {
-    let kind = caller.kind();
-    served.statements.iter().any(|statement| {
-        let covers_kind = match &statement.who {
-            Who::Caller(named) => *named == kind,
-            Who::AgentOfKind(named) => caller.agent_kind() == Some(named),
-            Who::ImportedApp(_) => kind == CallerKind::App,
-            Who::Group(_) | Who::Role(_) | Who::Owners => !matches!(kind, CallerKind::Platform | CallerKind::App),
-        };
-        let covers_action = match &statement.what {
-            What::Moves { record, actions } => record.0 == *set && actions.iter().any(|named| named.0 == *action),
-            What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => false,
-        };
-        statement.decision == Decision::Permit && covers_kind && covers_action
-    })
-}
-
-/// A move as the request gave it, before the door says who runs it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AskedMove {
-    /// The record type whose action it asks (S-IR-05).
-    pub set: Name,
-    pub action: Name,
-    pub record: OpaqueId,
-    pub input: Vec<(String, Value)>,
-    pub key: String,
-    pub trace_context: Vec<u8>,
-}
-
 /// The door a request's caller comes through, on one node, under the cluster's root key from configuration.
 pub struct CallerDoor {
     root: KeyMaterial,
@@ -854,20 +820,6 @@ impl CallerDoor {
         })
     }
 
-    /// The subject an identity record holds, as the record's `sealed_subject` writes it, opened under the key of the
-    /// person it says it is for (S-AUTH-01). What was sealed under anyone else's key opens to nothing.
-    #[must_use]
-    pub fn subject_in(&self, tenant: TenantId, person: &OpaqueId, sealed: &str) -> Option<Vec<u8>> {
-        let held = bytes_of_hex(sealed)?;
-        let (nonce, sealed) = held.split_first_chunk::<{ size_of::<NonceBytes>() }>()?;
-        open(
-            &self.user_key_of(tenant, person)?,
-            &Nonce(*nonce),
-            person.to_string().as_bytes(),
-            sealed,
-        )
-    }
-
     /// What to ask this caller's tenant's log of another person, by the subject the issuer that verified this caller
     /// knows them by, on the way to their id (S-AUTH-01): where the count of their erasures is held. A site knows its
     /// people by subject, and the door alone can turn one into an id.
@@ -908,33 +860,5 @@ impl CallerDoor {
         };
         let erasures = field_in(fact, field::ERASURES).and_then(|count| a_position(count).ok());
         self.id_of_person(tenant, (issuer, subject.as_bytes()), erasures.unwrap_or(0))
-    }
-
-    /// The move a verified caller's request makes: who it runs as comes from the verification alone, never from
-    /// what arrived or what the move's input says, and the served policy must hold a permit for its kind.
-    pub fn move_from(
-        &self,
-        caller: &VerifiedCaller,
-        arrival: &Arrival,
-        asked: AskedMove,
-        served: &Policy,
-    ) -> Result<MoveRequest, CallerRefusal> {
-        if TenantsNamed::of(arrival).name_another_than(caller.acts_in) {
-            return Err(CallerRefusal::NamesAnotherTenant);
-        }
-        if !holds_permit(served, &caller.principal, (&asked.set, &asked.action)) {
-            return Err(CallerRefusal::NoPermitForKind);
-        }
-        Ok(MoveRequest {
-            set: asked.set,
-            action: asked.action,
-            record: asked.record,
-            input: asked.input,
-            principal: caller.principal.clone(),
-            key: asked.key,
-            trace_context: asked.trace_context,
-            platform_positions: caller.read.clone(),
-            stored_bytes: None,
-        })
     }
 }

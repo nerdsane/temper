@@ -1,0 +1,18 @@
+check: a_word_is_found_in_any_text_field
+line: never caught up with the single reads
+why: S-READ-02: a search across fields holds when any field it reads holds the text; here the index tests only the first field a search names, so a list of contains(*, 'Word') leaves out every wait whose word is in a later field, which a single read finds, and the lists never match the single reads.
+by: v2-wake
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index ebde7a0b13..08611e77ac 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -696,7 +696,7 @@ impl Filter {
+                 fields: searched,
+                 text,
+                 how,
+-            } => searched.iter().any(|field| match field_value(id, fields, field) {
++            } => searched.iter().take(1).any(|field| match field_value(id, fields, field) {
+                 Some(Value::Text(held)) => match how {
+                     Searched::Contains => held.holds_folded(text),
+                     Searched::StartsWith => held.starts_folded(text),

@@ -303,7 +303,8 @@ impl EgressDoor {
 }
 
 /// Whether two keys' places are one: the same header, which a basic password's is too (`authorization`), or one body,
-/// which holds one form, so a JSON field and a form field are one place, as two fields of one name are.
+/// which holds one form, so a JSON field and a form field are one place, as two fields of one name are, and as two JSON
+/// fields are when one is inside the other (`env` and `env.TOKEN`), whose order would decide what is sent.
 fn one_place(one: &KeyPlace, other: &KeyPlace) -> bool {
     let header = |place: &KeyPlace| match place {
         KeyPlace::HeaderOf { header, .. } => Some(header.as_str().to_ascii_lowercase()),
@@ -313,16 +314,19 @@ fn one_place(one: &KeyPlace, other: &KeyPlace) -> bool {
         | KeyPlace::Header(_)
         | KeyPlace::QueryParameter(_) => None,
     };
+    let under = |long: &str, short: &str| long.strip_prefix(short).is_some_and(|rest| rest.starts_with('.'));
     match (one, other) {
-        (KeyPlace::JsonFieldOf { field: a, .. }, KeyPlace::JsonFieldOf { field: b, .. })
-        | (KeyPlace::FormFieldOf { field: a, .. }, KeyPlace::FormFieldOf { field: b, .. }) => a == b,
+        (KeyPlace::JsonFieldOf { field: a, .. }, KeyPlace::JsonFieldOf { field: b, .. }) => {
+            a == b || under(a.as_str(), b.as_str()) || under(b.as_str(), a.as_str())
+        }
+        (KeyPlace::FormFieldOf { field: a, .. }, KeyPlace::FormFieldOf { field: b, .. }) => a == b,
         (KeyPlace::JsonFieldOf { .. }, KeyPlace::FormFieldOf { .. })
         | (KeyPlace::FormFieldOf { .. }, KeyPlace::JsonFieldOf { .. }) => true,
         _ => header(one).is_some_and(|name| header(other).as_ref() == Some(&name)),
     }
 }
 
-fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
     Outcome::Refused(Refused { hop, cause })
 }
 

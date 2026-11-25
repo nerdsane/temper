@@ -208,7 +208,14 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/issuers/mod.rs", "agent_kinds_follow_the_binding"),
                                                 # Each committed move told once as a typed view (S-DOOR-09, task
                                                 # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
-                                                ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views")},
+                                                ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
+                                                # A search across a record's text fields (task
+                                                # t-v2-search-across-fields, 24 November).
+                                                ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
+                                                # A search of every field reads only text fields (task
+                                                # t-v2-search-across-fields, 25 November).
+                                                ("scenarios/lists/text_only.rs",
+                                                 "a_search_of_every_field_reads_only_text_fields")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

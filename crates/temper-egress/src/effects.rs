@@ -26,7 +26,7 @@ use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorHeard, DoorRequest};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome, Refused, RefusedFor};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, refused};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -66,8 +66,7 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
 /// 5xx is not known, and any other is a typed failure.
 fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
     match status {
-        429 => AttemptHeard::Transient,
-        503 => AttemptHeard::Transient,
+        429 | 503 => AttemptHeard::Transient,
         _ => match status / 100 {
             2 => AttemptHeard::Answered(body),
             5 => AttemptHeard::Unknown,
@@ -227,18 +226,12 @@ impl DoorCall {
             .enumerate()
             .any(|(at, (handle, _))| self.keys_asked.iter().take(at).any(|(earlier, _)| earlier == handle));
         if twice {
-            return Outcome::Refused(Refused {
-                hop: 0,
-                cause: RefusedFor::KeysSharePlace,
-            });
+            return refused(0, RefusedFor::KeysSharePlace);
         }
         let handed: Option<Vec<&Secret>> = self.keys_asked.iter().map(|(_, secret)| secret.as_ref()).collect();
         match handed {
             Some(keys) => door.call_with_keys(&descriptor, &keys).await,
-            None => Outcome::Refused(Refused {
-                hop: 0,
-                cause: RefusedFor::NoKey,
-            }),
+            None => refused(0, RefusedFor::NoKey),
         }
     }
 }
