@@ -5,7 +5,7 @@ import hashlib
 from pathlib import Path
 
 MARKER = b"// temper-guest-kit-sha256: "
-GUEST_KITS = Path(__file__).resolve().parents[2] / "crates/temper-admission/src/guest_kits.rs"
+GUEST_KITS = Path(__file__).resolve().parents[2] / "crates/temper-admission/src/modules/guest_kits.rs"
 KIT_OPENS = b'const JSON_CALENDAR_V1: &str = r#"'
 KIT_CLOSES = b'"#;\n'
 
