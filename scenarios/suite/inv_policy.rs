@@ -4,11 +4,12 @@
 //! `inv_door` asks the one door again, so it can't see a door that is itself wrong, nor a kernel that asks the door
 //! about something other than the move itself (plants/S-AUTH-04). This file evaluates no policy: no Cedar, no
 //! statement, no condition. Each fixture bundle the storm loads has a table here. A row reads `(kind of caller, the
-//! roles it holds, actions, record type, the state the record is in) -> permit or refuse`, and cites the statement of
-//! that bundle's text it comes from, or that no statement names that caller, so the default deny decides
-//! (S-POLICY-01). A row is data its author read off the text, not a rule the suite works out. The counter's and the
-//! relay's rows hold whatever the caller's roles and from every state, since no statement of theirs has a condition or
-//! names a role. The ledger's turn on both: post on the clerk role a grant gives, amend on the entry being a draft.
+//! roles it holds or the agent's kind, actions, record type, the state the record is in) -> permit or refuse`, and
+//! cites the statement of that bundle's text it comes from, or that no statement names that caller, so the default
+//! deny decides (S-POLICY-01). A row is data its author read off the text, not a rule the suite works out. The
+//! counter's and the relay's rows hold whatever the caller's roles and from every state, since no statement of theirs
+//! has a condition or names a role. The ledger's turn on both: post on the clerk role a grant gives, amend on the entry
+//! being a draft.
 //!
 //! What a row turns on is read from what an observer sees:
 //! - The caller's roles, from what the client saw, never from a log: at most every role a grant the client asked for
@@ -19,6 +20,12 @@
 //!   node in time is S-POLICY-04's, which inv_grants holds for the moves its client heard. An agent acting for a
 //!   person holds that person's grants and none by its own id (S-AUTH-08, S-POLICY-03, decision 134), so its roles are
 //!   read from the grants the client asked for naming that person.
+//! - An agent's kind, from the principal its commit stores or its request carries: the kernel sets it from a verified
+//!   claim only while the issuer's binding lists that kind, and no agent has one otherwise (S-AUTH-08). Unlike a role,
+//!   it is exact: a principal carries one kind or none. A row naming a kind holds as `Who::AgentOfKind` does, closed:
+//!   its permit only for an agent known to be of that kind, its refusal for every other agent, one with no kind
+//!   included. Whether the kernel read the claim against the binding's list as it was then is not this file's to
+//!   judge: scenarios/issuers' agent_kinds_follow_the_binding holds that, by what the agent is told.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
 //!   as the last look before its ask saw it to the log as served now, and it is judged under each.
@@ -77,6 +84,10 @@
 //! - A refusal a client heard is judged under the states its record stood in from the last look before its ask: a
 //!   tail a node lost after that look, unacknowledged, can leave the state it was decided on out of them.
 //! - Nothing yet asks a floor of how much a run judged.
+//! - The kinds counter's rows, the only ones that turn on an agent's kind, judge nothing yet: the one run that installs
+//!   it, agent_kinds_follow_the_binding, commits nothing there and only asks `POST /api/authorize`, an ask about a move
+//!   that changes nothing, which no table judges. Its table keeps that run from breaking on an app no table holds; a
+//!   row of it is held to the kernel only once a run moves a kinds counter.
 //! - A commit that a node's log held only between two reads of that log, gone at the next, is never read: while the run
 //!   goes on a look reads, after each transition, each log a commit or a restore of it changed or may have (decision
 //!   208: `Seen::shown`, `unread::Changed`), so only a change with neither, or a transition that both wrote a commit
@@ -128,14 +139,20 @@ enum FromState {
     Status(&'static str),
 }
 
-/// The roles a row holds for, read off its statement's `who`. A caller holds a role by a grant in force that names it,
-/// and an agent acting for a person by that person's (Sesh, decision 134; S-POLICY-03).
+/// What beyond its kind of caller a row holds for, read off its statement's `who`: a role, or an agent's kind. A caller
+/// holds a role by a grant in force that names it, and an agent acting for a person by that person's (Sesh, decision
+/// 134; S-POLICY-03). An agent is of a kind only by its verified principal (S-AUTH-08).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holding {
-    /// Whatever roles the caller holds: its statement names a kind of caller, or no statement names it.
+    /// Whatever roles the caller holds and whatever its kind: its statement names a kind of caller, or no statement
+    /// names it.
     Any,
     Holds(&'static str),
     Lacks(&'static str),
+    /// An agent known to be of this kind (`Who::AgentOfKind`'s permit).
+    OfKind(&'static str),
+    /// Any caller not known to be an agent of this kind: of another kind, or of none.
+    NotOfKind(&'static str),
 }
 
 /// One row of a bundle's table: what its policy says of moves of these actions of this record type, by this kind of
@@ -160,11 +177,12 @@ struct Passes {
     on_condition: bool,
 }
 
-/// A permit's `who`, by a kind of caller or by a role.
+/// A permit's `who`, by a kind of caller, by a role or by an agent's kind.
 #[derive(Clone, Copy, Debug)]
 enum PassBy {
     Kind(CallerKind),
     Role(&'static str),
+    AgentOfKind(&'static str),
 }
 
 /// One fixture bundle: how the storm loads it, its table, who each of its permits lets through, and each of its guards'
@@ -186,13 +204,20 @@ enum State {
 }
 
 impl Holding {
-    /// Whether a caller holding these roles is one this row holds for.
-    fn holds_for(self, roles: &BTreeSet<String>) -> bool {
+    /// Whether a caller holding these roles, an agent of this kind if any, is one this row holds for.
+    fn holds_for(self, roles: &BTreeSet<String>, kind: Option<&Name>) -> bool {
         match self {
             Self::Any => true,
             Self::Holds(role) => roles.contains(role),
             Self::Lacks(role) => !roles.contains(role),
+            Self::OfKind(named) => kind.is_some_and(|kind| kind.as_str() == named),
+            Self::NotOfKind(named) => !kind.is_some_and(|kind| kind.as_str() == named),
         }
+    }
+
+    /// Whether this row turns on the caller's roles, which only grants give.
+    fn reads_roles(self) -> bool {
+        matches!(self, Self::Holds(_) | Self::Lacks(_))
     }
 }
 
@@ -213,6 +238,7 @@ const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str =
     "no statement permits the platform a move of the app's records (S-POLICY-01's default deny, S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
+const NO_HOOK: &str = "no statement permits a route this move (S-POLICY-01's default deny)";
 
 /// The counter's moves.
 const COUNTER_MOVES: &[&str] = &["start", "bump", "stop"];
@@ -1106,6 +1132,12 @@ const WAIT_MOVES: &[&str] = &["open", "poke", "settle", "reopen", "close", "laps
 /// The waits' one statement of moves, in `checks/status-timers/waits.qnt`'s module `waits` (its other is of reads).
 const WAITS_STATEMENT: &str =
     "waits' first statement: Permit CallerPerson MovesOf Wait [open, poke, settle, reopen, close, lapse] when Always";
+/// The moves the waits' inbound routes make (S-DOOR-05), and the waits' statement that lets their routes make them.
+const WAIT_HOOK_MOVES: &[&str] = &["open", "poke", "settle"];
+const WAITS_HOOK_STATEMENT: &str =
+    "waits' third statement: Permit CallerHook MovesOf Wait [open, poke, settle] when Always";
+/// The waits' moves no route makes.
+const WAIT_UNHOOKED_MOVES: &[&str] = &["reopen", "close", "lapse"];
 
 /// The waits (`scenarios/suite/apps/waits.qnt`, checks/status-timers/waits.qnt's authored text).
 const WAITS: Table = Table {
@@ -1157,12 +1189,37 @@ const WAITS: Table = Table {
             says: Says::Refuse,
             because: NO_ONE,
         },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
     ],
-    passes: &[Passes {
-        actions: WAIT_MOVES,
-        by: PassBy::Kind(CallerKind::Person),
-        on_condition: false,
-    }],
+    passes: &[
+        Passes {
+            actions: WAIT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: WAIT_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
@@ -1285,9 +1342,222 @@ const FILER: Table = Table {
     guards: &[],
 };
 
+/// The kinds counter (scenarios/issuers' agent_kinds_follow_the_binding): the guarded counter with its agent kinds
+/// declared, `finder` and `fixer`, and a statement after its stopper's that permits its start to an agent of the kind
+/// `fixer`. Its loader makes the same bundle that scenario installs, by the same edit of the guarded counter's text: a
+/// bundle the edit no longer makes is one no table here holds, which breaks the run rather than passing unjudged.
+const KINDS_GUARDED: &str = include_str!("apps/guarded.qnt");
+const KINDS_ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
+const KINDS_STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
+const KINDS_DECLARED: &str = r#"
+  pure val agent_kinds: List[str] = ["finder", "fixer"]"#;
+const KINDS_FIXER_STARTS: &str = r#"
+    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },"#;
+
+fn kinds_counter() -> Result<Loaded, String> {
+    apps::edited(("guarded.qnt", KINDS_GUARDED, &apps::guarded()?), |text| {
+        (text.contains(KINDS_ROLES) && text.contains(KINDS_STOPPER)).then(|| {
+            text.replacen(KINDS_ROLES, &format!("{KINDS_ROLES}{KINDS_DECLARED}"), 1)
+                .replacen(KINDS_STOPPER, &format!("{KINDS_STOPPER}{KINDS_FIXER_STARTS}"), 1)
+        })
+    })
+}
+
+/// The kinds counter's start, which its third statement permits an agent by its kind, and its bump, which no statement
+/// permits an agent.
+const KINDS_BUMP: &[&str] = &["bump"];
+const KINDS_START: &[&str] = &["start"];
+/// Its third statement of moves, the one the edit adds, and what its default deny leaves an agent of no such kind.
+const KINDS_FIXER_STATEMENT: &str =
+    "the kinds counter's third statement: Permit CallerAgentOfKind(fixer) MovesOf Counter [start] when Always";
+const KINDS_NOT_FIXER: &str = "no statement permits start to an agent but one known to be of the kind fixer \
+                               (S-POLICY-01's default deny, S-AUTH-08)";
+
+/// The kinds counter's table: the guarded counter's, but an agent's start, which turns on the agent's kind.
+const KINDS: Table = Table {
+    name: "kinds",
+    loaded: kinds_counter,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::OfKind("fixer"),
+            actions: KINDS_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: KINDS_FIXER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::NotOfKind("fixer"),
+            actions: KINDS_START,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: KINDS_NOT_FIXER,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: KINDS_BUMP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: GUARDED_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Holds("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: GUARDED_STOP_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Lacks("stopper"),
+            actions: GUARDED_STOP,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: GUARDED_STOP_LACKS,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: GUARDED_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: KINDS_START,
+            by: PassBy::AgentOfKind("fixer"),
+            on_condition: false,
+        },
+        Passes {
+            actions: &["stop"],
+            by: PassBy::Role("stopper"),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 10] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED,
+const TABLES: [&Table; 11] = [
+    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS,
 ];
 
 /// A table, with the bundle the storm loads it as.
@@ -1306,11 +1576,12 @@ impl Table {
         self.rows.iter().filter(named).collect()
     }
 
-    /// Whether any of those rows turns on the caller's roles, and whether any turns on the record's state.
+    /// Whether any of those rows turns on the caller's roles, and whether any turns on the record's state. A row that
+    /// turns on an agent's kind needs neither: the principal carries it.
     fn turns_on(&self, who: CallerKind, record: &str, action: &str) -> (bool, bool) {
         let rows = self.rows_for(who, record, action);
         (
-            rows.iter().any(|row| row.holding != Holding::Any),
+            rows.iter().any(|row| row.holding.reads_roles()),
             rows.iter().any(|row| row.from != FromState::Any),
         )
     }
@@ -1319,20 +1590,22 @@ impl Table {
     /// it. `Err` where no row names the case, or two that do disagree, so the table is not complete.
     fn says(
         &self,
-        (who, roles): (CallerKind, &BTreeSet<String>),
+        (caller, roles): (&Principal, &BTreeSet<String>),
         (record, action): (&str, &str),
         state: &State,
     ) -> Result<&Row, String> {
+        let who = caller.kind();
         let rows = self.rows_for(who, record, action);
         let rows: Vec<&Row> = rows
             .into_iter()
-            .filter(|row| row.holding.holds_for(roles) && row.from.holds_for(state))
+            .filter(|row| row.holding.holds_for(roles, caller.agent_kind()) && row.from.holds_for(state))
             .collect();
         let Some(first) = rows.first() else {
             return Err(format!(
-                "the {} table holds no row for {who:?}'s {action} of a {record} holding {roles:?} from {state:?}, so \
-                 it is not complete",
-                self.name
+                "the {} table holds no row for {who:?}'s {action} of a {record} holding {roles:?}, of the agent kind \
+                 {:?}, from {state:?}, so it is not complete",
+                self.name,
+                caller.agent_kind()
             ));
         };
         if rows.iter().any(|row| row.says != first.says) {
@@ -1349,14 +1622,15 @@ impl Table {
     /// was decided: each verdict, with a row that says it.
     fn verdicts(
         &self,
-        who: CallerKind,
+        caller: &Principal,
         (record, action): (&str, &str),
         (roles, states): (&[BTreeSet<String>], &[State]),
     ) -> Result<BTreeMap<Says, &Row>, String> {
+        let who = caller.kind();
         let mut said = BTreeMap::new();
         for held in roles {
             for state in states {
-                let row = self.says((who, held), (record, action), state)?;
+                let row = self.says((caller, held), (record, action), state)?;
                 said.entry(row.says).or_insert(row);
             }
         }
@@ -1377,6 +1651,9 @@ impl Table {
                 PassBy::Role(role) => Who::Role(RoleRef(
                     Name::parse(role).map_err(|why| format!("no role {role}: {why:?}"))?,
                 )),
+                PassBy::AgentOfKind(kind) => {
+                    Who::AgentOfKind(Name::parse(kind).map_err(|why| format!("no agent kind {kind}: {why:?}"))?)
+                }
             };
             who.push(LetThrough {
                 who: by,
@@ -1782,7 +2059,7 @@ fn judge_commit(
             };
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
-            let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            let said = table.verdicts(principal, (&record, action), (&held, &states))?;
             *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Refuse), said.get(&Says::Permit)) {
                 return Err(Unjudged::Broken(format!(
@@ -1823,7 +2100,7 @@ fn judge_commit(
             };
             let held = roles(&record)?;
             let states = states_of_type(&bundle.app, &record, stood)?;
-            let said = table.verdicts(who, (&record, action), (&held, &states))?;
+            let said = table.verdicts(principal, (&record, action), (&held, &states))?;
             *asked = asked.saturating_add(1);
             if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                 return Err(Unjudged::Broken(format!(
@@ -1841,7 +2118,7 @@ fn judge_commit(
                 let held = roles(record)?;
                 let found = stood.get(&(written.record.clone(), written.id.clone()));
                 let states = [state_of(&bundle.app, &written.record, found)?];
-                let said = table.verdicts(who, (record, action), (&held, &states))?;
+                let said = table.verdicts(principal, (record, action), (&held, &states))?;
                 *asked = asked.saturating_add(1);
                 if let (false, Some(row)) = (said.contains_key(&Says::Permit), said.get(&Says::Refuse)) {
                     return Err(Unjudged::Broken(format!(
@@ -2061,7 +2338,7 @@ fn judge_heard(
     } else {
         vec![State::Absent]
     };
-    let said = table.verdicts(who, (&record, action), (&held, &states))?;
+    let said = table.verdicts(&request.principal, (&record, action), (&held, &states))?;
     *asked = asked.saturating_add(1);
     let (permits, refuses) = (said.get(&Says::Permit), said.get(&Says::Refuse));
     let told = heard_refusal(CallEnded::Replied(reply));

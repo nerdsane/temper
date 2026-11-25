@@ -243,7 +243,7 @@ pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>)
 
 /// A pass's feed: each actor it asked, where its files stood when it was listed, and its answer to [`rows_ask`] as it
 /// came, in one request of the index actor. An answer that is neither an actor's rows nor its word that its log holds
-/// nothing is left out, so an ask that failed is asked again by the next pass.
+/// nothing is left out; an ask that failed is asked again by the pass, on the feed's rule (`temper_host::node_task`).
 #[must_use]
 pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> {
     let taken: Vec<&(String, StoredAt, Vec<u8>)> = answers
