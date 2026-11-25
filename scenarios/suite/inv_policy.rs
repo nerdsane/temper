@@ -238,6 +238,7 @@ const NO_APP: &str = "no statement names an app (S-POLICY-01's default deny)";
 const NO_PLATFORM: &str =
     "no statement permits the platform a move of the app's records (S-POLICY-01's default deny, S-AUTH-04)";
 const NO_ONE: &str = "no statement names an anonymous caller (S-POLICY-01's default deny)";
+const NO_HOOK: &str = "no statement permits a route this move (S-POLICY-01's default deny)";
 
 /// The counter's moves.
 const COUNTER_MOVES: &[&str] = &["start", "bump", "stop"];
@@ -1131,6 +1132,12 @@ const WAIT_MOVES: &[&str] = &["open", "poke", "settle", "reopen", "close", "laps
 /// The waits' one statement of moves, in `checks/status-timers/waits.qnt`'s module `waits` (its other is of reads).
 const WAITS_STATEMENT: &str =
     "waits' first statement: Permit CallerPerson MovesOf Wait [open, poke, settle, reopen, close, lapse] when Always";
+/// The moves the waits' inbound routes make (S-DOOR-05), and the waits' statement that lets their routes make them.
+const WAIT_HOOK_MOVES: &[&str] = &["open", "poke", "settle"];
+const WAITS_HOOK_STATEMENT: &str =
+    "waits' third statement: Permit CallerHook MovesOf Wait [open, poke, settle] when Always";
+/// The waits' moves no route makes.
+const WAIT_UNHOOKED_MOVES: &[&str] = &["reopen", "close", "lapse"];
 
 /// The waits (`scenarios/suite/apps/waits.qnt`, checks/status-timers/waits.qnt's authored text).
 const WAITS: Table = Table {
@@ -1182,12 +1189,37 @@ const WAITS: Table = Table {
             says: Says::Refuse,
             because: NO_ONE,
         },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
     ],
-    passes: &[Passes {
-        actions: WAIT_MOVES,
-        by: PassBy::Kind(CallerKind::Person),
-        on_condition: false,
-    }],
+    passes: &[
+        Passes {
+            actions: WAIT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: WAIT_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 

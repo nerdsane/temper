@@ -28,7 +28,8 @@ use std::rc::Rc;
 
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{
-    Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, Route, StatusHeard, StatusMoved, newly_served, route_of,
+    Admitting, Api, ApiAnswer, ApiRequest, HookCheck, NodeHeard, Route, StatusHeard, StatusMoved, newly_served,
+    route_of,
 };
 use temper_host::grants::heard_within_the_window;
 use temper_host::pointers::wanted_by_a_wait;
@@ -195,7 +196,7 @@ impl Front {
         }
         self.hand_over_takes(judge);
         let before = sim.world().transition();
-        sim.run_for(1, judge)?;
+        sim.a_fronts_turn(judge)?;
         let world = sim.world();
         let moved = world.transition() != before;
         judge.settle(&mut self.book.borrow_mut());
@@ -439,7 +440,9 @@ impl Front {
         let mut moved = false;
         loop {
             if let Some(shell) = calling.shell.as_mut() {
-                let Poll::Ready(answer) = shell.as_mut().poll(&mut context) else {
+                // What the shell begins in the run's outside world is the front's, and waits for the front's turns.
+                let polled = world.as_the_front(|| shell.as_mut().poll(&mut context));
+                let Poll::Ready(answer) = polled else {
                     // A held status wait whose node's life ended ends with it, and its caller hears nothing, as a
                     // dropped connection tells it nothing.
                     if !self.book.borrow_mut().dropped.remove(&calling.id) {
@@ -1012,6 +1015,20 @@ impl ShellsNode for OnNode {
     /// As serve's shell runs its vault's `file`, polled as a carry-out is.
     fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
         self.on_the_vault(|vault| vault.fetching(object.to_owned()))
+    }
+    /// As serve's shell checks a delivery to an inbound route: on the vault this node's life kept when the try began, as
+    /// `carry_out` runs on it, and `None` if that life ends or the time a node promises an ask passes first.
+    fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
+        let delivery = (
+            check.kind.clone(),
+            check.body.clone(),
+            check.carried.clone(),
+            check.signed_time.clone(),
+        );
+        match check.key(control) {
+            Some(key) => self.on_the_vault(|vault| vault.verifying((key, version), delivery)),
+            None => self.on_the_vault(|_| Box::pin(async { None })),
+        }
     }
     /// What admission journaled on this bundle in this app's place in the storm's store, as temper-serve's program
     /// reads the records under its stores' directory.

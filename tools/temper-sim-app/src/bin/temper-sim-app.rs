@@ -336,8 +336,10 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest)
         return DoorReply::Refused;
     };
     // The key goes where the app's handle places it for this destination; a place this program can't fill sends nothing.
-    let key = match (&request.key, &oracle.key) {
-        (Some(handle), Some(key)) => {
+    // An oracle is given one key, so a call that asks for two or more is one this program can't fill either.
+    let key = match (request.keys.as_slice(), &oracle.key) {
+        ([_, _, ..], _) => return DoorReply::Failed { status: 0 },
+        ([handle], Some(key)) => {
             let place = doors.iter().find_map(|door| match door {
                 Door::KeyHandle(declared) if declared.name == *handle => Some(&declared.place),
                 Door::KeyHandle(..) | Door::Route(..) | Door::Destination(..) | Door::Mark(..) => None,
@@ -361,7 +363,7 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest)
                 | None => return DoorReply::Failed { status: 0 },
             }
         }
-        (Some(_), None) | (None, Some(_)) | (None, None) => None,
+        ([_], None) | ([], _) => None,
     };
     let headers: Vec<(&str, &str)> = request
         .headers

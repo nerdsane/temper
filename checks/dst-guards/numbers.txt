@@ -43,6 +43,7 @@ crates/temper-sim/src/lib.rs TICK_MS 1_000 | base
 crates/temper-sim/src/lib.rs WAITING_RESUME 15 | base
 crates/temper-sim/src/lib.rs WIDEST_CREEP_MS ALLOWED_CLOCK_SKEW.value().0.saturating_sub(2*WIDEST_SKEW_MS) | new: decision 208 (no fault past SPEC's model): a creep's ClockAhead goes at most this far ahead, so that with WIDEST_SKEW_MS each way on the creeping node and another no two nodes' clocks are further apart than the stated skew C-09 and S-WORK-02 hold the simulator's clocks within, ALLOWED_CLOCK_SKEW in temper-ir limits.rs (30,000 ms); at a lease of 20 s the fourth creep went 26,666 ms ahead (DST-FINDINGS 236)
 crates/temper-sim/src/lib.rs WIDEST_SKEW_MS 4_000 | base
+crates/temper-sim/src/lib.rs WIRE_TURN_MS 1 | new: no fault weight, bound or floor: how long a step of the outside world on the wire waits on the run's clock, one turn of the scheduler, the least an Advance can go, as a wire's bytes take no time a fault does not give them; an Advance stops there (WaitKind::Wire) where it went seconds a turn before, and a 3,936-byte read off the vault's store took 60 s (seed 2 of a_file_reads_back_as_it_went_in, 24 November)
 crates/temper-sim/src/lib.rs WOKEN_TIMERS_LATE 200 | base
 crates/temper-sim/src/lib.rs default.faults sha256:b80a94ad93999508 | decision 221; ListingsFail and DestinationsSlow are left out of the defaults as DiskCorrupted is, so out of every storm whose focus does not turn it on and out of temper-sim's own seeds. Before that, base
 crates/temper-sim/src/lib.rs default.rates vec![] | base

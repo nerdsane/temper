@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A key goes where its destination declares and nowhere else: run against the production door over a network at the I/O
 # boundary, with an actual secret, in each of the closed set of places, on every hop that stays on its destination, and
-# refused anywhere else. What comes back holds nothing of it. Route qa is what counts for this ID: this holds the door's
+# refused anywhere else. A call may carry several keys, each in its own place, and two in one place send nothing. What
+# comes back holds nothing of any of them. Route qa is what counts for this ID: this holds the door's
 # part of it for every push, which no agent can yet reach through a running node, since a node runs no outside effect.
 # covers = ["S-DOOR-10"]
 # route = "structure"
@@ -240,6 +241,37 @@ fn doors() -> Vec<Door> {
                 field: "secret".into(),
             },
         ),
+        key(
+            "key_id",
+            KeyPlace::HeaderOf {
+                destination: api(),
+                header: "apca-api-key-id".into(),
+                prefix: "".into(),
+            },
+        ),
+        key(
+            "same_header",
+            KeyPlace::HeaderOf {
+                destination: api(),
+                header: "X-TOKEN".into(),
+                prefix: "".into(),
+            },
+        ),
+        key(
+            "in_authorization",
+            KeyPlace::HeaderOf {
+                destination: api(),
+                header: "authorization".into(),
+                prefix: "Token ".into(),
+            },
+        ),
+        key(
+            "in_json_too",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "other".into(),
+            },
+        ),
         key("no_destination", KeyPlace::Header("x-signature".into())),
         key("in_an_address", KeyPlace::QueryParameter("token".into())),
     ]
@@ -247,12 +279,26 @@ fn doors() -> Vec<Door> {
 
 /// One call with a key, what it came to, and each request as the far side read it.
 fn call(handle: &str, value: &str, body: &str, headers: &[(&str, &str)], answers: &[String]) -> (Outcome, Vec<String>) {
+    call_with(&[(handle, value)], body, headers, answers)
+}
+
+/// One call with these keys, by handle and value, in this order.
+fn call_with(
+    keys: &[(&str, &str)],
+    body: &str,
+    headers: &[(&str, &str)],
+    answers: &[String],
+) -> (Outcome, Vec<String>) {
     let boundary = Boundary::new();
     boundary.answers.lock().unwrap().extend(answers.iter().cloned());
     let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
     let destination = name("api");
-    let secret: Secret = presented(name(handle), value.as_bytes().to_vec());
-    let outcome = ended(door.call_with_key(
+    let secrets: Vec<Secret> = keys
+        .iter()
+        .map(|(handle, value)| presented(name(handle), value.as_bytes().to_vec()))
+        .collect();
+    let held: Vec<&Secret> = secrets.iter().collect();
+    let outcome = ended(door.call_with_keys(
         &EffectDescriptor {
             destination: &destination,
             method: Method::Post,
@@ -260,7 +306,7 @@ fn call(handle: &str, value: &str, body: &str, headers: &[(&str, &str)], answers
             headers,
             body: body.as_bytes(),
         },
-        &secret,
+        &held,
     ));
     let heard = boundary.heard.lock().unwrap();
     (outcome, heard.iter().map(|one| String::from_utf8_lossy(one).into_owned()).collect())
@@ -368,7 +414,7 @@ fn main() -> ExitCode {
     let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[]);
     let other = name("other");
     let secret = presented(name("in_header"), VALUE.as_bytes().to_vec());
-    let outcome = ended(door.call_with_key(
+    let outcome = ended(door.call_with_keys(
         &EffectDescriptor {
             destination: &other,
             method: Method::Get,
@@ -376,7 +422,7 @@ fn main() -> ExitCode {
             headers: &[],
             body: &[],
         },
-        &secret,
+        &[&secret],
     ));
     holds(
         refused_for(&outcome, RefusedFor::KeyNotBound),
@@ -399,6 +445,72 @@ fn main() -> ExitCode {
         "a redirect off a key's destination was not refused",
     );
     holds(heard.len() == 1, "a redirect off a key's destination was followed");
+
+    // Two keys on one call, as an id and a secret go together: each in its own place, on every hop, and neither in the
+    // other's.
+    const ID: &str = "PKID0123456789";
+    let both = [("key_id", ID), ("in_header", VALUE)];
+    let (outcome, heard) = call_with(&both, "", &[], &[moved_to("/v1/here"), plain("fine")]);
+    holds(answered(&outcome), "a call with two keys was not answered");
+    holds(heard.len() == 2, "a call with two keys that was moved along its destination did not make two hops");
+    holds(
+        heard.iter().all(|one| {
+            one.contains(&format!("apca-api-key-id: {ID}\r\n")) && one.contains(&format!("x-token: Bearer {VALUE}\r\n"))
+        }),
+        "a hop of a call with two keys went without one of them in its place",
+    );
+    holds(
+        heard.iter().all(|one| one.matches(ID).count() == 1 && one.matches(VALUE).count() == 1),
+        "one of a call's two keys went somewhere else too",
+    );
+    let (outcome, heard) = call_with(&[("in_json", VALUE), ("in_json_too", ID)], "{\"a\": 1}", &[], &[]);
+    holds(answered(&outcome), "a call with two keys in one JSON body was not answered");
+    holds(
+        heard.first().is_some_and(|one| {
+            one.contains("\"other\":\"PKID0123456789\"") && one.contains("\"secret\":\"s3cret/va\\\"lue\\\\=&\"")
+                && one.contains("\"a\": 1")
+        }),
+        "two keys in one JSON body are not two named fields beside what it held",
+    );
+    let (outcome, _) = call_with(&[("key_id", "abcdefghijklmnopqrstuvwx"), ("in_header", "zyxwvutsrqponmlkjihgfedc")], "", &[], &[
+        plain("id abcdefghijklmnopqrstuvwx secret zyxwvutsrqponmlkjihgfedc"),
+    ]);
+    match &outcome {
+        Outcome::Answered(reply) => {
+            let body = String::from_utf8_lossy(&reply.body);
+            holds(
+                !body.contains("abcdefghijklmnopqrstuvwx") && !body.contains("zyxwvutsrqponmlkjihgfedc"),
+                "one of a call's two keys came back",
+            );
+            holds(body.contains("key_id") && body.contains("in_header"), "what came back does not name both keys");
+        }
+        _ => holds(false, "an echo of two keys was not answered"),
+    }
+
+    // Two keys in one place: the same header in any case, a password and an authorization header, a JSON field and a
+    // form field (one body), and one key twice. Nothing is sent.
+    for (pair, said) in [
+        ([("in_header", VALUE), ("same_header", ID)], "one header"),
+        ([("as_password", VALUE), ("in_authorization", ID)], "the authorization header"),
+        ([("in_json", VALUE), ("in_form", ID)], "one body"),
+        ([("in_json", VALUE), ("in_json", ID)], "one field"),
+    ] {
+        let (outcome, heard) = call_with(&pair, "", &[], &[]);
+        holds(
+            refused_for(&outcome, RefusedFor::KeysSharePlace),
+            &format!("two keys in {said} were not refused as sharing a place"),
+        );
+        holds(heard.is_empty(), &format!("two keys in {said} were sent"));
+    }
+    // One key not bound to the destination stops the call, whichever comes first.
+    for keys in [[("in_header", VALUE), ("no_destination", ID)], [("nobody_declared_this", ID), ("in_header", VALUE)]] {
+        let (outcome, heard) = call_with(&keys, "", &[], &[]);
+        holds(
+            refused_for(&outcome, RefusedFor::KeyNotBound),
+            "a call with a second key not bound to its destination was not refused as not bound",
+        );
+        holds(heard.is_empty(), "a call with a key not bound to its destination was heard");
+    }
 
     // What comes back holds nothing of it, and its handle in its place.
     let echoes = [

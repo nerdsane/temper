@@ -33,6 +33,10 @@
 //!   poll of its shell as its last kept answer (the standing, verifying's last stage), with no wait between, so no
 //!   answer can be taken in between. Each such match is counted apart from those held to their own try's verifying. One
 //!   with no credential, or whose subject no try's verifying has shown, is counted, not judged.
+//! - (a') A request whose principal is the hook kind was made by one of its app's inbound routes and nothing else
+//!   (S-AUTH-08: only an app's inbound route yields the hook kind, after its verifier holds, S-DOOR-05): its key is that
+//!   route's, `hook/<route>/<event>`, the route being the principal's id, and every try matched to it was a delivery to
+//!   a path under `/hooks/` of a tenant's app. A credential, a header or a body that yields it any other way breaks it.
 //! - (b') What a person was told of who they are (`POST /api/authorize`, the answer's `caller`) is the id their
 //!   credential's subject was verified as.
 //! - (b'') Each move a try's shell asks is asked as (a) and (b) hold a request's commit, before any commit holds it and
@@ -501,6 +505,10 @@ impl WhoSoFar {
                 .filter(|heard| heard.actor == actor && asked_key(&heard.body).as_deref() == Some(key.as_str()))
                 .filter_map(|heard| heard.front_try),
         );
+        if principal.kind() == CallerKind::Hook {
+            self.through_the_hooks_door(tried, &tries, key, principal)
+                .map_err(|what| format!("is a request under {key}, {what}"))?;
+        }
         let (held, checked) = self
             .as_verified((asking, tried), &tries, (actor, principal))
             .map_err(|what| format!("is a request under {key}, {what}"))?;
@@ -517,6 +525,33 @@ impl WhoSoFar {
             // A request of a control actor or a platform log is no move a shell asks (`asked_move`), so no try is matched
             // to it: it is held to (a) alone.
             self.counts.elsewhere = self.counts.elsewhere.saturating_add(1);
+        }
+        Ok(())
+    }
+
+    /// (a'): a hook principal's move is its route's, under the route's key, from deliveries to a hooks path alone.
+    fn through_the_hooks_door(
+        &self,
+        tried: &[FrontTry],
+        tries: &BTreeSet<u64>,
+        key: &str,
+        principal: &Principal,
+    ) -> Result<(), String> {
+        let route = format!("hook/{}/", principal.id().as_str());
+        if !key.starts_with(&route) {
+            return Err(format!(
+                "acts as the route {principal:?} under a key that is no route's ({route}...)"
+            ));
+        }
+        for one in tries.iter().filter_map(|one| tried.get(*self.tries.get(one)?)) {
+            let path = one.request.path.split('?').next().unwrap_or_default();
+            let at_a_route = path.starts_with("/tenants/") && path.split('/').nth(5) == Some("hooks");
+            if one.request.method != "POST" || !at_a_route {
+                return Err(format!(
+                    "acts as the route {principal:?}, and its try was {} {path}, no delivery to a route",
+                    one.request.method
+                ));
+            }
         }
         Ok(())
     }

@@ -163,10 +163,10 @@ pub enum DoorMethod {
 }
 
 /// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
-/// destination's fixed prefix, the rest of the path and the query, the headers and the body, and the key it goes with, if
-/// it asks for one, by its handle (decision 173). It holds no secret, since a module can't read one: its node reads that
-/// key's value from the app's vault, and the door attaches it in the place the bundle binds it to for that destination
-/// (S-DOOR-10).
+/// destination's fixed prefix, the rest of the path and the query, the headers and the body, and the keys it goes with, by
+/// their handles, none if it asks for none (decision 173). It holds no secret, since a module can't read one: its node
+/// reads each key's value from the app's vault, and the door attaches each in the place the bundle binds it to for that
+/// destination, no two in one place (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorRequest {
     pub destination: Name,
@@ -174,7 +174,7 @@ pub struct DoorRequest {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
-    pub key: Option<Name>,
+    pub keys: Vec<Name>,
 }
 
 /// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
@@ -260,6 +260,9 @@ impl DoorMethod {
     }
 }
 
+/// The tag a request's keys go under when it asks for two or more: after the yes (1) and the no (0) of one key at most.
+const MANY_KEYS: u8 = 2;
+
 impl DoorRequest {
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         put_text(self.destination.as_str(), out)?;
@@ -270,8 +273,23 @@ impl DoorRequest {
             put_text(value, out)
         })?;
         put_text(&self.body, out)?;
-        out.push(u8::from(self.key.is_some()));
-        self.key.as_ref().map_or(Ok(()), |key| put_text(key.as_str(), out))
+        // No key and one key are written as they were when a call could ask for one at most, a yes or no and then the
+        // handle, so a release before this one reads every request that asks for fewer than two; more go under a tag of
+        // their own, a list.
+        match self.keys.as_slice() {
+            [] => {
+                out.push(0);
+                Ok(())
+            }
+            [one] => {
+                out.push(1);
+                put_text(one.as_str(), out)
+            }
+            many => {
+                out.push(MANY_KEYS);
+                put_list(many, out, |key, out| put_text(key.as_str(), out))
+            }
+        }
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
@@ -285,15 +303,26 @@ impl DoorRequest {
             path,
             headers,
             body: reader.text()?,
-            key: reader.present()?.then(|| reader.name()).transpose()?,
+            keys: match reader.byte()? {
+                0 => Vec::new(),
+                1 => alloc::vec![reader.name()?],
+                MANY_KEYS => reader.many(Reader::name)?,
+                _ => {
+                    return Err(InputError::Malformed {
+                        reading: "a door call's keys",
+                    });
+                }
+            },
         })
     }
 
     /// What the journal holds of this request: a digest of all of it, each part framed so two can't read as one. A
-    /// request holds no secret, only a key's handle, so nothing here needs a handle in a secret's place. A key's handle
+    /// request holds no secret, only keys' handles, so nothing here needs a handle in a secret's place. A key's handle
     /// is fed last, and only when there is one, so a request that asks for no key has the digest it had before a call
     /// could ask for one: its parts are the four, then two a header, then the body, an even count, and one with a handle
-    /// has an odd count, so the two can't read as one.
+    /// has an odd count, so the two can't read as one. Two keys or more are one last part too, which starts with a zero
+    /// byte that starts no handle, so a request with one key and one with many can't read as one either, and a request
+    /// with fewer than two keys has the digest it had before a call could ask for more.
     pub fn digest(&self) -> Vec<u8> {
         let mut fed = Vec::new();
         feed(self.destination.as_str().as_bytes(), &mut fed);
@@ -304,7 +333,15 @@ impl DoorRequest {
             feed(value.as_bytes(), &mut fed);
         }
         feed(self.body.as_bytes(), &mut fed);
-        self.key.iter().for_each(|key| feed(key.as_str().as_bytes(), &mut fed));
+        match self.keys.as_slice() {
+            [] => {}
+            [one] => feed(one.as_str().as_bytes(), &mut fed),
+            many => {
+                let mut keys = alloc::vec![0];
+                many.iter().for_each(|key| feed(key.as_str().as_bytes(), &mut keys));
+                feed(&keys, &mut fed);
+            }
+        }
         sha256(&fed).0.to_vec()
     }
 }
