@@ -18,7 +18,6 @@
 //! they would, and what keeps a module from I/O is that nothing outside it is given, as well as the rules its source is
 //! held to.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::gate::{ModuleStepFailed, ModuleTools};
@@ -32,6 +31,7 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Type};
 
+use crate::guest_kits::expanded;
 use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 
@@ -235,23 +235,6 @@ pub fn module_source_refusal(source: &str) -> Option<ModuleStepFailed> {
 /// an `ensures` a source writes of a function of core's would be (the 197 (a) review).
 const TRUST_PREFIXES: &[&str] = &["assume_", "external_"];
 
-const GUEST_KIT_MARKER: &str = "// temper-guest-kit-sha256: ";
-const JSON_CALENDAR_V1: &str = include_str!("guest-kits/json-calendar-v1.verus");
-
-/// Expand a pinned, vendored source dependency before source checks, proof generation or compilation.
-fn source_with_guest_kit(source: &str) -> Result<Cow<'_, str>, ModuleStepFailed> {
-    let Some(pinned) = source.strip_prefix(GUEST_KIT_MARKER) else {
-        return Ok(Cow::Borrowed(source));
-    };
-    let (digest, body) = pinned
-        .split_once('\n')
-        .ok_or(ModuleStepFailed::Source("guest kit declaration has no module body"))?;
-    if digest != sha256(JSON_CALENDAR_V1.as_bytes()).hex() {
-        return Err(ModuleStepFailed::Source("unknown guest kit hash"));
-    }
-    Ok(Cow::Owned(format!("{JSON_CALENDAR_V1}\n{body}")))
-}
-
 /// Each function of f64's and f32's this source calls, each as opaque (decision 175), or why the source is refused
 /// before anything runs.
 fn opaque_named(source: &str) -> Result<Vec<Opaque>, ModuleStepFailed> {
@@ -265,7 +248,7 @@ fn opaque_named(source: &str) -> Result<Vec<Opaque>, ModuleStepFailed> {
 /// calls (Sesh, decision 175), and none for a source that is refused or names none.
 pub fn trusted_lines(contract: &ModuleContract, source: &str) -> Vec<String> {
     let module = contract.name.as_str();
-    let named = source_with_guest_kit(source)
+    let named = expanded(source)
         .and_then(|source| opaque_named(&source))
         .unwrap_or_default();
     named
@@ -1150,7 +1133,7 @@ pub fn proof_file_given(
     source: &str,
     given: &[StandIn],
 ) -> Result<String, ModuleStepFailed> {
-    let source = source_with_guest_kit(source)?;
+    let source = expanded(source)?;
     let named = opaque_named(&source)?;
     let interface = Interface::of(contract)?;
     let door = if interface.calls { DOOR_PRELUDE } else { "" };
@@ -1167,7 +1150,7 @@ pub fn proof_file_given(
 /// What rustc reads of this module: the generated glue around the same source. The functions of f64's and f32's it calls
 /// are core's and the standard library's own, which rustc builds as it builds any.
 pub fn build_file(contract: &ModuleContract, source: &str) -> Result<String, ModuleStepFailed> {
-    let source = source_with_guest_kit(source)?;
+    let source = expanded(source)?;
     if let Some(why) = module_source_refusal(&source) {
         return Err(why);
     }

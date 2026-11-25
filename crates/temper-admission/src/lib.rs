@@ -5,6 +5,7 @@
 
 pub mod explore_app;
 pub mod gate;
+pub mod guest_kits;
 pub mod modules;
 pub mod mutation;
 pub mod opaque_core;

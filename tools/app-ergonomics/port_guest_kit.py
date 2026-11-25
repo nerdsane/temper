@@ -5,10 +5,9 @@ import hashlib
 from pathlib import Path
 
 MARKER = b"// temper-guest-kit-sha256: "
-KIT = (
-    Path(__file__).resolve().parents[2]
-    / "crates/temper-admission/src/guest-kits/json-calendar-v1.verus"
-)
+GUEST_KITS = Path(__file__).resolve().parents[2] / "crates/temper-admission/src/guest_kits.rs"
+KIT_OPENS = b'const JSON_CALENDAR_V1: &str = r#"'
+KIT_CLOSES = b'"#;\n'
 
 
 def main() -> None:
@@ -16,7 +15,7 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("sources", type=Path, nargs="+")
     args = parser.parse_args()
-    kit = KIT.read_bytes()
+    kit = GUEST_KITS.read_bytes().split(KIT_OPENS, 1)[1].split(KIT_CLOSES, 1)[0]
     marker = MARKER + hashlib.sha256(kit).hexdigest().encode("ascii") + b"\n"
     shared_prefix = kit + b"\n"
     ports = {}
