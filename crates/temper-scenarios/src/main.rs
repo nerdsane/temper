@@ -26,6 +26,8 @@ mod hooks;
 mod hotpath;
 #[path = "../../../scenarios/issuers/mod.rs"]
 mod issuers;
+#[path = "../../../scenarios/keys/mod.rs"]
+mod keys;
 #[path = "../../../scenarios/leases/mod.rs"]
 mod leases;
 #[path = "../../../scenarios/lists/mod.rs"]
@@ -102,6 +104,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(taken_up::SCENARIOS)
         .chain(hooks::SCENARIOS)
         .chain(issuers::SCENARIOS)
+        .chain(keys::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
