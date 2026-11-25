@@ -654,7 +654,11 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
     /// What the moves of a run that returned did, which the runtime tells the node once it confirms that run's commit,
     /// as a send leaves with the commit or not at all. A form that can't be written is not told.
     fn told(&mut self) -> Vec<Vec<u8>> {
-        self.0.take_told().iter().filter_map(|one| one.to_bytes().ok()).collect()
+        self.0
+            .take_told()
+            .iter()
+            .filter_map(|one| one.to_bytes().ok())
+            .collect()
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);
