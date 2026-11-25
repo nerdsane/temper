@@ -214,15 +214,16 @@ fn loops_here(input: i64) -> i64 {
     (mixed >> 1) as i64
 }
 
-/// The instructions one call of [`LOOPS`] spends on the node's engine when admission builds it at opt-level 3. Built at
-/// opt-level s, as admission did until 25 November 2026, it spent 73796, and the fuel a module spends is what its call's
-/// 1e9 ceiling counts, so Axia's largest World simulation ended out of instructions at s (1.065e9) and fits at 3.
+/// The instructions one call of [`LOOPS`] spends on the node's engine as admission builds it, at opt-level 3. Built at
+/// opt-level s, as admission did until 25 November 2026, it spent 73796. The fuel a module spends is what its call's
+/// ceiling counts, so this number is which modules fit. It pins the instructions, not the level: a level that builds
+/// this loop to the same code passes too.
 const LOOPS_FUEL: u64 = 36920;
 
-/// A module's work spends the instructions of its build at opt-level 3, answering what the same Rust gives here: the
+/// A module's work spends the instructions admission's build of it spends, answering what the same Rust gives here: the
 /// pinned rustc and engine make the count one number, which moves only when how admission builds a module or how the
 /// engine counts does.
-fn built_at_opt_level_3(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+fn spends_what_its_build_spends(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     let contract = pure_contract("loops", LOOPS, Type::Int, Type::Int);
     if let Err(why) = found.builder("loops").prove_and_build(&contract, LOOPS) {
         broken.push(format!("a module of a fixed loop was refused: {why}"));
@@ -251,8 +252,8 @@ fn built_at_opt_level_3(found: &Found, compiler: &Compiler, broken: &mut Vec<Str
     let Count(spent) = report.instructions;
     if spent != LOOPS_FUEL {
         broken.push(format!(
-            "a call of a module of a fixed loop spent {spent} instructions, and its build at opt-level 3 spends \
-             {LOOPS_FUEL}: admission built it another way, or the engine counts otherwise"
+            "a call of a module of a fixed loop spent {spent} instructions, and admission's build of it at opt-level 3 \
+             spends {LOOPS_FUEL}: admission built it another way, or the engine counts otherwise"
         ));
     }
     Ok(())
@@ -863,7 +864,7 @@ fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
-    built_at_opt_level_3(found, compiler, broken)?;
+    spends_what_its_build_spends(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;
     of_alloc_too(found, compiler, broken)?;
