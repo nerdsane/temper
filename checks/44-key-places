@@ -202,8 +202,9 @@ fn key(called: &str, place: KeyPlace) -> Door {
 
 /// How many names the deep key's field has: far more frames than a serving thread's stack holds, were each one a call.
 const DEEP: usize = 200_000;
-/// How long the deep walk may take: about 4 ms when each byte is read once, minutes when the body is read once a name.
-const WALK_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long the deep walk may take: about 10 ms when each byte is read once, and about 157 s when the body is read once a
+/// name, so a door that rereads it with even a small constant still runs past this bound.
+const WALK_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn doors() -> Vec<Door> {
     let api = || name("api");
@@ -431,6 +432,8 @@ fn main() -> ExitCode {
         ("in_json", "{\"secret\":\"x\",\"secret\":\"y\"}"),
         ("in_env", "{\"env\":{},\"env\":{}}"),
         ("in_env", "{\"env\":{\"TOKEN\":\"x\",\"TOKEN\":\"y\"}}"),
+        ("in_env", "{\"env\":{\"TOKEN\":\"x\"},\"env\":{}}"),
+        ("deep", "{\"a\":{\"a\":{\"a\":{},\"a\":{}}}}"),
     ] {
         let (outcome, heard) = call(door, VALUE, body, &[], &[]);
         holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
