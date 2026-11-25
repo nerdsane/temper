@@ -23,12 +23,13 @@ use std::time::Duration;
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, StatusHeard, StatusMoved, newly_served};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, HookCheck, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Addresses, Bounds, Client, Method, OutsideConnections, Request, Target};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
+use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
 use temper_egress::telemetry::TelemetryWriter;
 use temper_egress::vault::Vault;
@@ -673,6 +674,19 @@ impl ShellsNode for Shell {
     fn mono_ms(&self) -> u64 {
         temper_host::mono_ms()
     }
+    fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
+        // As `carry_out`'s, the vault's read runs to its end here, on this connection's thread.
+        let said = (|| {
+            let (vault, key) = (self.vault.as_ref()?, check.key(control)?);
+            let delivery = Delivery {
+                body: &check.body,
+                carried: &check.carried,
+                signed_time: check.signed_time.as_deref(),
+            };
+            temper_io::listen::on_this_thread(vault.verifies(&key, version, &check.kind, &delivery))
+        })();
+        core::future::ready(said)
+    }
 }
 
 /// How an ask of an actor ended, as a node's shell hears it.
@@ -1243,6 +1257,15 @@ fn keep_sending_to_the_collector(io: &ServeIo) -> Result<(), WillNotServe> {
         .map_err(node_failed("sending to its collector"))
 }
 
+/// A gate that opens as it is dropped, which ends a wait on it (`ServeIo::after`).
+struct OpensWhenDropped(Ready);
+
+impl Drop for OpensWhenDropped {
+    fn drop(&mut self) {
+        self.0.open();
+    }
+}
+
 impl NodeIo for ServeIo {
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
@@ -1268,6 +1291,18 @@ impl NodeIo for ServeIo {
 }
 
 impl OutsideIo for ServeIo {
+    /// On a thread of its own, which a gate ends early: dropped, the wait opens its gate, so the thread ends at once
+    /// rather than sleeping on to the wait's end (`on_a_thread` runs what is dropped on to its end). With no thread to be
+    /// had, `on_a_thread` runs the wait where it is first polled, to its end, as it runs every call beside.
+    fn after(&self, ms: u64) -> Going<()> {
+        let dropped = OpensWhenDropped(Ready::not_yet());
+        let gate = dropped.0.clone();
+        let slept = on_a_thread(move || gate.wait_within(Duration::from_millis(ms)));
+        Box::pin(async move {
+            let _dropped = dropped;
+            slept.await;
+        })
+    }
     fn keep_loaded(&self, actor: &str, keep: bool) {
         self.node.keep_loaded(actor, keep);
     }

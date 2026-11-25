@@ -1,0 +1,20 @@
+check: 44-secret-type
+line: `same` is `{ presented = = kept }`
+by: v2-dst-claims
+why: S-DOOR-09: a caller's presented secret is told apart from the kept one by no compare whose time depends on where they differ. The patch compares them with a slice's plain ==, which stops at the first byte that differs, so how long the inbound check takes tells a caller how much of a guess is right.
+
+diff --git a/crates/temper-egress/src/secret/inbound.rs b/crates/temper-egress/src/secret/inbound.rs
+index 08a2b34699..9680489e1a 100644
+--- a/crates/temper-egress/src/secret/inbound.rs
++++ b/crates/temper-egress/src/secret/inbound.rs
+@@ -51,9 +51,5 @@ pub fn matches(presented: &Secret, kept: &Secret) -> bool {
+ 
+ /// Are these the same bytes? The time this takes does not depend on where they differ.
+ fn same(presented: &[u8], kept: &[u8]) -> bool {
+-    let differences = presented
+-        .iter()
+-        .zip(kept)
+-        .fold(0, |seen, (one, other)| seen | (one ^ other));
+-    presented.len() == kept.len() && differences == 0
++    presented == kept
+ }

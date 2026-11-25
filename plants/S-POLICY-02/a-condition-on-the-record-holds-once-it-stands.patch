@@ -1,0 +1,27 @@
+check: 49-policy-typed
+line: policy-typed fixtures: the form a status must not hold, and answers Permit
+by: lr-plant-2
+why: S-POLICY-02 (Cedar evaluates every permission at run time from the IR's typed policy, under its conditions): the door for a record that stands builds each statement whose condition reads the record without that condition, so the ledger's amend, which its policy permits only while the entry is a draft (still_draft), is let through on a posted entry and commits there. 49-policy-typed asks the production door of a fixture whose permit holds only while a status is not one value, on a record that holds it, and the door answers Permit.
+
+diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
+index 1e9518d545..d0cff24bad 100644
+--- a/crates/temper-policy/src/lib.rs
++++ b/crates/temper-policy/src/lib.rs
+@@ -106,6 +106,17 @@ impl Compiled {
+             if of_it.is_some_and(|of_it| of_it.reads_it) {
+                 reads_the_record.insert(name.clone());
+             }
++            // A record that stands was read when its first move was decided, so on one its statement holds unread.
++            let unread;
++            let statement = if asked_of == AskedOf::ARecord && of_it.is_some_and(|of_it| of_it.reads_it) {
++                unread = temper_ir::kinds::policy::Statement {
++                    condition: None,
++                    ..statement.clone()
++                };
++                &unread
++            } else {
++                statement
++            };
+             let unbuilt = |_| Undecided::StatementUnbuilt { name: name.clone() };
+             let (policy, weight) = policy_of(&types, app, &name, statement).map_err(unbuilt)?;
+             statement_count = statement_count.saturating_add(1);

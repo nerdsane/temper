@@ -12,9 +12,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use temper_egress::client::Client;
+use temper_egress::secret::inbound::Delivery;
 use temper_egress::vault::Vault;
 use temper_host::VaultDraws;
-use temper_kernel::keys::{KeyTable, RootKey};
+use temper_ir::kinds::door::VerifierKind;
+use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
 use temper_kernel::outside::Journaled;
 use temper_kernel::seal::{KeyBytes, KeyMaterial};
 
@@ -86,20 +88,40 @@ impl NodeVault {
         let vault = Arc::clone(&self.0);
         Box::pin(async move { vault.file(&object).await.ok() })
     }
+
+    /// Whether a delivery to an inbound route carries what this key at this version signs, as serve's shell runs
+    /// `Vault::verifies`: `None` is a store that could not be read now. The delivery is its verifier's kind, then its
+    /// body, what it carries and its signed time.
+    pub fn verifying(
+        &self,
+        (key, version): (VaultKey, u64),
+        (kind, body, carried, signed_time): (VerifierKind, Vec<u8>, Vec<u8>, Option<Vec<u8>>),
+    ) -> Pin<Box<dyn Future<Output = Option<bool>>>> {
+        let vault = Arc::clone(&self.0);
+        Box::pin(async move {
+            let delivery = Delivery {
+                body: &body,
+                carried: &carried,
+                signed_time: signed_time.as_deref(),
+            };
+            vault.verifies(&key, version, &kind, &delivery).await
+        })
+    }
 }
 
 /// A vault as serve's `vault_of` makes one: the key table under the cluster's name and root key, and the store reached
 /// by the one client over this world. What it says when it can't be made is serve's reason not to serve.
-pub(crate) fn made(at: &VaultAt, root: KeyBytes, draws: VaultDraws) -> Result<NodesVault, &'static str> {
+pub(crate) fn made(at: &VaultAt, node: u64, root: KeyBytes, draws: VaultDraws) -> Result<NodesVault, &'static str> {
     let table = KeyTable::new(&at.cluster, RootKey::from_configuration(KeyMaterial::from_bytes(root)))
         .map_err(|_| "the vault's cluster is no one segment")?;
-    let client = Client::over(Box::new(at.world.clone()));
+    // Its node's own turns poll its work, so a step it has on the wire is that node's wait (`WaitKind::Wire`).
+    let client = Client::over(Box::new(at.world.polled_by(node)));
     Vault::new(client, &at.store, table, draws).map_err(|_| "the vault's store is no URL the one parse takes")
 }
 
 /// Whether a run can make its nodes' vaults from this, as serve refuses to start a node it can't make one for.
 pub(crate) fn can_be_made(at: &VaultAt, root: KeyBytes) -> Result<(), &'static str> {
-    made(at, root, VaultDraws::new(root, 0, 0)).map(drop)
+    made(at, 0, root, VaultDraws::new(root, 0, 0)).map(drop)
 }
 
 /// The vault each node keeps for its life now, made the first time that life asks for it.
@@ -134,7 +156,7 @@ impl Vaults {
         {
             return Some(vault.clone());
         }
-        let vault = NodeVault(Arc::new(made(at, root, VaultDraws::new(root, node, drawn)).ok()?));
+        let vault = NodeVault(Arc::new(made(at, node, root, VaultDraws::new(root, node, drawn)).ok()?));
         of.insert(node, (life, vault.clone()));
         Some(vault)
     }

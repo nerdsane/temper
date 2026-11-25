@@ -14,12 +14,18 @@
 use std::process::ExitCode;
 
 mod client;
+#[path = "../../../scenarios/clock/mod.rs"]
+mod clock;
 #[path = "../../../scenarios/draws/mod.rs"]
 mod draws;
 #[path = "../../../scenarios/files/mod.rs"]
 mod files;
+#[path = "../../../scenarios/hooks/mod.rs"]
+mod hooks;
 #[path = "../../../scenarios/hotpath/mod.rs"]
 mod hotpath;
+#[path = "../../../scenarios/issuers/mod.rs"]
+mod issuers;
 #[path = "../../../scenarios/leases/mod.rs"]
 mod leases;
 #[path = "../../../scenarios/lists/mod.rs"]
@@ -91,10 +97,13 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(status::SCENARIOS)
         .chain(draws::SCENARIOS)
         .chain(leases::SCENARIOS)
+        .chain(clock::SCENARIOS)
         .chain(timers::SCENARIOS)
         .chain(migrate::SCENARIOS)
         .chain(upgrade::SCENARIOS)
         .chain(taken_up::SCENARIOS)
+        .chain(hooks::SCENARIOS)
+        .chain(issuers::SCENARIOS)
         .chain(telemetry::SCENARIOS)
 }
 

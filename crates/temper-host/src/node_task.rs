@@ -18,7 +18,7 @@ use std::task::{Context, Poll, Waker};
 
 use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
 use temper_ir::limits::{
-    Count, EFFECT_JOURNAL_ASKS, INDEX_FEED_ACTORS, INDEX_FEED_AGAIN_AFTER, INDEX_PASS_AFTER_START, INDEX_PASS_EVERY,
+    Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START, INDEX_PASS_EVERY,
     INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
 use temper_ir::values::{Name, Value};
@@ -63,7 +63,9 @@ pub trait NodeSeam: Send + Sync {
     /// Asks any actor, held here or not, through the transaction, and gets its reply past the recheck (section 0's way
     /// for a node-local task to ask).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
-    /// Ends this long from now, on this node's clock.
+    /// Ends this long from now, on this node's clock, and, dropped before then, waits no more (`OutsideIo::after`): an
+    /// index's feed drops its wait whenever the soonest of what it waits for moves, sooner or later
+    /// (`IndexFeed::wait_for_the_soonest`).
     fn after(&self, wait: Milliseconds) -> Waiting<'_>;
     /// This node's monotonic clock, in milliseconds, which a span counts on, since a wall clock can step back (DST-FINDINGS
     /// 207, 209).
@@ -262,8 +264,11 @@ impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
     }
 }
 
-/// A batch of an index's feed under way: it comes to the actors whose rows did not get to the index, to feed again.
-type Feeding = Pin<Box<dyn Future<Output = Vec<String>> + Send>>;
+/// A batch of an index's feed under way: it comes to the actors whose rows ask found no answer, and whether a feed was
+/// made, and got through.
+type Feeding = Pin<Box<dyn Future<Output = (Vec<String>, Option<bool>)> + Send>>;
+/// The wait under way before an index's feed asks again what did not get to it, and when on the node's clock it ends.
+type WaitingAside = (u64, Pin<Box<dyn Future<Output = ()> + Send>>);
 /// An index's catch-up passes under way, one after another for as long as the node's life lasts ([`catch_up`]).
 type Passing = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -271,13 +276,29 @@ type Passing = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// asked for its records as they stand, and those go to the index in one feed. Asking an actor after its commit is
 /// confirmed reads what that commit left, and later ones too, so however many commits an actor made while a batch was
 /// under way, the next batch asks it once. One batch is under way at a time, so feeds of one node reach its index in
-/// the order they were asked. What it holds dies with its node: a commit heard here that no feed reached the index
-/// with is caught up by its index's next pass ([`catch_up`]), on this node's next life or any other's.
+/// the order they were asked. What did not get through waits on the index's rule for its asks (`ask_again_after`), each
+/// cause on its own: an actor whose rows ask failed is set aside, by its own failures, until its wait ends, while the
+/// batches of what is heard meanwhile go on; and a feed the index did not take holds every batch until the index's own
+/// wait ends. So the index's holder is asked again no sooner than its wait, and an actor's no sooner than its own,
+/// but for a commit of it heard here, whose holder has just answered, and a batch the index refused, which counts
+/// against no actor of it; and one that goes on failing holds back no other's rows past the batch its ask is in. What it holds dies with its node: a commit heard
+/// here that no feed reached the index with is caught up by its index's next pass ([`catch_up`]), on this node's next
+/// life or any other's.
 struct IndexFeed<S> {
     seam: S,
     index: String,
     heard: BTreeMap<String, ()>,
     going: Option<Feeding>,
+    /// The actors of the batch under way.
+    asking: Vec<String>,
+    /// Each actor set aside, and when on the node's clock its wait ends.
+    aside: BTreeMap<String, u64>,
+    /// Each actor whose rows have not got through since its last failure, and the wait that failure made.
+    waited: BTreeMap<String, Milliseconds>,
+    /// The index's own wait since the last feed it did not take, and when it ends, while no feed has got through since.
+    index_waited: Option<(Milliseconds, u64)>,
+    /// The wait under way for the soonest of these to end.
+    waiting: Option<WaitingAside>,
 }
 
 impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
@@ -287,6 +308,11 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
             index,
             heard: BTreeMap::new(),
             going: None,
+            asking: Vec::new(),
+            aside: BTreeMap::new(),
+            waited: BTreeMap::new(),
+            index_waited: None,
+            waiting: None,
         }
     }
 
@@ -295,57 +321,158 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
         self.heard.insert(actor.to_owned(), ());
     }
 
-    /// The batch under way goes as far as it can, and the next one begins once it has ended, if anything was heard.
+    /// The batch under way goes as far as it can, and the next one begins once it has ended, if anything was heard and
+    /// the index is not waited on; what did not get through waits until its wait ends, and then goes with a batch.
     fn turn(&mut self, cx: &mut Context<'_>) {
         loop {
             if let Some(going) = self.going.as_mut() {
-                let Poll::Ready(again) = going.as_mut().poll(cx) else {
+                let Poll::Ready((again, fed)) = going.as_mut().poll(cx) else {
+                    let now = self.seam.mono_ms();
+                    self.wait_for_the_soonest(cx, now);
                     return;
                 };
                 self.going = None;
-                // What did not get through goes with the next batch, which begins now: a feed that failed waited before
-                // it ended.
-                for actor in again {
-                    self.heard.insert(actor, ());
-                }
+                self.batch_ended(&again, fed);
+                continue;
             }
-            if self.heard.is_empty() {
+            // One read of the clock decides both whether the index is waited on and what to wait for, so a wait that
+            // ends between two reads cannot leave the feed with nothing to wake it.
+            let now = self.seam.mono_ms();
+            let index_waits = self.index_waited.is_some_and(|(_, until)| until > now);
+            if !self.heard.is_empty() && !index_waits {
+                let most = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+                let batch: Vec<String> = self.heard.keys().take(most).cloned().collect();
+                for actor in &batch {
+                    self.heard.remove(actor);
+                }
+                self.asking.clone_from(&batch);
+                let (seam, index) = (self.seam.clone(), self.index.clone());
+                self.going = Some(Box::pin(async move { fed(&seam, &index, batch).await }));
+                continue;
+            }
+            if !self.wait_for_the_soonest(cx, now) {
                 return;
             }
-            let most = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
-            let batch: Vec<String> = self.heard.keys().take(most).cloned().collect();
-            for actor in &batch {
-                self.heard.remove(actor);
-            }
-            let (seam, index) = (self.seam.clone(), self.index.clone());
-            self.going = Some(Box::pin(async move { fed(&seam, &index, batch).await }));
         }
+    }
+
+    /// What the batch that ended comes to: a feed the index did not take puts the index's own wait before the next
+    /// batch, and its actors back to be heard, since their rows were read; else each actor that found no answer is set
+    /// aside until its own wait ends, and each that got through owes no wait.
+    fn batch_ended(&mut self, again: &[String], fed: Option<bool>) {
+        let asked = std::mem::take(&mut self.asking);
+        let now = self.seam.mono_ms();
+        if fed == Some(false) {
+            let wait = ask_again_after(self.index_waited.map(|(wait, _)| wait));
+            self.index_waited = Some((wait, now.saturating_add(wait.0)));
+            self.heard.extend(asked.into_iter().map(|actor| (actor, ())));
+            return;
+        }
+        if fed == Some(true) {
+            self.index_waited = None;
+        }
+        for actor in asked {
+            if again.contains(&actor) {
+                let wait = ask_again_after(self.waited.get(&actor).copied());
+                self.waited.insert(actor.clone(), wait);
+                self.aside.insert(actor, now.saturating_add(wait.0));
+            } else {
+                self.waited.remove(&actor);
+                self.aside.remove(&actor);
+            }
+        }
+    }
+
+    /// The wait for the soonest of what is set aside and the index's own wait, begun if none is under way for it, and
+    /// polled: whether it has ended, and so what it waited for is back to be heard, or the index waited on no more.
+    fn wait_for_the_soonest(&mut self, cx: &mut Context<'_>, now: u64) -> bool {
+        // The index's wait, once it has ended, is kept only for how long it was, which the next refusal doubles.
+        let soonest = self
+            .aside
+            .values()
+            .copied()
+            .chain(self.index_waited.map(|(_, until)| until).filter(|until| *until > now))
+            .min();
+        let Some(until) = soonest else {
+            self.waiting = None;
+            return false;
+        };
+        if self.waiting.as_ref().is_none_or(|(at, _)| *at != until) {
+            let (seam, left) = (self.seam.clone(), until.saturating_sub(now));
+            self.waiting = Some((until, Box::pin(async move { seam.after(Milliseconds(left)).await })));
+        }
+        let Some((_, waiting)) = self.waiting.as_mut() else {
+            return false;
+        };
+        if waiting.as_mut().poll(cx).is_pending() {
+            return false;
+        }
+        self.waiting = None;
+        let back: Vec<String> = self
+            .aside
+            .iter()
+            .filter(|(_, at)| **at <= until)
+            .map(|(actor, _)| actor.clone())
+            .collect();
+        for actor in back {
+            self.aside.remove(&actor);
+            self.heard.insert(actor, ());
+        }
+        if self.index_waited.is_some_and(|(_, at)| at <= until) {
+            self.index_waited = self.index_waited.map(|(wait, _)| (wait, 0));
+        }
+        true
     }
 }
 
 /// One batch of an index's feed: each actor asked for its rows at once, and what they answered handed to the index
-/// in one feed. Comes to the actors to feed again, after a wait: those whose ask found no answer, or every one of them
-/// if the feed did not get through. An actor that answered no rows has none here to give (another node holds it, and
-/// that node feeds it).
-async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<String> {
-    let asks: Vec<Asking<'_>> = batch.iter().map(|actor| seam.ask(actor, rows_ask())).collect();
+/// in one feed (`rows_fed`). Comes to the actors whose ask found no answer, and whether a feed was made, and got
+/// through. An actor that answered no rows has none here to give (another node holds it, and that node feeds it).
+async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> (Vec<String>, Option<bool>) {
+    rows_fed(seam, index, &batch, String::clone, |answers| {
+        feed_of(&answers.iter().map(|(_, answer)| answer.clone()).collect::<Vec<_>>())
+    })
+    .await
+}
+
+/// The wait before the index's asks that did not get through are asked again (S-READ-04), one rule for its feed and
+/// its passes: `INDEX_ASK_AGAIN_AFTER` after a first failure, twice the wait before (`waited`) after each failure that
+/// follows, and never longer than `INDEX_PASS_EVERY`, the wait to a pass that lists every actor afresh. In the feed, an
+/// actor whose rows ask fails every time is so asked about nine times in its first 300 s, and then once each
+/// `INDEX_PASS_EVERY`. A pass keeps its waits only until the next pass, which lists every actor afresh and starts each
+/// one's wait again from the first, so such an actor is asked again about nine times in each pass's 300 s.
+fn ask_again_after(waited: Option<Milliseconds>) -> Milliseconds {
+    waited.map_or(INDEX_ASK_AGAIN_AFTER.value(), |Milliseconds(ms)| {
+        Milliseconds(ms.saturating_add(ms).min(INDEX_PASS_EVERY.value().0))
+    })
+}
+
+/// Each of these actors asked for its rows at once, by its name (`name`), and what they answered handed to the index in
+/// one feed made of them with what each is (`feed`), if it makes one: the feed and the passes ask so. Comes to the
+/// actors whose ask found no answer, each to wait by its own failures, and whether a feed was made, and got through: a
+/// feed the index did not take is the index's to wait on, and its caller's to ask again.
+async fn rows_fed<S: NodeSeam, T: Clone>(
+    seam: &S,
+    index: &str,
+    actors: &[T],
+    name: impl Fn(&T) -> String,
+    feed: impl FnOnce(&[(T, Vec<u8>)]) -> Option<Vec<u8>>,
+) -> (Vec<T>, Option<bool>) {
+    let names: Vec<String> = actors.iter().map(name).collect();
+    let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
     let mut answers = Vec::new();
     let mut again = Vec::new();
-    for (actor, said) in batch.iter().zip(all_of(asks).await) {
+    for (actor, said) in actors.iter().zip(all_of(asks).await) {
         match said {
-            Ok(answer) => answers.push(answer),
+            Ok(answer) => answers.push((actor.clone(), answer)),
             Err(AskFailed) => again.push(actor.clone()),
         }
     }
-    if let Some(feed) = feed_of(&answers)
-        && seam.ask(index, feed).await.is_err()
-    {
-        again = batch;
-    }
-    if !again.is_empty() {
-        seam.after(INDEX_FEED_AGAIN_AFTER.value()).await;
-    }
-    again
+    let fed = match feed(&answers) {
+        Some(feed) => Some(seam.ask(index, feed).await.is_ok()),
+        None => None,
+    };
+    (again, fed)
 }
 
 /// An app's index caught up from its actors' logs (S-READ-04), soon after this node's life begins and every so often
@@ -353,12 +480,22 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Vec<Stri
 /// the app's actors as the store names their files, each with its newest file; asks the index, a page at a time, which
 /// of them it has not caught up with since their newest file; asks those, a batch at a time and each beside the others,
 /// for their records as they stand; and feeds each batch's answers with where their files stood, so the index asks
-/// again only an actor that has a newer file. What a pass has fed stays fed when its node ends; an ask or a feed that
-/// failed is left for the next pass.
+/// again only an actor that has a newer file. What a pass has fed stays fed when its node ends. An actor whose ask
+/// failed, or a batch whose feed did not get through, is asked again on the index's rule for its asks (`ask_again_after`,
+/// the feed's too), each cause on its own as the feed's: an actor by its own failures, and every batch, of the pass's
+/// own asks and its asks again, by the index's refusals ([`Pass::fed`]). Each is asked again once its waits end, between
+/// the pass's pages and batches while they go on and on its own after them, until it gets through or the next pass,
+/// which lists every actor afresh, is due. So while the pass goes on, a lapsed ask's rows wait no longer than its own
+/// wait, the index's if the index refused a feed, and the ask of the index or the batch under way as those end; and none
+/// waits past the next pass, which finds it again. Before, they waited for the next pass (lists_match_single_reads seed
+/// 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed
+/// stale for the 300 s to the next pass), and then, asked again on the rule, for the rest of the pass's batches first. The next pass is due `INDEX_PASS_EVERY` after this
+/// one's own batches end, and no batch of asks again begins once it is due: what is left is the next pass's to find.
 ///
 /// Each round that listed any actor is told as a view (S-OBSERVE-01, DST-FINDINGS 258): how many it listed, how many of
 /// those the index was behind on and were asked for their rows, and how many feeds it made and got through, under the
-/// epoch the passes began in when a take-up began them. A take-up is a round 1 under a new epoch.
+/// epoch the passes began in when a take-up began them; and so is each batch of its asks again ([`Pass::ask_again`]). A
+/// take-up is a round 1 under a new epoch.
 async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Option<u64>) {
     let control = format!("{prefix}{CONTROL_ACTOR}");
     let page = usize::try_from(INDEX_PASS_PAGE.value().0).unwrap_or(usize::MAX);
@@ -376,8 +513,19 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
             .filter(|(actor, _)| *actor != control && *actor != index)
             .filter_map(|(actor, at)| actor.strip_prefix(&prefix).map(|bare| (bare.to_owned(), at)))
             .collect();
+        // A pass over an index this node does not hold lists nothing (`files_for_the_index`), and tells nothing.
+        round = round.saturating_add(u64::from(!listed.is_empty()));
+        let mut pass = Pass {
+            seam: &seam,
+            prefix: &prefix,
+            index: &index,
+            told: named.as_ref().map(|(tenant, app)| (tenant, app, began, round)),
+            again: AskAgain::new(),
+            index_waited: None,
+        };
         let (mut behind_on, mut feeds, mut through) = (0_usize, 0_u64, 0_u64);
         for listed in listed.chunks(page.max(1)) {
+            pass.ask_again(u64::MAX).await;
             let Ok(body) = behind_ask(listed) else {
                 continue;
             };
@@ -385,44 +533,182 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                 continue;
             };
             let behind: BTreeSet<String> = behind.into_iter().collect();
-            let to_ask: Vec<&(String, StoredAt)> = listed.iter().filter(|(actor, _)| behind.contains(actor)).collect();
+            let to_ask: Vec<(String, StoredAt)> = listed
+                .iter()
+                .filter(|(actor, _)| behind.contains(actor))
+                .cloned()
+                .collect();
             behind_on = behind_on.saturating_add(to_ask.len());
             for asked in to_ask.chunks(batch.max(1)) {
-                let names: Vec<String> = asked.iter().map(|(actor, _)| format!("{prefix}{actor}")).collect();
-                let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
-                let answers: Vec<(String, StoredAt, Vec<u8>)> = asked
-                    .iter()
-                    .zip(all_of(asks).await)
-                    .filter_map(|((actor, at), said)| said.ok().map(|answer| (actor.clone(), *at, answer)))
-                    .collect();
-                if let Some(feed) = pass_feed_of(&answers) {
-                    // A feed that did not get through is the next pass's to make again.
-                    feeds = feeds.saturating_add(1);
-                    through = through.saturating_add(u64::from(seam.ask(&index, feed).await.is_ok()));
-                }
+                pass.index_waits(u64::MAX).await;
+                let fed = pass.fed(asked).await;
+                feeds = feeds.saturating_add(u64::from(fed.is_some()));
+                through = through.saturating_add(u64::from(fed == Some(true)));
+                pass.ask_again(u64::MAX).await;
             }
         }
-        // A pass over an index this node does not hold lists nothing (`files_for_the_index`), and tells nothing.
-        if let Some((tenant, app)) = named.as_ref().filter(|_| !listed.is_empty()) {
-            round = round.saturating_add(1);
-            let count = |many: usize| Shown::Number(u64::try_from(many).unwrap_or(u64::MAX));
-            let fields: Vec<_> = [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))]
-                .into_iter()
-                .chain(began.map(|epoch| ("epoch", Shown::Number(epoch))))
-                .chain([("round", Shown::Number(round)), ("listed", count(listed.len()))])
-                .chain([
-                    ("behind", count(behind_on)),
-                    ("feeds", Shown::Number(feeds)),
-                    ("through", Shown::Number(through)),
-                ])
-                .collect();
-            seam.tell(&View {
-                what: "index: a round of its passes",
-                fields: &fields,
-            });
+        if !listed.is_empty() {
+            let count = |many: usize| u64::try_from(many).unwrap_or(u64::MAX);
+            let counts = [
+                ("listed", count(listed.len())),
+                ("behind", count(behind_on)),
+                ("feeds", feeds),
+                ("through", through),
+            ];
+            pass.tell("index: a round of its passes", &counts);
         }
-        seam.after(INDEX_PASS_EVERY.value()).await;
+        // The next pass is due a pass's wait after this one's own batches ended. What did not get through is asked
+        // again meanwhile, each once its own wait and the index's have ended, until it does or the next pass is due.
+        let next_pass_ms = seam.mono_ms().saturating_add(INDEX_PASS_EVERY.value().0);
+        loop {
+            let now = seam.mono_ms();
+            let index_ends = pass.index_waited.map_or(0, |(_, ends)| ends);
+            let soonest = pass.again.values().map(|(_, _, due)| (*due).max(index_ends)).min();
+            let Some(due) = soonest.filter(|due| *due < next_pass_ms && now < next_pass_ms) else {
+                break;
+            };
+            if due > now {
+                seam.after(Milliseconds(due.saturating_sub(now))).await;
+            }
+            pass.ask_again(next_pass_ms).await;
+        }
+        let left = next_pass_ms.saturating_sub(seam.mono_ms());
+        if left > 0 {
+            seam.after(Milliseconds(left)).await;
+        }
     }
+}
+
+/// What a pass asks again: each actor whose rows did not get through, by its name, with where its files stood, the
+/// wait its own last failure made, if it has failed, and when on the node's clock it may be asked again.
+type AskAgain = BTreeMap<String, (StoredAt, Option<Milliseconds>, u64)>;
+
+/// One round of an app's index's passes, as its feeds go through it and tell it: the seam, the app's prefix, its index,
+/// and, if its prefix names a tenant and an app, those with the epoch a take-up began the passes under and the round;
+/// what it asks again, and the index's own wait since the last feed it did not take, and when that ends, while no feed
+/// has got through since.
+struct Pass<'a, S> {
+    seam: &'a S,
+    prefix: &'a str,
+    index: &'a str,
+    told: Option<(&'a Name, &'a Name, Option<u64>, u64)>,
+    again: AskAgain,
+    index_waited: Option<(Milliseconds, u64)>,
+}
+
+impl<S: NodeSeam> Pass<'_, S> {
+    /// Tells this of the round as a view (S-OBSERVE-01): its tenant, app, epoch if a take-up began it, round, and these
+    /// counts.
+    fn tell(&self, what: &'static str, counts: &[(&'static str, u64)]) {
+        let Some((tenant, app, began, round)) = self.told else {
+            return;
+        };
+        let fields: Vec<_> = [("tenant", Shown::Name(tenant)), ("app", Shown::Name(app))]
+            .into_iter()
+            .chain(began.map(|epoch| ("epoch", Shown::Number(epoch))))
+            .chain([("round", Shown::Number(round))])
+            .chain(counts.iter().map(|(label, count)| (*label, Shown::Number(*count))))
+            .collect();
+        self.seam.tell(&View { what, fields: &fields });
+    }
+
+    /// Waits until the index's own wait ends, if one is under way, and no later than `until` on the node's clock.
+    async fn index_waits(&self, until: u64) {
+        let now = self.seam.mono_ms();
+        if let Some((_, ends)) = self.index_waited.filter(|(_, ends)| *ends > now) {
+            self.seam.after(Milliseconds(ends.min(until).saturating_sub(now))).await;
+        }
+    }
+
+    /// One batch of these actors asked for their rows and fed (`pass_fed`), and what it came to, each cause on its own
+    /// as the feed's: a feed the index did not take puts the index's own wait, twice its last (`ask_again_after`), before
+    /// the pass's next feed and asks every actor of it again once that ends, with no wait of its own added; each actor
+    /// whose ask found no answer waits twice its own last wait; and each that got through, or whose answer made no feed,
+    /// is done. Comes to whether a feed was made, and got through.
+    async fn fed(&mut self, asked: &[(String, StoredAt)]) -> Option<bool> {
+        let (failed, fed) = pass_fed(self.seam, self.prefix, self.index, asked).await;
+        let now = self.seam.mono_ms();
+        match fed {
+            Some(false) => {
+                let wait = ask_again_after(self.index_waited.map(|(wait, _)| wait));
+                self.index_waited = Some((wait, now.saturating_add(wait.0)));
+            }
+            Some(true) => self.index_waited = None,
+            None => {}
+        }
+        for (actor, at) in asked {
+            let own = self.again.get(actor).and_then(|(_, wait, _)| *wait);
+            if failed.iter().any(|(other, _)| other == actor) {
+                let wait = ask_again_after(own);
+                self.again
+                    .insert(actor.clone(), (*at, Some(wait), now.saturating_add(wait.0)));
+            } else if fed == Some(false) {
+                self.again.insert(actor.clone(), (*at, own, now));
+            } else {
+                self.again.remove(actor);
+            }
+        }
+        fed
+    }
+
+    /// Each actor the round asks again whose own wait has ended asked again, a batch at a time, each once the index's
+    /// own wait has ended too ([`Self::fed`]), and no batch begun once `until` has come on the node's clock: what `until`
+    /// cut off is the next pass's to find again. Each batch is told as a view (S-OBSERVE-01): how many it asked again,
+    /// whether its feed was made and got through, and how many are left to ask again, so a round that fed nothing and
+    /// caught up on its asks again says so.
+    async fn ask_again(&mut self, until: u64) {
+        let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+        let now = self.seam.mono_ms();
+        let due: Vec<(String, StoredAt)> = self
+            .again
+            .iter()
+            .filter(|(_, (_, _, due))| *due <= now)
+            .map(|(actor, (at, _, _))| (actor.clone(), *at))
+            .collect();
+        for asked in due.chunks(batch.max(1)) {
+            self.index_waits(until).await;
+            if self.seam.mono_ms() >= until {
+                return;
+            }
+            let fed = self.fed(asked).await;
+            let count = |many: usize| u64::try_from(many).unwrap_or(u64::MAX);
+            self.tell(
+                "index: a pass's asks again",
+                &[
+                    ("asked", count(asked.len())),
+                    ("feeds", u64::from(fed.is_some())),
+                    ("through", u64::from(fed == Some(true))),
+                    ("left", count(self.again.len())),
+                ],
+            );
+        }
+    }
+}
+
+/// One batch of a pass's asks, each actor by its name under the app's prefix, its answer fed with where its files
+/// stood (`rows_fed`, `pass_feed_of`): the actors whose ask found no answer, and whether a feed was made, and got
+/// through. An answer that is neither rows nor its log's word that it holds none is no feed's, and is not asked again
+/// before the next pass unless the feed did not get through ([`Pass::fed`]).
+async fn pass_fed<S: NodeSeam>(
+    seam: &S,
+    prefix: &str,
+    index: &str,
+    asked: &[(String, StoredAt)],
+) -> (Vec<(String, StoredAt)>, Option<bool>) {
+    rows_fed(
+        seam,
+        index,
+        asked,
+        |(actor, _)| format!("{prefix}{actor}"),
+        |answers| {
+            let answers: Vec<(String, StoredAt, Vec<u8>)> = answers
+                .iter()
+                .map(|((actor, at), answer)| (actor.clone(), *at, answer.clone()))
+                .collect();
+            pass_feed_of(&answers)
+        },
+    )
+    .await
 }
 
 /// The tenant and the app of a key that starts with an app's prefix (`t<tenant>-a<app>-`), an actor's key too, each a
@@ -719,24 +1005,28 @@ async fn door_call(
     }
 }
 
-/// This call with the value of the key it asks for, if it asks for one (decision 173): its app's own key under that handle,
-/// at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to attach only where the
-/// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the only permission:
-/// its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is read, never a user's. A call whose key the log
-/// or the vault holds no value for, or none that opens, goes on with none, which the door refuses `no_key` with nothing
-/// sent; a call that asks for none goes as it is. `None` is a call that can't go yet: what its app's tenant's log or
-/// vault holds of that key could not be read now, so nothing was sent, and the same call can go again.
-async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
-    let (Some(handle), Some(app)) = (call.handle().cloned(), seam.app_of(actor)) else {
+/// This call with the values of the keys it asks for, none if it asks for none (decision 173): for each, its app's own key
+/// under that handle, at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to
+/// attach only where the app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle
+/// is the only permission: its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is
+/// read, never a user's. A key the log or the vault holds no value for, or none that opens, is left without one, and the
+/// door refuses a call missing any key `no_key` with nothing sent; a call that asks for none goes as it is. `None` is a
+/// call that can't go yet: what its app's tenant's log or vault holds of one of its keys could not be read now, so
+/// nothing was sent, and the same call can go again.
+async fn keyed(seam: &dyn NodeSeam, actor: &str, mut call: DoorCall) -> Option<DoorCall> {
+    let handles: Vec<Name> = call.handles().cloned().collect();
+    let Some(app) = seam.app_of(actor).filter(|_| !handles.is_empty()) else {
         return Some(call);
     };
-    let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
-    let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
-    let version = vault_entry_version(&said)?;
-    let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) else {
-        return Some(call);
-    };
-    seam.read_key(&key, version, call).await
+    for handle in handles {
+        let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
+        let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
+        let version = vault_entry_version(&said)?;
+        if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
+            call = seam.read_key(&key, version, call).await?;
+        }
+    }
+    Some(call)
 }
 
 /// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,

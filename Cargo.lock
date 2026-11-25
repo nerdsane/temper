@@ -3443,6 +3443,7 @@ dependencies = [
 name = "temper-egress"
 version = "0.1.0"
 dependencies = [
+ "ring",
  "rustls 0.23.46",
  "temper-io",
  "temper-ir",
@@ -3531,10 +3532,12 @@ name = "temper-scenarios"
 version = "0.1.0"
 dependencies = [
  "p256",
+ "ring",
  "temper-api",
  "temper-check",
  "temper-egress",
  "temper-host",
+ "temper-io",
  "temper-ir",
  "temper-kernel",
  "temper-policy",

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ImportedTime, Sources};
+use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::Cause;
 use temper_ir::schema::{CheckedInput, InputRefusal, InputRefusalReason, InputSource, ServerSource, ServerValues};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
@@ -108,6 +109,9 @@ pub struct Watching {
     /// The actions a refusal of which depends on the clock, and whether any rule reads it.
     clocked: BTreeSet<Name>,
     rules_read_the_clock: bool,
+    /// The actions a policy statement of which reads the clock in its condition. The kernel asks the policy before the
+    /// step, so what it refuses for after the policy, its record's being there and its status too, hangs on the clock.
+    policy_clocked: BTreeSet<Name>,
     /// The actions an input key of which the kernel stamps with the commit's time. A refusal's records are compared at a
     /// time at or before the kernel's, which the seed check never hears, so what reads the stamped time can't be asked
     /// of the step: its guard, and the pairs of an import's order check that read a stamped time. Its schema reads no
@@ -164,12 +168,30 @@ impl Watching {
             .chain(stamped.iter().cloned())
             .collect();
         let rules_read_the_clock = says_the_clock(format!("{:?}", app.rules));
+        let policy_clocked = app
+            .policy
+            .statements
+            .iter()
+            .filter(|statement| {
+                statement
+                    .condition
+                    .as_ref()
+                    .is_some_and(|condition| says_the_clock(format!("{condition:?}")))
+            })
+            .filter_map(|statement| match &statement.what {
+                What::Moves { actions, .. } => Some(actions),
+                What::Reads { .. } | What::ReadsOfApp(_) | What::ChangesOfApp(_) => None,
+            })
+            .flatten()
+            .map(|action| action.0.clone())
+            .collect();
         Self {
             doors: BTreeMap::new(),
             app: app.clone(),
             table: TransitionTable::new(app.clone()),
             clocked,
             rules_read_the_clock,
+            policy_clocked,
             stamped,
             records_seen,
             sent: BTreeMap::new(),
@@ -639,7 +661,9 @@ impl Watching {
         })
     }
 
-    /// Whether what decides this refusal reads the clock, so the step can't be asked what it said.
+    /// Whether what decides this refusal reads the clock, so the step can't be asked what it said: a refusal is decided
+    /// on what each part before it let through, so one after a clocked guard hangs on the clock as the guard does, and
+    /// one after a clocked policy as the policy does.
     fn hangs_on_the_clock(&self, action: &Name, reason: &RefusedFor) -> bool {
         let reads_what = matches!(
             reason,
@@ -651,7 +675,17 @@ impl Watching {
                 | RefusedFor::PolicyRefused
                 | RefusedFor::EngineError { .. }
         );
-        reads_what && (self.rules_read_the_clock || self.clocked.contains(action))
+        // What an effect refuses for, past the guard and before any rule, so a rule's reading of the clock decides none.
+        let past_the_guard = matches!(reason, RefusedFor::NoSuchChild { .. } | RefusedFor::ChildExists { .. });
+        let after_the_policy = reads_what
+            || past_the_guard
+            || matches!(
+                reason,
+                RefusedFor::RecordExists | RefusedFor::NoSuchRecord | RefusedFor::WrongStatus
+            );
+        (reads_what && (self.rules_read_the_clock || self.clocked.contains(action)))
+            || (past_the_guard && self.clocked.contains(action))
+            || (after_the_policy && self.policy_clocked.contains(action))
     }
 
     /// Whether this is the kernel's import order check refusing an import with a stamped key, its schema passing: that
