@@ -37,10 +37,9 @@ pub async fn send_with_keys(
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         let so_far = Request {
-            method: request.method,
-            target: request.target,
             headers: &held,
             body: &body,
+            ..*request
         };
         let attached = attached(&so_far, place, plain)?;
         headers.retain(|(name, _)| !attached.overrides.iter().any(|one| name.eq_ignore_ascii_case(one)));
@@ -50,19 +49,16 @@ pub async fn send_with_keys(
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), value.clone())),
         );
-        if let Some(new) = attached.body {
-            body = new;
-        }
+        body = attached.body.unwrap_or(body);
     }
     let held: Vec<(&str, &str)> = headers
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
     let sent = Request {
-        method: request.method,
-        target: request.target,
         headers: &held,
         body: &body,
+        ..*request
     };
     let reply = client.send(&sent, bounds).await?;
     let keys: Vec<&Secret> = keys.iter().map(|(_, key)| *key).collect();
@@ -82,11 +78,7 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
             .headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-        let headers = if named {
-            vec![]
-        } else {
-            vec![("content-type", kind.to_owned())]
-        };
+        let headers = Vec::from_iter((!named).then(|| ("content-type", kind.to_owned())));
         Attached {
             headers,
             overrides: vec![],
