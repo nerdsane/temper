@@ -213,7 +213,13 @@ impl EgressDoor {
             },
             (None, Some(_)) | (Some(_), None) => return refused(0, RefusedFor::NotItsSigner),
         };
-        send((&self.client, &self.cluster_api_names), endpoint, descriptor, signing.as_ref()).await
+        send(
+            (&self.client, &self.cluster_api_names),
+            endpoint,
+            descriptor,
+            signing.as_ref(),
+        )
+        .await
     }
 
     /// Whether this signer may sign calls to this destination with these keys: it is the module the destination names, at
