@@ -9,7 +9,7 @@ use temper_ir::kinds::action::{
 };
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
     StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
@@ -2826,6 +2826,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     verifier: Verifier {
                         kind: self.read_verifier_kind(index, payload)?,
                         key: self.literal_name(index, payload, "key")?,
+                        header: (self.literal_text(index, payload, "header")?.to_string()).into(),
                     },
                     event_id: self
                         .literal_option(index, payload, "event_id")?
@@ -2835,7 +2836,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
-                    place: self.read_key_place(index, payload)?,
                 }),
                 "DestinationDoor" => Door::Destination(self.read_destination(index, payload)?),
                 _ => return self.not_literal(index, item.span, form),
@@ -2977,38 +2977,6 @@ impl<'p, 'a> Reading<'p, 'a> {
         Ok(made)
     }
 
-    fn read_key_place(&self, index: usize, payload: &'a Expr<'a>) -> Result<KeyPlace, Refusal> {
-        let place = self.literal_field(index, payload, "place")?;
-        match constructor_of(place) {
-            Some(("InHeader", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::Header(text.to_string().into())),
-                None => self.not_literal(index, inner.span, "place"),
-            },
-            Some(("InQuery", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string().into())),
-                None => self.not_literal(index, inner.span, "place"),
-            },
-            Some(("HeaderOf", Some(inner))) => Ok(KeyPlace::HeaderOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                header: self.literal_text(index, inner, "header")?.to_string().into(),
-                prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
-            }),
-            Some(("BasicPasswordOf", Some(inner))) => Ok(KeyPlace::BasicPasswordOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                user: self.literal_text(index, inner, "user")?.to_string().into(),
-            }),
-            Some(("JsonFieldOf", Some(inner))) => Ok(KeyPlace::JsonFieldOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                field: self.literal_text(index, inner, "field")?.to_string().into(),
-            }),
-            Some(("FormFieldOf", Some(inner))) => Ok(KeyPlace::FormFieldOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                field: self.literal_text(index, inner, "field")?.to_string().into(),
-            }),
-            _ => self.not_literal(index, place.span, "place"),
-        }
-    }
-
     fn read_destination(&self, index: usize, payload: &'a Expr<'a>) -> Result<Destination, Refusal> {
         let keeps_keys_for = self
             .literal_option(index, payload, "keeps_keys_for")?
@@ -3032,6 +3000,7 @@ impl<'p, 'a> Reading<'p, 'a> {
             status_query,
             at_most_once: self.literal_bool(index, payload, "at_most_once")?,
             reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
+            keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
         })
     }
 

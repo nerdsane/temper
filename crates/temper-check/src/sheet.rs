@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, HookMove, KeyPlace, Part, Reach, Scheme, VerifierKind};
+use temper_ir::kinds::door::{Destination, Door, HookMove, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -674,27 +674,30 @@ fn flows_shown(app: &App) -> Vec<FlowShown> {
 }
 
 fn secrets_shown(app: &App) -> Vec<SecretShown> {
+    // Where a key may go: each destination whose calls may fill it in, and each route whose verifier reads it.
+    let reaches = |key: &Name| {
+        let calls = destinations_of(app)
+            .filter(|destination| destination.keys.contains(key))
+            .map(|destination| format!("calls to {}", destination.name.as_str()));
+        let routes = app.doors.iter().filter_map(|door| match door {
+            Door::Route(route) if route.verifier.key == *key => Some(format!(
+                "route {} from header {}",
+                route.name.as_str(),
+                route.verifier.header
+            )),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+        });
+        let all: Vec<String> = calls.chain(routes).collect();
+        if all.is_empty() {
+            "nothing".to_string()
+        } else {
+            all.join(", ")
+        }
+    };
     let handle = |door: &Door| match door {
         Door::KeyHandle(handle) => Some(SecretShown {
             handle: handle.name.as_str().to_string(),
-            place: match &handle.place {
-                KeyPlace::Header(header) => format!("header {header}"),
-                KeyPlace::QueryParameter(parameter) => format!("query parameter {parameter}"),
-                KeyPlace::HeaderOf {
-                    destination,
-                    header,
-                    prefix,
-                } => format!("header {header} of {}, behind \"{prefix}\"", destination.as_str()),
-                KeyPlace::BasicPasswordOf { destination, user } => {
-                    format!("basic-auth password of {}, as {user}", destination.as_str())
-                }
-                KeyPlace::JsonFieldOf { destination, field } => {
-                    format!("JSON field {field} of {}", destination.as_str())
-                }
-                KeyPlace::FormFieldOf { destination, field } => {
-                    format!("form field {field} of {}", destination.as_str())
-                }
-            },
+            place: reaches(&handle.name),
         }),
         Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
     };

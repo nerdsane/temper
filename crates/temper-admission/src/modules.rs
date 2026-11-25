@@ -510,21 +510,67 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
             name: "DoorMethod".to_string(),
             cases: no_payload(&["Get", "Head", "Post", "Put", "Patch", "Delete"]),
         },
+        // How a key's value, or an encoded run, is written: the kernel's closed set (S-DOOR-10).
+        Declared::Sum {
+            name: "DoorEncoding".to_string(),
+            cases: no_payload(&["Raw", "JsonString", "Url", "Base64", "Hex"]),
+        },
+        // A key by its handle, which only the door fills in, on a request to the destination's own host.
+        Declared::Record {
+            name: "DoorSecret".to_string(),
+            fields: vec![
+                ("handle".to_string(), Shape::Text),
+                ("encoding".to_string(), Shape::Sum("DoorEncoding".to_string())),
+            ],
+        },
+        Declared::Sum {
+            name: "DoorLeaf".to_string(),
+            cases: vec![
+                ("Text".to_string(), Some(Shape::Text)),
+                ("Secret".to_string(), Some(Shape::Record("DoorSecret".to_string()))),
+            ],
+        },
+        // A run of text and keys, joined, then written in one encoding, as basic auth writes `user:password` in base64.
+        Declared::Record {
+            name: "DoorEncoded".to_string(),
+            fields: vec![
+                ("encoding".to_string(), Shape::Sum("DoorEncoding".to_string())),
+                (
+                    "pieces".to_string(),
+                    Shape::List(Box::new(Shape::Sum("DoorLeaf".to_string()))),
+                ),
+            ],
+        },
+        Declared::Sum {
+            name: "DoorPiece".to_string(),
+            cases: vec![
+                ("Text".to_string(), Some(Shape::Text)),
+                ("Secret".to_string(), Some(Shape::Record("DoorSecret".to_string()))),
+                ("Encoded".to_string(), Some(Shape::Record("DoorEncoded".to_string()))),
+            ],
+        },
+        // The path and query below the destination's prefix, each header's value and the body, each a list of pieces.
+        // Text is only ever text, so nothing a record holds can name a key.
         Declared::Record {
             name: "DoorRequest".to_string(),
             fields: vec![
                 ("destination".to_string(), Shape::Sum("DoorDestination".to_string())),
                 ("method".to_string(), Shape::Sum("DoorMethod".to_string())),
-                ("path".to_string(), Shape::Text),
+                (
+                    "path".to_string(),
+                    Shape::List(Box::new(Shape::Sum("DoorPiece".to_string()))),
+                ),
                 (
                     "headers".to_string(),
-                    Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
+                    Shape::List(Box::new(Shape::Pair(
+                        Box::new(Shape::Text),
+                        Box::new(Shape::List(Box::new(Shape::Sum("DoorPiece".to_string())))),
+                    ))),
                 ),
-                ("body".to_string(), Shape::Text),
-                // The keys it goes with, by their handles, none if it asks for none (decision 173): the door attaches each
-                // only where the bundle binds that handle to the call's destination, no two in one place, and refuses
-                // the call otherwise (S-DOOR-10).
-                ("keys".to_string(), Shape::List(Box::new(Shape::Text))),
+                (
+                    "body".to_string(),
+                    Shape::List(Box::new(Shape::Sum("DoorPiece".to_string()))),
+                ),
             ],
         },
         Declared::Record {
@@ -1036,8 +1082,8 @@ pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknow
 "#;
 
 /// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
-/// ABI lowers its request flat, ten values, and lifts its reply from where the host wrote it. A variant of no payload
-/// crosses as its case's byte, and a list, the headers' and the keys', as where its items are and how many.
+/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, and a list, the path's, the headers' and the body's, as where its items are and how many.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
     #[link_name = "door-call"]
@@ -1050,8 +1096,6 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
-        keys: *const u8,
-        keys_length: usize,
         reply: *mut u8,
     );
 }
@@ -1060,27 +1104,25 @@ unsafe extern "C" {
 /// ends, and its reply as the run's journal holds it.
 pub fn door_call(request: DoorRequest) -> DoorReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body, keys } = request;
+        let DoorRequest { destination, method, path, headers, body } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
-        let items = take_room(8, 4);
-        headers.store(items);
-        let handles = take_room(8, 4);
-        keys.store(handles);
-        let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
+        let lists = take_room(24, 4);
+        path.store(lists);
+        headers.store(lists.add(8));
+        body.store(lists.add(16));
+        let at = |offset: usize| (lists.add(offset) as *const u32).read();
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
             *case as i32,
             *case.add(1) as i32,
-            path.as_ptr(),
-            path.len(),
-            (items as *const u32).read() as *const u8,
-            (items.add(4) as *const u32).read() as usize,
-            body.as_ptr(),
-            body.len(),
-            (handles as *const u32).read() as *const u8,
-            (handles.add(4) as *const u32).read() as usize,
+            at(0) as *const u8,
+            at(4) as usize,
+            at(8) as *const u8,
+            at(12) as usize,
+            at(16) as *const u8,
+            at(20) as usize,
             reply,
         );
         <DoorReply as Crosses>::load(reply)

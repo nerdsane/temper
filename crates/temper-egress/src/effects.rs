@@ -9,11 +9,10 @@
 //! A call is a [`DoorCall`], which owns all it says, because the OS network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 //!
-//! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a
-//! `key_handle` field, of text, beside the other three, and a calling module's door call by its request's `key`. Its node
-//! reads that key's value from the app's vault and hands it to the call, and the door attaches it only where the bundle
-//! binds that handle to the call's destination (S-DOOR-10). A call that asks for a key and is handed none sends nothing:
-//! the door's `no_key`. One that asks for none goes out with none, even to a destination a key is bound to.
+//! A call goes with a key only where a calling module's request names one, by a secret piece of its path, a header or
+//! its body (S-DOOR-10). Its node reads each such key's value from the app's vault and hands it to the call, and the
+//! door fills it in only for a destination that lists that handle. A call that names a key and is handed none sends
+//! nothing: the door's `no_key`. An effect's attempt and a status query name none.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -23,10 +22,10 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
-use temper_kernel::module_call::{DoorHeard, DoorRequest};
+use temper_kernel::module_call::{DoorHeard, DoorRequest, Piece};
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, refused};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -98,13 +97,13 @@ fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard 
 pub struct DoorCall {
     destination: Name,
     method: Method,
-    path: String,
+    path: Vec<Piece>,
     key: String,
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
-    headers: Vec<(String, String)>,
-    body: String,
-    /// The keys this call asks to go with, by their handles, none if it asks for none (decision 173), each with its
-    /// value once its node has read it from the app's vault.
+    headers: Vec<(String, Vec<Piece>)>,
+    body: Vec<Piece>,
+    /// The keys this call's pieces name, by their handles, each once, with its value once its node has read it from
+    /// the app's vault.
     keys_asked: Vec<(Name, Option<Secret>)>,
 }
 
@@ -115,17 +114,14 @@ impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
     /// no door can send has no call, and is a typed failure that leaves nothing.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
-        // The key it goes with, by the handle its `key_handle` field names: a handle that is no handle's name is no request
-        // a door can send, and a field of no text names none.
-        let handle = field(request, "key_handle").map(Name::parse).transpose().ok()?;
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
-            path: field(request, "path")?.to_owned(),
+            path: vec![Piece::Text(field(request, "path")?.to_owned())],
             key: key.to_owned(),
             headers: Vec::new(),
-            body: field(request, "body")?.to_owned(),
-            keys_asked: handle.into_iter().map(|handle| (handle, None)).collect(),
+            body: vec![Piece::Text(field(request, "body")?.to_owned())],
+            keys_asked: Vec::new(),
         })
     }
 
@@ -147,7 +143,11 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
-            keys_asked: request.keys.iter().map(|handle| (handle.clone(), None)).collect(),
+            keys_asked: request
+                .handles()
+                .into_iter()
+                .map(|handle| (handle.clone(), None))
+                .collect(),
         })
     }
 
@@ -181,15 +181,15 @@ impl DoorCall {
         Self {
             destination: destination.clone(),
             method: Method::Get,
-            path: path.to_owned(),
+            path: vec![Piece::Text(path.to_owned())],
             key: key.to_owned(),
             headers: Vec::new(),
-            body: String::new(),
+            body: Vec::new(),
             keys_asked: Vec::new(),
         }
     }
 
-    /// The keys this call asks to go with, by their handles, in the order it asks for them.
+    /// The keys this call's pieces name, by their handles, in the order they name them.
     pub fn handles(&self) -> impl Iterator<Item = &Name> {
         self.keys_asked.iter().map(|(handle, _)| handle)
     }
@@ -204,35 +204,28 @@ impl DoorCall {
         self
     }
 
-    /// This call, through this door: with the keys it asks for, where the door attaches each, or with none if it asks
-    /// for none. A call that asks for a key it was not handed sends nothing (decision 173).
+    /// This call, through this door, with each key its pieces name filled in where the door fills it. A call that
+    /// names a key it was not handed sends nothing.
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
-        let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
-        let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
+        let stored = [Piece::Text(self.key.clone())];
+        let added = self
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_slice()));
+        let headers: Vec<(&str, &[Piece])> = core::iter::once((KEY_HEADER, stored.as_slice())).chain(added).collect();
         let descriptor = EffectDescriptor {
             destination: &self.destination,
             method: self.method,
             path_and_query: &self.path,
             headers: &headers,
-            body: self.body.as_bytes(),
+            body: &self.body,
         };
-        if self.keys_asked.is_empty() {
-            return door.call(&descriptor).await;
-        }
-        // One key twice is two keys in one place, refused as the door refuses any two, before any is missed.
-        let twice = self
+        let handed: Vec<&Secret> = self
             .keys_asked
             .iter()
-            .enumerate()
-            .any(|(at, (handle, _))| self.keys_asked.iter().take(at).any(|(earlier, _)| earlier == handle));
-        if twice {
-            return refused(0, RefusedFor::KeysSharePlace);
-        }
-        let handed: Option<Vec<&Secret>> = self.keys_asked.iter().map(|(_, secret)| secret.as_ref()).collect();
-        match handed {
-            Some(keys) => door.call_with_keys(&descriptor, &keys).await,
-            None => refused(0, RefusedFor::NoKey),
-        }
+            .filter_map(|(_, secret)| secret.as_ref())
+            .collect();
+        door.call_with_keys(&descriptor, &handed).await
     }
 }
 

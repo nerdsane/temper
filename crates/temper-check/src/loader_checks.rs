@@ -5,8 +5,7 @@ use temper_ir::errors::LimitReached;
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, OutcomePaths, Sources, Target, import_times};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, KeyHandle, KeyPlace, PLATFORM_HOOKS, PLATFORM_TYPES,
-    RESERVED_ROUTE_PREFIXES, Reach, Route,
+    Destination, Door, DoorMark, Endpoint, PLATFORM_HOOKS, PLATFORM_TYPES, RESERVED_ROUTE_PREFIXES, Reach, Route,
 };
 use temper_ir::kinds::expr::{Expr, MatchArm};
 use temper_ir::kinds::message::AppMessage;
@@ -111,8 +110,8 @@ pub enum Problem {
     /// This move of a route can never run: an earlier move's conditions are all among its own, so whatever lets this
     /// one through takes the earlier one first.
     RouteMoveNeverRuns(Name),
-    /// A route's key handle sits anywhere but a header, which is all its verifier reads.
-    RouteKeyNotInAHeader(Name),
+    /// The header a route's verifier reads is no header's name: empty, or with a byte no field name holds (RFC 9110).
+    RouteHeaderNotAName,
     /// A route's input names a key the action takes from the kernel, not its caller.
     RouteSetsAServerKey(Name),
     WrongKindOfDoor(Name),
@@ -1637,8 +1636,8 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     for door in &app.doors {
         match door {
             Door::Route(route) => check_route(app, route)?,
-            Door::KeyHandle(handle) => check_key_handle(app, handle)?,
-            Door::Destination(destination) => check_destination(destination, ceilings)?,
+            Door::KeyHandle(_) => {}
+            Door::Destination(destination) => check_destination(app, destination, ceilings)?,
             Door::Mark(mark) => check_door_mark(app, mark)?,
         }
     }
@@ -1766,40 +1765,41 @@ fn check_route(app: &App, route: &Route) -> Result<(), LoaderRefusal> {
             }
         }
     }
-    match app.door(&route.verifier.key) {
-        None => refuse(kind, &route.name, Problem::Undeclared(route.verifier.key.clone())),
-        Some(Door::KeyHandle(KeyHandle {
-            place: KeyPlace::Header(_),
-            ..
-        })) => Ok(()),
-        Some(Door::KeyHandle(_)) => refuse(
-            kind,
-            &route.name,
-            Problem::RouteKeyNotInAHeader(route.verifier.key.clone()),
-        ),
+    refuse_if(
+        (kind, &route.name),
+        !is_field_name(&route.verifier.header),
+        Problem::RouteHeaderNotAName,
+    )?;
+    must_be_a_key((kind, &route.name), app, &route.verifier.key)
+}
+
+/// Is this a field name as HTTP writes one: one or more of RFC 9110's token bytes?
+fn is_field_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+}
+
+/// A name a door uses as a key, which must be a key handle the bundle declares.
+fn must_be_a_key((kind, within): (Kind, &Name), app: &App, key: &Name) -> Result<(), LoaderRefusal> {
+    match app.door(key) {
+        None => refuse(kind, within, Problem::Undeclared(key.clone())),
+        Some(Door::KeyHandle(_)) => Ok(()),
         Some(Door::Route(_) | Door::Destination(_) | Door::Mark(_)) => {
-            refuse(kind, &route.name, Problem::WrongKindOfDoor(route.verifier.key.clone()))
+            refuse(kind, within, Problem::WrongKindOfDoor(key.clone()))
         }
     }
 }
 
-fn check_key_handle(app: &App, handle: &KeyHandle) -> Result<(), LoaderRefusal> {
-    let Some(destination) = handle.place.destination() else {
-        return Ok(());
-    };
-    match app.door(destination) {
-        None => refuse(Kind::Door, &handle.name, Problem::Undeclared(destination.clone())),
-        Some(Door::Destination(_)) => Ok(()),
-        Some(Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_)) => {
-            refuse(Kind::Door, &handle.name, Problem::WrongKindOfDoor(destination.clone()))
-        }
-    }
-}
-
-fn check_destination(destination: &Destination, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
+fn check_destination(app: &App, destination: &Destination, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
     let kind = Kind::Door;
     let name = &destination.name;
     let at = (kind, name);
+    no_repeats(kind, destination.keys.iter())?;
+    for key in &destination.keys {
+        must_be_a_key(at, app, key)?;
+    }
     refuse_if(at, destination.deadline == Milliseconds(0), Problem::NoDeadline)?;
     refuse_if(
         at,
