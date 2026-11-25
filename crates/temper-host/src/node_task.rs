@@ -648,7 +648,7 @@ type AskAgain = BTreeMap<String, (StoredAt, Option<Milliseconds>, u64)>;
 /// What a pass's batches and its asks again share: what it asks again; the index's own wait since the last feed it did
 /// not take, and when that ends, while no feed has got through since; when the next pass is due, once its own batches
 /// have ended; and whether a feed of the pass, or its ask of which actors are behind, is being asked of the index now,
-/// with what waits for its turn.
+/// with what waits for its turn, and whether the turn was handed to what waited, which no other may take before it.
 #[derive(Default)]
 struct Asks {
     again: AskAgain,
@@ -656,13 +656,7 @@ struct Asks {
     next_pass: Option<u64>,
     feeding: bool,
     waits_its_turn: Option<Waker>,
-}
-
-impl Asks {
-    /// When the index's own wait ends, or 0 if none is under way.
-    fn index_ends(&self) -> u64 {
-        self.index_waited.map_or(0, |(_, ends)| ends)
-    }
+    handed: bool,
 }
 
 impl Scoped for Asks {
@@ -709,37 +703,37 @@ impl<S: NodeSeam> Pass<'_, S> {
 
     /// Takes the pass's one turn at its index, then waits out the index's own wait if one is under way: a feed, or an ask
     /// of which actors are behind, asked while no other of the pass's is. Only a feed in its turn changes the index's
-    /// wait, so the wait read after taking the turn holds until the turn ends ([`Self::ends_its_turn`]).
+    /// wait, so the wait read after taking the turn holds until the turn ends ([`Self::ends_its_turn`]). A turn handed to
+    /// it as it waited is its own, so the scan, going on from its last page, cannot take the turn again first (the line
+    /// review of a8d2db537f: an ask again waited for page after page with nothing behind).
     async fn takes_its_turn(&self) {
+        let mut waited = false;
         core::future::poll_fn(|cx| {
             self.asks(|asks| {
-                if asks.feeding {
-                    asks.waits_its_turn = Some(cx.waker().clone());
+                if asks.feeding && !(waited && asks.handed) {
+                    (asks.waits_its_turn, waited) = (Some(cx.waker().clone()), true);
                     return Poll::Pending;
                 }
-                asks.feeding = true;
+                (asks.feeding, asks.handed) = (true, false);
                 Poll::Ready(())
             })
         })
         .await;
-        self.index_waits().await;
-    }
-
-    /// Ends the pass's turn at its index, and wakes what waits for it.
-    fn ends_its_turn(&self) {
-        let turn = self.asks(|asks| {
-            asks.feeding = false;
-            asks.waits_its_turn.take()
-        });
-        turn.into_iter().for_each(Waker::wake);
-    }
-
-    /// Waits until the index's own wait ends, if one is under way.
-    async fn index_waits(&self) {
-        let (now, ends) = (self.seam.mono_ms(), self.asks(|asks| asks.index_ends()));
+        let ends = self.asks(|asks| asks.index_waited.map_or(0, |(_, ends)| ends));
+        let now = self.seam.mono_ms();
         if ends > now {
             self.seam.after(Milliseconds(ends.saturating_sub(now))).await;
         }
+    }
+
+    /// Ends the pass's turn at its index: it is handed to what waits for it, if anything does, which is woken.
+    fn ends_its_turn(&self) {
+        let turn = self.asks(|asks| {
+            let turn = asks.waits_its_turn.take();
+            (asks.feeding, asks.handed) = (turn.is_some(), turn.is_some());
+            turn
+        });
+        turn.into_iter().for_each(Waker::wake);
     }
 
     /// One batch of these actors asked for their rows at once (`rows_of`), and what they answered fed with where their
@@ -819,7 +813,7 @@ impl<S: NodeSeam> Pass<'_, S> {
                 }
                 let now = self.seam.mono_ms();
                 let (soonest, until) = self.asks(|asks| {
-                    let index_ends = asks.index_ends();
+                    let index_ends = asks.index_waited.map_or(0, |(_, ends)| ends);
                     let soonest = asks.again.values().map(|(_, _, due)| (*due).max(index_ends)).min();
                     (soonest, asks.next_pass.unwrap_or(u64::MAX))
                 });
@@ -854,7 +848,7 @@ impl<S: NodeSeam> Pass<'_, S> {
     async fn again(&self, now: u64) {
         let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
         let mut due: Vec<(u64, String, StoredAt)> = self.asks(|asks| {
-            let index_ends = asks.index_ends();
+            let index_ends = asks.index_waited.map_or(0, |(_, ends)| ends);
             asks.again
                 .iter()
                 .filter(|(_, (_, _, due))| (*due).max(index_ends) <= now)
