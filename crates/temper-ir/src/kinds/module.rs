@@ -34,9 +34,6 @@ pub enum ModuleForm {
     /// Signs one call to the destination that names it, at send time, with that destination's keys, and touches nothing
     /// else (S-DOOR-10): its input is [`signing_input`] and its answer the request to send.
     Signing,
-    /// Verifies one delivery to the route that names it, with that route's keys, and touches nothing else (S-DOOR-05):
-    /// its input is [`verifying_input`] and its answer [`verified`].
-    Verifying,
 }
 
 /// One constraint a rule uses, over the module's answer, which `answer` holds. By default a guard at the
@@ -82,27 +79,6 @@ pub fn signing_input() -> Type {
     ])
 }
 
-/// What a verifying module is handed: the delivery as it came, its route's parameters, the values of its route's keys by
-/// handle, and the time it came.
-pub fn verifying_input() -> Type {
-    record([
-        ("request", http_request()),
-        ("params", params()),
-        ("secrets", Type::Map(Box::new(Type::Text), Box::new(Type::Bytes))),
-        ("now", Type::Time),
-    ])
-}
-
-/// What a verifying module answers: whether the delivery is accepted, and the bytes that name its event, if it names one,
-/// which the kernel takes only if the delivery holds them as they are.
-pub fn verified() -> Type {
-    let mut event = SortedMap::default();
-    event.insert(Name::of_the_library("None"), None);
-    event.insert(Name::of_the_library("Some"), Some(Type::Bytes));
-    let event = Type::Sum(event);
-    record([("accepted", Type::Bool), ("event_id", event)])
-}
-
 /// A record type of these fields.
 fn record<const N: usize>(fields: [(&'static str, Type); N]) -> Type {
     let mut made = SortedMap::default();
@@ -118,7 +94,6 @@ impl ModuleForm {
     pub fn fixed_types(&self) -> Option<(Type, Type)> {
         match self {
             ModuleForm::Signing => Some((signing_input(), http_request())),
-            ModuleForm::Verifying => Some((verifying_input(), verified())),
             ModuleForm::Pure | ModuleForm::Calling { .. } => None,
         }
     }

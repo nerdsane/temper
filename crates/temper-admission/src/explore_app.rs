@@ -1138,6 +1138,7 @@ fn some_value(ty: &Type, principal: &Principal, depth: DepthLeft) -> Result<Opti
             hash: Vec::new(),
             size: Bytes(0),
         }),
+        Type::Bytes => Value::Bytes(Vec::new()),
         Type::Record(fields) => {
             let mut values = BTreeMap::new();
             for (name, field) in fields {
@@ -2822,6 +2823,7 @@ fn put_value(value: &Value, depth: DepthLeft, out: &mut Vec<u8>) {
             tag_and_piece(b'f', &blob.hash, out);
             out.extend(blob.size.0.to_be_bytes());
         }
+        Value::Bytes(bytes) => tag_and_piece(b'p', bytes, out),
         Value::Record(fields) => {
             out.push(b'g');
             put_count(fields.len(), out);

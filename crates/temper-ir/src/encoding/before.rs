@@ -1,14 +1,15 @@
 //! An app stored at the release before's version, IR 18, read as this release's `App` (S-EVOLVE-04).
-//! IR 19 changed only where keys go and what verifies a route. Every other part of an app is written the same at both
-//! versions, so each is read here by this release's own decoder, and only the doors are read differently.
+//! IR 19 changed only where a key is said to go. Every other part of an app is written the same at both versions, so
+//! each is read here by this release's own decoder, and only the doors are read differently.
 //!
-//! At IR 18 (d22b4870c4) a key handle held its place, which the kernel filled in on a call, and a route was verified by
-//! one of the kernel's own verifiers. At IR 19 a key handle is its name, only a middleware module a destination or a
-//! route names is handed a key (S-DOOR-10, S-DOOR-05), and the kernel fills in nothing. So read from IR 18, a key
-//! handle is its name and a destination has no middleware and is handed no key: a call to it goes as its module made
-//! it, and a module admitted then that asks a key in its call is refused at the node
-//! (`temper_kernel::module_call::DoorReply::KeyWithoutMiddleware`). A route can't be read: no verifier IR 19 can name
-//! checks it, so an app that declares one is re-admitted with a verifying module.
+//! At IR 18 (d22b4870c4) a key handle held its place: a header or a query parameter, which only a route's verifier
+//! read, or a header, a basic-auth password, or a JSON or form field of a call to one destination, which the kernel
+//! filled in. At IR 19 a key handle is its name, a route's verifier names the header it reads, and a destination's keys
+//! go only to the signing middleware it names (S-DOOR-10). So read from IR 18, a route's verifier reads the header its
+//! key's place named, and a destination has no middleware and no keys: IR 18 named no middleware, and no kernel fills a
+//! key in for one. A module admitted then that asks for a key is refused at the door
+//! (`temper_kernel::module_call::DoorReply::KeyWithoutMiddleware`) until it is re-admitted with a middleware
+//! destination.
 
 use alloc::vec::Vec;
 
@@ -17,7 +18,9 @@ use crate::encoding::{Canonical, read_byte, spent};
 use crate::errors::InputError;
 use crate::kinds::action::Action;
 use crate::kinds::converter::Converter;
-use crate::kinds::door::{Destination, Door, DoorMark, KeyHandle, Reach, StatusQuery};
+use crate::kinds::door::{
+    Destination, Door, DoorMark, HookMove, KeyHandle, Part, Reach, Route, StatusQuery, Verifier, VerifierKind,
+};
 use crate::kinds::message::Import;
 use crate::kinds::module::ModuleContract;
 use crate::kinds::policy::Policy;
@@ -54,7 +57,7 @@ pub(super) fn app(input: &[u8], at: usize, depth: DepthLeft) -> Result<(App, usi
         rules,
         timers,
         imports,
-        doors: doors_at_19(doors),
+        doors: doors_at_19(doors)?,
         module_contracts,
         converters,
         policy,
@@ -64,22 +67,62 @@ pub(super) fn app(input: &[u8], at: usize, depth: DepthLeft) -> Result<(App, usi
 }
 
 /// IR 18's doors as IR 19 says them, in the order they were declared.
-fn doors_at_19(doors: Vec<DoorAt18>) -> Vec<Door> {
+fn doors_at_19(doors: Vec<DoorAt18>) -> Result<Vec<Door>, InputError> {
+    let place_of = |key: &Name| {
+        doors.iter().find_map(|door| match door {
+            DoorAt18::Key { name, place } if name == key => Some(place),
+            DoorAt18::Key { .. } | DoorAt18::Route(_) | DoorAt18::Door(_) => None,
+        })
+    };
     let mut read = Vec::new();
-    for door in doors {
+    for door in &doors {
         read.push(match door {
-            DoorAt18::Key(name) => Door::KeyHandle(KeyHandle { name }),
-            DoorAt18::Door(door) => door,
+            DoorAt18::Route(RouteAt18 {
+                name,
+                path,
+                verifier: VerifierAt18(kind, key),
+                event_id,
+                moves,
+            }) => {
+                // IR 18's loader held a route's key to a header (`RouteKeyNotInAHeader`), so any other is no app it wrote.
+                let Some(PlaceAt18::Header(header)) = place_of(key) else {
+                    return Err(InputError::Malformed {
+                        reading: "a route's key in no header",
+                    });
+                };
+                let verifier = Verifier {
+                    kind: kind.clone(),
+                    key: key.clone(),
+                    header: header.clone(),
+                };
+                Door::Route(Route {
+                    name: name.clone(),
+                    path: path.clone(),
+                    verifier,
+                    event_id: event_id.clone(),
+                    moves: moves.clone(),
+                })
+            }
+            DoorAt18::Key { name, .. } => Door::KeyHandle(KeyHandle { name: name.clone() }),
+            DoorAt18::Door(other) => other.clone(),
         });
     }
-    read
+    Ok(read)
 }
 
-/// A door as IR 18 wrote it but a route, which IR 19 can't say: a key handle, whose place is not kept, or a destination
-/// or a mark as this release reads them.
+/// A door as IR 18 wrote it: a route with its verifier's kind and key but no header, a key handle with its place, or
+/// a destination or a mark as this release reads them.
 enum DoorAt18 {
-    Key(Name),
+    Route(RouteAt18),
+    Key { name: Name, place: PlaceAt18 },
     Door(Door),
+}
+
+/// Where IR 18 said a key sat: a header, which a route's verifier read, or anywhere else, which no IR-19 door reads.
+#[derive(PartialEq)]
+enum PlaceAt18 {
+    Header(Text),
+    Elsewhere,
 }
 
 impl Canonical for DoorAt18 {
@@ -91,13 +134,21 @@ impl Canonical for DoorAt18 {
         let below = spent(depth.deeper())?;
         let (tag, n0) = read_byte(input, at)?;
         match tag {
-            // No verifier IR 19 can name checks it.
-            b'\x00' => Err(InputError::Malformed {
-                reading: "a route a kernel verifier checked: re-admit it with a verifying module",
-            }),
+            b'\x00' => {
+                let ((name, path, verifier, event_id, moves), next) =
+                    read5::<Name, Text, VerifierAt18, Option<Part>, Vec<HookMove>>(input, n0, below.child())?;
+                let route = RouteAt18 {
+                    name,
+                    path,
+                    verifier,
+                    event_id,
+                    moves,
+                };
+                Ok((Self::Route(route), next))
+            }
             b'\x01' => {
-                let ((name, _), next) = read2::<Name, PlaceAt18>(input, n0, below.child())?;
-                Ok((Self::Key(name), next))
+                let ((name, place), next) = read2::<Name, PlaceAt18>(input, n0, below.child())?;
+                Ok((Self::Key { name, place }, next))
             }
             b'\x02' => {
                 let (one, next) = DestinationAt18::decode(input, n0, below.child())?;
@@ -112,8 +163,28 @@ impl Canonical for DoorAt18 {
     }
 }
 
-/// Where IR 18 said a key sat, read only to be passed over.
-struct PlaceAt18;
+/// A route as IR 18 wrote it, its verifier with no header.
+struct RouteAt18 {
+    name: Name,
+    path: Text,
+    verifier: VerifierAt18,
+    event_id: Option<Part>,
+    moves: Vec<HookMove>,
+}
+
+/// A route's verifier as IR 18 wrote it: its kind and its key's name.
+struct VerifierAt18(VerifierKind, Name);
+
+impl Canonical for VerifierAt18 {
+    fn encode(&self, _out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
+        Err(READ_ONLY)
+    }
+
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
+        let ((kind, key), next) = read2::<VerifierKind, Name>(input, at, spent(depth.deeper())?.child())?;
+        Ok((Self(kind, key), next))
+    }
+}
 
 impl Canonical for PlaceAt18 {
     fn encode(&self, _out: &mut Vec<u8>, _depth: DepthLeft) -> Result<(), InputError> {
@@ -126,17 +197,21 @@ impl Canonical for PlaceAt18 {
         let below = spent(depth.deeper())?;
         let (tag, n0) = read_byte(input, at)?;
         match tag {
-            b'\x00' | b'\x01' => {
+            b'\x00' => {
+                let (header, next) = Text::decode(input, n0, below.child())?;
+                Ok((Self::Header(header), next))
+            }
+            b'\x01' => {
                 let (_, next) = Text::decode(input, n0, below.child())?;
-                Ok((Self, next))
+                Ok((Self::Elsewhere, next))
             }
             b'\x02' => {
                 let (_, next) = read3::<Name, Text, Text>(input, n0, below.child())?;
-                Ok((Self, next))
+                Ok((Self::Elsewhere, next))
             }
             b'\x03' | b'\x04' | b'\x05' => {
                 let (_, next) = read2::<Name, Text>(input, n0, below.child())?;
-                Ok((Self, next))
+                Ok((Self::Elsewhere, next))
             }
             _ => Err(InputError::Malformed {
                 reading: "a key's place",

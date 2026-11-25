@@ -33,6 +33,7 @@ use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use temper_wasm::Signer;
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -75,6 +76,11 @@ pub trait NodeSeam: Send + Sync {
     fn now_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
+    /// Fresh random bytes for a signing module at a send, which no one off the node can work out and nothing journals.
+    fn fresh_bytes(&self) -> [u8; 32];
+    /// The signing module of this destination of this actor's app, if the destination names one and the app's module
+    /// loaded, and the keys the destination lists (S-DOOR-10).
+    fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)>;
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
     /// is pending but its armings (S-CLUSTER-06), which only this work knows of what it carries out.
     fn keep_loaded(&self, actor: &str, keep: bool);
@@ -1081,8 +1087,11 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             path,
             deadline,
         } => {
-            let call = DoorCall::of_status(&destination, (&path, &key));
-            let done = status_heard(seam.send(call), seam.after(deadline)).await;
+            let done = match signed(seam, actor, DoorCall::of_status(&destination, (&path, &key))).await {
+                Some(call) => status_heard(seam.send(call), seam.after(deadline)).await,
+                // Nothing was sent, which says nothing was done.
+                None => None,
+            };
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1151,7 +1160,7 @@ async fn door_call(
         DoorGoAhead::Send { key, deadline } => (key, deadline),
     };
     let heard = match DoorCall::of_module_call(&request, &call_key) {
-        Some(call) => match keyed(seam, actor, call).await {
+        Some(call) => match signed(seam, actor, call).await {
             Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
             // Nothing was sent: a failure with no status, as a call that made no connection is.
             None => DoorHeard::Failed { status: 0 },
@@ -1170,28 +1179,32 @@ async fn door_call(
     }
 }
 
-/// This call with the values of the keys it asks for, none if it asks for none (decision 173): for each, its app's own key
-/// under that handle, at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to
-/// attach only where the app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle
-/// is the only permission: its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is
-/// read, never a user's. A key the log or the vault holds no value for, or none that opens, is left without one, and the
-/// door refuses a call missing any key `no_key` with nothing sent; a call that asks for none goes as it is. `None` is a
+/// This call as it goes: as it was made, to a destination that names no signing module; or to be signed by the one its
+/// destination names, with the values of that destination's keys and the time and fresh random bytes of the send, none
+/// of which is journaled, so each attempt is signed anew (S-DOOR-10). Each key is its app's own under that handle, at the
+/// version its tenant's log names, read from this node's vault (S-DOOR-03). The app's deployed bundle is the only
+/// permission: its declared destination, its signing module at the hash of its source, and the keys it lists (decision
+/// 191 (q)). Only a key scoped to the app is read, never a user's. A key the log or the vault holds no value for, or none
+/// that opens, is left without one, and the door refuses a call missing any key `no_key` with nothing sent. `None` is a
 /// call that can't go yet: what its app's tenant's log or vault holds of one of its keys could not be read now, so
 /// nothing was sent, and the same call can go again.
-async fn keyed(seam: &dyn NodeSeam, actor: &str, mut call: DoorCall) -> Option<DoorCall> {
-    let handles: Vec<Name> = call.handles().cloned().collect();
-    let Some(app) = seam.app_of(actor).filter(|_| !handles.is_empty()) else {
+async fn signed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
+    let Some((signer, keys)) = seam.signing(actor, call.destination()) else {
         return Some(call);
     };
-    for handle in handles {
-        let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
-        let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
-        let version = vault_entry_version(&said)?;
-        if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
-            call = seam.read_key(&key, version, call).await?;
+    let mut call = call.signed_by(signer, &keys);
+    if !keys.is_empty() {
+        let app = seam.app_of(actor)?;
+        for handle in keys {
+            let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
+            let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
+            let version = vault_entry_version(&said)?;
+            if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
+                call = seam.read_key(&key, version, call).await?;
+            }
         }
     }
-    Some(call)
+    Some(call.sent_at(seam.now_ms(), &seam.fresh_bytes()))
 }
 
 /// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,
@@ -1247,7 +1260,7 @@ async fn attempt_once(
         return Ok(Vec::new());
     };
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
-        Some(call) => match keyed(seam, actor, call).await {
+        Some(call) => match signed(seam, actor, call).await {
             // A resend whose window has run out: nothing is sent, as if no connection could be made.
             Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
             Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,

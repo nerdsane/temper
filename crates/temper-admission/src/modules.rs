@@ -571,7 +571,7 @@ impl Interface {
         let mut declared = Vec::new();
         let calls = match &contract.form {
             // Middleware is pure as a module: it calls nothing, and what it makes the kernel sends.
-            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => false,
+            ModuleForm::Pure | ModuleForm::Signing => false,
             ModuleForm::Calling { destinations } => {
                 if destinations.is_empty() {
                     return Err(ModuleStepFailed::NoForm(

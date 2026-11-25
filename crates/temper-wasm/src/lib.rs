@@ -333,7 +333,7 @@ impl ModuleHost {
         artefact: &[u8],
     ) -> Result<LoadedModule, LoadRefused> {
         let (engine, linker, destinations) = match &contract.form {
-            ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => (&self.engine, &self.linker, None),
+            ModuleForm::Pure | ModuleForm::Signing => (&self.engine, &self.linker, None),
             ModuleForm::Calling { destinations } => (&self.calling, &self.calling_linker, Some(destinations.clone())),
         };
         let read = load_what_was_named(engine, named, artefact).map_err(|not_loaded| match not_loaded {
@@ -366,6 +366,7 @@ impl ModuleHost {
 }
 
 /// A compiled module and what it runs under. It holds no instance: a call makes its own.
+#[derive(Clone)]
 pub struct LoadedModule {
     engine: Engine,
     pre: InstancePre<CallState>,
@@ -559,9 +560,26 @@ impl AppModules {
         self.calls.load(Ordering::Relaxed)
     }
 
+    /// The app's module contracts, as its bundle declares them.
+    pub fn contracts(&self) -> &[ModuleContract] {
+        &self.contracts
+    }
+
     /// Whether this app declares no module.
     pub fn is_empty(&self) -> bool {
         self.loaded.is_empty()
+    }
+
+    /// The signing module of this name, if the app declares one and it loaded.
+    pub fn signer(&self, module: &Name) -> Option<Signer> {
+        let contract = self
+            .contracts
+            .iter()
+            .find(|contract| contract.name == *module && contract.form == ModuleForm::Signing)?;
+        Some(Signer {
+            contract: contract.clone(),
+            loaded: self.loaded.get(module)?.clone(),
+        })
     }
 
     /// One call of this module on what its asking commit stored, and what it ran. Its inputs are gathered here, so a call
@@ -592,6 +610,35 @@ impl AppModules {
             Err(failed) => ModuleEnded::Failed(failed),
         };
         Ok((ended, report.instructions))
+    }
+}
+
+/// A signing module of one app, loaded from what its verdict named, ready to sign its destination's calls at send time
+/// (S-DOOR-10). The egress door alone calls it, and hands it the keys; nothing else here can.
+#[derive(Clone)]
+pub struct Signer {
+    contract: ModuleContract,
+    loaded: LoadedModule,
+}
+
+impl Signer {
+    /// Its name, as its app's bundle declares it.
+    pub fn module(&self) -> &Name {
+        &self.contract.name
+    }
+
+    /// The hash of its source, as its contract names it: the one its destination's keys are granted under.
+    pub fn source_hash(&self) -> &[u8] {
+        &self.contract.source_hash
+    }
+
+    /// The request it makes of this input, from a new store and a new instance with memory no call had before, both
+    /// dropped when it ends (S-DOOR-10). However it fails, by a trap, a limit, an input it can't take or no answer, it
+    /// comes to none and nothing else: what it said and what it ran go nowhere, so a failure tells no one anything of
+    /// the keys it was handed.
+    pub fn sign(&self, input: &Value) -> Option<Value> {
+        let inputs = DeclaredInputs::of_stored(&self.contract, input).ok()?;
+        self.loaded.call(&inputs).ended.ok().flatten()
     }
 }
 

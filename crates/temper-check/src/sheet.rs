@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, HookMove, Part, Reach, Scheme};
+use temper_ir::kinds::door::{Destination, Door, HookMove, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -179,9 +179,8 @@ pub struct SecretShown {
 pub struct RouteShown {
     pub name: Name,
     pub path: String,
-    /// Its verifying module, with the hash of its source.
-    pub verifier: String,
-    pub keys: Vec<Name>,
+    pub verifier: VerifierKind,
+    pub key: Name,
     /// Each move it can run, in order, as `Record.action` with its conditions.
     pub moves: Vec<String>,
 }
@@ -227,6 +226,7 @@ fn type_words(ty: &Type, depth: DepthLeft) -> String {
         Type::Time => "time".to_string(),
         Type::Milliseconds => "milliseconds".to_string(),
         Type::Blob => "blob".to_string(),
+        Type::Bytes => "bytes".to_string(),
         Type::User => "user".to_string(),
         Type::Principal => "principal".to_string(),
         Type::Id(record) => format!("id of {}", record.as_str()),
@@ -592,7 +592,6 @@ fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShow
     let form = match &contract.form {
         ModuleForm::Pure => "pure".to_string(),
         ModuleForm::Signing => "signing middleware".to_string(),
-        ModuleForm::Verifying => "verifying middleware".to_string(),
         ModuleForm::Calling { destinations } => {
             leaves_unchecked.push(
                 "how many calls it makes, which is enforced at run time and not proved (S-MODULE-09)".to_string(),
@@ -704,7 +703,8 @@ fn params_words(params: &temper_ir::sorted::SortedMap<Name, temper_ir::values::T
 }
 
 fn secrets_shown(app: &App) -> Vec<SecretShown> {
-    // Where a key may go: the middleware of each destination and each route that lists it, by that module's hash.
+    // Where a key may go: the middleware of each destination that lists it, by that module's hash, and each route whose
+    // verifier reads it.
     let reaches = |key: &Name| {
         let calls = destinations_of(app).filter_map(|destination| {
             let module = destination
@@ -718,10 +718,10 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
             ))
         });
         let routes = app.doors.iter().filter_map(|door| match door {
-            Door::Route(route) if route.keys.contains(key) => Some(format!(
-                "route {} through {}",
+            Door::Route(route) if route.verifier.key == *key => Some(format!(
+                "route {} from header {}",
                 route.name.as_str(),
-                middleware_words(app, &route.verifier)
+                route.verifier.header
             )),
             Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
         });
@@ -744,19 +744,13 @@ fn secrets_shown(app: &App) -> Vec<SecretShown> {
 
 fn routes_shown(app: &App) -> Vec<RouteShown> {
     let route = |door: &Door| match door {
-        Door::Route(route) => {
-            let mut verifier = middleware_words(app, &route.verifier);
-            if !route.params.is_empty() {
-                verifier.push_str(&format!(" with {}", params_words(&route.params)));
-            }
-            Some(RouteShown {
-                name: route.name.clone(),
-                path: route.path.to_string(),
-                verifier,
-                keys: route.keys.clone(),
-                moves: route.moves.iter().map(hook_move_words).collect(),
-            })
-        }
+        Door::Route(route) => Some(RouteShown {
+            name: route.name.clone(),
+            path: route.path.to_string(),
+            verifier: route.verifier.kind.clone(),
+            key: route.verifier.key.clone(),
+            moves: route.moves.iter().map(hook_move_words).collect(),
+        }),
         Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
     };
     app.doors.iter().filter_map(route).collect()
@@ -780,6 +774,23 @@ fn hook_move_words(one: &HookMove) -> String {
         words.push_str(&format!(" when {}", when.join(" and ")));
     }
     words
+}
+
+fn verifier_words(kind: &VerifierKind) -> String {
+    match kind {
+        VerifierKind::RequestSignature {
+            digest,
+            prefix,
+            signed_time,
+        } => {
+            let mut words = format!("{} {} after {:?}", kind.word(), digest.word(), prefix.as_str());
+            if let Some(time) = signed_time {
+                words.push_str(&format!(", signed time in {}", part_words(time)));
+            }
+            words
+        }
+        VerifierKind::Token => kind.word().to_string(),
+    }
 }
 
 fn grantable_words(what: &Grantable) -> String {
@@ -1260,14 +1271,14 @@ impl PolicySheet {
             vec![
                 route.name.as_str().to_string(),
                 cell(&route.path),
-                cell(&route.verifier),
-                cell(&route.keys.iter().map(Name::as_str).collect::<Vec<_>>().join(", ")),
+                cell(&verifier_words(&route.verifier)),
+                route.key.as_str().to_string(),
                 cell(&route.moves.join("; then ")),
             ]
         });
         table(
             out,
-            &["route", "path", "verifier", "key handles", "moves, first that holds"],
+            &["route", "path", "verifier", "key handle", "moves, first that holds"],
             routes.collect(),
         );
         heading(out, "Powers the app holds as the app principal");

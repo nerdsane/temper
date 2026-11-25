@@ -1,17 +1,19 @@
-//! The egress door's crossing: every call's hops, and the one place a key's value is filled in. No other code outbound
-//! opens a secret.
+//! The egress door's crossing: every call's hops, and the one place a key's value is handed to anything. No other code
+//! outbound opens a secret.
 //!
-//! A call's path, each header's value and its body are pieces. Text is sent as it is and never read for anything that
-//! could name a key, so nothing a record holds can summon one. A key's piece is filled in with its value in the
-//! piece's encoding, and an encoded run is joined and then written in its own (S-DOOR-10). Every hop is checked before
-//! anything leaves, the same with keys or without: one to any other scheme, host or port than the destination's own,
-//! as a redirect may ask, is refused, so a key never leaves to another host. What comes back holds nothing of any key
-//! filled in, in any common encoding, whatever the far side chose to send: each such form reads as its key's handle
-//! (S-DOOR-02).
+//! A call to a destination that names a signing module is signed here at send time: the module is handed the request
+//! its call made, its destination's plain parameters, the values of its destination's keys, the time and fresh random
+//! bytes, and what it answers is the request that goes (S-DOOR-10). However it fails, the call ends with the one cause
+//! `signing`, which says nothing of why. Every hop is checked before anything leaves, signed or not: one to any other
+//! scheme, host or port than the destination's own, as a redirect may ask, is refused, so a signed request never leaves
+//! to another host. What comes back holds nothing of any key the module was handed, in any common encoding, whatever the
+//! far side chose to send: each such form reads as its key's handle (S-DOOR-02).
 
 use temper_ir::kinds::door::{self, Endpoint};
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REDIRECTS_A_CALL_FOLLOWS, REPLY_THROUGH_THE_DOOR};
-use temper_kernel::module_call::{Encoding, Leaf, Piece, SecretPiece};
+use temper_ir::sorted::SortedMap;
+use temper_ir::values::{Int, Name, Text, Time, Value};
+use temper_wasm::Signer;
 
 use super::Secret;
 use crate::client::{
@@ -27,8 +29,6 @@ const UNRESERVED: &[u8] = b"-._~";
 /// What can stand before a key inside a larger text, as `user:` does in `user:password`, for what base64 reads: none,
 /// one byte or two.
 const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
-/// What a key written raw may not hold, since it would end a header or start another.
-const NOT_RAW: [u8; 3] = [b'\r', b'\n', 0];
 
 /// What each hop of a call may cost and reach. Each step gets the most a destination may declare: holding a
 /// whole call to its own deadline is S-WORK-07's.
@@ -48,47 +48,63 @@ const READ_AS_PATH: &[(&str, &str)] = &[
     ("%5C", "/"),
 ];
 
+/// What signs one call, as the door checked it may: the destination's own signing module, its plain parameters, the
+/// values of its keys, and the time and random bytes of the send.
+pub struct Signing<'a> {
+    pub signer: &'a Signer,
+    pub params: &'a SortedMap<Name, Text>,
+    pub keys: &'a [&'a Secret],
+    /// Milliseconds since the Unix epoch.
+    pub now: i128,
+    pub random: &'a [u8],
+}
+
+/// A request as it goes: as its call made it, or as its signing module made it of that.
+struct Made {
+    method: Method,
+    path_and_query: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
 /// Sends one call to the destination `endpoint` reaches, through `client`, hop by hop, each hop checked before anything
-/// leaves, with each key its pieces name filled in from `keys`, which the door has checked its destination lists and
-/// its node has handed. A key whose piece the call names but `keys` does not hold, or one written raw whose value holds
-/// a carriage return, a line feed or a NUL, sends nothing.
-pub async fn send_with_keys(
+/// leaves: as its call made it, or signed first when `signing` says so. A signing module that makes nothing the door can
+/// send sends nothing.
+pub async fn send(
     (client, cluster_api_names): (&Client, &[String]),
     endpoint: &Endpoint,
     descriptor: &EffectDescriptor<'_>,
-    keys: &[&Secret],
+    signing: Option<&Signing<'_>>,
 ) -> Outcome {
-    let Some(path) = filled(descriptor.path_and_query, keys) else {
-        return refused(0, RefusedFor::Header);
+    let as_made = Made {
+        method: descriptor.method,
+        path_and_query: descriptor.path_and_query.to_owned(),
+        headers: descriptor
+            .headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        body: descriptor.body.to_vec(),
     };
-    let mut headers = Vec::new();
-    for (name, value) in descriptor.headers {
-        // Only the client writes a `Host`, from the target, in any case and whatever the descriptor's holds (S-DOOR-08).
-        if name.eq_ignore_ascii_case("host") {
-            continue;
-        }
-        let Some(value) = filled(value, keys) else {
-            return refused(0, RefusedFor::Header);
-        };
-        headers.push(((*name).to_owned(), String::from_utf8_lossy(&value).into_owned()));
-    }
-    let Some(body) = filled(descriptor.body, keys) else {
-        return refused(0, RefusedFor::Header);
+    let (made, handed) = match signing {
+        None => (as_made, &[][..]),
+        Some(signing) => match signed(&as_made, signing) {
+            Some(made) => (made, signing.keys),
+            None => return refused(0, RefusedFor::Signing),
+        },
     };
-    let own = match first_target(endpoint, &String::from_utf8_lossy(&path)) {
+    let own = match first_target(endpoint, &made.path_and_query) {
         Ok(own) => own,
         Err(parse) => return refused(0, RefusedFor::NoParse(parse)),
     };
-    let headers: Vec<(&str, &str)> = headers
+    // Only the client writes a `Host`, from the target, in any case and whatever the request holds (S-DOOR-08).
+    let headers: Vec<(&str, &str)> = made
+        .headers
         .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("host"))
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
-    let filled_in: Vec<&Secret> = keys
-        .iter()
-        .copied()
-        .filter(|key| names(descriptor).any(|handle| handle == key.handle()))
-        .collect();
-    let (mut method, mut body) = (descriptor.method, body.as_slice());
+    let (mut method, mut body) = (made.method, made.body.as_slice());
     let mut target = own.clone();
     let mut hop = 0_u32;
     loop {
@@ -102,7 +118,7 @@ pub async fn send_with_keys(
             body,
         };
         let reply = match client.send(&request, APP_BOUNDS).await {
-            Ok(reply) => scrubbed(reply, &filled_in),
+            Ok(reply) => scrubbed(reply, handed),
             Err(error) => return ended_by(hop, error),
         };
         let Some((redirect, location)) = location_to_follow(&reply) else {
@@ -120,68 +136,86 @@ pub async fn send_with_keys(
     }
 }
 
-/// The handle of each key a descriptor's pieces name.
-fn names<'a>(descriptor: &'a EffectDescriptor<'_>) -> impl Iterator<Item = &'a temper_ir::values::Name> {
-    let headers = descriptor.headers.iter().flat_map(|(_, value)| value.iter());
-    descriptor
-        .path_and_query
-        .iter()
-        .chain(headers)
-        .chain(descriptor.body)
-        .flat_map(Piece::handles)
-}
-
-/// These pieces as the bytes they are sent as: text as it is, each key's value in its piece's encoding, and each encoded
-/// run joined and then written in its own. None when a key is not among `keys`, or one written raw can't be.
-fn filled(pieces: &[Piece], keys: &[&Secret]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    for piece in pieces {
-        match piece {
-            Piece::Text(text) => out.extend_from_slice(text.as_bytes()),
-            Piece::Secret(secret) => out.extend(written_key(secret, keys)?),
-            Piece::Encoded { encoding, pieces } => {
-                let mut run = Vec::new();
-                for leaf in pieces {
-                    match leaf {
-                        Leaf::Text(text) => run.extend_from_slice(text.as_bytes()),
-                        Leaf::Secret(secret) => run.extend(written_key(secret, keys)?),
-                    }
-                }
-                out.extend(encoded(*encoding, &run));
-            }
-        }
+/// The request this call's signing module makes of it, or none if it makes none the door can read.
+fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
+    let mut params = SortedMap::default();
+    for (name, value) in signing.params.iter() {
+        params.insert(Value::Text(name.as_str().into()), Value::Text(value.clone()));
     }
-    Some(out)
+    let mut secrets = SortedMap::default();
+    for key in signing.keys {
+        secrets.insert(Value::Text(key.handle().as_str().into()), Value::Bytes(key.open().to_vec()));
+    }
+    let input = record(vec![
+        ("request", request_value(made)?),
+        ("params", Value::Map(params)),
+        ("secrets", Value::Map(secrets)),
+        ("now", Value::Time(Time(Int::from_i128(signing.now)))),
+        ("random", Value::Bytes(signing.random.to_vec())),
+    ])?;
+    let answer = signing.signer.sign(&input)?;
+    made_of(&answer)
 }
 
-/// A key's value in its piece's encoding.
-fn written_key(piece: &SecretPiece, keys: &[&Secret]) -> Option<Vec<u8>> {
-    let value = keys.iter().find(|key| *key.handle() == piece.handle)?.open();
-    if piece.encoding == Encoding::Raw && value.iter().any(|byte| NOT_RAW.contains(byte)) {
+/// A request as a signing module reads it (`temper_ir::kinds::module::http_request`).
+fn request_value(made: &Made) -> Option<Value> {
+    let mut headers = Vec::new();
+    for (name, value) in &made.headers {
+        headers.push(record(vec![
+            ("name", Value::Text(name.as_str().into())),
+            ("value", Value::Text(value.as_str().into())),
+        ])?);
+    }
+    record(vec![
+        ("method", Value::Text(made.method.word().into())),
+        ("path", Value::Text(made.path_and_query.as_str().into())),
+        ("headers", Value::List(headers)),
+        ("body", Value::Bytes(made.body.clone())),
+    ])
+}
+
+/// A record of these fields.
+fn record(fields: Vec<(&str, Value)>) -> Option<Value> {
+    let mut made = SortedMap::default();
+    for (name, value) in fields {
+        made.insert(Name::parse(name).ok()?, value);
+    }
+    Some(Value::Record(made))
+}
+
+/// A request a signing module answered, if it is one the door can send: a method the door knows, a path, headers of
+/// text and a body.
+fn made_of(answer: &Value) -> Option<Made> {
+    let Value::Record(fields) = answer else {
         return None;
+    };
+    let field = |name: &str| fields.get(&Name::parse(name).ok()?);
+    let text = |value: Option<&Value>| match value {
+        Some(Value::Text(text)) => Some(text.as_str().to_owned()),
+        Some(_) | None => None,
+    };
+    let word = text(field("method"))?;
+    let method = Method::ALL.into_iter().find(|method| method.word() == word)?;
+    let Some(Value::List(listed)) = field("headers") else {
+        return None;
+    };
+    let mut headers = Vec::new();
+    for header in listed {
+        let Value::Record(header) = header else {
+            return None;
+        };
+        let part = |name: &str| text(header.get(&Name::parse(name).ok()?));
+        headers.push((part("name")?, part("value")?));
     }
-    Some(encoded(piece.encoding, value))
-}
-
-/// These bytes in this encoding.
-fn encoded(encoding: Encoding, bytes: &[u8]) -> Vec<u8> {
-    match encoding {
-        Encoding::Raw => bytes.to_vec(),
-        Encoding::JsonString => {
-            let text = json_text(&String::from_utf8_lossy(bytes));
-            let inside = text.get(1..text.len().saturating_sub(1)).unwrap_or_default();
-            inside.as_bytes().to_vec()
-        }
-        Encoding::Url => url_escaped(bytes, false),
-        Encoding::Base64 => {
-            let mut written = base64(bytes, BASE64);
-            while written.len().checked_rem(4).is_some_and(|left| left != 0) {
-                written.push(b'=');
-            }
-            written
-        }
-        Encoding::Hex => hex(bytes),
-    }
+    let Some(Value::Bytes(body)) = field("body") else {
+        return None;
+    };
+    Some(Made {
+        method,
+        path_and_query: text(field("path"))?,
+        headers,
+        body: body.clone(),
+    })
 }
 
 /// The door's policy check, the same on every hop, on the value the connection then uses: a hop to any other scheme,
@@ -373,20 +407,6 @@ fn after_redirect(redirect: Redirect, method: Method, body: &[u8]) -> (Method, &
     } else {
         (method, body)
     }
-}
-
-fn json_text(text: &str) -> String {
-    let mut out = String::from("\"");
-    for letter in text.chars() {
-        match letter {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(control))),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// These bytes with whatever a URL may not hold escaped, or with every byte escaped, in lower case.

@@ -191,6 +191,7 @@ pub fn value_of(types: &Types, value: &Value, depth: DepthLeft) -> Option<cedar:
             cedar::RestrictedExpr::val(long_of(int)?)
         }
         Value::Text(text) => cedar::RestrictedExpr::val(text.as_str()),
+        Value::Bytes(bytes) => cedar::RestrictedExpr::val(temper_ir::json::base64_of(bytes).as_str()),
         Value::Blob(Blob { hash, size }) => {
             let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
             let size = i64::try_from(size.0).ok()?;

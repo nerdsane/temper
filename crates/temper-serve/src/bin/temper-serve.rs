@@ -52,6 +52,7 @@ use temper_io::{ExitCode, IoFailure, Lines, arguments, files_in, read_text, say}
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
     REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
@@ -1217,8 +1218,8 @@ impl OutsideIo for ServeIo {
         mint_running(actor)
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
-    fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), doors, refused);
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
+        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), bundle, refused);
         Box::pin(async move { call.through(&door).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node

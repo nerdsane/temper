@@ -353,21 +353,27 @@ module temper {
   }
   /// Where a value sits in a webhook's delivery: a header by its name, or a value of its JSON body by its pointer.
   type HookPart = FromHeader(str) | FromBody(str)
+  type HookDigest = HmacSha256 | HmacSha1
+  /// A route's verifier is of the kernel's closed set: `SignedBody` is an HMAC of the raw body in the key's header,
+  /// after `prefix`, with the signed time where the scheme has one; `SharedToken` is the header's whole value.
+  type VerifierDecl =
+    | SignedBody({ digest: HookDigest, prefix: str, signed_time: Opt[HookPart] })
+    | SharedToken
   type HookIs = { part: HookPart, is: str }
   type HookInput = { field: str, part: HookPart }
   /// `move` names a move of any record module, as a statement does. The first move whose `when` all hold runs.
   type HookMove = { when: List[HookIs], move: str, id: HookPart, inputs: List[HookInput] }
-  /// `verifier` names a `VerifyingModule`, which is handed `params` and the values of the `KeyDoor`s `keys` names,
-  /// accepts or refuses each delivery, and may name its event; one that names none is its body's digest.
+  /// `key` names a `KeyDoor`, which the verifier reads from the delivery's `header`. `event_id` names one delivery, or the
+  /// body's digest does when it is `None`.
   type DoorDecl =
-    | RouteDoor({ name: str, path: str, verifier: str, keys: List[str], params: List[DoorParam], moves: List[HookMove] })
+    | RouteDoor({ name: str, path: str, verifier: VerifierDecl, key: str, header: str, event_id: Opt[HookPart], moves: List[HookMove] })
     | KeyDoor({ name: str })
     | DestinationDoor(DestinationDecl)
 
   /// `input` and `answer` name types of the app module. A constraint names a pure def of one parameter, the answer.
   type ConstraintDecl = { holds: str, must_never_fail: bool }
-  /// A `SigningModule` or a `VerifyingModule` is middleware, whose `input` and `answer` are the kernel's and left "".
-  type ModuleForm = PureModule | CallingModule(List[str]) | SigningModule | VerifyingModule
+  /// A `SigningModule` is middleware, whose `input` and `answer` are the kernel's and left "".
+  type ModuleForm = PureModule | CallingModule(List[str]) | SigningModule
   type ModuleDecl = {
     name: str, source_hash: str, form: ModuleForm, input: str, answer: str, constraints: List[ConstraintDecl],
   }

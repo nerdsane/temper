@@ -250,7 +250,7 @@ fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
 pub fn destination_labels(form: &ModuleForm) -> Vec<String> {
     match form {
         ModuleForm::Calling { destinations } => destinations.iter().map(label_of).collect(),
-        ModuleForm::Pure | ModuleForm::Signing | ModuleForm::Verifying => Vec::new(),
+        ModuleForm::Pure | ModuleForm::Signing => Vec::new(),
     }
 }
 
@@ -367,8 +367,10 @@ pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
                     (BODY.to_owned(), Val::List(body.iter().copied().map(Val::U8).collect())),
                 ])),
             ),
-            // A form before bodies were bytes was answered only a 2xx with a text body, and failed under its status else.
+            // A form before bodies were bytes was answered only a 2xx with a text body, was unknown on a 5xx but a 503,
+            // which says nothing of what was done there, and failed under its status else.
             ReplyForm::FourCases | ReplyForm::WithTooLarge => match core::str::from_utf8(body) {
+                _ if (500..600).contains(status) && *status != 503 => case(UNKNOWN, None),
                 Ok(text) if (200..300).contains(status) => case(
                     ANSWERED,
                     Some(Val::Record(vec![

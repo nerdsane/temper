@@ -9,10 +9,11 @@
 //! A call is a [`DoorCall`], which owns all it says, because the OS network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 //!
-//! A call goes with a key only where a calling module's request names one, by a secret piece of its path, a header or
-//! its body (S-DOOR-10). Its node reads each such key's value from the app's vault and hands it to the call, and the
-//! door fills it in only for a destination that lists that handle. A call that names a key and is handed none sends
-//! nothing: the door's `no_key`. An effect's attempt and a status query name none.
+//! A call to a destination that names a signing module goes signed by it at send time, with that destination's keys
+//! (S-DOOR-10): its node hands the call the module, reads each key's value from the app's vault and hands it on, and
+//! takes the time and fresh random bytes just before it sends, none of which is journaled, so each attempt is signed
+//! anew under the same stored key. A call missing any of its destination's keys sends nothing: the door's `no_key`. A
+//! call to a destination that names none goes as it was made.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -22,10 +23,11 @@ use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
-use temper_kernel::module_call::{DoorHeard, DoorRequest, Piece};
+use temper_kernel::module_call::{DoorHeard, DoorRequest};
+use temper_wasm::Signer;
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, SignedBy};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -97,14 +99,23 @@ fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard 
 pub struct DoorCall {
     destination: Name,
     method: Method,
-    path: Vec<Piece>,
+    path: String,
     key: String,
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
-    headers: Vec<(String, Vec<Piece>)>,
-    body: Vec<Piece>,
-    /// The keys this call's pieces name, by their handles, each once, with its value once its node has read it from
-    /// the app's vault.
-    keys_asked: Vec<(Name, Option<Secret>)>,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    /// What signs it, if its destination names a signing module.
+    signing: Option<SigningAsked>,
+}
+
+/// What a call's node hands it to be signed with: its destination's signing module, that destination's keys by their
+/// handles, each with its value once the node has read it from the app's vault, and the time and random bytes of the
+/// send, taken just before it goes.
+struct SigningAsked {
+    signer: Signer,
+    keys: Vec<(Name, Option<Secret>)>,
+    now: i128,
+    random: Vec<u8>,
 }
 
 /// A call of the door still under way.
@@ -117,11 +128,11 @@ impl DoorCall {
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
-            path: vec![Piece::Text(field(request, "path")?.to_owned())],
+            path: field(request, "path")?.to_owned(),
             key: key.to_owned(),
             headers: Vec::new(),
-            body: vec![Piece::Text(field(request, "body")?.to_owned())],
-            keys_asked: Vec::new(),
+            body: field(request, "body")?.as_bytes().to_vec(),
+            signing: None,
         })
     }
 
@@ -143,30 +154,20 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
-            keys_asked: request
-                .handles()
-                .into_iter()
-                .map(|handle| (handle.clone(), None))
-                .collect(),
+            signing: None,
         })
     }
 
-    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: a 2xx with its
-    /// body, undecoded, and any other answer as a failure under its status, but a 5xx that is not a 503, which says
-    /// nothing of what was done there, and so is unknown, as an attempt's is. A refusal sent nothing on the hop it names,
-    /// and a call that made no connection sent nothing at all, a failure with no status. A reply past the door's bound is
-    /// a failure too, and what may still be on the way when the deadline comes is unknown.
+    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: any answer,
+    /// whatever its status, with its headers and body undecoded, as the door scrubbed them. A refusal sent nothing on the
+    /// hop it names, and a call that made no connection sent nothing at all, a failure with no status. A reply past the
+    /// door's bound is a failure too, and what may still be on the way when the deadline comes is unknown.
     pub async fn heard_by_a_module(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> DoorHeard {
         match within(call, deadline).await {
-            Some(Outcome::Answered(reply)) => match heard_of_status(reply.status, reply.body) {
-                AttemptHeard::Answered(body) => DoorHeard::Answered {
-                    status: reply.status,
-                    body,
-                },
-                AttemptHeard::Unknown => DoorHeard::Unknown,
-                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => {
-                    DoorHeard::Failed { status: reply.status }
-                }
+            Some(Outcome::Answered(reply)) => DoorHeard::Answered {
+                status: reply.status,
+                headers: reply.headers,
+                body: reply.body,
             },
             Some(Outcome::Refused(_)) => DoorHeard::Refused,
             Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {
@@ -181,38 +182,71 @@ impl DoorCall {
         Self {
             destination: destination.clone(),
             method: Method::Get,
-            path: vec![Piece::Text(path.to_owned())],
+            path: path.to_owned(),
             key: key.to_owned(),
             headers: Vec::new(),
             body: Vec::new(),
-            keys_asked: Vec::new(),
+            signing: None,
         }
     }
 
-    /// The keys this call's pieces name, by their handles, in the order they name them.
+    /// The destination this call goes to.
+    pub fn destination(&self) -> &Name {
+        &self.destination
+    }
+
+    /// This call, to be signed by its destination's signing module with that destination's keys, by their handles.
+    #[must_use]
+    pub fn signed_by(mut self, signer: Signer, keys: &[Name]) -> Self {
+        self.signing = Some(SigningAsked {
+            signer,
+            keys: keys.iter().map(|handle| (handle.clone(), None)).collect(),
+            now: 0,
+            random: Vec::new(),
+        });
+        self
+    }
+
+    /// This call, at the time and with the random bytes of its send, which nothing journals. A call nothing signs takes
+    /// neither.
+    #[must_use]
+    pub fn sent_at(mut self, now_ms: u64, random: &[u8]) -> Self {
+        if let Some(signing) = self.signing.as_mut() {
+            signing.now = i128::from(now_ms);
+            signing.random = random.to_vec();
+        }
+        self
+    }
+
+    /// The keys this call is signed with, by their handles, in the order its destination lists them.
     pub fn handles(&self) -> impl Iterator<Item = &Name> {
-        self.keys_asked.iter().map(|(handle, _)| handle)
+        self.signing
+            .iter()
+            .flat_map(|signing| signing.keys.iter().map(|(handle, _)| handle))
     }
 
     /// This call, handed the value of one key it asks for. A value under a handle it does not ask for is not this
     /// call's, and it goes as it was.
     #[must_use]
     pub fn with_key(mut self, secret: Secret) -> Self {
-        if let Some(asked) = self.keys_asked.iter_mut().find(|(handle, _)| handle == secret.handle()) {
+        let asked = self
+            .signing
+            .as_mut()
+            .and_then(|signing| signing.keys.iter_mut().find(|(handle, _)| handle == secret.handle()));
+        if let Some(asked) = asked {
             asked.1 = Some(secret);
         }
         self
     }
 
-    /// This call, through this door, with each key its pieces name filled in where the door fills it. A call that
-    /// names a key it was not handed sends nothing.
+    /// This call, through this door, signed if it is to be. A call missing a value of any key it is signed with sends
+    /// nothing.
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
-        let stored = [Piece::Text(self.key.clone())];
         let added = self
             .headers
             .iter()
-            .map(|(name, value)| (name.as_str(), value.as_slice()));
-        let headers: Vec<(&str, &[Piece])> = core::iter::once((KEY_HEADER, stored.as_slice())).chain(added).collect();
+            .map(|(name, value)| (name.as_str(), value.as_str()));
+        let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
         let descriptor = EffectDescriptor {
             destination: &self.destination,
             method: self.method,
@@ -220,12 +254,17 @@ impl DoorCall {
             headers: &headers,
             body: &self.body,
         };
-        let handed: Vec<&Secret> = self
-            .keys_asked
-            .iter()
-            .filter_map(|(_, secret)| secret.as_ref())
-            .collect();
-        door.call_with_keys(&descriptor, &handed).await
+        let Some(signing) = &self.signing else {
+            return door.call(&descriptor).await;
+        };
+        let handed: Vec<&Secret> = signing.keys.iter().filter_map(|(_, secret)| secret.as_ref()).collect();
+        let signed_by = SignedBy {
+            signer: &signing.signer,
+            keys: &handed,
+            now: signing.now,
+            random: &signing.random,
+        };
+        door.call_signed(&descriptor, Some(&signed_by)).await
     }
 }
 

@@ -9,8 +9,8 @@ use temper_ir::kinds::action::{
 };
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme, StatusQuery,
-    StreamDecoder,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
+    StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
 use temper_ir::kinds::message::{AppMessage, Import, PinnedContract, PublishedInput, PublishedKey};
@@ -2841,9 +2841,15 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "RouteDoor" => Door::Route(Route {
                     name: self.literal_name(index, payload, "name")?,
                     path: (self.literal_text(index, payload, "path")?.to_string()).into(),
-                    verifier: self.literal_name(index, payload, "verifier")?,
-                    keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
-                    params: self.literal_params(index, payload)?,
+                    verifier: Verifier {
+                        kind: self.read_verifier_kind(index, payload)?,
+                        key: self.literal_name(index, payload, "key")?,
+                        header: (self.literal_text(index, payload, "header")?.to_string()).into(),
+                    },
+                    event_id: self
+                        .literal_option(index, payload, "event_id")?
+                        .map(|inner| self.read_hook_part(index, inner))
+                        .transpose()?,
                     moves: self.read_hook_moves(index, payload)?,
                 }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
@@ -2854,6 +2860,30 @@ impl<'p, 'a> Reading<'p, 'a> {
             });
         }
         Ok(made)
+    }
+
+    fn read_verifier_kind(&self, index: usize, payload: &'a Expr<'a>) -> Result<VerifierKind, Refusal> {
+        let said = self.literal_field(index, payload, "verifier")?;
+        match constructor_of(said) {
+            Some(("SignedBody", Some(inner))) => {
+                let digest = match constructor_of(self.literal_field(index, inner, "digest")?) {
+                    Some(("HmacSha256", None)) => Digest::Sha256,
+                    Some(("HmacSha1", None)) => Digest::Sha1,
+                    _ => return self.not_literal(index, inner.span, "digest"),
+                };
+                let signed_time = self
+                    .literal_option(index, inner, "signed_time")?
+                    .map(|part| self.read_hook_part(index, part))
+                    .transpose()?;
+                Ok(VerifierKind::RequestSignature {
+                    digest,
+                    prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
+                    signed_time,
+                })
+            }
+            Some(("SharedToken", None)) => Ok(VerifierKind::Token),
+            _ => self.not_literal(index, said.span, "verifier"),
+        }
     }
 
     fn read_hook_part(&self, index: usize, part: &'a Expr<'a>) -> Result<Part, Refusal> {
@@ -3055,7 +3085,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                     destinations: self.literal_names(index, destinations)?,
                 },
                 Some(("SigningModule", None)) => ModuleForm::Signing,
-                Some(("VerifyingModule", None)) => ModuleForm::Verifying,
                 _ => return self.not_literal(index, form.span, "form"),
             };
             let input = self.literal_text(index, item, "input")?;
