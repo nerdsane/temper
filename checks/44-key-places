@@ -202,8 +202,8 @@ fn key(called: &str, place: KeyPlace) -> Door {
 
 /// How many names the deep key's field has: far more frames than a serving thread's stack holds, were each one a call.
 const DEEP: usize = 200_000;
-/// How long the deep walk may take: about 10 ms when each byte is read once, and about 157 s when the body is read once a
-/// name, so a door that rereads it with even a small constant still runs past this bound.
+/// How long the deep walk may take: about 10 ms when each byte is read once, and about 157 s when the body is read once
+/// a name, so a door that rereads it with even a small constant still runs past this bound.
 const WALK_BOUND: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn doors() -> Vec<Door> {
@@ -453,7 +453,7 @@ fn main() -> ExitCode {
         holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
         holds(heard.is_empty(), "a JSON body naming the key's member twice was sent");
     }
-    // A field named outside ASCII can't be folded as every far side folds it, so its door sends nothing.
+    // A field named outside ASCII can't be folded as a case-ignoring far side (Go) folds it: its door sends nothing.
     let (outcome, heard) = call("in_accented", VALUE, "{\"CL\u{c9}\":\"c\"}", &[], &[]);
     holds(refused_for(&outcome, RefusedFor::Header), "a key in a JSON field named outside ASCII was not refused");
     holds(heard.is_empty(), "a key in a JSON field named outside ASCII was sent");
