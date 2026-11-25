@@ -1,0 +1,35 @@
+"""Replace an exact shared guest source prefix with admission's pinned kit reference."""
+
+import argparse
+import hashlib
+from pathlib import Path
+
+MARKER = b"// temper-guest-kit-sha256: "
+KIT = (
+    Path(__file__).resolve().parents[2]
+    / "crates/temper-admission/src/guest-kits/json-calendar-v1.verus"
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("sources", type=Path, nargs="+")
+    args = parser.parse_args()
+    kit = KIT.read_bytes()
+    marker = MARKER + hashlib.sha256(kit).hexdigest().encode("ascii") + b"\n"
+    ports = {}
+    for path in args.sources:
+        body = path.read_bytes()
+        if not body.startswith(kit):
+            parser.error(f"{path} has a different helper prefix")
+        if path.name in ports:
+            parser.error(f"duplicate module filename {path.name}")
+        ports[path.name] = marker + body[len(kit) :]
+    args.output.mkdir(parents=True)
+    for name, body in ports.items():
+        (args.output / name).write_bytes(body)
+
+
+if __name__ == "__main__":
+    main()
