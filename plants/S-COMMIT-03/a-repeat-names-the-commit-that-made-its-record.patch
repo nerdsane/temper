@@ -1,0 +1,30 @@
+check: tenants_and_sign_in_hold_through_a_storm
+invariant: policy_holds
+by: lr-plant-2
+why: S-COMMIT-03 (a repeat that matches its key's action, params and principal returns the first receipt): a caller's repeat is told Replayed at the position of the commit that made its record, not at its own key's commit, so a retried ledger amend is told it committed where the entry did not yet stand, a position whose state the policy refuses the amend under (still_draft holds nothing of an absent entry). Only a caller's repeat changes: a first answer, an asked move's repeat and a message's replay are as before.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 7bd1fe0510..d227cd94fc 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2695,6 +2695,20 @@ impl MoveMachine {
+             {
+                 return refused_first(first);
+             }
++            // A repeat returns its first receipt: the one its record got, at the commit that made it.
++            if let MoveReply::Replayed { .. } = reply
++                && let Some(declared) = self.table.app().action(&request.set, &request.action)
++            {
++                let made = every_commit(txn)?.into_iter().find(|commit| {
++                    let its_record =
++                        |written: &WrittenRecord| written.record == declared.record && written.id == request.record;
++                    commit.written.iter().any(its_record)
++                });
++                if let Some(made) = made {
++                    let position = made.position;
++                    return Ok((MoveReply::Replayed { position }, decided_on));
++                }
++            }
+             return Ok((reply, decided_on));
+         }
+         if let (Some(seen_at), Some(declared)) = (if_match, self.table.app().action(&request.set, &request.action)) {
