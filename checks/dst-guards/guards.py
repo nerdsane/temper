@@ -206,6 +206,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-set-agent-kinds, focus-temper-v2, Forum a Forum post,
                                                 # 24 November).
                                                 ("scenarios/issuers/mod.rs", "agent_kinds_follow_the_binding"),
+                                                # Each committed move told once as a typed view (S-DOOR-09, task
+                                                # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
+                                                ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),

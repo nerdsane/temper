@@ -172,6 +172,8 @@ type Waiting = Arc<Mutex<BTreeMap<u64, Sender<Heard>>>>;
 pub struct Confirmed {
     pub actor: String,
     pub epoch: u64,
+    /// What the run behind the commit noted (`Ctx::note`), told once and only once it is confirmed.
+    pub notes: Vec<Vec<u8>>,
 }
 
 /// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
@@ -307,10 +309,18 @@ fn hear_events(
     };
     while let Ok(event) = events.recv() {
         match event {
-            Event::Confirmed { actor, epoch } => {
+            Event::Confirmed {
+                actor,
+                epoch,
+                notes,
+            } => {
                 held(with_files).confirmed(&actor);
                 if let Some(tell) = &*held(telling) {
-                    let _ = tell.send(Told::Commit(Confirmed { actor, epoch }));
+                    let _ = tell.send(Told::Commit(Confirmed {
+                        actor,
+                        epoch,
+                        notes,
+                    }));
                 }
             }
             Event::Finished { call, result } => {

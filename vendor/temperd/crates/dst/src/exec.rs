@@ -1314,6 +1314,7 @@ impl<A: SimActor> Cluster<A> {
                         work,
                         result,
                         sends: vec![],
+                        notes: vec![],
                         timers: TimerReport {
                             change,
                             firing: None,
@@ -1994,6 +1995,7 @@ impl<A: SimActor> Cluster<A> {
                     work,
                     result: RunResult::Err(error.into()),
                     sends: vec![],
+                    notes: vec![],
                     timers: TimerReport::default(),
                 },
             );
@@ -2084,6 +2086,7 @@ impl<A: SimActor> Cluster<A> {
                         work,
                         result: RunResult::Err(error),
                         sends: vec![],
+                        notes: vec![],
                         timers: TimerReport::default(),
                     },
                 );
@@ -2098,6 +2101,7 @@ impl<A: SimActor> Cluster<A> {
                         work,
                         result: RunResult::NothingDue,
                         sends: vec![],
+                        notes: vec![],
                         timers: TimerReport {
                             change: Some(temperd_execution::TimerChange {
                                 earliest_ms,
@@ -2358,6 +2362,7 @@ fn drop_cancelled<A: SimActor>(exec: &mut Exec<A>, work: u64, task: Task<A>) {
                     work,
                     result: RunResult::Cancelled,
                     sends: vec![],
+                    notes: vec![],
                     timers: TimerReport::default(),
                 },
             );
@@ -2401,9 +2406,11 @@ fn finish_handler<A: SimActor>(
     );
     let mut violation = None;
     let mut change = None;
+    let mut notes = Vec::new();
     let (result, sends) = match output {
         Ok(Ok((instance, mut ctx, reply))) => {
             let sends = ctx.take_sends();
+            notes = ctx.take_notes();
             for send in &sends {
                 exec.sent_by.entry(send.id).or_default().push(message);
             }
@@ -2433,6 +2440,7 @@ fn finish_handler<A: SimActor>(
             work,
             result,
             sends,
+            notes,
             timers: TimerReport { change, firing },
         },
     );

@@ -187,6 +187,8 @@ pub enum Done {
         work: u64,
         result: RunResult,
         sends: Vec<Outgoing>,
+        /// What the handler noted (`Ctx::note`), told with its commit once confirmed.
+        notes: Vec<Vec<u8>>,
         timers: TimerReport,
     },
     /// The future is gone.
@@ -333,6 +335,8 @@ pub enum Output {
     Confirmed {
         activation: Activation,
         seq: u64,
+        /// What the run behind it noted.
+        notes: Vec<Vec<u8>>,
     },
 }
 
@@ -610,11 +614,19 @@ impl Engine {
             Effect::StartHook(activation) => {
                 self.tell_node(NodeInput::Owner(OwnerEvent::Recheck(activation)));
             }
-            Effect::Confirmed { activation, seq } => {
+            Effect::Confirmed {
+                activation,
+                seq,
+                notes,
+            } => {
                 let last = self.confirmed.entry(activation.actor.clone()).or_default();
                 if seq > *last {
                     *last = seq;
-                    self.out.push(Output::Confirmed { activation, seq });
+                    self.out.push(Output::Confirmed {
+                        activation,
+                        seq,
+                        notes,
+                    });
                 }
             }
             Effect::Build { work, activation } => self.work(Work::Build { work, activation }),
@@ -1030,11 +1042,13 @@ impl Engine {
                 work,
                 result,
                 sends,
+                notes,
                 timers,
             } => self.tell_core(Event::Returned {
                 work,
                 result,
                 sends,
+                notes,
                 timers,
             }),
             Done::Ended { work } => self.tell_core(Event::Ended { work }),

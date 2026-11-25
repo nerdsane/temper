@@ -711,6 +711,10 @@ impl ActorMachine for ServedMachine {
         self.decide_under_the_grants(txn.now())?;
         self.moves()?.on_give_up(timer, txn)
     }
+
+    fn take_told(&mut self) -> Vec<crate::moved::MoveTold> {
+        self.moves.as_mut().map(ActorMachine::take_told).unwrap_or_default()
+    }
 }
 
 /// The latest deploy of its app this actor's log was written under, as the end of its log says: the control log's

@@ -1740,6 +1740,7 @@ Observability is generated, never written by hand. One telemetry module turns th
 - Avoids: L2-024, L2-027, L2-028, L2-072, L2-076, L2-197; a module call with no record; raw parameters in logs (L2-148) and upstream's action params copied into spans.
 - Sources: prep/ANSWERS.md:256, prep/ANSWERS.md:139, prep/ANSWERS.md:177, prep/ANSWERS.md:334, prep/ANSWERS.md:338, prep/ANSWERS.md:375, prep/SETTLED.md:79, prep/DECISIONS.md:1518, prep/DECISIONS.md:1530, sources/TEMPER-META.md:64, handoff-2026-10-27/temper-defects-since-2026-10-09.md:77, handoff-2026-10-27/temper-defects-since-2026-10-09.md:81, handoff-2026-10-27/hub-problems.md:224, garden-extra/research/temper/2026-10-26-wasm-host-call-deadline-gap.md:15, prep/SETTLED.md:210, prep/ANSWERS.md:461, prep/ANSWERS.md:475, prep/SETTLED.md:483, prep/SETTLED.md:550, prep/SETTLED.md:685
 - Default until Sesh answers: a refused request from another tenant has its one event where the caller's tenant can see it, not under the target app, so S-TENANT-07 wins over this entry (S-OBSERVE-07).
+- Reading (Rita, 25 Nov 2026): the holder exports each confirmed commit's event by appending it, as one OTLP JSON line, to a file the node's collector reads; the collector owns sending, batching, retries and the export deadline, set in its configuration, so the node waits on no collector and has no deadline of its own.
 
 ### S-OBSERVE-04 Traces follow the causal chain
 
