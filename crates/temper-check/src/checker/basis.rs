@@ -51,7 +51,6 @@ pub enum KernelFact {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Bound {
-    ExploredToDepth(u64),
     Printed(String),
 }
 
