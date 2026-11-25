@@ -59,11 +59,12 @@ module pager {
       name: "keeper", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: SecureHttp, host: "keeper.declared.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [],
     }),
   ]
   pure val modules: List[ModuleDecl] = [
     {
-      name: "pager", source_hash: "6e74163283d273b4eda4efc71ac9af838182c4542f8f3a492eba944ed1dcf9d5", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
+      name: "pager", source_hash: "3ee6163d6a86c4e95d07119f4b6863e1f8f51473a301eb2af0142cfc0875ab98", form: CallingModule(["keeper"]), input: "PageIn", answer: "PageOut",
       constraints: [],
     },
   ]

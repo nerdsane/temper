@@ -20,10 +20,11 @@
 # names. A change to how a seed runs, its trace, commits, takeovers or the faults it landed, does not: a held record
 # keeps only what admission decides (Rita, 24 Nov 2026, option (b)), so the record's bounds lines of its seeds and the
 # policy sheet's rows that repeat them are left free, as are the seed program's tool line and its sheet row, which
-# its build moves. An app with a module (the pager) is its spec and
-# its module's source, one bundle as an author's tooling writes it (checks/serve-modules/bundle.rs), and what admission
-# compiles of that module, which it writes beside the record as hex and a node loads from there, is held beside the
-# record too, `<name>.artefact`, and must be byte for byte what admission writes of it now. Its module is no sample
+# its build moves. An app with modules (the pager, the keyed app) is its spec and
+# its modules' sources, one bundle as an author's tooling writes it (checks/serve-modules/bundle.rs), and what admission
+# compiles of each module, which it writes beside the record as hex and a node loads from there, is held beside the
+# record too, `<module>.artefact` by the module's name on the record's `module` line, and must be byte for byte what
+# admission writes of it now. A module is no sample
 # admission's stand-in reviewer knows, so the stand-in is handed its source's hash (`--stand-in-passes`), and the record
 # names a stand-in, not a review, as it names that for every module today. A version over another app here (the
 # approver scenario's second, held-second.qnt over held-first.qnt) is its spec and a `parent` file naming that version's
@@ -43,7 +44,7 @@ dir=scenarios/suite/apps
 # the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the two versions of the approver
 # scenario's own app (scenarios/lists/approver.rs), by the name its held record goes by, its author's file and its
 # modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
@@ -154,25 +155,35 @@ for app in "${apps[@]}"; do
             *) exit 2 ;;
         esac
     fi
-    # What admission compiled of the app's module, which it wrote beside the record and a node loads from there.
+    # What admission compiled of each of the app's modules, which it wrote beside the record as `<hash>.artefact`, by the
+    # record's `module <name> <hash>` line, and a node loads from there.
     mapfile -t compiled < <(find "$scratch/store-$name" -type f -name '*.artefact')
+    mapfile -t named < <(grep -E '^module [^ ]+ [0-9a-f]+$' "${journaled[0]}" | cut -d' ' -f2-)
     if [ -z "$sources" ] && [ "${#compiled[@]}" = 0 ]; then
         continue
     fi
-    names+=("$name.artefact")
-    if [ "${#compiled[@]}" != 1 ]; then
-        fail "$authored: admission wrote ${#compiled[@]} compiled artefacts, where its one module has one: $last"
+    if [ "${#compiled[@]}" != "${#named[@]}" ]; then
+        fail "$authored: admission wrote ${#compiled[@]} compiled artefacts, where its record names ${#named[@]} modules: $last"
         continue
     fi
-    rm -f "$built/now/$name.artefact"
-    cp "${compiled[0]}" "$built/now/$name.artefact" || exit 2
-    if [ ! -f "$dir/$name.artefact" ]; then
-        fail "$dir/$name.artefact is not there; what admission compiles of $authored's module now is $built/now/$name.artefact"
-    elif ! cmp -s "$dir/$name.artefact" "${compiled[0]}"; then
-        fail "$dir/$name.artefact is not, byte for byte, what admission compiles of $authored's module now, which is $built/now/$name.artefact"
-    else
-        echo "suite-verdicts-are-admissions: $name.artefact is, byte for byte, what admission compiles of $authored's module"
-    fi
+    for line in "${named[@]}"; do
+        read -r module hash <<<"$line"
+        names+=("$module.artefact")
+        made="$(find "$scratch/store-$name" -type f -name "$hash.artefact" | head -n 1)"
+        if [ -z "$made" ]; then
+            fail "$authored: its record names module $module at $hash, and admission wrote no artefact of that hash"
+            continue
+        fi
+        rm -f "$built/now/$module.artefact"
+        cp "$made" "$built/now/$module.artefact" || exit 2
+        if [ ! -f "$dir/$module.artefact" ]; then
+            fail "$dir/$module.artefact is not there; what admission compiles of $authored's module $module now is $built/now/$module.artefact"
+        elif ! cmp -s "$dir/$module.artefact" "$made"; then
+            fail "$dir/$module.artefact is not, byte for byte, what admission compiles of $authored's module $module now, which is $built/now/$module.artefact"
+        else
+            echo "suite-verdicts-are-admissions: $module.artefact is, byte for byte, what admission compiles of $authored's module $module"
+        fi
+    done
 done
 for held in "$dir"/*.verdict "$dir"/*.artefact; do
     [ -e "$held" ] || continue

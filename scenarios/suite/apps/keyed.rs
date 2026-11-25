@@ -1,14 +1,12 @@
 pub fn call(input: Input) -> (answer: Option<Answer>) {
-    let Input { keyed_path, keyed_body, bare_path, bare_body, handle } = input;
+    let Input { first_path, first_body, second_path, second_body } = input;
     let none: Vec<(String, String)> = Vec::new();
-    let mut keys: Vec<String> = Vec::new();
-    keys.push(handle);
-    let keyed = door_call(DoorRequest { destination: DoorDestination::api, method: DoorMethod::Post, path: keyed_path, headers: none, body: keyed_body, keys });
+    let first = door_call(DoorRequest { destination: DoorDestination::api, method: DoorMethod::Post, path: first_path, headers: none, body: first_body.into_bytes() });
     let none: Vec<(String, String)> = Vec::new();
-    let bare = door_call(DoorRequest { destination: DoorDestination::api, method: DoorMethod::Post, path: bare_path, headers: none, body: bare_body, keys: Vec::new() });
-    let first = match keyed {
+    let second = door_call(DoorRequest { destination: DoorDestination::api, method: DoorMethod::Post, path: second_path, headers: none, body: second_body.into_bytes() });
+    let first = match first {
         DoorReply::Answered(heard) => {
-            let DoorAnswer { status, body: _ } = heard;
+            let DoorAnswer { status, headers: _, body: _ } = heard;
             status as i64
         }
         DoorReply::Failed(_) => -1,
@@ -16,9 +14,9 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
         DoorReply::Unknown => -3,
         DoorReply::TooLarge(_) => -4,
     };
-    let second = match bare {
+    let second = match second {
         DoorReply::Answered(heard) => {
-            let DoorAnswer { status, body: _ } = heard;
+            let DoorAnswer { status, headers: _, body: _ } = heard;
             status as i64
         }
         DoorReply::Failed(_) => -1,
