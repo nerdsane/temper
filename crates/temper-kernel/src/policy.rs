@@ -22,10 +22,6 @@ use temper_step::{ActorRecords, Move, Moved};
 use crate::commit::DoorOfNothing;
 use crate::scope::{AppScope, ScopeHandle};
 
-/// The keys of a policy request, and whatever else the evaluator's own form of a request names beside them.
-/// A record's field or an input's key named like one of these changes nothing.
-pub const REQUEST_KEYS: [&str; 7] = ["principal", "acting_for", "cause", "now", "action", "resource", "input"];
-
 /// Who a move acts for, always there: a person, or a value that says there is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ActingFor {
