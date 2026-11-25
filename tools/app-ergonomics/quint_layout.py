@@ -94,7 +94,7 @@ def wrap_line(line: str, offset: int, candidates: set[int], width: int) -> str:
 
 
 def split(source: str, output: Path, width: int | None) -> None:
-    """Write a layout with the app module last and module order in modules.txt."""
+    """Write one file per module and record their existing order in modules.txt."""
     starts = module_starts(source)
     output.mkdir(parents=True)
     (output / "header.txt").write_text(source[: starts[0][1]], encoding="utf-8")
@@ -115,13 +115,15 @@ def assemble(layout: Path) -> str:
     names = (layout / "modules.txt").read_text(encoding="utf-8").splitlines()
     if not names or len(set(names)) != len(names):
         raise ValueError("modules.txt must list each module once")
-    parts = [(layout / "header.txt").read_text(encoding="utf-8")]
+    parts = [(layout / "header.txt").read_bytes().decode("utf-8")]
     for name in names:
         if not name.endswith(".qnt") or not NAME.fullmatch(name[:-4]):
             raise ValueError(f"invalid module filename {name!r}")
-        body = (layout / name).read_text(encoding="utf-8")
+        body = (layout / name).read_bytes().decode("utf-8")
         if [module for module, _ in module_starts(body)] != [name[:-4]]:
             raise ValueError(f"{name} must contain exactly its named module")
+        if parts[-1] and not parts[-1].endswith("\n"):
+            parts.append("\n")
         parts.append(body)
     return "".join(parts)
 
@@ -142,7 +144,7 @@ def main() -> None:
         if args.width < 1:
             parser.error("--width must be positive")
         split(
-            args.source.read_text(encoding="utf-8"),
+            args.source.read_bytes().decode("utf-8"),
             args.output,
             None if args.preserve else args.width,
         )

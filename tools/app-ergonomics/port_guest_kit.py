@@ -18,14 +18,15 @@ def main() -> None:
     args = parser.parse_args()
     kit = KIT.read_bytes()
     marker = MARKER + hashlib.sha256(kit).hexdigest().encode("ascii") + b"\n"
+    shared_prefix = kit + b"\n"
     ports = {}
     for path in args.sources:
         body = path.read_bytes()
-        if not body.startswith(kit):
+        if not body.startswith(shared_prefix):
             parser.error(f"{path} has a different helper prefix")
         if path.name in ports:
             parser.error(f"duplicate module filename {path.name}")
-        ports[path.name] = marker + body[len(kit) :]
+        ports[path.name] = marker + body[len(shared_prefix) :]
     args.output.mkdir(parents=True)
     for name, body in ports.items():
         (args.output / name).write_bytes(body)

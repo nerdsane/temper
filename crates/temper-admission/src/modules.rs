@@ -246,10 +246,10 @@ fn source_with_guest_kit(source: &str) -> Result<Cow<'_, str>, ModuleStepFailed>
     let (digest, body) = pinned
         .split_once('\n')
         .ok_or(ModuleStepFailed::Source("guest kit declaration has no module body"))?;
-    if Hash::of_hex(digest) != Some(sha256(JSON_CALENDAR_V1.as_bytes())) {
+    if digest != sha256(JSON_CALENDAR_V1.as_bytes()).hex() {
         return Err(ModuleStepFailed::Source("unknown guest kit hash"));
     }
-    Ok(Cow::Owned(format!("{JSON_CALENDAR_V1}{body}")))
+    Ok(Cow::Owned(format!("{JSON_CALENDAR_V1}\n{body}")))
 }
 
 /// Each function of f64's and f32's this source calls, each as opaque (decision 175), or why the source is refused
