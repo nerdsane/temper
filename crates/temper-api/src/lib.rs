@@ -1089,7 +1089,12 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
     for (name, value) in fields_of(body)? {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
-            field::APP => app = Some(Value::Text(some_text(value)?.into())),
+            // An app is read here so a malformed one is refused before the pair is claimed for this tenant.
+            field::APP => {
+                let named = Value::Text(some_text(value)?.into());
+                app_in(&named)?;
+                app = Some(named);
+            }
             field::AUDIENCE => audience = Some(some_text(value)?),
             field::KEYS => keys = Some(as_value(value)?),
             field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),

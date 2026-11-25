@@ -625,9 +625,10 @@ impl CallerDoor {
         if let Some(refusal) = Self::refusal_under(&reading, keys, ActsIn::Tenant(tenant)) {
             return refused(refusal);
         }
-        // A pair bound to one app is good there alone: on another app's route or one that names no app (S-AUTH-02).
-        if let Some(bound_to) = field_in(fact, field::APP).and_then(app_in)
-            && reading.app != Some(bound_to)
+        // A pair bound to one app is good there alone: on another app's route or one that names no app (S-AUTH-02). An
+        // app field that reads as no app binds the pair to none, so it is good nowhere.
+        if let Some(bound) = field_in(fact, field::APP)
+            && app_in(bound).is_none_or(|bound_to| reading.app != Some(bound_to))
         {
             return refused(CallerRefusal::BoundToAnotherApp);
         }

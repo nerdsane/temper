@@ -8,14 +8,18 @@
 //!
 //! The run installs two kinds counters in the first tenant through the front with the seed's faults held, `here` and
 //! `there`, each of whose `start` is permitted to an agent of the kind `fixer`, and the faults then begin. The platform
-//! binds an issuer of agents to that tenant for an audience of its own, one key, its list `fixer`, bound to `here`. Its
-//! credentials are each an agent of the kind `fixer` acting for the tenant's person. What it holds the run to, as callers
-//! at the fronts see it:
+//! binds the tenant's own issuer, the one that signs its people in, to that tenant again for an audience of its own,
+//! under a key of the runs' own (a program outside v2 holds it), its list `fixer`, bound to `here`: the pair a node's
+//! control plane binds for an app's runs. Its credentials are each an agent of the kind `fixer` acting for the tenant's
+//! person, the very person the site's credentials sign in, since a person is their issuer and subject and not the
+//! audience. What it holds the run to, as callers at the fronts see it:
 //! - the binding is done;
 //! - a pass starts a counter in `here`, which is done;
 //! - the pass starting a counter in `there`, asking the front whether it may start one there (`POST /api/authorize`),
 //!   reading a counter there, and reading the kernel's routes (`GET /api/routes`, a route that names no app) are each
-//!   refused 403 `bound_to_another_app`, the one answer for them all.
+//!   refused 403 `bound_to_another_app`, the one answer for them all;
+//! - that person's own credential, under the site's pair, reads the kernel's routes, which is done: only the pair bound
+//!   to `here` is held to it.
 //!
 //! After the binding the run lets the window a node's door may answer a binding from what it last heard pass, under the
 //! faults while they are on, as keys_follow_the_binding does. Each request is sent again while it is told 503 or nothing,
@@ -33,9 +37,9 @@ use temper_sim::{Failure, Schedule, WIDEST_SKEW_MS};
 
 use crate::client::To;
 use crate::suite::apps::{self, Loaded, Place, move_path};
-use crate::suite::caller::Claims;
+use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
-use crate::suite::storm::{Made, Run, person_of};
+use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use crate::{Ending, Entry};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
@@ -43,9 +47,7 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: a_pass_acts_only_in_its_app,
 }];
 
-/// The issuer of run passes, and the audience its pair is bound for: a program outside v2 that signs its agents'
-/// credentials.
-const RUNS_ISSUER: &str = "https://runs.example/";
+/// The audience the runs' pair is bound for: its issuer is the tenant's own.
 const RUNS_AUDIENCE: &str = "app-scoped-runs";
 /// The kind its credentials claim, which its binding lists and both counters permit to start.
 const FIXER: &str = "fixer";
@@ -89,10 +91,11 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         ));
     };
     let seed = run.swarm.seed;
-    let issuer = RunsIssuer::drawn(seed);
+    let issuer = RunsIssuer::drawn(seed, &made.issuer.name);
     let person = person_of(0, &made.tenant);
     let mut asking = Asking { quiet: false };
     let platform = (&By::Platform, Ends::Answered);
+    let site = By::Person(Box::new(made.issuer.clone()), person.clone());
     let pass = By::Agent(Box::new(issuer.clone()), here.clone(), person);
     let start = r#"{"from_count":0}"#;
 
@@ -108,7 +111,7 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         run,
         answer.as_ref(),
         "",
-        &format!("the platform's binding of {RUNS_ISSUER}"),
+        &format!("the platform's binding of the tenant's issuer for {RUNS_AUDIENCE}"),
     )?;
     wait_out_the_window(run)?;
 
@@ -164,6 +167,14 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         run,
         answer.as_ref(),
         "a pass bound to here, reading the kernel's routes, which name no app,",
+    )?;
+
+    let answer = ended(run, &mut asking, (&site, Ends::Answered), ("/api/routes", ""), "")?;
+    expect(
+        run,
+        answer.as_ref(),
+        "",
+        "the pass's person, under the site's pair, reading the kernel's routes,",
     )
 }
 
@@ -182,11 +193,13 @@ fn another_app(run: &Run, answer: Option<&ApiAnswer>, what: &str) -> Result<(), 
     ))
 }
 
-/// Who signs a request: the platform, or the issuer's agent running for this app, acting for this subject.
+/// Who signs a request: the platform, the runs' issuer for its agent running for this app acting for this subject, or
+/// the tenant's issuer for this subject signed in at the site.
 #[derive(Clone)]
 enum By {
     Platform,
     Agent(Box<RunsIssuer>, String, String),
+    Person(Box<Issuer>, String),
 }
 
 /// A request sent while it is not ended, `ATTEMPTS` times under the faults and, if none of those ended it, `ATTEMPTS`
@@ -229,6 +242,7 @@ fn told(
             let credential = match &by {
                 By::Platform => platform.signed(&Claims::of("platform", "operator", now_ms)),
                 By::Agent(issuer, app, subject) => issuer.signed(app, subject, now_ms),
+                By::Person(issuer, subject) => issuer.signed(&Claims::of(AUDIENCE, subject, now_ms)),
             };
             if body.is_empty() {
                 front::get(&path, Some(&credential))
@@ -244,15 +258,17 @@ fn told(
     Ok(last)
 }
 
-/// The issuer of run passes: a program outside v2 with a key of its own, whose credentials claim an agent's kind.
+/// The issuer of run passes, under the tenant's issuer's name: a program outside v2 with a key of its own, whose
+/// credentials claim an agent's kind.
 #[derive(Clone)]
 struct RunsIssuer {
+    name: String,
     key: SigningKey,
 }
 
 impl RunsIssuer {
     /// Its key, drawn from the seed.
-    fn drawn(seed: u64) -> Self {
+    fn drawn(seed: u64, name: &str) -> Self {
         let mut draws = Schedule::stream(seed, "runs issuer");
         loop {
             let mut bytes = [0; 32];
@@ -260,7 +276,10 @@ impl RunsIssuer {
                 *byte = u8::try_from(draws.choose(256)).unwrap_or(0);
             }
             if let Ok(key) = SigningKey::from_slice(&bytes) {
-                return Self { key };
+                return Self {
+                    name: name.to_owned(),
+                    key,
+                };
             }
         }
     }
@@ -270,7 +289,8 @@ impl RunsIssuer {
         let point = self.key.verifying_key().to_sec1_point(false);
         let (x, y) = point.as_bytes()[1..].split_at(32);
         format!(
-            r#"{{"issuer":"{RUNS_ISSUER}","audience":"{RUNS_AUDIENCE}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"],"app":"{app}"}}"#,
+            r#"{{"issuer":"{}","audience":"{RUNS_AUDIENCE}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"],"app":"{app}"}}"#,
+            self.name,
             hex(x),
             hex(y)
         )
@@ -281,7 +301,8 @@ impl RunsIssuer {
         let expires = (now_ms / 1_000).saturating_add(CREDENTIAL_LIFE_S);
         let header = r#"{"alg":"ES256","kid":"r"}"#;
         let payload = format!(
-            r#"{{"iss":"{RUNS_ISSUER}","aud":"{RUNS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"run:{app}:{FIXER}","agent_kind":"{FIXER}"}}"#
+            r#"{{"iss":"{}","aud":"{RUNS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"run:{app}:{FIXER}","agent_kind":"{FIXER}"}}"#,
+            self.name
         );
         let signing_input = format!("{}.{}", base64url(header.as_bytes()), base64url(payload.as_bytes()));
         let signature: Signature = self.key.sign(signing_input.as_bytes());
