@@ -2,6 +2,7 @@
 
 mod clients;
 mod described;
+mod hooks;
 pub mod http;
 pub mod json;
 pub mod kernel_routes;
@@ -53,7 +54,7 @@ use temper_kernel::outcome::{
 };
 use temper_kernel::platform::{
     CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, app_in, app_value, field,
-    is_a_key_set, is_a_kind_list, tenant_value,
+    is_a_key_set, is_a_kind_list, tenant_in, tenant_value,
 };
 use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
@@ -75,6 +76,7 @@ use crate::refusal::{
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
+pub use crate::shell::HookCheck;
 use crate::source::{CLAIMED_BUNDLE_HEADER, CLAIMED_HASH_DIFFERS, MALFORMED_SOURCE, SOURCE_HEADER, names_a_pin};
 pub use crate::status::{NodeAsk, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use crate::status::{StatusAsked, StatusAt};
@@ -164,7 +166,22 @@ impl Asking {
         if let At::Status(at) = self.at.as_ref() {
             return at.of_the_node();
         }
+        if self.hook_check().is_some() {
+            return Some(NodeAsk::Verify);
+        }
         matches!(self.at.as_ref(), At::Held { .. }).then_some(NodeAsk::Change)
+    }
+
+    /// What the node is asked to check of a delivery to an inbound route: the control actor of its app, the version of
+    /// the route's key and the check itself.
+    pub fn hook_check(&self) -> Option<(String, u64, &HookCheck)> {
+        let At::Hook(at) = self.at.as_ref() else {
+            return None;
+        };
+        let hooks::HookAt::Verify(checking) = at.as_ref() else {
+            return None;
+        };
+        Some(checking.asked())
     }
 
     /// Whether this is the door's first ask, whose a pair is (`VerifyingAsk::asks_whose_issuer`).
@@ -244,6 +261,14 @@ enum Job {
         key: u64,
         tenant: TenantId,
         binding: Binding,
+    },
+    /// The platform sets one part of a pair this tenant has bound, its agent kinds or its keys: the input is its issuer,
+    /// audience and that part, in that order.
+    ChangeBinding {
+        key: u64,
+        tenant: TenantId,
+        action: PlatformAction,
+        input: Vec<(String, Value)>,
     },
     MakeApp {
         key: u64,
@@ -402,6 +427,8 @@ struct Proposing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum At {
+    /// A delivery to an inbound route on its way (S-DOOR-05).
+    Hook(Box<hooks::HookAt>),
     Verifying {
         door: VerifyingAsk,
         job: Job,
@@ -418,6 +445,11 @@ enum At {
         binding: Binding,
     },
     Binding,
+    /// Whose a pair is, by its claim in the cluster's log, before a part of its binding is set there by `asked`.
+    TenantOfPair {
+        tenant: TenantId,
+        asked: PlatformRequest,
+    },
     KeyToWrite {
         writing: Box<KeyWriting>,
     },
@@ -782,6 +814,8 @@ enum KeyOf {
     Key(String),
     Missing,
     PastItsLimit,
+    /// A key under the hooks door's own prefix, which only a hook's move is kept under.
+    Reserved,
 }
 
 fn key_of(request: &ApiRequest) -> KeyOf {
@@ -799,6 +833,11 @@ fn key_of(request: &ApiRequest) -> KeyOf {
     let length = Bytes(u64::try_from(key.len()).unwrap_or(u64::MAX));
     if IDEMPOTENCY_KEY.within(length).is_err() {
         return KeyOf::PastItsLimit;
+    }
+    // A caller's Idempotency-Key could collide with a key the hooks door reserves; keys under the door's prefix are
+    // refused (S-DOOR-05, S-COMMIT-03).
+    if key.starts_with(hooks::HOOK_KEYS) {
+        return KeyOf::Reserved;
     }
     KeyOf::Key(key.to_owned())
 }
@@ -1073,6 +1112,24 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
         audience,
         input,
     })
+}
+
+/// A pair and one part its binding is to hold, whole (its agent kinds or its keys), as the platform's request says them.
+fn binding_part_of(body: &[u8], part: &str, value_of: fn(Json) -> Option<Value>) -> Option<Vec<(String, Value)>> {
+    let (mut issuer, mut audience, mut held) = (None, None, None);
+    for (name, value) in fields_of(body)? {
+        match name.as_str() {
+            field::ISSUER => issuer = Some(some_text(value)?),
+            field::AUDIENCE => audience = Some(some_text(value)?),
+            named if named == part => held = Some(value_of(value)?),
+            _ => return None,
+        }
+    }
+    Some(vec![
+        (field::ISSUER.to_owned(), Value::Text(issuer?.into())),
+        (field::AUDIENCE.to_owned(), Value::Text(audience?.into())),
+        (part.to_owned(), held?),
+    ])
 }
 
 fn readable_name_of(body: &[u8]) -> Option<String> {
@@ -1372,6 +1429,7 @@ impl Api {
                 let key = match key_of(request) {
                     KeyOf::Key(key) => key,
                     KeyOf::Missing => return done(refused(Status::Malformed, "no_idempotency_key")),
+                    KeyOf::Reserved => return done(refused(Status::Malformed, "reserved_idempotency_key")),
                     KeyOf::PastItsLimit => {
                         return done(refused_past(
                             Status::Malformed,
@@ -1387,8 +1445,20 @@ impl Api {
                 }
             }
             Ok(Read::Job(job)) => self.go_on_from(first, job, nonce.0),
+            Ok(Read::Hook { tenant, app, path }) => Self::begin_hook(tenant, app, path, request, now_ms),
             Err(refusal) => done(refusal),
         }
+    }
+
+    /// What the node said of a delivery's signature ([`Asking::hook_check`]): `None` is that it could not read the key.
+    pub fn hook_checked(&self, asked: Asking, said: Option<bool>) -> Turn {
+        let At::Hook(at) = *asked.at else {
+            return done(unavailable());
+        };
+        let hooks::HookAt::Verify(checking) = *at else {
+            return done(unavailable());
+        };
+        self.heard_hook_checked(said, *checking)
     }
 
     fn read_of(route: Route, request: &ApiRequest, options: &Options) -> Result<Read, ApiAnswer> {
@@ -1579,8 +1649,13 @@ impl Api {
                     rest: path_after(&rest, request),
                 }))
             }
+            Route::Hook { tenant, app, path } => {
+                options.none()?;
+                Ok(Read::Hook { tenant, app, path })
+            }
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
+            | Route::ChangeBinding { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
             | Route::AnswerHold { .. }
@@ -1635,6 +1710,17 @@ impl Api {
                 key: numbered,
                 tenant,
                 binding: binding_of(body)?,
+            },
+            // The route names only these two actions.
+            Route::ChangeBinding { tenant, action } => Job::ChangeBinding {
+                key: numbered,
+                tenant,
+                action,
+                input: if action == PlatformAction::RotateKeys {
+                    binding_part_of(body, field::KEYS, |value| as_value(value).filter(is_a_key_set))
+                } else {
+                    binding_part_of(body, field::AGENT_KINDS, |value| kinds_of(&value))
+                }?,
             },
             Route::MakeApp => Job::MakeApp {
                 key: numbered,
@@ -1735,7 +1821,8 @@ impl Api {
             | Route::KernelClient
             | Route::Named { .. }
             | Route::Status { .. }
-            | Route::AppStatus { .. } => return None,
+            | Route::AppStatus { .. }
+            | Route::Hook { .. } => return None,
         })
     }
 
@@ -1896,6 +1983,28 @@ impl Api {
                     binding,
                 };
                 Self::ask_log(CLUSTER_LOG, &asked, at)
+            }
+            Job::ChangeBinding {
+                key,
+                tenant,
+                action,
+                input,
+            } => {
+                if caller.acts_in != ActsIn::Platform {
+                    return not_allowed();
+                }
+                let pair = input.iter().take(2).cloned().collect();
+                let Some(body) = platform_read(PlatformAction::ResolveIssuer, pair) else {
+                    return done(unavailable());
+                };
+                let asked = PlatformRequest {
+                    key,
+                    action,
+                    input,
+                    principal: caller.principal,
+                    verified_under: None,
+                };
+                asking(CLUSTER_LOG.to_owned(), body, At::TenantOfPair { tenant, asked })
             }
             Job::MakeApp { key, readable, nonce } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
@@ -2183,6 +2292,7 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
+            At::TenantOfPair { tenant, asked } => Self::heard_tenant_of_pair(platform_reply(reply), tenant, &asked),
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
@@ -2218,6 +2328,7 @@ impl Api {
             At::PointerOfProposal { proposing } => Self::heard_pointer_of_proposal(control_reply(reply), proposing),
             At::OwnProposal { proposing, deploy } => Self::heard_own_proposal(control_reply(reply), deploy, proposing),
             At::Proposed { proposing } => Self::heard_proposed(control_reply(reply), proposing),
+            At::Hook(at) => self.heard_hook(*at, reply),
             At::EndingAdmission { proposing } => Self::heard_admission(control_reply(reply), proposing),
             At::Deploying { proposing } => Self::heard_deploy(control_reply(reply), proposing),
             At::DeployAnswer { proposing } => {
@@ -2360,6 +2471,26 @@ impl Api {
             verified_under: None,
         };
         Self::ask_log(&log, &asked, At::Binding)
+    }
+
+    /// A part of the pair's binding set in the log of the tenant that claimed it, only when that is the tenant the route
+    /// names: a pair another tenant claimed, or none, has no binding here (S-AUTH-02).
+    fn heard_tenant_of_pair(reply: Option<PlatformReply>, tenant: TenantId, asked: &PlatformRequest) -> Turn {
+        let fact = match found(reply) {
+            Ok(fact) => fact,
+            Err(turn) => return turn,
+        };
+        let claimed = Name::parse(field::TENANT)
+            .ok()
+            .and_then(|name| fact.get(&name))
+            .and_then(tenant_in);
+        let (Some(claimed), Some(log)) = (claimed, text_of(&fact, field::LOG)) else {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        };
+        if claimed != tenant {
+            return done(of_platform(&PlatformRefusal::NoSuch));
+        }
+        Self::ask_log(&log, asked, At::Binding)
     }
 
     fn heard_binding(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {
@@ -2923,6 +3054,11 @@ impl Api {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
+        self.move_under(actors, bundle, moving, now_ms)
+    }
+
+    /// A move under the app's deployed bundle, by the actors' names its tenant's log gave.
+    fn move_under(&self, actors: &str, bundle: String, moving: Box<Moving>, now_ms: u64) -> Turn {
         let held = self.held_of(actors, &bundle);
         let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
@@ -3479,7 +3615,8 @@ impl Api {
         (actors, bundle): (&str, &str),
         (set, ask, pinned): (&Name, &ListAsk, Option<&str>),
     ) -> Turn {
-        if let Some(held) = self.held_of(actors, bundle) {
+        let held = self.held_of(actors, bundle);
+        if let Some(held) = &held {
             let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
                 Some(record) => match ask.held_to(held.app(), record) {
@@ -3497,14 +3634,23 @@ impl Api {
                 bundle,
             ));
         }
-        let IndexAsk {
+        let record = held.as_ref().and_then(|held| held.app().record(set));
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
+        let Some(IndexAsk {
             filter,
             order,
             top,
             count,
             after,
             next_before,
-        } = ask.of_the_index();
+        }) = ask.of_the_index(record)
+        else {
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
+        };
         let asked = ListAsked {
             principal: serving.principal.clone(),
             record: set.clone(),
@@ -3535,7 +3681,8 @@ impl Api {
         (actors, bundle): (&str, &str),
         (set, ask, after): (&Name, &ListAsk, Option<u64>),
     ) -> Turn {
-        if let Some(held) = self.held_of(actors, bundle) {
+        let held = self.held_of(actors, bundle);
+        if let Some(held) = &held {
             let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
                 Some(record) => ask.held_to(held.app(), record).err(),
@@ -3544,7 +3691,15 @@ impl Api {
                 return done(under_bundle(refusal, bundle));
             }
         }
-        let IndexAsk { filter, top, .. } = ask.of_the_index();
+        let record = held.as_ref().and_then(|held| held.app().record(set));
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
+        let Some(IndexAsk { filter, top, .. }) = ask.of_the_index(record) else {
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
+        };
         let asked = EventsAsked {
             principal: serving.principal.clone(),
             record: set.clone(),
@@ -3853,6 +4008,12 @@ impl Api {
 enum Read {
     Write(Route),
     Job(Job),
+    /// A delivery to an inbound route, which goes its own way from here (`hooks`).
+    Hook {
+        tenant: TenantId,
+        app: AppId,
+        path: String,
+    },
 }
 
 fn routes_answer() -> ApiAnswer {

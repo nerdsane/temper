@@ -1,11 +1,72 @@
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleFile {
     pub path: String,
     pub text: String,
+}
+
+/// Where a version's bundle holds the files of the version it replaces, which are admission's evidence and no part of it.
+pub const REPLACED: &str = "parent/";
+
+pub fn of_the_replaced(path: &str) -> Option<&str> {
+    path.strip_prefix(REPLACED)
+}
+
+/// A bundle as given, split into the bundle itself and the files of the version it replaces, in the one bundle form.
+pub struct Split {
+    pub bundle: Vec<u8>,
+    pub replaced: Option<Vec<u8>>,
+}
+
+/// These bytes split: the bundle is what admission judges and keys its verdict by, and what a node serves, so a bundle
+/// given with its parent's files under `parent/` is the same bundle as one given without them. Bytes that are not a
+/// bundle of files, or hold none under `parent/`, are the bundle alone, unchanged.
+pub fn split(input: &[u8]) -> Split {
+    let alone = || Split {
+        bundle: input.to_vec(),
+        replaced: None,
+    };
+    let Ok(text) = core::str::from_utf8(input) else {
+        return alone();
+    };
+    let (mut rest, mut bundle, mut replaced) = (text, String::new(), Vec::new());
+    while !rest.is_empty() {
+        let Some((file, after)) = one_file(rest) else {
+            return alone();
+        };
+        let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
+        match of_the_replaced(&file.path) {
+            Some(path) => replaced.push(BundleFile {
+                path: path.to_string(),
+                text: file.text,
+            }),
+            None => bundle.push_str(entry),
+        }
+        rest = after;
+    }
+    if replaced.is_empty() {
+        return alone();
+    }
+    Split {
+        bundle: bundle.into_bytes(),
+        replaced: Some(bundle_of_files(&replaced)),
+    }
+}
+
+/// The first file of a bundle's text, and the text after it.
+pub fn one_file(text: &str) -> Option<(BundleFile, &str)> {
+    let (heading, after) = text.split_once('\n')?;
+    let (length, path) = heading.split_once(' ')?;
+    let body = after.get(..length.parse().ok()?)?;
+    let rest = after.get(body.len()..)?.strip_prefix('\n')?;
+    let file = BundleFile {
+        path: path.to_string(),
+        text: body.to_string(),
+    };
+    Some((file, rest))
 }
 
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {

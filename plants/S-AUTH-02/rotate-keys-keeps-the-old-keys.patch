@@ -1,0 +1,44 @@
+check: keys_follow_the_binding
+line: an ask signed by key a, once its binding holds b alone, was told
+by: arniops-rehearsal
+why: S-AUTH-02: a credential counts only when its signature verifies against a key of an issuer bound to one tenant, and POST /tenants/{t}/issuers/keys sets the pair's keys to the set named, the whole set. The patch has rotate_keys keep every old key whose id the new set lacks, so the set is merged rather than replaced: the rotation is answered done, the binding then holds a and b, and a credential signed by the key rotated out still verifies. Planted from SPEC and the route before reading the scenario; the line was read from it after.
+
+diff --git a/crates/temper-kernel/src/facts.rs b/crates/temper-kernel/src/facts.rs
+index 191ee45680..445c617af3 100644
+--- a/crates/temper-kernel/src/facts.rs
++++ b/crates/temper-kernel/src/facts.rs
+@@ -240,6 +240,15 @@ impl KeySet {
+             .ok_or_else(refused)
+     }
+ 
++    pub(crate) fn kept_with(mut self, old: &Self) -> Self {
++        for key in &old.0 {
++            if !self.0.iter().any(|new| new.kid == key.kid) {
++                self.0.push(key.clone());
++            }
++        }
++        self
++    }
++
+     fn value(&self) -> Result<Value, InputError> {
+         let keys = self
+             .0
+diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
+index 35f96e0328..3aae841e59 100644
+--- a/crates/temper-kernel/src/platform.rs
++++ b/crates/temper-kernel/src/platform.rs
+@@ -1263,11 +1263,9 @@ impl Asked<'_> {
+     fn rotate_keys(&self) -> Result<Decided, PlatformRefusal> {
+         let [issuer, audience, keys] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::KEYS])?;
+         let (_, binding) = self.the_binding(issuer, audience)?;
+-        let keys = KeySet::of(keys)?;
+-        Ok(Decided::moved(vec![Fact::Binding(Binding {
+-            keys,
+-            ..Binding::held(binding)?
+-        })]))
++        let held = Binding::held(binding)?;
++        let keys = KeySet::of(keys)?.kept_with(&held.keys);
++        Ok(Decided::moved(vec![Fact::Binding(Binding { keys, ..held })]))
+     }
+ 
+     /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what a door reads

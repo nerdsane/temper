@@ -14,34 +14,55 @@ const UNRESERVED: &[u8] = b"-._~";
 /// one byte or two.
 const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
 
-/// Sends `request` with `key` attached in the one place its handle declares, in place of anything the caller put
-/// there, and with nothing of it anywhere else. What comes back holds nothing of the key, in any common encoding,
-/// whatever the far side chose to send (S-DOOR-02): each such form reads as the key's handle.
-pub async fn send_with_key(
+/// Sends `request` with each key attached in the one place its handle declares, in place of anything the caller put
+/// there, and with nothing of it anywhere else: the keys in the order given, each into the request the one before it
+/// left, which the door has checked hold no two in one place. What comes back holds nothing of any key, in any common
+/// encoding, whatever the far side chose to send (S-DOOR-02): each such form reads as its key's handle.
+pub async fn send_with_keys(
     client: &Client,
     request: &Request<'_>,
-    place: &KeyPlace,
-    key: &Secret,
+    keys: &[(&KeyPlace, &Secret)],
     bounds: Bounds,
 ) -> Result<Reply, ClientError> {
-    let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
-    let attached = attached(request, place, plain)?;
-    let keeping = |name: &&(&str, &str)| !attached.overrides.iter().any(|one| name.0.eq_ignore_ascii_case(one));
-    let mut headers: Vec<(&str, &str)> = request.headers.iter().filter(keeping).copied().collect();
-    let added: Vec<(&str, &str)> = attached
+    let mut headers: Vec<(String, String)> = request
         .headers
         .iter()
-        .map(|(name, value)| (*name, value.as_str()))
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    headers.extend(added);
+    let mut body = request.body.to_vec();
+    for (place, key) in keys {
+        let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
+        let held: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let so_far = Request {
+            headers: &held,
+            body: &body,
+            ..*request
+        };
+        let attached = attached(&so_far, place, plain)?;
+        headers.retain(|(name, _)| !attached.overrides.iter().any(|one| name.eq_ignore_ascii_case(one)));
+        headers.extend(
+            attached
+                .headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone())),
+        );
+        body = attached.body.unwrap_or(body);
+    }
+    let held: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
     let sent = Request {
-        method: request.method,
-        target: request.target,
-        headers: &headers,
-        body: attached.body.as_deref().unwrap_or(request.body),
+        headers: &held,
+        body: &body,
+        ..*request
     };
     let reply = client.send(&sent, bounds).await?;
-    Ok(scrubbed(reply, key))
+    let keys: Vec<&Secret> = keys.iter().map(|(_, key)| *key).collect();
+    Ok(scrubbed(reply, &keys))
 }
 
 /// A request with a key in its place: the headers to add, the ones that replaces, and a new body if it has one.
@@ -57,11 +78,7 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
             .headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-        let headers = if named {
-            vec![]
-        } else {
-            vec![("content-type", kind.to_owned())]
-        };
+        let headers = Vec::from_iter((!named).then(|| ("content-type", kind.to_owned())));
         Attached {
             headers,
             overrides: vec![],
@@ -98,26 +115,157 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
     }
 }
 
-/// This body with this field first in its object: a body that holds no object has nowhere to put it.
+/// This body with this field in its object: in place of the value it held, or first when it held none. A field written
+/// `a.b` is `b` in the object member `a` holds, that member made first in the body's object when the body has none, as a
+/// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
+/// it. The path is walked and written in loops, not by recursion, so its length bounds no stack. Each member after the
+/// one written is read once on the way back out, at every depth: one more of the same name, or one with an escape, would
+/// leave the far side to choose which it reads, so such a body sends nothing. So does a field named outside ASCII:
+/// [`folded`] reads names as a far side that ignores case does only for ASCII letters.
 fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
-    let pair = format!("{}:{}", json_text(field), json_text(plain));
-    let blank = |byte: &u8| byte.is_ascii_whitespace();
-    let open = body.iter().position(|byte| !blank(byte));
-    let Some(open) = open else {
-        return Some(format!("{{{pair}}}").into_bytes());
-    };
-    if body.get(open) != Some(&b'{') {
+    if !field.is_ascii() {
         return None;
     }
-    let inner = body.get(open.saturating_add(1)..)?;
-    let empty = inner.iter().find(|byte| !blank(byte)) == Some(&b'}');
-    let mut out = b"{".to_vec();
-    out.extend_from_slice(pair.as_bytes());
-    if !empty {
-        out.push(b',');
+    let path: Vec<&str> = field.split('.').collect();
+    let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+        return Some(nested(&path, plain).into_bytes());
+    };
+    for (depth, name) in path.iter().enumerate() {
+        if body.get(open) != Some(&b'{') {
+            return None;
+        }
+        let inner_at = open.saturating_add(1);
+        let rest = path.get(depth.saturating_add(1)..)?;
+        let (out, after) = match member_value(body, inner_at, name)? {
+            Ok(value) if !rest.is_empty() => {
+                open = value;
+                continue;
+            }
+            Ok(value) => {
+                let after = past_value(body, value)?;
+                let mut out = body.get(..value)?.to_vec();
+                out.extend_from_slice(json_text(plain).as_bytes());
+                out.extend_from_slice(body.get(after..)?);
+                (out, after)
+            }
+            Err(_) => {
+                let inner = body.get(inner_at..)?;
+                let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
+                let mut out = body.get(..inner_at)?.to_vec();
+                out.extend_from_slice(format!("{}:{}", json_text(name), nested(rest, plain)).as_bytes());
+                if !empty {
+                    out.push(b',');
+                }
+                out.extend_from_slice(inner);
+                (out, inner_at)
+            }
+        };
+        let mut at = member_value(body, after, name)?.err()?;
+        for outer in path.get(..depth)?.iter().rev() {
+            at = member_value(body, at, outer)?.err()?;
+        }
+        return Some(out);
     }
-    out.extend_from_slice(inner);
-    Some(out)
+    None
+}
+
+/// The value under these names, innermost last, as JSON: the value itself under none.
+fn nested(path: &[&str], plain: &str) -> String {
+    let mut out = String::new();
+    for name in path {
+        out.push('{');
+        out.push_str(&json_text(name));
+        out.push(':');
+    }
+    out.push_str(&json_text(plain));
+    out.extend(path.iter().map(|_| '}'));
+    out
+}
+
+/// Where the value of the object's member `name` starts, its members read from `at`: just past the object's `}` instead
+/// when it has no such member, and None when the object does not read as JSON up to it or names a member with an escape.
+fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize, usize>> {
+    loop {
+        at = past_blank(body, at);
+        match body.get(at)? {
+            b'}' => return Some(Err(at.saturating_add(1))),
+            b',' => at = at.saturating_add(1),
+            b'"' => {
+                let end = past_value(body, at)?;
+                let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
+                // A name written with an escape can't be compared without decoding it, and a far side may match names
+                // without regard to case, so a body naming either here sends nothing.
+                if key.contains(&b'\\') || (key != name.as_bytes() && folded(key) == folded(name.as_bytes())) {
+                    return None;
+                }
+                at = past_blank(body, end);
+                if body.get(at) != Some(&b':') {
+                    return None;
+                }
+                let value = past_blank(body, at.saturating_add(1));
+                if key == name.as_bytes() {
+                    return Some(Ok(value));
+                }
+                at = past_value(body, value)?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// A name as a far side that matches names without regard to case reads it (Go's encoding/json): ASCII letters lower, and
+/// the two other letters whose simple folding reaches them, a long s and the Kelvin sign.
+fn folded(name: &[u8]) -> String {
+    String::from_utf8_lossy(name)
+        .replace('\u{17f}', "s")
+        .replace('\u{212a}', "k")
+        .to_ascii_lowercase()
+}
+
+fn past_blank(body: &[u8], at: usize) -> usize {
+    let blank = body.get(at..).map_or(0, |rest| {
+        rest.iter().take_while(|byte| byte.is_ascii_whitespace()).count()
+    });
+    at.saturating_add(blank)
+}
+
+/// Just past the one JSON value that starts at `at`: a string, an object or array with what it holds, or a bare word or
+/// number, which ends at the first byte that can close or part one.
+fn past_value(body: &[u8], at: usize) -> Option<usize> {
+    let mut depth: usize = 0;
+    let mut in_text = false;
+    let mut escaped = false;
+    for (offset, byte) in body.get(at..)?.iter().enumerate() {
+        let here = at.saturating_add(offset);
+        if in_text {
+            match (escaped, byte) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => {
+                    in_text = false;
+                    if depth == 0 {
+                        return Some(here.saturating_add(1));
+                    }
+                }
+                (false, _) => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_text = true,
+            b'{' | b'[' => depth = depth.saturating_add(1),
+            b'}' | b']' if depth > 0 => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(here.saturating_add(1));
+                }
+            }
+            b',' | b'}' | b']' if depth == 0 => return Some(here),
+            byte if depth == 0 && byte.is_ascii_whitespace() && offset > 0 => return Some(here),
+            _ => {}
+        }
+    }
+    None
 }
 
 fn json_text(text: &str) -> String {
@@ -215,23 +363,12 @@ impl Form {
 /// text, without the letters at its two ends that the text around it also decides. Longest first, so no shorter form
 /// breaks up a longer one.
 fn forms_of(plain: &[u8]) -> Vec<Form> {
+    let form = |bytes, any_case| Form { bytes, any_case };
     let mut forms = vec![
-        Form {
-            bytes: plain.to_vec(),
-            any_case: false,
-        },
-        Form {
-            bytes: hex(plain),
-            any_case: true,
-        },
-        Form {
-            bytes: url_escaped(plain, false),
-            any_case: true,
-        },
-        Form {
-            bytes: url_escaped(plain, true),
-            any_case: true,
-        },
+        form(plain.to_vec(), false),
+        form(hex(plain), true),
+        form(url_escaped(plain, false), true),
+        form(url_escaped(plain, true), true),
     ];
     for lead in LEADS {
         let aligned = [lead, plain].concat();
@@ -240,10 +377,7 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
             // The last two letters can hold what comes after it, and each byte before it reads into one more.
             let end = written.len().saturating_sub(1).saturating_sub(1);
             let inner = written.get(lead.len().saturating_add(1)..end).unwrap_or_default();
-            forms.push(Form {
-                bytes: inner.to_vec(),
-                any_case: false,
-            });
+            forms.push(form(inner.to_vec(), false));
         }
     }
     forms.retain(|form| !form.bytes.is_empty());
@@ -271,11 +405,24 @@ fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
     left
 }
 
-/// A reply with nothing of this key in it.
-fn scrubbed(reply: Reply, key: &Secret) -> Reply {
-    let forms = forms_of(key.open());
-    let handle = key.handle().as_str().as_bytes();
-    let clean = |text: &str| String::from_utf8_lossy(&without(text.as_bytes(), &forms, handle)).into_owned();
+/// A reply with nothing of these keys in it: every form of every key, longest first across them all, so a key whose
+/// value holds another's is read as its own handle whole and not broken up by the shorter one first.
+fn scrubbed(reply: Reply, keys: &[&Secret]) -> Reply {
+    let mut forms: Vec<(Form, &[u8])> = keys
+        .iter()
+        .flat_map(|key| {
+            forms_of(key.open())
+                .into_iter()
+                .map(|form| (form, key.handle().as_str().as_bytes()))
+        })
+        .collect();
+    forms.sort_by_key(|(form, _)| core::cmp::Reverse(form.bytes.len()));
+    let without_all = |text: &[u8]| {
+        forms.iter().fold(text.to_vec(), |left, (form, handle)| {
+            without(&left, core::slice::from_ref(form), handle)
+        })
+    };
+    let clean = |text: &str| String::from_utf8_lossy(&without_all(text.as_bytes())).into_owned();
     Reply {
         status: reply.status,
         headers: reply
@@ -283,6 +430,6 @@ fn scrubbed(reply: Reply, key: &Secret) -> Reply {
             .iter()
             .map(|(name, value)| (clean(name), clean(value)))
             .collect(),
-        body: without(&reply.body, &forms, handle),
+        body: without_all(&reply.body),
     }
 }

@@ -119,6 +119,7 @@ impl Bed {
             work,
             result: RunResult::Ok(b"ok".to_vec()),
             sends: vec![],
+            notes: vec![],
             timers: Default::default(),
         })
     }
@@ -471,6 +472,7 @@ fn a_failed_handler_never_commits() {
                 work: w,
                 result,
                 sends: vec![],
+                notes: vec![],
                 timers: Default::default(),
             }),
             [Effect::Rollback {
@@ -500,6 +502,7 @@ fn a_commit_makes_a_ticket_with_its_sends_and_holds_it() {
         work: w,
         result: RunResult::Ok(b"ok".to_vec()),
         sends: vec![send.clone()],
+        notes: vec![],
         timers: Default::default(),
     });
     let t = b.commit(w, 7);
@@ -578,6 +581,7 @@ fn a_failure_holds_its_error_and_rebuilds_before_the_next_message() {
             limit_ms: None,
             kept: None,
         }],
+        notes: vec![],
         timers: Default::default(),
     });
     b.step(Event::RolledBack { work: w, seq: 4 });
@@ -653,6 +657,7 @@ fn a_failed_rebuild_waits_for_tickets_before_closing() {
         work: w,
         result: RunResult::Err("no".into()),
         sends: vec![],
+        notes: vec![],
         timers: Default::default(),
     });
     let build = b.build_work(Event::RolledBack { work: w, seq: 1 });
@@ -1236,6 +1241,7 @@ impl Bed {
             work,
             result: RunResult::Ok(vec![]),
             sends: vec![],
+            notes: vec![],
             timers: report(None, None),
         });
         self.step(Event::Planned {
@@ -1337,6 +1343,7 @@ fn a_cleanup_goes_ahead_of_both_and_repeats_collapse() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: report(None, None),
     });
     assert_eq!(
@@ -1397,6 +1404,7 @@ fn a_failed_firing_rebuilds_and_its_retry_goes_ahead_of_everything() {
         work: w,
         result: RunResult::Err("no".into()),
         sends: vec![],
+        notes: vec![],
         timers: TimerReport {
             change: None,
             firing: Some(firing("t")),
@@ -1440,6 +1448,7 @@ fn a_timer_run_with_nothing_due_leaves_no_ticket() {
         work: w,
         result: RunResult::NothingDue,
         sends: vec![],
+        notes: vec![],
         timers: report(Some(5), None),
     });
     b.step(Event::Committed {
@@ -1464,6 +1473,7 @@ fn a_run_that_needs_an_entry_holds_its_commit_until_the_bucket_answers() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: report(Some(5), None),
     });
     assert_eq!(
@@ -1519,6 +1529,7 @@ fn an_entry_that_fails_takes_the_handler_error_path() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: report(Some(5), None),
     });
     b.step(Event::Planned {
@@ -1561,6 +1572,7 @@ fn a_limit_ends_the_wait_for_an_entry() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: TimerReport::default(),
     });
     let w = {
@@ -1575,6 +1587,7 @@ fn a_limit_ends_the_wait_for_an_entry() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: report(Some(5), None),
     });
     b.step(Event::Planned {
@@ -1602,6 +1615,7 @@ fn a_fence_rolls_back_a_run_holding_its_entry_and_a_reload_waits_for_that() {
         work: w,
         result: RunResult::Ok(vec![]),
         sends: vec![],
+        notes: vec![],
         timers: report(Some(5), None),
     });
     b.step(Event::Planned {

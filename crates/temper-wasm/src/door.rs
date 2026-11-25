@@ -8,7 +8,7 @@
 //   variant door-destination { <each destination its contract declares, in order> }
 //   variant door-method { get, head, post, put, patch, delete }
 //   record door-request { destination: door-destination, method: door-method, path: string,
-//                         headers: list<tuple<string, string>>, body: string, key: option<string> }
+//                         headers: list<tuple<string, string>>, body: string, keys: list<string> }
 //   record door-answer { status: u64, body: string }
 //   record door-too-large { status: u64, bytes: u64 }
 //   variant door-reply { answered(door-answer), failed(u64), refused, unknown, too-large(door-too-large) }
@@ -16,6 +16,11 @@
 //
 // A module built before `too-large` was a case has the four cases before it, and is handed a reply too large to hand over
 // as `failed` under its status, as it was when it was admitted ([`ReplyForm`]).
+//
+// A module built before a call could ask for more than one key ends its request with `key: option<string>` in place of
+// `keys`, and is read as asking for that one key or none. That form stays loadable only because a node runs a deployed
+// module's stored wasm as it was admitted and never builds it again, so a module admitted under it would not load
+// otherwise; when no deployed module is of that form, the reading goes (task t-v2-drop-old-key-abi).
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
@@ -32,7 +37,9 @@ const METHOD: &str = "method";
 const PATH: &str = "path";
 const HEADERS: &str = "headers";
 const BODY: &str = "body";
-/// The key a call goes with, by its handle, or none (decision 173).
+/// The keys a call goes with, by their handles, none if it asks for none (decision 173).
+const KEYS: &str = "keys";
+/// The one key, or none, of a module built before a call could ask for more (task t-v2-drop-old-key-abi).
 const KEY: &str = "key";
 const STATUS: &str = "status";
 const ANSWERED: &str = "answered";
@@ -160,17 +167,17 @@ fn is_string_pairs(ty: &Type) -> bool {
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
-    is_record(
-        ty,
-        &[DESTINATION, METHOD, PATH, HEADERS, BODY, KEY],
-        |name, field| match name {
-            DESTINATION => is_named_cases(field, destinations),
-            METHOD => is_named_cases(field, &methods),
-            HEADERS => is_string_pairs(field),
-            KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
-            _ => is_text(field),
-        },
-    )
+    let of = |name: &str, field: &Type| match name {
+        DESTINATION => is_named_cases(field, destinations),
+        METHOD => is_named_cases(field, &methods),
+        HEADERS => is_string_pairs(field),
+        KEYS => matches!(part_of(field), Part::List(list) if is_text(&list.ty())),
+        KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
+        _ => is_text(field),
+    };
+    [KEYS, KEY]
+        .into_iter()
+        .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], of))
 }
 
 fn is_reply(ty: &Type) -> Option<ReplyForm> {
@@ -252,8 +259,8 @@ fn text_of(value: &Val) -> Option<String> {
     Some(text.clone())
 }
 
-/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and its key by
-/// the handle it names, if it names one. What the form checked at load makes this always read but for a key's text that
+/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and its keys by
+/// the handles it names. What the form checked at load makes this always read but for a key's text that
 /// is no handle's name, and a value it does not read is no request, which is refused with nothing sent.
 pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Record(fields) = value else {
@@ -281,20 +288,24 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         };
         headers.push((text_of(name)?, text_of(value)?));
     }
-    // The key handle an option of text names, if it names one; text that is no handle's name is no request.
-    let Val::Option(key) = field(KEY)? else {
-        return None;
+    // The key handles a list of text names, or, from a module of the form before, the one an option names, if it names
+    // one; text that is no handle's name is no request.
+    let handles: Vec<&Val> = match (field(KEYS), field(KEY)) {
+        (Some(Val::List(keys)), None) => keys.iter().collect(),
+        (None, Some(Val::Option(key))) => key.as_deref().into_iter().collect(),
+        _ => return None,
     };
-    let key = key
-        .as_deref()
-        .map_or(Some(None), |key| Name::parse(&text_of(key)?).ok().map(Some))?;
+    let keys = handles
+        .into_iter()
+        .map(|key| Name::parse(&text_of(key)?).ok())
+        .collect::<Option<Vec<_>>>()?;
     Some(DoorRequest {
         destination,
         method,
         path: text_of(field(PATH)?)?,
         headers,
         body: text_of(field(BODY)?)?,
-        key,
+        keys,
     })
 }
 

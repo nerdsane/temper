@@ -53,9 +53,11 @@ mod checkpoints;
 mod converges;
 mod passes;
 mod restarts;
+mod searches;
 mod sources;
 mod started_with;
 mod starting;
+mod text_only;
 mod trims;
 mod waits;
 
@@ -107,6 +109,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_held_version_waits_for_its_approver",
         run: approver::a_held_version_waits_for_its_approver,
+    },
+    Entry {
+        name: "a_word_is_found_in_any_text_field",
+        run: searches::a_word_is_found_in_any_text_field,
+    },
+    Entry {
+        name: "a_search_of_every_field_reads_only_text_fields",
+        run: text_only::a_search_of_every_field_reads_only_text_fields,
     },
 ];
 

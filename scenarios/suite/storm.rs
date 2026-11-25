@@ -386,7 +386,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
         fails_listings: false,
         slows_destinations: false,
     },
-    judges: invariant::every,
+    judges: invariant::tenants_judges,
     steps: &TENANTS_STEPS,
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,

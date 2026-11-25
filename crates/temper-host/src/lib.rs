@@ -36,6 +36,9 @@ use crate::modules::{CachedDoor, FoundBundles, cached_door};
 use crate::pointers::board_key;
 use crate::scope::{name_under, running_scope};
 
+/// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
+pub mod told;
+
 pub mod grants;
 pub mod modules;
 pub mod node_io;
@@ -647,6 +650,15 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Ok(read) => said_at_start(read, self.0.read_by_start()),
             Err(why) => why.word().as_bytes().to_vec(),
         }
+    }
+    /// What the moves of a run that returned did, which the runtime tells the node once it confirms that run's commit,
+    /// as a send leaves with the commit or not at all. A form that can't be written is not told.
+    fn told(&mut self) -> Vec<Vec<u8>> {
+        self.0
+            .take_told()
+            .iter()
+            .filter_map(|one| one.to_bytes().ok())
+            .collect()
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);

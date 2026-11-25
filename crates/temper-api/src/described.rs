@@ -8,6 +8,7 @@ use temper_ir::schema::{InputKey, InputSource};
 use temper_ir::values::{Int, Name, Type};
 
 use crate::file_field;
+use crate::hooks::HOOK_KEYS;
 use crate::json::written;
 use crate::kernel_routes::{KERNEL_ROUTES, RouteBody};
 use crate::query;
@@ -298,6 +299,24 @@ fn parameter(name: &str, place: &str, required: bool, schema: Json) -> Json {
     ])
 }
 
+/// A write's Idempotency-Key: the caller's own, never one under the prefix the hooks door keeps a hook's moves under
+/// (`HOOK_KEYS`), which is refused `400 reserved_idempotency_key` (S-DOOR-05).
+fn key_parameter() -> Json {
+    let reserved = object(vec![("pattern", text(&format!("^{HOOK_KEYS}")))]);
+    object(vec![
+        ("name", text(IDEMPOTENCY_HEADER)),
+        ("in", text("header")),
+        ("required", Json::Bool(true)),
+        ("schema", object(vec![("type", text("string")), ("not", reserved)])),
+        (
+            "description",
+            text(&format!(
+                "The caller's own key for this write; one that starts {HOOK_KEYS} is reserved for the hooks door"
+            )),
+        ),
+    ])
+}
+
 fn string_schema() -> Json {
     object(vec![("type", text("string"))])
 }
@@ -443,7 +462,7 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
             &format!("{set}_value_put"),
             vec![
                 id_parameter(),
-                parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()),
+                key_parameter(),
                 parameter(IF_MATCH_HEADER, "header", false, integer_schema()),
                 pin_parameter(),
             ],
@@ -461,7 +480,7 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
             &format!("{set}_{name}"),
             vec![
                 id_parameter(),
-                parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()),
+                key_parameter(),
                 parameter(IF_MATCH_HEADER, "header", false, integer_schema()),
                 pin_parameter(),
             ],
@@ -484,10 +503,7 @@ fn paths_of_set(app: &App, record: &Record) -> Option<Vec<(String, Json)>> {
         if opening {
             let made = operation(
                 &format!("{set}_{name}_no_id"),
-                vec![
-                    parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()),
-                    pin_parameter(),
-                ],
+                vec![key_parameter(), pin_parameter()],
                 Some(input_schema(app, action)?),
                 receipt.clone(),
             );
@@ -525,7 +541,7 @@ pub fn kernel_openapi() -> Json {
             .map(|name| parameter(name, "path", true, string_schema()))
             .collect();
         if route.takes_key {
-            parameters.push(parameter(IDEMPOTENCY_HEADER, "header", true, string_schema()));
+            parameters.push(key_parameter());
         }
         for option in route.options {
             parameters.push(parameter(option, "query", false, string_schema()));

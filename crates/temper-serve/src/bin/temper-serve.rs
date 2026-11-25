@@ -3,7 +3,7 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, any number of `--api-name <host>` and
+//! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, `--moves <file>`, any number of `--api-name <host>` and
 //! any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -23,13 +23,15 @@ use std::time::Duration;
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
-use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, StatusHeard, StatusMoved, newly_served};
+use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, HookCheck, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
+use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
+use temper_egress::telemetry::TelemetryWriter;
 use temper_egress::vault::Vault;
 use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
@@ -46,7 +48,7 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
-use temper_io::{ExitCode, IoFailure, arguments, files_in, read_text, say};
+use temper_io::{ExitCode, IoFailure, Lines, arguments, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
@@ -56,13 +58,13 @@ use temper_ir::limits::{
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_ir::views::View;
+use temper_ir::views::{View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::StoredAt;
 use temper_kernel::control::CONTROL_ACTOR;
-use temper_kernel::keys::{KeyTable, RootKey, VaultKey};
+use temper_kernel::keys::{KeyId, KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
 use temper_kernel::overdue::StatedOverdue;
@@ -174,6 +176,9 @@ struct Settings {
     /// The commit this node's kernel was built from, as its operator says it, for a program no release stamped: a
     /// status names each node's (S-CLUSTER-07), and a node that can say none answers no status.
     kernel_commit: Option<String>,
+    /// The file each move this node's actors commit is added to, one OTLP JSON line each, for the operator's collector to
+    /// read and send on (S-OBSERVE-03). A node told of none tells no one.
+    moves: Option<String>,
     /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
     /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
     /// is a message to it (S-WORK-06).
@@ -213,6 +218,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--vault-store-keys" => settings.vault_store_keys = Some(next("--vault-store-keys takes a file")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
             "--kernel-commit" => settings.kernel_commit = Some(next("--kernel-commit takes a commit in hex")?),
+            "--moves" => settings.moves = Some(next("--moves takes a file")?),
             "--api-name" => settings
                 .api_names
                 .push(api_name_of(&next("--api-name takes a host's name")?)?),
@@ -247,7 +253,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --moves, --api-name and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
@@ -668,6 +674,20 @@ impl ShellsNode for Shell {
     fn mono_ms(&self) -> u64 {
         temper_host::mono_ms()
     }
+    fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {
+        // As `carry_out`'s, the vault's read runs to its end here, on this connection's thread.
+        let said = (|| {
+            let app = KeyId::of_app(&actor_of(control)?.app());
+            let (vault, key) = (self.vault.as_ref()?, check.key(&app)?);
+            let delivery = Delivery {
+                body: &check.body,
+                carried: &check.carried,
+                signed_time: check.signed_time.as_deref(),
+            };
+            temper_io::listen::on_this_thread(vault.verifies(&key, version, &check.kind, &delivery))
+        })();
+        core::future::ready(said)
+    }
 }
 
 /// How an ask of an actor ended, as a node's shell hears it.
@@ -863,6 +883,7 @@ impl ProgramSeam for ServeSeam {
                     works.took_up(&actor, epoch);
                 }
                 if let Some(commit) = commit {
+                    tell_the_collector(&io, &commit);
                     status.tell(StatusMoved::Commit(commit.actor.clone()));
                     hear_grants(&commit);
                     works.heard(&commit.actor, commit.epoch);
@@ -1000,6 +1021,10 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // The one count of this node's outside connections, which each client it makes counts in.
     let open = OutsideConnections::default();
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), (&trusted, &open))?;
+    let moves = match &settings.moves {
+        Some(file) => Some(Lines::open(file).map_err(|failed| WillNotServe::File("the file of its moves", failed))?),
+        None => None,
+    };
     let shell = Shell {
         api,
         io: ServeIo {
@@ -1007,6 +1032,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             trusted,
             open,
             vault_at,
+            moves,
         },
         kernel_commit,
         starts,
@@ -1120,6 +1146,31 @@ struct ServeIo {
     open: OutsideConnections,
     /// Where its vault is, if its operator named a store for one.
     vault_at: Option<VaultAt>,
+    /// The file the operator's collector reads this node's moves from, if its operator named one.
+    moves: Option<Lines>,
+}
+
+/// Adds, to the file the node's collector reads, each move this confirmed commit noted, written as a typed view
+/// (S-DOOR-09) in one OTLP JSON line, so no field's value or secret can be in it. The collector sends it on, so one that
+/// is slow or gone delays no move and fails none (S-OBSERVE-03).
+fn tell_the_collector(io: &ServeIo, commit: &Confirmed) {
+    let Some(moves) = &io.moves else {
+        return;
+    };
+    let mut writer = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line));
+    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+    temper_host::told::tell_moves(&commit.actor, &commit.notes, now_ms, |view| {
+        let Ok(()) = writer.write(view);
+    });
+}
+
+/// A gate that opens as it is dropped, which ends a wait on it (`ServeIo::after`).
+struct OpensWhenDropped(Ready);
+
+impl Drop for OpensWhenDropped {
+    fn drop(&mut self) {
+        self.0.open();
+    }
 }
 
 impl NodeIo for ServeIo {
@@ -1147,6 +1198,18 @@ impl NodeIo for ServeIo {
 }
 
 impl OutsideIo for ServeIo {
+    /// On a thread of its own, which a gate ends early: dropped, the wait opens its gate, so the thread ends at once
+    /// rather than sleeping on to the wait's end (`on_a_thread` runs what is dropped on to its end). With no thread to be
+    /// had, `on_a_thread` runs the wait where it is first polled, to its end, as it runs every call beside.
+    fn after(&self, ms: u64) -> Going<()> {
+        let dropped = OpensWhenDropped(Ready::not_yet());
+        let gate = dropped.0.clone();
+        let slept = on_a_thread(move || gate.wait_within(Duration::from_millis(ms)));
+        Box::pin(async move {
+            let _dropped = dropped;
+            slept.await;
+        })
+    }
     fn keep_loaded(&self, actor: &str, keep: bool) {
         self.node.keep_loaded(actor, keep);
     }

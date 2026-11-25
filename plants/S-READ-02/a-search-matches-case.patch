@@ -1,0 +1,18 @@
+check: a_word_is_found_in_any_text_field
+line: never caught up with the single reads
+why: S-READ-02/S-READ-04: contains ignores case, on one field or many; here the index's search matches the text as written, so a list of contains(*, 'Word') leaves out the waits holding WORD, wOrD or word, which a single read finds holding the word ignoring case, and the lists never match the single reads.
+by: v2-wake
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index ebde7a0b13..49fec7bb5d 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -698,7 +698,7 @@ impl Filter {
+                 how,
+             } => searched.iter().any(|field| match field_value(id, fields, field) {
+                 Some(Value::Text(held)) => match how {
+-                    Searched::Contains => held.holds_folded(text),
++                    Searched::Contains => held.as_str().contains(text.as_str()),
+                     Searched::StartsWith => held.starts_folded(text),
+                 },
+                 _ => false,

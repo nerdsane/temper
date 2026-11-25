@@ -324,6 +324,44 @@ pub fn every() -> Vec<Box<dyn Invariant>> {
     ]
 }
 
+/// The tenants storm's judges: every invariant, and at its end that no ordinary move of the run's clock went past a
+/// node's clock wait (storm.rs's `TENANTS_AND_SIGN_IN`; C-09, scenarios/clock's `a_clock_wait_ends_when_it_is_due`, which runs this storm). The quiet
+/// phase restarts its nodes, whose programs sleep in their starts and whose listeners hold requests, so its run meets
+/// each kind of clock wait.
+pub fn tenants_judges() -> Vec<Box<dyn Invariant>> {
+    let mut judges = every();
+    judges.push(Box::new(OnTime));
+    judges
+}
+
+/// No ordinary move of the run's clock went past a node's clock wait, judged once, at the run's end.
+struct OnTime;
+
+impl Invariant for OnTime {
+    fn name(&self) -> &'static str {
+        "a_clock_wait_ends_when_it_is_due"
+    }
+    fn covers(&self) -> &'static [SpecId] {
+        &["C-09"]
+    }
+    fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
+        Ok(())
+    }
+    fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
+        match seen.clock_waits() {
+            (_, Some(passed)) => Err(Broken {
+                invariant: self.name(),
+                what: passed.to_owned(),
+            }),
+            (0, None) => Err(Broken {
+                invariant: self.name(),
+                what: "nothing tested: no ordinary move of the clock met a node's clock wait".to_owned(),
+            }),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// One ask the one client made: what it asked, which node its first try went to, and how its last try ended (`None`:
 /// nothing was heard of it).
 #[derive(Clone, Debug)]
@@ -1070,6 +1108,9 @@ pub struct Snapshot {
     nothing_asked: Option<NothingAsked>,
     /// Each node, up or not, and each actor it can name whose last copy there is gone for good (`Sees::let_go_for_good`).
     let_go_for_good: BTreeSet<(u64, String)>,
+    /// How many clock waits, of any kind but a timer, the run's ordinary moves of its clock met not yet due, and the first
+    /// such wait one of them went past, in words (`World::waits_met`, `World::passed_waits`).
+    clock_waits: (u64, Option<String>),
     /// The run's seed, the transition it was taken at, and the run's trace so far, for a failure it shows.
     pub seed: u64,
     pub transition: usize,
@@ -1178,6 +1219,15 @@ impl Snapshot {
             wall_ms: seen.wall_ms(),
             nothing_asked: None,
             let_go_for_good,
+            clock_waits: (
+                seen.world.waits_met(),
+                seen.world.passed_waits().first().map(|passed| {
+                    format!(
+                        "an ordinary move of the clock went {} ms at transition {}, past node {}'s {:?} wait, due in {} ms",
+                        passed.by_ms, passed.transition, passed.node, passed.kind, passed.left_ms
+                    )
+                }),
+            ),
             seed,
             transition,
             trace,
@@ -1189,6 +1239,13 @@ impl Snapshot {
     pub const fn after_nothing_asked(mut self, nothing_asked: Option<NothingAsked>) -> Self {
         self.nothing_asked = nothing_asked;
         self
+    }
+
+    /// How many clock waits, of any kind but a timer, the run's ordinary moves of its clock met not yet due, and the first
+    /// such wait one of them went past, if any, in words.
+    #[must_use]
+    pub fn clock_waits(&self) -> (u64, Option<&str>) {
+        (self.clock_waits.0, self.clock_waits.1.as_deref())
     }
 
     /// How the quiet phase's pass with nothing asking went, if it ran.

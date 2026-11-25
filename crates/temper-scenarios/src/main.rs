@@ -20,8 +20,14 @@ mod clock;
 mod draws;
 #[path = "../../../scenarios/files/mod.rs"]
 mod files;
+#[path = "../../../scenarios/hooks/mod.rs"]
+mod hooks;
 #[path = "../../../scenarios/hotpath/mod.rs"]
 mod hotpath;
+#[path = "../../../scenarios/issuers/mod.rs"]
+mod issuers;
+#[path = "../../../scenarios/keys/mod.rs"]
+mod keys;
 #[path = "../../../scenarios/leases/mod.rs"]
 mod leases;
 #[path = "../../../scenarios/lists/mod.rs"]
@@ -34,6 +40,8 @@ mod status;
 mod suite;
 #[path = "../../../scenarios/taken_up/mod.rs"]
 mod taken_up;
+#[path = "../../../scenarios/telemetry/mod.rs"]
+mod telemetry;
 #[path = "../../../scenarios/timers/mod.rs"]
 mod timers;
 #[path = "../../../scenarios/upgrade/mod.rs"]
@@ -96,6 +104,10 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(migrate::SCENARIOS)
         .chain(upgrade::SCENARIOS)
         .chain(taken_up::SCENARIOS)
+        .chain(hooks::SCENARIOS)
+        .chain(issuers::SCENARIOS)
+        .chain(keys::SCENARIOS)
+        .chain(telemetry::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

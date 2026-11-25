@@ -340,7 +340,11 @@ pub const PAGE_ROWS: Limit<Count> = Limit::new(
     Reason::Resource("a page is one answer's work on one index actor, and it grows with the rows it returns"),
 );
 
-/// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04).
+/// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04). A search of several text fields, or of every one
+/// (`contains(*, 'text')`), is one comparison: a search names each field at most once, and only the record's
+/// declared text fields, so its work on a row is that row's own text, which the admitted spec and the row's writes fixed,
+/// read against the text it looks for, as a search of one field reads it: naming more fields cannot lengthen the walk past
+/// reading the rows the page returns; the attack the bound names grows only with the filter's length.
 pub const FILTER_TERMS: Limit<Count> = Limit::new(
     "comparisons in one filter of a list",
     Count(16),
@@ -388,6 +392,15 @@ pub const REQUEST_ANSWER_WITHIN: Limit<Milliseconds> = Limit::new(
     "the time a listener waits for an answer to leave",
     Milliseconds(30_000),
     Reason::Attack("a caller that stops reading so that its answer holds its connection for good"),
+);
+
+/// How far a delivery's signed time may be from the node's clock, either way, and still be taken (S-DOOR-05's
+/// freshness window): a captured delivery replayed later than this is refused, while a provider's own retries, which
+/// sign each attempt afresh, are not.
+pub const HOOK_FRESHNESS: Limit<Milliseconds> = Limit::new(
+    "time between a hook delivery's signed time and its arrival",
+    Milliseconds(300_000),
+    Reason::Spec("S-DOOR-05: a signed time past five minutes is a replay, as GitHub's and Stripe's checks hold"),
 );
 
 /// How long a node's shell holds a wait on a status that nothing has moved before it reads that status again
@@ -1145,6 +1158,16 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
 );
 
+/// How long the body of one ask a node sends an actor may be: the pinned runtime's messaging refuses a send whose body is
+/// past its `max_message_bytes` (`temperd_messaging::Config`, vendor/temperd/crates/messaging/src/lib.rs) before it
+/// leaves, as one that never ran, which its sender cannot tell from any other ask that failed. So an index's feed is
+/// split to fit it, and a feed too long to send is never read as the index refusing one (S-READ-04).
+pub const ASK_BODY: Limit<Bytes> = Limit::new(
+    "the body of one ask a node sends an actor",
+    Bytes(4_194_304),
+    Reason::Resource("the pinned runtime's messaging carries no message past its max_message_bytes, 4 MiB"),
+);
+
 /// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
 pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     "actors one feed of an index asks and hands at once",
@@ -1203,11 +1226,16 @@ pub const STORE_FIRST_TXID: Limit<Count> = Limit::new(
     Reason::Resource("the runtime numbers each holding's files from one, the snapshot before its first reply first"),
 );
 
-/// How long a node waits before it feeds again what a feed of an app's index could not hand over (S-READ-04).
-pub const INDEX_FEED_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
-    "the wait before a node feeds its app's index again what did not get through",
+/// How long a node waits before it asks again what a feed or a pass of an app's index could not hand over, the first
+/// time; each failure after that waits twice the wait before, up to `INDEX_PASS_EVERY` (S-READ-04, node_task's
+/// `ask_again_after`).
+pub const INDEX_ASK_AGAIN_AFTER: Limit<Milliseconds> = Limit::new(
+    "the first wait before a node asks again what its app's index did not get",
     Milliseconds(500),
-    Reason::Resource("an index actor's holder that does not answer is asked again no faster than this"),
+    Reason::Resource(
+        "a holder, an actor's or the index's, that does not answer waits this long before its next ask, and each \
+         failure after twice as long, up to the next pass; a commit heard of an actor asks it at once",
+    ),
 );
 
 /// How many times a node's outside work asks its actor to journal what it knows, before leaving that to the next

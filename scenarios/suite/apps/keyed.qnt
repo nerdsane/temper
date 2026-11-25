@@ -65,7 +65,7 @@ module keyed {
   ]
   pure val modules: List[ModuleDecl] = [
     {
-      name: "keyed", source_hash: "436a40ed48224b776589a3932f7c41e73d4d24df79b7c1b3fb8b5229c99db5cc", form: CallingModule(["api"]), input: "KeyedIn", answer: "KeyedOut",
+      name: "keyed", source_hash: "d718a9b9b0aae4bc05a11740d98fd8f1087171c0dc329b74085508f1bfc34fba", form: CallingModule(["api"]), input: "KeyedIn", answer: "KeyedOut",
       constraints: [],
     },
   ]

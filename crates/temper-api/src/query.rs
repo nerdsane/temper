@@ -5,13 +5,16 @@ use temper_ir::limits::{
     RECURSION,
 };
 use temper_ir::values::{Name, Type};
-use temper_kernel::commit::index::{Compared, Filter, Literal as Given};
+use temper_kernel::commit::index::{Compared, Filter, Literal as Given, Searched};
 
 use crate::ApiAnswer;
 use crate::refusal::{Status, refused_naming, refused_past};
 use crate::route::decoded;
 
 const ROW_ID: &str = "id";
+/// What a search names for every indexed text field of the record it reads, `contains(*, 'text')`, which a list names
+/// field by field once it is read against that record, so the index never reads it.
+const EVERY_TEXT_FIELD: &str = "*";
 
 pub const SELECT: &str = "$select";
 const FILTER: &str = "$filter";
@@ -295,10 +298,15 @@ impl ListAsk {
         })
     }
 
-    /// What this list asks of its app's index.
+    /// What this list asks of its app's index, its searches of every text field (`*`) naming each indexed text field
+    /// of this record type, or none when it has such a search and no record type to name them from.
     #[must_use]
-    pub fn of_the_index(&self) -> IndexAsk {
+    pub fn of_the_index(&self, record: Option<&Record>) -> Option<IndexAsk> {
         let parts = &self.index;
+        let filter = match &parts.filter {
+            Some(filter) => Some(each_text_field_named(filter, record)?),
+            None => None,
+        };
         let mut next_before = String::from("?");
         for (name, value) in &parts.query {
             next_before.push_str(&encoded(name));
@@ -308,14 +316,14 @@ impl ListAsk {
         }
         next_before.push_str(CURSOR);
         next_before.push('=');
-        IndexAsk {
-            filter: parts.filter.clone(),
+        Some(IndexAsk {
+            filter,
             order: parts.order.clone(),
             top: parts.top.unwrap_or(PAGE_ROWS.value().0),
             count: parts.count,
             after: parts.after.clone(),
             next_before,
-        }
+        })
     }
 
     /// A page of changes asks a record type, a filter, how many rows and the position it starts after; a list's
@@ -362,6 +370,12 @@ impl ListAsk {
             indexed(record, name)?;
         }
         for comparison in &self.compared {
+            if comparison.searches && comparison.field == EVERY_TEXT_FIELD {
+                if text_fields(record).next().is_none() {
+                    return Err(refused_naming(Status::Malformed, "not_a_text_field", EVERY_TEXT_FIELD));
+                }
+                continue;
+            }
             indexed(record, &comparison.field)?;
             let searchable = field_named(record, &comparison.field).is_some_and(|field| matches!(field.ty, Type::Text));
             if comparison.searches && !searchable {
@@ -373,6 +387,38 @@ impl ListAsk {
         }
         expansions_held_to(&self.expanded, app, record, DepthLeft::of(RECURSION))
     }
+}
+
+/// Each indexed text field of this record type, by name: what a search of every text field reads.
+fn text_fields(record: &Record) -> impl Iterator<Item = String> + '_ {
+    record
+        .fields
+        .iter()
+        .filter(|field| field.index && matches!(field.ty, Type::Text))
+        .map(|field| field.name.as_str().to_owned())
+}
+
+/// This filter with each search of every text field naming this record type's indexed text fields instead, or none
+/// when it holds such a search and there is no record type to name them from.
+fn each_text_field_named(filter: &Filter, record: Option<&Record>) -> Option<Filter> {
+    let each = |all: &[Filter]| {
+        all.iter()
+            .map(|one| each_text_field_named(one, record))
+            .collect::<Option<_>>()
+    };
+    Some(match filter {
+        Filter::Every(all) => Filter::Every(each(all)?),
+        Filter::Either(all) => Filter::Either(each(all)?),
+        Filter::Not(one) => Filter::Not(alloc_box(each_text_field_named(one, record)?)),
+        Filter::Search { fields, text, how } if fields.iter().any(|field| field == EVERY_TEXT_FIELD) => {
+            Filter::Search {
+                fields: text_fields(record?).collect(),
+                text: text.clone(),
+                how: *how,
+            }
+        }
+        Filter::Search { .. } | Filter::Compare { .. } | Filter::Within { .. } => filter.clone(),
+    })
 }
 
 fn is_row_field(record: &Record, name: &str) -> bool {
@@ -426,6 +472,7 @@ fn comparisons_of(text: &str) -> Result<(Vec<Comparison>, Filter), ApiAnswer> {
         words: filter_words(text).ok_or_else(|| bad_value(FILTER))?,
         at: 0,
         found: Vec::new(),
+        terms: 0,
     };
     let filter = reader
         .either(DepthLeft::of(RECURSION))
@@ -433,7 +480,7 @@ fn comparisons_of(text: &str) -> Result<(Vec<Comparison>, Filter), ApiAnswer> {
     if reader.words.get(reader.at).is_some() {
         return Err(bad_value(FILTER));
     }
-    let terms = u64::try_from(reader.found.len()).unwrap_or(u64::MAX);
+    let terms = u64::try_from(reader.terms).unwrap_or(u64::MAX);
     if FILTER_TERMS.within(Count(terms)).is_err() {
         return Err(past_limit("filter_past_its_bounds", FILTER, FILTER_TERMS));
     }
@@ -491,7 +538,11 @@ fn filter_words(text: &str) -> Option<Vec<FilterWord>> {
 struct FilterReader {
     words: Vec<FilterWord>,
     at: usize,
+    /// Each field the filter compares or searches, as the record it reads must hold it.
     found: Vec<Comparison>,
+    /// How many comparisons it holds, against `FILTER_TERMS`: one for each literal it compares a field with, and one
+    /// for each search, however many fields the search reads.
+    terms: usize,
 }
 
 impl FilterReader {
@@ -551,6 +602,36 @@ impl FilterReader {
         Some(read)
     }
 
+    /// The fields a search reads: one field, `*` for every indexed text field, or a list of fields in parentheses,
+    /// never empty and naming no field twice.
+    fn searched_fields(&mut self) -> Option<Vec<String>> {
+        if let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() {
+            self.advance();
+            return Some(vec![field]);
+        }
+        self.next_is(&FilterWord::Open).then_some(())?;
+        self.advance();
+        let mut fields: Vec<String> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        loop {
+            let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
+                return None;
+            };
+            self.advance();
+            if field == EVERY_TEXT_FIELD || !seen.insert(field.clone()) {
+                return None;
+            }
+            fields.push(field);
+            if self.next_is(&FilterWord::Comma) {
+                self.advance();
+                continue;
+            }
+            self.next_is(&FilterWord::Close).then_some(())?;
+            self.advance();
+            return Some(fields);
+        }
+    }
+
     fn term(&mut self, depth: DepthLeft) -> Option<Filter> {
         let below = depth.deeper().ok()?;
         if self.next_is(&FilterWord::Open) {
@@ -568,14 +649,17 @@ impl FilterReader {
         };
         self.advance();
         // `contains(field, 'text')`: a text field holds this text, and `startswith(field, 'text')` begins with it, each
-        // ignoring case.
-        if word == "contains" || word == "startswith" {
+        // ignoring case. In place of the field, `(a, b)` searches each of these fields and `*` each indexed text field,
+        // any one of which may hold it.
+        let how = match word.as_str() {
+            "contains" => Some(Searched::Contains),
+            "startswith" => Some(Searched::StartsWith),
+            _ => None,
+        };
+        if let Some(how) = how {
             (self.next_is(&FilterWord::Open)).then_some(())?;
             self.advance();
-            let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
-                return None;
-            };
-            self.advance();
+            let fields = self.searched_fields()?;
             self.next_is(&FilterWord::Comma).then_some(())?;
             self.advance();
             let Some(FilterWord::Quoted(text)) = self.words.get(self.at).cloned() else {
@@ -584,16 +668,13 @@ impl FilterReader {
             self.advance();
             self.next_is(&FilterWord::Close).then_some(())?;
             self.advance();
-            self.found.push(Comparison {
+            self.found.extend(fields.iter().map(|field| Comparison {
                 field: field.clone(),
                 literal: Literal::Text,
                 searches: true,
-            });
-            return Some(if word == "contains" {
-                Filter::Contains { field, text }
-            } else {
-                Filter::StartsWith { field, text }
-            });
+            }));
+            self.terms = self.terms.saturating_add(1);
+            return Some(Filter::Search { fields, text, how });
         }
         let field = word;
         let Some(FilterWord::Plain(operator)) = self.words.get(self.at).cloned() else {
@@ -612,6 +693,7 @@ impl FilterReader {
                     literal,
                     searches: false,
                 });
+                self.terms = self.terms.saturating_add(1);
                 among.push(given);
                 if self.next_is(&FilterWord::Comma) {
                     self.advance();
@@ -641,6 +723,7 @@ impl FilterReader {
             literal,
             searches: false,
         });
+        self.terms = self.terms.saturating_add(1);
         Some(Filter::Compare {
             field,
             compared,

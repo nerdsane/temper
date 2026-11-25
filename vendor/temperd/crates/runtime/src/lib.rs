@@ -141,6 +141,8 @@ pub enum Event {
     Confirmed {
         actor: String,
         epoch: u64,
+        /// What the run behind it noted (`Actor::told`).
+        notes: Vec<Vec<u8>>,
     },
     /// A call this node's code made through Messaging has ended.
     Finished {
@@ -944,10 +946,13 @@ impl<A: Actor> Executor<A> {
                     reason,
                 });
             }
-            Output::Confirmed { activation, .. } => {
+            Output::Confirmed {
+                activation, notes, ..
+            } => {
                 let _ = self.to_owner.send(Event::Confirmed {
                     actor: activation.actor,
                     epoch: activation.epoch,
+                    notes,
                 });
             }
             Output::Owner(_)
@@ -1039,6 +1044,7 @@ impl<A: Actor> Executor<A> {
                                 work,
                                 result: RunResult::Err(error.into()),
                                 sends: vec![],
+                                notes: vec![],
                                 timers: TimerReport::default(),
                             },
                         );
@@ -1059,6 +1065,7 @@ impl<A: Actor> Executor<A> {
                             work,
                             result,
                             sends: vec![],
+                            notes: vec![],
                             timers: TimerReport {
                                 change,
                                 firing: None,
@@ -1243,6 +1250,7 @@ impl<A: Actor> Executor<A> {
                     work,
                     result: RunResult::Err(error),
                     sends: vec![],
+                    notes: vec![],
                     timers: TimerReport::default(),
                 },
             );
@@ -1282,8 +1290,10 @@ impl<A: Actor> Executor<A> {
         self.tasks.insert(work, handler.abort_handle());
         let to_core = self.to_core.clone();
         spawn::task(&self.control(), async move {
+            let mut notes = Vec::new();
             let (result, sends, change, instance) = match handler.await {
-                Ok(Ok(Ok((instance, mut ctx, reply)))) => {
+                Ok(Ok(Ok((mut instance, mut ctx, reply)))) => {
+                    notes = instance.told();
                     let sends = ctx.take_sends();
                     let change = ctx.take_change();
                     (RunResult::Ok(reply), sends, change, Some((actor, instance)))
@@ -1301,6 +1311,7 @@ impl<A: Actor> Executor<A> {
                     work,
                     result,
                     sends,
+                    notes,
                     timers: TimerReport {
                         change,
                         firing: None,
@@ -1324,6 +1335,7 @@ impl<A: Actor> Executor<A> {
                     work,
                     result: RunResult::Err(error),
                     sends: vec![],
+                    notes: vec![],
                     timers: TimerReport::default(),
                 },
             );
@@ -1376,13 +1388,15 @@ impl<A: Actor> Executor<A> {
         let to_core = self.to_core.clone();
         spawn::task(&self.control(), async move {
             let mut report = TimerReport::default();
+            let mut notes = Vec::new();
             let (result, sends, instance) = match handler.await {
                 Ok(Ok(Firing::Nothing(instance, change))) => {
                     report.change = Some(change);
                     (RunResult::NothingDue, vec![], Some((owner, instance)))
                 }
-                Ok(Ok(Firing::Ran(Ok((instance, mut ctx, reply))))) => {
+                Ok(Ok(Firing::Ran(Ok((mut instance, mut ctx, reply))))) => {
                     report.change = ctx.take_change();
+                    notes = instance.told();
                     let sends = ctx.take_sends();
                     (RunResult::Ok(reply), sends, Some((owner, instance)))
                 }
@@ -1399,6 +1413,7 @@ impl<A: Actor> Executor<A> {
                     work,
                     result,
                     sends,
+                    notes,
                     timers: report,
                 },
                 instance,

@@ -89,6 +89,12 @@ pub trait Actor: Send + Sized + 'static {
             Ok(())
         }
     }
+    /// What the run that just returned `Ok` asks to be told with its commit once that commit passes its ownership
+    /// check, and never if it does not: like a send, it goes with the run's changes or not at all. The runtime asks
+    /// once after each such run, and drops an instance whose run failed, with whatever it held.
+    fn told(&mut self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
     /// What a node with this shared value can run. None says nothing, and the node takes every message.
     #[must_use]
     fn release(shared: &Shared) -> Option<Arc<dyn Release>> {

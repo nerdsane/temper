@@ -1,7 +1,7 @@
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::platform::{app_in, tenant_in};
+use temper_kernel::platform::{PlatformAction, app_in, tenant_in};
 
 use crate::described::UNDER_THE_ALIAS;
 
@@ -10,6 +10,8 @@ const GET: &str = "GET";
 const PUT: &str = "PUT";
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
+const AGENT_KINDS: &str = "agent-kinds";
+const KEYS: &str = "keys";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
@@ -17,6 +19,7 @@ const DECISIONS: &str = "decisions";
 /// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
 const ANSWERS: &str = "answers";
 const VAULT: &str = "vault";
+const HOOKS: &str = "hooks";
 const GRANTS: &str = "grants";
 const TAKE: &str = "take";
 const STATUS: &str = "status";
@@ -47,8 +50,21 @@ pub enum Describing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     MakeTenant,
+    /// A delivery to one of an app's inbound routes, by the path its bundle declares (S-DOOR-05). A delivery carries no
+    /// credential, so the path names the tenant whose log holds the app.
+    Hook {
+        tenant: TenantId,
+        app: AppId,
+        path: String,
+    },
     BindIssuer {
         tenant: TenantId,
+    },
+    /// The platform sets one part of a pair this tenant has bound, whole: its keys (S-AUTH-02) or its agent kinds
+    /// (S-AUTH-08).
+    ChangeBinding {
+        tenant: TenantId,
+        action: PlatformAction,
     },
     MakeApp,
     ProposeBundle {
@@ -163,6 +179,7 @@ impl Route {
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
             | Self::Move { app, .. }
+            | Self::Hook { app, .. }
             | Self::Create { app, .. }
             | Self::Upload { app, .. }
             | Self::FileOf { app, .. }
@@ -177,6 +194,7 @@ impl Route {
             Self::Status { app, .. } => *app,
             Self::MakeTenant
             | Self::BindIssuer { .. }
+            | Self::ChangeBinding { .. }
             | Self::MakeApp
             | Self::Authorize
             | Self::KernelRoutes
@@ -348,11 +366,26 @@ fn named_route(segments: &[&str]) -> Option<Route> {
     })
 }
 
+/// A route's path as a delivery names it under the app's hooks, each segment decoded.
+fn hook_path(rest: &[&str]) -> Option<String> {
+    rest.iter()
+        .map(|segment| Some(format!("/{}", decoded(segment)?)))
+        .collect()
+}
+
 fn post_route(segments: &[&str]) -> Option<Route> {
     match segments {
         [TENANTS] => Some(Route::MakeTenant),
         [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
             tenant: tenant_named(id)?,
+        }),
+        [TENANTS, id, ISSUERS, part @ (AGENT_KINDS | KEYS)] => Some(Route::ChangeBinding {
+            tenant: tenant_named(id)?,
+            action: if *part == KEYS {
+                PlatformAction::RotateKeys
+            } else {
+                PlatformAction::SetAgentKinds
+            },
         }),
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
@@ -365,6 +398,11 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             app: app_named(id)?,
             handle: decoded(handle)?,
             tenant: None,
+        }),
+        [TENANTS, tenant, APPS, id, HOOKS, rest @ ..] if !rest.is_empty() => Some(Route::Hook {
+            tenant: tenant_named(tenant)?,
+            app: app_named(id)?,
+            path: hook_path(rest)?,
         }),
         [TENANTS, tenant, APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,

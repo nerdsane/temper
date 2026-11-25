@@ -155,6 +155,9 @@ pub enum PlatformAction {
     ClaimPair,
     BindIssuer,
     RotateKeys,
+    /// The platform sets a binding's agent kinds to the list it names, whole, so a kind can be added or taken away
+    /// (S-AUTH-08). Its keys, marks and app are kept.
+    SetAgentKinds,
     ReadBinding,
     RecordIdentity,
     ReadIdentity,
@@ -187,7 +190,7 @@ pub enum PlatformAction {
 }
 
 impl PlatformAction {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::RecordPlatformIssuer,
         Self::ReadPlatformIssuer,
         Self::JoinNode,
@@ -196,6 +199,7 @@ impl PlatformAction {
         Self::ClaimPair,
         Self::BindIssuer,
         Self::RotateKeys,
+        Self::SetAgentKinds,
         Self::ReadBinding,
         Self::RecordIdentity,
         Self::ReadIdentity,
@@ -230,6 +234,7 @@ impl PlatformAction {
             Self::ClaimPair => "claim_pair",
             Self::BindIssuer => "bind_issuer",
             Self::RotateKeys => "rotate_keys",
+            Self::SetAgentKinds => "set_agent_kinds",
             Self::ReadBinding => "read_binding",
             Self::RecordIdentity => "record_identity",
             Self::ReadIdentity => "read_identity",
@@ -654,6 +659,7 @@ impl Log<'_> {
             | PlatformAction::ResolveIssuer => matches!(self, Self::Cluster),
             PlatformAction::BindIssuer
             | PlatformAction::RotateKeys
+            | PlatformAction::SetAgentKinds
             | PlatformAction::ReadBinding
             | PlatformAction::RecordIdentity
             | PlatformAction::ReadIdentity
@@ -831,6 +837,7 @@ const fn may_ask(action: PlatformAction, who: Standing<'_>) -> bool {
         | PlatformAction::ClaimPair
         | PlatformAction::BindIssuer
         | PlatformAction::RotateKeys
+        | PlatformAction::SetAgentKinds
         | PlatformAction::ReadBinding
         | PlatformAction::RecordIdentity
         | PlatformAction::ReadIdentity
@@ -1263,6 +1270,18 @@ impl Asked<'_> {
         })]))
     }
 
+    /// The binding with the agent kinds named, the whole list, its keys, marks and app as they were: what a door reads
+    /// of an agent's kind from then on (S-AUTH-08).
+    fn set_agent_kinds(&self) -> Result<Decided, PlatformRefusal> {
+        let [issuer, audience, kinds] = taken(self.request, [field::ISSUER, field::AUDIENCE, field::AGENT_KINDS])?;
+        let (_, binding) = self.the_binding(issuer, audience)?;
+        let agent_kinds = AgentKinds::of(kinds)?;
+        Ok(Decided::moved(vec![Fact::Binding(Binding {
+            agent_kinds: Some(agent_kinds),
+            ..Binding::held(binding)?
+        })]))
+    }
+
     fn read_binding(&self) -> Result<Decided, PlatformRefusal> {
         let [issuer, audience] = taken(self.request, [field::ISSUER, field::AUDIENCE])?;
         let (_, binding) = self.the_binding(issuer, audience)?;
@@ -1605,6 +1624,7 @@ impl Asked<'_> {
             PlatformAction::ClaimPair => self.claim_pair(),
             PlatformAction::BindIssuer => self.bind_issuer(),
             PlatformAction::RotateKeys => self.rotate_keys(),
+            PlatformAction::SetAgentKinds => self.set_agent_kinds(),
             PlatformAction::ReadBinding => self.read_binding(),
             PlatformAction::RecordIdentity => self.record_identity(),
             PlatformAction::ReadIdentity => self.read_identity(),
@@ -1983,6 +2003,10 @@ impl ActorMachine for PlatformMachine {
             Some(app) => app.on_timer(timer, txn),
             None => Ok(()),
         }
+    }
+
+    fn take_told(&mut self) -> Vec<crate::moved::MoveTold> {
+        self.of_an_app().map(ActorMachine::take_told).unwrap_or_default()
     }
 
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {

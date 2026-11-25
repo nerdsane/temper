@@ -1,0 +1,16 @@
+check: a_clock_wait_ends_when_it_is_due
+line: Wire wait
+why: C-09: an ordinary Advance of the simulator's clock no longer stops at a step of the outside world on the wire, which is a clock wait a turn from now, so one Advance can go past it.
+
+diff --git a/crates/temper-sim/src/lib.rs b/crates/temper-sim/src/lib.rs
+index c4302efbce..6dde7a6d35 100644
+--- a/crates/temper-sim/src/lib.rs
++++ b/crates/temper-sim/src/lib.rs
+@@ -4835,6 +4835,7 @@ impl<M: MakesMachine> Sim<M> {
+         let next = self
+             .clock_waits()
+             .into_iter()
++            .filter(|(kind, _, _)| *kind != WaitKind::Wire)
+             .map(|(_, _, ms)| ms)
+             .filter(|ms| *ms > 0)
+             .min();

@@ -94,6 +94,22 @@ pub fn make_directories(path: &str) -> Result<(), IoFailure> {
     fs::create_dir_all(path).map_err(failed("making a directory"))
 }
 
+/// A file that lines are only ever added to the end of, made if it is not there, by any number of threads at once.
+#[derive(Clone)]
+pub struct Lines(std::sync::Arc<File>);
+
+impl Lines {
+    pub fn open(path: &str) -> Result<Self, IoFailure> {
+        let file = fs::OpenOptions::new().create(true).append(true).open(path);
+        Ok(Self(file.map_err(failed("opening a file to add lines to"))?.into()))
+    }
+
+    /// Adds this line in one write, so two threads' lines never interleave, and drops it if the file can't take it.
+    pub fn add(&self, line: &[u8]) {
+        drop((&*self.0).write_all(&[line, b"\n"].concat()));
+    }
+}
+
 pub fn write_durably(path: &str, text: &str) -> Result<(), IoFailure> {
     let doing = "writing a file durably";
     let beside = format!("{path}.partial");

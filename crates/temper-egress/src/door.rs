@@ -21,7 +21,7 @@ use crate::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
 };
 use crate::secret::Secret;
-use crate::secret::door::send_with_key;
+use crate::secret::door::send_with_keys;
 
 /// What each hop of a call may cost and reach. Each step gets the most a destination may declare: holding a
 /// whole call to its own deadline is S-WORK-07's.
@@ -108,6 +108,9 @@ pub enum RefusedFor {
     /// The call asks to go with a key whose value its app's vault does not hold, so it goes out with none and sends
     /// nothing (decision 173).
     NoKey,
+    /// Two of the call's keys would go in one place: one header, or one body, which holds one form, or one field of it.
+    /// Neither could arrive as the bundle binds it, so the call sends nothing (S-DOOR-10).
+    KeysSharePlace,
 }
 
 impl RefusedFor {
@@ -133,6 +136,7 @@ impl RefusedFor {
             Self::Header => "header",
             Self::KeyNotBound => "key_not_bound",
             Self::NoKey => "no_key",
+            Self::KeysSharePlace => "keys_share_a_place",
         }
     }
 }
@@ -179,14 +183,16 @@ impl EgressDoor {
     /// The door's one call function: a committed effect's call, or a calling module's. One refusal ends
     /// this call and nothing else.
     pub async fn call(&self, descriptor: &EffectDescriptor<'_>) -> Outcome {
-        self.walked(descriptor, None).await
+        self.walked(descriptor, &[]).await
     }
 
-    /// The door's one call function with a key: the key goes where its handle declares, only to a destination it is
-    /// bound to, on every hop that stays there (S-DOOR-10). What comes back holds nothing of the key, in any common
-    /// encoding, whatever the far side sent (S-DOOR-02).
-    pub async fn call_with_key(&self, descriptor: &EffectDescriptor<'_>, key: &Secret) -> Outcome {
-        self.walked(descriptor, Some(key)).await
+    /// The door's one call function with keys: each key goes where its handle declares, only to a destination it is
+    /// bound to, on every hop that stays there, and no two in one place (S-DOOR-10). How many a call carries has no
+    /// bound of its own: each is a handle the bundle binds to the call's destination, and none can be there twice, so
+    /// the bundle's own key handles for that destination are the most. What comes back holds nothing of any key, in any
+    /// common encoding, whatever the far side sent (S-DOOR-02).
+    pub async fn call_with_keys(&self, descriptor: &EffectDescriptor<'_>, keys: &[&Secret]) -> Outcome {
+        self.walked(descriptor, keys).await
     }
 
     /// Where this key goes on a call to this destination, if the bundle binds it to that destination.
@@ -201,18 +207,28 @@ impl EgressDoor {
     }
 
     /// One call, hop by hop, each hop checked before anything leaves.
-    async fn walked(&self, descriptor: &EffectDescriptor<'_>, key: Option<&Secret>) -> Outcome {
+    async fn walked(&self, descriptor: &EffectDescriptor<'_>, keys: &[&Secret]) -> Outcome {
         let endpoint = match self.endpoint(descriptor.destination) {
             Ok(endpoint) => endpoint,
             Err(cause) => return refused(0, cause),
         };
-        let keyed = match key
-            .map(|key| self.place_of(key, descriptor.destination).map(|place| (place, key)))
-            .transpose()
+        let keyed = match keys
+            .iter()
+            .map(|key| self.place_of(key, descriptor.destination).map(|place| (place, *key)))
+            .collect::<Result<Vec<_>, _>>()
         {
             Ok(keyed) => keyed,
             Err(cause) => return refused(0, cause),
         };
+        let shared = keyed.iter().enumerate().any(|(at, (one, _))| {
+            keyed
+                .iter()
+                .skip(at.saturating_add(1))
+                .any(|(other, _)| one_place(one, other))
+        });
+        if shared {
+            return refused(0, RefusedFor::KeysSharePlace);
+        }
         let own = match first_target(endpoint, descriptor.path_and_query) {
             Ok(own) => own,
             Err(parse) => return refused(0, RefusedFor::NoParse(parse)),
@@ -231,9 +247,10 @@ impl EgressDoor {
                 headers: &headers,
                 body,
             };
-            let reply = match keyed {
-                Some((place, key)) => send_with_key(&self.client, &request, place, key, APP_BOUNDS).await,
-                None => self.client.send(&request, APP_BOUNDS).await,
+            let reply = if keyed.is_empty() {
+                self.client.send(&request, APP_BOUNDS).await
+            } else {
+                send_with_keys(&self.client, &request, &keyed, APP_BOUNDS).await
             };
             let reply = match reply {
                 Ok(reply) => reply,
@@ -285,7 +302,31 @@ impl EgressDoor {
     }
 }
 
-fn refused(hop: u32, cause: RefusedFor) -> Outcome {
+/// Whether two keys' places are one: the same header, which a basic password's is too (`authorization`), or one body,
+/// which holds one form, so a JSON field and a form field are one place, as two fields of one name are, and as two JSON
+/// fields are when one is inside the other (`env` and `env.TOKEN`), whose order would decide what is sent.
+fn one_place(one: &KeyPlace, other: &KeyPlace) -> bool {
+    let header = |place: &KeyPlace| match place {
+        KeyPlace::HeaderOf { header, .. } => Some(header.as_str().to_ascii_lowercase()),
+        KeyPlace::BasicPasswordOf { .. } => Some("authorization".to_owned()),
+        KeyPlace::JsonFieldOf { .. }
+        | KeyPlace::FormFieldOf { .. }
+        | KeyPlace::Header(_)
+        | KeyPlace::QueryParameter(_) => None,
+    };
+    let under = |long: &str, short: &str| long.strip_prefix(short).is_some_and(|rest| rest.starts_with('.'));
+    match (one, other) {
+        (KeyPlace::JsonFieldOf { field: a, .. }, KeyPlace::JsonFieldOf { field: b, .. }) => {
+            a == b || under(a.as_str(), b.as_str()) || under(b.as_str(), a.as_str())
+        }
+        (KeyPlace::FormFieldOf { field: a, .. }, KeyPlace::FormFieldOf { field: b, .. }) => a == b,
+        (KeyPlace::JsonFieldOf { .. }, KeyPlace::FormFieldOf { .. })
+        | (KeyPlace::FormFieldOf { .. }, KeyPlace::JsonFieldOf { .. }) => true,
+        _ => header(one).is_some_and(|name| header(other).as_ref() == Some(&name)),
+    }
+}
+
+pub(crate) fn refused(hop: u32, cause: RefusedFor) -> Outcome {
     Outcome::Refused(Refused { hop, cause })
 }
 

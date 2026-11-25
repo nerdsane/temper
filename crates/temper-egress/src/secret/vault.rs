@@ -23,10 +23,8 @@ pub async fn send_sealed(
     let mut object = nonce.0.to_vec();
     object.extend(seal(key, nonce, bound, value.open()));
     let sealed = Request {
-        method: request.method,
-        target: request.target,
-        headers: request.headers,
         body: &object,
+        ..*request
     };
     client.send(&sealed, bounds).await
 }
