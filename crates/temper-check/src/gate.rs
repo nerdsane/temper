@@ -27,7 +27,7 @@ use temper_step::interpret::{
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::evolution::{NOT_CHECKED, compare};
-use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load, of_the_replaced};
+use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load};
 pub use crate::loader::{PARENT, REPLACED};
 use crate::loader_checks::Ceilings;
 use crate::loader_checks::raising::a_move_that_raises;
@@ -56,44 +56,7 @@ const NOT_A_BUNDLE: &str =
     "parse and type-check into canonical IR: these bytes open as a bundle of files and are not one";
 
 pub fn bundle_hash(bundle: &[u8]) -> String {
-    temper_ir::hash::bundle_hash(&split(bundle).bundle)
-}
-
-struct Split {
-    bundle: Vec<u8>,
-    replaced: Option<Vec<u8>>,
-}
-
-fn split(input: &[u8]) -> Split {
-    let alone = || Split {
-        bundle: input.to_vec(),
-        replaced: None,
-    };
-    let Ok(text) = core::str::from_utf8(input) else {
-        return alone();
-    };
-    let (mut rest, mut bundle, mut replaced) = (text, String::new(), Vec::new());
-    while !rest.is_empty() {
-        let Some((file, after)) = one_file(rest) else {
-            return alone();
-        };
-        let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
-        match of_the_replaced(&file.path) {
-            Some(path) => replaced.push(BundleFile {
-                path: path.to_string(),
-                text: file.text,
-            }),
-            None => bundle.push_str(entry),
-        }
-        rest = after;
-    }
-    if replaced.is_empty() {
-        return alone();
-    }
-    Split {
-        bundle: bundle.into_bytes(),
-        replaced: Some(bundle_of_files(&replaced)),
-    }
+    temper_ir::hash::bundle_hash(bundle)
 }
 
 /// A bundle's files, in the one bundle form the install checks read, or its whole text as its one spec.
@@ -107,7 +70,7 @@ pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
     let mut rest = text;
     let mut files = Vec::new();
     while !rest.is_empty() {
-        match one_file(rest) {
+        match temper_ir::bundle::one_file(rest) {
             Some((file, after)) => {
                 files.push(file);
                 rest = after;
@@ -117,18 +80,6 @@ pub fn files_of_bundle(text: &str) -> Option<Vec<BundleFile>> {
         }
     }
     Some(if files.is_empty() { one_spec() } else { files })
-}
-
-fn one_file(text: &str) -> Option<(BundleFile, &str)> {
-    let (heading, after) = text.split_once('\n')?;
-    let (length, path) = heading.split_once(' ')?;
-    let body = after.get(..length.parse().ok()?)?;
-    let rest = after.get(body.len()..)?.strip_prefix('\n')?;
-    let file = BundleFile {
-        path: path.to_string(),
-        text: body.to_string(),
-    };
-    Some((file, rest))
 }
 
 type Loaded = (Admitted, Vec<BundleFile>, Option<String>);
@@ -950,7 +901,7 @@ pub fn judge_with_modules(
     steps: ModuleSteps<'_>,
     last_step: impl FnOnce(&App, &[(String, Vec<u8>)]) -> LastStep,
 ) -> Judged {
-    let Split { bundle, replaced } = split(bundle);
+    let temper_ir::bundle::Split { bundle, replaced } = temper_ir::bundle::split(bundle);
     let Ok(text) = core::str::from_utf8(&bundle) else {
         return Judged::stopped_at(PARSE, NOT_TEXT.to_string());
     };

@@ -7,7 +7,8 @@
 # The owner deploys docs/first-run/spec.qnt and stores a note under it. Then each later version goes as an author's tool
 # sends one: its marked part written by the production generator, and a bundle of files holding its spec and a `parent` file
 # naming the version it replaces by its hash (S-EVOLVE-08). Admission is given that bundle with the files of the
-# version it replaces beside it, under `parent/`, as that version was proposed, and the bundle alone goes over HTTP.
+# version it replaces beside it, under `parent/`, as that version was proposed. The additive version goes over HTTP as
+# that very file, `parent/` and all, which the node takes the bundle alone from, and each later one as the bundle alone.
 # notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. notes-tagged.qnt gives
 # each note a field the stored one lacks, and is refused. A version whose evidence is another version's files, and one
 # given none, are refused by admission. The additive version admitted as a first version, naming no parent, is refused
@@ -146,10 +147,9 @@ call ann POST "$record/App.sign" "$(body '{"says":"no first version signs"}')"
 
 # ---- an additive version over it: admitted against the version it replaces, deployed, and taken up ----
 over_first=$(hash_file "$first_hash" "$base/out/parent-first")
-bundle_of "$base/out/signed.bundle" parent "$over_first" spec.qnt "$base/out/notes-signed.qnt"
 bundle_of "$base/out/signed.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-signed.qnt"
 admit notes-signed.input "$base/out/signed.input"
-call ann POST "/apps/$app/bundles" "$base/out/signed.bundle"
+call ann POST "/apps/$app/bundles" "$base/out/signed.input"
 second_hash=$(said bundle) second_at=$(number position)
 echo "second version: ${second_hash:-none} at ${second_at:-none}"
 follow "/status/$app" "${second_at:-0}"
