@@ -423,6 +423,17 @@ fn main() -> ExitCode {
     let (outcome, heard) = call("in_env", VALUE, "{\"\\u0065nv\":{}}", &[], &[]);
     holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming a member with an escape was not refused");
     holds(heard.is_empty(), "a JSON body naming a member with an escape was sent");
+    // Nor after the member the key goes in, at any depth: one more of its name, or one with an escape, sends nothing.
+    for (door, body) in [
+        ("in_env", "{\"env\":{\"A\":\"1\"},\"\\u0065nv\":{}}"),
+        ("in_json", "{\"secret\":\"x\",\"secret\":\"y\"}"),
+        ("in_env", "{\"env\":{},\"env\":{}}"),
+        ("in_env", "{\"env\":{\"TOKEN\":\"x\",\"TOKEN\":\"y\"}}"),
+    ] {
+        let (outcome, heard) = call(door, VALUE, body, &[], &[]);
+        holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
+        holds(heard.is_empty(), "a JSON body naming the key's member twice was sent");
+    }
     // A field one inside another is one place, in either order.
     for keys in [[("in_env_whole", VALUE), ("in_env", VALUE)], [("in_env", VALUE), ("in_env_whole", VALUE)]] {
         let (outcome, heard) = call_with(&keys, "{}", &[], &[]);
@@ -438,6 +449,14 @@ fn main() -> ExitCode {
     holds(
         heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
         "a key in a JSON field of 200,000 names is not that deep",
+    );
+    // And walked: a body already holding all but its last name is read once, not once a name.
+    let held = format!("{}{{}}{}", "{\"a\":".repeat(DEEP - 1), "}".repeat(DEEP - 1));
+    let (outcome, heard) = call("deep", "plain", &held, &[], &[]);
+    holds(answered(&outcome), "a key in a JSON field of 200,000 names the body holds was not answered");
+    holds(
+        heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
+        "a key in a JSON field of 200,000 names the body holds is not in its innermost object",
     );
 
     let (outcome, heard) = call("in_form", VALUE, "a=1", &[], &[]);
