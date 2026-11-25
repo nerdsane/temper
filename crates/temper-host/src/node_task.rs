@@ -365,7 +365,9 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
         let now = self.seam.mono_ms();
         match ended.fed() {
             Some(false) => {
-                let wait = ask_again_after(self.index_waited.map(|(wait, _)| wait));
+                // A feed of the batch that got through ends the last wait, so the refusal after it waits the first.
+                let waited = self.index_waited.filter(|_| ended.through == 0).map(|(wait, _)| wait);
+                let wait = ask_again_after(waited);
                 self.index_waited = Some((wait, now.saturating_add(wait.0)));
             }
             Some(true) => self.index_waited = None,
@@ -553,10 +555,11 @@ fn feeds_within<'a, T: Clone>(
 /// wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on beside the
 /// pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest due first, each begun as the last ends once the
 /// soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the next pass, which lists
-/// every actor afresh, is due. Each rows ask ends within `Node::ask`'s bound, 65 s, and a batch's feed waits for the
-/// batch's slowest ask, so an actor whose holder has come back, with no more than a batch due before it and the index
-/// taking feeds, is fed within 130 s of its own wait's end and the feeds of the batch then under way and its own; each
-/// further batch due before it adds 65 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
+/// every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after the wait of up to 10 s
+/// for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's slowest ask, so an actor
+/// whose holder has come back, with no more than a batch due before it and the index taking feeds, is fed within 150 s
+/// of its own wait's end, the feeds of the batch then under way and its own, and the scan's feeds that take the pass's
+/// turn at the index between them; each further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
 /// 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed
 /// stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after this one's own batches end.
 ///
