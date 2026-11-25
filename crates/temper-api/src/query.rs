@@ -371,7 +371,7 @@ impl ListAsk {
             indexed(record, name)?;
         }
         for comparison in &self.compared {
-            if comparison.field == EVERY_TEXT_FIELD {
+            if comparison.searches && comparison.field == EVERY_TEXT_FIELD {
                 if text_fields(record).next().is_none() {
                     return Err(refused_naming(Status::Malformed, "not_a_text_field", EVERY_TEXT_FIELD));
                 }
@@ -617,12 +617,13 @@ impl FilterReader {
         self.next_is(&FilterWord::Open).then_some(())?;
         self.advance();
         let mut fields: Vec<String> = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
         loop {
             let Some(FilterWord::Plain(field)) = self.words.get(self.at).cloned() else {
                 return None;
             };
             self.advance();
-            if field == EVERY_TEXT_FIELD || fields.contains(&field) {
+            if field == EVERY_TEXT_FIELD || !seen.insert(field.clone()) {
                 return None;
             }
             fields.push(field);

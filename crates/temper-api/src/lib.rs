@@ -3640,7 +3640,8 @@ impl Api {
             ));
         }
         let record = held.as_ref().and_then(|held| held.app().record(set));
-        // A search of every text field names them from the record type's IR, which this node does not hold.
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
         let Some(IndexAsk {
             filter,
             order,
@@ -3650,7 +3651,10 @@ impl Api {
             next_before,
         }) = ask.of_the_index(record)
         else {
-            return done(under_bundle(refused(Status::Refused, "description_not_held"), bundle));
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
         };
         let asked = ListAsked {
             principal: serving.principal.clone(),
@@ -3693,9 +3697,13 @@ impl Api {
             }
         }
         let record = held.as_ref().and_then(|held| held.app().record(set));
-        // A search of every text field names them from the record type's IR, which this node does not hold.
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
         let Some(IndexAsk { filter, top, .. }) = ask.of_the_index(record) else {
-            return done(under_bundle(refused(Status::Refused, "description_not_held"), bundle));
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
         };
         let asked = EventsAsked {
             principal: serving.principal.clone(),

@@ -606,12 +606,25 @@ impl Filter {
                 put_text(field, out)?;
                 put_list(among, out, |one, out| one.put(out))?;
             }
-            Self::Search { fields, text, how } => {
-                out.push(b'x');
-                out.push(how.tag());
-                put_list(fields, out, |field, out| put_text(field, out))?;
-                put_text(text, out)?;
-            }
+            // A search of one field keeps the form a release before wrote, since a list ask crosses nodes to the
+            // index's holder and a cluster takes a release one node at a time (S-EVOLVE-04); only a search of several
+            // fields takes the new one.
+            Self::Search { fields, text, how } => match fields.as_slice() {
+                [field] => {
+                    out.push(match how {
+                        Searched::Contains => b's',
+                        Searched::StartsWith => b'p',
+                    });
+                    put_text(field, out)?;
+                    put_text(text, out)?;
+                }
+                _ => {
+                    out.push(b'x');
+                    out.push(how.tag());
+                    put_list(fields, out, |field, out| put_text(field, out))?;
+                    put_text(text, out)?;
+                }
+            },
         }
         Ok(())
     }
@@ -638,15 +651,20 @@ impl Filter {
                 let among = reader.many(Literal::read)?;
                 Self::Within { field, among }
             }
-            // A search's one form: a list or a page of changes is asked of the index as a message and never stored, so
-            // no form a release before wrote is left to read.
+            tag @ (b's' | b'p') => Self::Search {
+                fields: vec![reader.text()?],
+                text: reader.text()?,
+                how: if tag == b's' {
+                    Searched::Contains
+                } else {
+                    Searched::StartsWith
+                },
+            },
             b'x' => {
                 let how = Searched::of_tag(reader.byte()?)?;
                 let fields = reader.many(Reader::text)?;
-                let named_twice = fields
-                    .iter()
-                    .enumerate()
-                    .any(|(at, field)| fields.iter().take(at).any(|before| before == field));
+                let mut seen = BTreeSet::new();
+                let named_twice = fields.iter().any(|field| !seen.insert(field.as_str()));
                 if fields.is_empty() || named_twice {
                     return Err(malformed("a search's fields"));
                 }

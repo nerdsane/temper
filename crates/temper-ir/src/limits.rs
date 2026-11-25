@@ -341,8 +341,9 @@ pub const PAGE_ROWS: Limit<Count> = Limit::new(
 );
 
 /// How many comparisons one `$filter` may hold (S-READ-03, S-READ-04). A search of several text fields, or of every one
-/// (`contains(*, 'text')`), is one comparison: a search's work on a row is at most that row's own text, which the
-/// admitted spec and the row's writes fixed, not the filter's length, so naming more fields cannot lengthen the walk past
+/// (`contains(*, 'text')`), is one comparison: a search names each field at most once, and only the record's
+/// declared text fields, so its work on a row is that row's own text, which the admitted spec and the row's writes fixed,
+/// read against the text it looks for, as a search of one field reads it: naming more fields cannot lengthen the walk past
 /// reading the rows the page returns; the attack the bound names grows only with the filter's length.
 pub const FILTER_TERMS: Limit<Count> = Limit::new(
     "comparisons in one filter of a list",
