@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Admission is the only builder of module binaries. Through the production build step and the pinned rustc: a module
 # built from Rust runs through the production engine on every shape its interface can hold and answers what its source
-# says, one source built in two clean stores gives one set of bytes, another source another, and a source that names a
-# crate past the allowlist, reaches the standard library's I/O, which no stand-in gives, or Verus did not prove leaves
+# says, one source built in two clean stores gives one set of bytes, another source another, a module of a fixed loop
+# spends on that engine the instructions of its build at opt-level 3, the level admission builds at, and a source that
+# names a crate past the allowlist, reaches the standard library's I/O, which no stand-in gives, or Verus did not prove leaves
 # no binary. A module is built with the standard library for wasm32-unknown-unknown (Sesh, decision 191 (o)): one of
 # f64's floor, ceil, abs and sqrt reads as taking its one import alone and answers what the same Rust gives here, bit
 # for bit, its trusted lines and its verdict naming exactly what it calls (decision 175), a module of f64's and f32's
