@@ -126,7 +126,9 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
 /// This body with this field in its object: in place of the value it held, or first when it held none. A field written
 /// `a.b` is `b` in the object member `a` holds, that member made first in the body's object when the body has none, as a
 /// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
-/// it. The path is walked and written in loops, not by recursion, so its length bounds no stack.
+/// it. The path is walked and written in loops, not by recursion, so its length bounds no stack. Each member after the
+/// one written is read once on the way back out, at every depth: one more of the same name, or one with an escape, would
+/// leave the far side to choose which it reads, so such a body sends nothing.
 fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
     let path: Vec<&str> = field.split('.').collect();
     let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
@@ -138,15 +140,19 @@ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
         }
         let inner_at = open.saturating_add(1);
         let rest = path.get(depth.saturating_add(1)..)?;
-        match member_value(body, inner_at, name)? {
-            Some(value) if !rest.is_empty() => open = value,
-            Some(value) => {
+        let (out, after) = match member_value(body, inner_at, name)? {
+            Ok(value) if !rest.is_empty() => {
+                open = value;
+                continue;
+            }
+            Ok(value) => {
+                let after = past_value(body, value)?;
                 let mut out = body.get(..value)?.to_vec();
                 out.extend_from_slice(json_text(plain).as_bytes());
-                out.extend_from_slice(body.get(past_value(body, value)?..)?);
-                return Some(out);
+                out.extend_from_slice(body.get(after..)?);
+                (out, after)
             }
-            None => {
+            Err(_) => {
                 let inner = body.get(inner_at..)?;
                 let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
                 let mut out = body.get(..inner_at)?.to_vec();
@@ -155,9 +161,14 @@ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
                     out.push(b',');
                 }
                 out.extend_from_slice(inner);
-                return Some(out);
+                (out, inner_at)
             }
+        };
+        let mut at = member_value(body, after, name)?.err()?;
+        for outer in path.get(..depth)?.iter().rev() {
+            at = member_value(body, at, outer)?.err()?;
         }
+        return Some(out);
     }
     None
 }
@@ -175,19 +186,19 @@ fn nested(path: &[&str], plain: &str) -> String {
     out
 }
 
-/// Where the value of the object's member `name` starts, its members read from `at`: None inside when it has no such
-/// member, and None outside when the object does not read as JSON up to it or names a member with an escape.
-fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Option<usize>> {
+/// Where the value of the object's member `name` starts, its members read from `at`: just past the object's `}` instead
+/// when it has no such member, and None when the object does not read as JSON up to it or names a member with an escape.
+fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize, usize>> {
     loop {
         at = past_blank(body, at);
         match body.get(at)? {
-            b'}' => return Some(None),
+            b'}' => return Some(Err(at.saturating_add(1))),
             b',' => at = at.saturating_add(1),
             b'"' => {
                 let end = past_value(body, at)?;
                 let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
-                // A name written with an escape can't be compared without decoding it, and a second member of the
-                // same name would leave the far side to choose one, so a body naming one here sends nothing.
+                // A name written with an escape can't be compared without decoding it, so a body naming one here
+                // sends nothing.
                 if key.contains(&b'\\') {
                     return None;
                 }
@@ -197,7 +208,7 @@ fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Option<usize>>
                 }
                 let value = past_blank(body, at.saturating_add(1));
                 if key == name.as_bytes() {
-                    return Some(Some(value));
+                    return Some(Ok(value));
                 }
                 at = past_value(body, value)?;
             }
