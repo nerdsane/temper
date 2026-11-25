@@ -2173,8 +2173,9 @@ fn states_of_type(app: &App, record: &str, stood: &Stood) -> Result<Vec<State>, 
     Ok(states)
 }
 
-/// Each state this record stood in from the last look before its ask was sent, when its actor's log was `floor`
-/// commits long, to the log as served now: what its move was decided on, at the earliest and at the latest.
+/// Each state this record stood in from the log `floor` commits long to the end of `log`: for a client's ask, from the
+/// last look before it was sent to the log as served now, what its move was decided on at the earliest and at the
+/// latest; for a repeat, given the log before its position and that position as the floor, the one state it was.
 fn states_since(
     app: &App,
     (record, id): (&str, &OpaqueId),
