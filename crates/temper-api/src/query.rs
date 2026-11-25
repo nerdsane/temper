@@ -303,10 +303,9 @@ impl ListAsk {
     #[must_use]
     pub fn of_the_index(&self, record: Option<&Record>) -> Option<IndexAsk> {
         let parts = &self.index;
-        let filter = match (&parts.filter, record) {
-            (Some(filter), Some(record)) => Some(each_text_field_named(filter, record)),
-            (Some(filter), None) if searches_every_text_field(filter) => return None,
-            (filter, _) => filter.clone(),
+        let filter = match &parts.filter {
+            Some(filter) => Some(each_text_field_named(filter, record)?),
+            None => None,
         };
         let mut next_before = String::from("?");
         for (name, value) in &parts.query {
@@ -399,31 +398,27 @@ fn text_fields(record: &Record) -> impl Iterator<Item = String> + '_ {
         .map(|field| field.name.as_str().to_owned())
 }
 
-/// Whether this filter holds a search of every text field.
-fn searches_every_text_field(filter: &Filter) -> bool {
-    match filter {
-        Filter::Every(all) | Filter::Either(all) => all.iter().any(searches_every_text_field),
-        Filter::Not(one) => searches_every_text_field(one),
-        Filter::Search { fields, .. } => fields.iter().any(|field| field == EVERY_TEXT_FIELD),
-        Filter::Compare { .. } | Filter::Within { .. } => false,
-    }
-}
-
-/// This filter with each search of every text field naming this record type's indexed text fields instead.
-fn each_text_field_named(filter: &Filter, record: &Record) -> Filter {
-    match filter {
-        Filter::Every(all) => Filter::Every(all.iter().map(|one| each_text_field_named(one, record)).collect()),
-        Filter::Either(all) => Filter::Either(all.iter().map(|one| each_text_field_named(one, record)).collect()),
-        Filter::Not(one) => Filter::Not(alloc_box(each_text_field_named(one, record))),
+/// This filter with each search of every text field naming this record type's indexed text fields instead, or none
+/// when it holds such a search and there is no record type to name them from.
+fn each_text_field_named(filter: &Filter, record: Option<&Record>) -> Option<Filter> {
+    let each = |all: &[Filter]| {
+        all.iter()
+            .map(|one| each_text_field_named(one, record))
+            .collect::<Option<_>>()
+    };
+    Some(match filter {
+        Filter::Every(all) => Filter::Every(each(all)?),
+        Filter::Either(all) => Filter::Either(each(all)?),
+        Filter::Not(one) => Filter::Not(alloc_box(each_text_field_named(one, record)?)),
         Filter::Search { fields, text, how } if fields.iter().any(|field| field == EVERY_TEXT_FIELD) => {
             Filter::Search {
-                fields: text_fields(record).collect(),
+                fields: text_fields(record?).collect(),
                 text: text.clone(),
                 how: *how,
             }
         }
         Filter::Search { .. } | Filter::Compare { .. } | Filter::Within { .. } => filter.clone(),
-    }
+    })
 }
 
 fn is_row_field(record: &Record, name: &str) -> bool {
