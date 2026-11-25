@@ -1,13 +1,12 @@
-"""Replace an exact shared guest source prefix with admission's pinned kit reference."""
+"""Replace an exact shared guest source prefix with a pin line naming the kit, and put the kit beside the modules at
+kits/<its sha256>, where admission reads it: admission holds no kit of its own."""
 
 import argparse
 import hashlib
 from pathlib import Path
 
 MARKER = b"// temper-guest-kit-sha256: "
-GUEST_KITS = Path(__file__).resolve().parents[2] / "crates/temper-admission/src/modules/guest_kits.rs"
-KIT_OPENS = b'const JSON_CALENDAR_V1: &str = r#"'
-KIT_CLOSES = b'"#;\n'
+KIT = Path(__file__).resolve().parents[2] / "kits/json-calendar-v1.rs"
 
 
 def main() -> None:
@@ -15,8 +14,9 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("sources", type=Path, nargs="+")
     args = parser.parse_args()
-    kit = GUEST_KITS.read_bytes().split(KIT_OPENS, 1)[1].split(KIT_CLOSES, 1)[0]
-    marker = MARKER + hashlib.sha256(kit).hexdigest().encode("ascii") + b"\n"
+    kit = KIT.read_bytes()
+    digest = hashlib.sha256(kit).hexdigest()
+    marker = MARKER + digest.encode("ascii") + b"\n"
     shared_prefix = kit + b"\n"
     ports = {}
     for path in args.sources:
@@ -29,6 +29,8 @@ def main() -> None:
     args.output.mkdir(parents=True)
     for name, body in ports.items():
         (args.output / name).write_bytes(body)
+    (args.output / "kits").mkdir()
+    (args.output / "kits" / digest).write_bytes(kit)
 
 
 if __name__ == "__main__":

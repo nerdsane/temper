@@ -12,6 +12,12 @@ use crate::loader_checks::{Ceilings, LoaderRefusal, check_app};
 
 const QUINT_SKIN: &str = ".qnt";
 const MODULE_SOURCE: &str = ".rs";
+/// Where a bundle brings each guest kit a module source names, at the sha256 of its bytes; the module step checks that
+/// hash where a source names it ([`with_kits`]), and admission holds no kit of its own.
+pub const KITS: &str = "kits/";
+/// Each line a module source starts with that names a kit, by the sha256 of its bytes in lower-case hex.
+const NAMES_A_KIT: &str = "// temper-guest-kit-sha256: ";
+pub const NO_KIT: &str = "a guest kit its source names is not in the bundle at kits/ under the sha256 of its bytes";
 pub const PARENT: &str = "parent";
 pub use temper_ir::bundle::{REPLACED, of_the_replaced};
 
@@ -60,6 +66,9 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
         if file.text == temper_quint::library::TEXT {
             continue;
         }
+        if file.path.starts_with(KITS) {
+            continue;
+        }
         if file.path.ends_with(QUINT_SKIN) {
             if spec.is_some() {
                 return Err(LoadRefusal::SecondSpec {
@@ -99,6 +108,24 @@ pub fn load(files: &[BundleFile], ceilings: &Ceilings) -> Result<Admitted, LoadR
         parents: read.parents.into_iter().collect(),
         templates: read.templates,
     })
+}
+
+/// A module's source with the kits its first lines name pasted before the rest, each read from the bundle at
+/// `kits/<hash>` and only where its bytes hash to that, which is what Verus proves and rustc builds; a source that names
+/// none is itself.
+pub fn with_kits(source: &str, files: &[BundleFile]) -> Result<String, &'static str> {
+    let (mut rest, mut pasted) = (source, String::new());
+    while let Some(named) = rest.strip_prefix(NAMES_A_KIT) {
+        let (digest, body) = named.split_once('\n').ok_or(NO_KIT)?;
+        let held = files.iter().find(|file| {
+            file.path.strip_prefix(KITS) == Some(digest) && sha256(file.text.as_bytes()).hex() == digest
+        });
+        pasted.push_str(&held.ok_or(NO_KIT)?.text);
+        pasted.push('\n');
+        rest = body;
+    }
+    pasted.push_str(rest);
+    Ok(pasted)
 }
 
 pub fn generate_marked_part(text: &str) -> Result<String, Refusal> {
