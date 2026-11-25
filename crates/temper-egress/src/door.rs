@@ -92,9 +92,6 @@ pub enum RefusedFor {
     /// The call asks to go with a key whose value its app's vault does not hold, so it goes out with none and sends
     /// nothing (decision 173).
     NoKey,
-    /// Two of the call's keys would go in one place: one header, or one body, which holds one form, or one field of it.
-    /// Neither could arrive as the bundle binds it, so the call sends nothing (S-DOOR-10).
-    KeysSharePlace,
 }
 
 impl RefusedFor {

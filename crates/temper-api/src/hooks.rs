@@ -20,7 +20,7 @@ use temper_ir::kinds::door::{Door, HookMove, Part, Route, VerifierKind};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{HOOK_FRESHNESS, Milliseconds};
 use temper_ir::scope::{AppId, TenantId};
-use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::caller::platform_read;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, vault_entry_ask, vault_entry_version};
