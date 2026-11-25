@@ -1120,14 +1120,17 @@ impl World {
 fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<Door>, WillNotRun> {
     let mut reached = doors.to_vec();
     for door in &mut reached {
-        let Door::Destination(declared) = door else {
+        let declared = match door {
+            Door::Destination(declared) => declared,
+            Door::Route(..) | Door::KeyHandle(..) | Door::Mark(..) => continue,
+        };
+        let streamed = match &declared.reach {
+            Reach::Endpoint(Endpoint { streamed, .. }) => *streamed,
+            Reach::ConnectionService { .. } => continue,
+        };
+        let Some(oracle) = named.get(&declared.name) else {
             continue;
         };
-        let (Some(oracle), Reach::Endpoint(Endpoint { streamed, .. })) = (named.get(&declared.name), &declared.reach)
-        else {
-            continue;
-        };
-        let streamed = *streamed;
         let target = Target::parse(&oracle.url)
             .map_err(|_| will_not(format!("the oracle {}'s url is no url", declared.name.as_str())))?;
         let scheme = match target.scheme() {
