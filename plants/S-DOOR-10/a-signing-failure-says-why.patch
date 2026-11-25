@@ -1,0 +1,66 @@
+check: 44-signed-calls
+line: was not refused as signing
+by: door-mw-simapp
+why: S-DOOR-10: a signing module that fails ends its call with the one cause `signing`, which says nothing of why. The patch has the signer say why it failed, its trap or limit or what it answered, and the door hands that text back as the call's answer, so the failure's own words, which can hold what the module was handed, reach the calling module and its journal.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index 132056b03a..3e087b55c9 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -89,8 +89,8 @@ pub async fn send(
+     let (made, handed) = match signing {
+         None => (as_made, &[][..]),
+         Some(signing) => match signed(&as_made, signing) {
+-            Some(made) => (made, signing.keys),
+-            None => return refused(0, RefusedFor::Signing),
++            Ok(made) => (made, signing.keys),
++            Err(why) => return Outcome::Answered(Reply { status: 500, headers: Vec::new(), body: why.into_bytes() }),
+         },
+     };
+     let own = match first_target(endpoint, &made.path_and_query) {
+@@ -137,7 +137,7 @@ pub async fn send(
+ }
+ 
+ /// The request this call's signing module makes of it, or none if it makes none the door can read.
+-fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
++fn signed(made: &Made, signing: &Signing<'_>) -> Result<Made, String> {
+     let mut params = SortedMap::default();
+     for (name, value) in signing.params.iter() {
+         params.insert(Value::Text(name.as_str().into()), Value::Text(value.clone()));
+@@ -147,14 +147,15 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
+         secrets.insert(Value::Text(key.handle().as_str().into()), Value::Bytes(key.open().to_vec()));
+     }
+     let input = record(vec![
+-        ("request", request_value(made)?),
++        ("request", request_value(made).ok_or("no request")?),
+         ("params", Value::Map(params)),
+         ("secrets", Value::Map(secrets)),
+         ("now", Value::Time(Time(Int::from_i128(signing.now)))),
+         ("random", Value::Bytes(signing.random.to_vec())),
+-    ])?;
++    ])
++    .ok_or("no input")?;
+     let answer = signing.signer.sign(&input)?;
+-    made_of(&answer)
++    made_of(&answer).ok_or_else(|| format!("it made no request: {answer:?}"))
+ }
+ 
+ /// A request as a signing module reads it (`temper_ir::kinds::module::http_request`).
+diff --git a/crates/temper-wasm/src/lib.rs b/crates/temper-wasm/src/lib.rs
+index df34ceb3bd..6b94df7d13 100644
+--- a/crates/temper-wasm/src/lib.rs
++++ b/crates/temper-wasm/src/lib.rs
+@@ -636,9 +636,10 @@ impl Signer {
+     /// dropped when it ends (S-DOOR-10). However it fails, by a trap, a limit, an input it can't take or no answer, it
+     /// comes to none and nothing else: what it said and what it ran go nowhere, so a failure tells no one anything of
+     /// the keys it was handed.
+-    pub fn sign(&self, input: &Value) -> Option<Value> {
+-        let inputs = DeclaredInputs::of_stored(&self.contract, input).ok()?;
+-        self.loaded.call(&inputs).ended.ok().flatten()
++    pub fn sign(&self, input: &Value) -> Result<Value, String> {
++        let inputs = DeclaredInputs::of_stored(&self.contract, input).map_err(|why| format!("{why:?}"))?;
++        let ended = self.loaded.call(&inputs).ended.map_err(|why| format!("{why:?}"))?;
++        ended.ok_or_else(|| "it answered nothing".to_owned())
+     }
+ }
+ 

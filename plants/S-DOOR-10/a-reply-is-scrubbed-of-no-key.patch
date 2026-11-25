@@ -1,0 +1,27 @@
+check: 44-signed-calls
+line: a key the far side echoed came back in one of its forms
+by: door-mw-simapp
+why: S-DOOR-10 (and S-DOOR-02): what comes back through the door holds nothing of any key its signing module was handed, whatever the far side sent. The patch scrubs each reply of no key at all, so a key the far side writes back, plain or encoded, reaches the calling module and its journal.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index 132056b03a..b7044e2649 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -86,7 +86,7 @@ pub async fn send(
+             .collect(),
+         body: descriptor.body.to_vec(),
+     };
+-    let (made, handed) = match signing {
++    let (made, _handed) = match signing {
+         None => (as_made, &[][..]),
+         Some(signing) => match signed(&as_made, signing) {
+             Some(made) => (made, signing.keys),
+@@ -118,7 +118,7 @@ pub async fn send(
+             body,
+         };
+         let reply = match client.send(&request, APP_BOUNDS).await {
+-            Ok(reply) => scrubbed(reply, handed),
++            Ok(reply) => scrubbed(reply, &[]),
+             Err(error) => return ended_by(hop, error),
+         };
+         let Some((redirect, location)) = location_to_follow(&reply) else {
