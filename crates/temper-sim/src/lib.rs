@@ -5790,9 +5790,16 @@ impl<M: MakesMachine> Sim<M> {
             }
             // A node hears the commits it confirms only once its program has begun to run off its handlers, as a
             // production node's does after its start: one confirmed before then is told to no one.
-            if let (node, Output::Engine(EngineOutput::Confirmed { activation, .. })) = output
+            if let (node, Output::Engine(EngineOutput::Confirmed { activation, notes, .. })) = output
                 && self.runs_off_handlers(*node)
             {
+                // Each move it noted, as serve's node writes it for its collector (`tell_the_collector`), said here so a
+                // scenario reads what the node told: at the node's wall clock as it heard the confirmation.
+                let mut told = Vec::new();
+                if let Some(now_ms) = self.wall_on(*node) {
+                    temper_host::told::tell_moves(&activation.actor, notes, now_ms, |view| told.push(view.to_string()));
+                }
+                self.node_said.extend(told.into_iter().map(|line| (*node, line)));
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));

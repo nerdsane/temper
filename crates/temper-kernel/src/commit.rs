@@ -108,6 +108,7 @@ use crate::module_call::{
     ModuleEnded, ModuleEntry, WaitingCall, answer_as_input, door_call_key, put_door_journal, put_modules,
     read_door_journal, read_modules,
 };
+use crate::moved::MoveTold;
 use crate::outcome::{CallEnded, FailureCode, ReadOutcome, ReadReply, ReadRequest, read_outcome};
 use crate::outside::{Journaled, OutsideChange, journaled_in};
 use crate::platform::{PlatformMachine, written};
@@ -569,6 +570,36 @@ pub enum RefusedFor {
 }
 
 /*@ } @*/
+
+impl RefusedFor {
+    /// Its code, the one word a caller's answer and the holder's told move both say it by.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::UndeclaredAction => "undeclared_action",
+            Self::InvalidId => "invalid_id",
+            Self::BadInput { .. } => "bad_input",
+            Self::RecordExists => "record_exists",
+            Self::NoSuchRecord => "no_such_record",
+            Self::WrongStatus => "wrong_status",
+            Self::Guard { .. } => "guard",
+            Self::NoSuchChild { .. } => "no_such_child",
+            Self::ChildExists { .. } => "child_exists",
+            Self::ChildOfAnother { .. } => "child_of_another",
+            Self::RuleBroken { .. } => "rule_broken",
+            Self::RuleUnreadable { .. } => "rule_unreadable",
+            Self::EffectCannotApply { .. } => "effect",
+            Self::CouldNotRun { .. } => "could_not_run",
+            Self::NoKey => "no_idempotency_key",
+            Self::KeyConflict => "key_conflict",
+            Self::RecordMoved => "record_moved",
+            Self::PolicyRefused => "not_allowed",
+            Self::EngineError { .. } | Self::NeedsClaims { .. } => "unavailable",
+            Self::DispatchTransient => "DispatchTransient",
+            Self::KeyHeld { .. } => "key_held",
+        }
+    }
+}
 
 impl From<Refusal> for RefusedFor {
     fn from(refusal: Refusal) -> Self {
@@ -1950,6 +1981,8 @@ pub struct MoveMachine {
     own_name: Option<String>,
     /// For its app's index actor, the fold of its log it keeps between runs (`index`).
     index_view: Option<index::IndexView>,
+    /// What each move its run committed did, until the host takes it (`ActorMachine::take_told`).
+    told: Vec<MoveTold>,
 }
 
 impl PolicySide for UnderPolicy {
@@ -1974,6 +2007,7 @@ impl MoveMachine {
             read_at_start: Ok(ReadAnswer::Absent),
             own_name: None,
             index_view: None,
+            told: Vec::new(),
         }
     }
 
@@ -2862,6 +2896,8 @@ impl MoveMachine {
         stored.module_journal = calls_ended;
         stored.fired = fired.cloned();
         stored.caused_by = caused_by;
+        let at = (request, position, time_ms);
+        let mut told = None;
         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
@@ -2898,6 +2934,9 @@ impl MoveMachine {
                     // it, so it journals why, like any refused kernel move.
                     if cause == Cause::Request {
                         return Ok((MoveReply::Refused { reason }, decided_on));
+                    }
+                    if let Some(told) = MoveTold::of(self.table.app(), at, &log.records, (&[], Some(&reason))) {
+                        self.told.push(told);
                     }
                     stored.refused = Some(reason);
                     let reply =
@@ -2956,9 +2995,14 @@ impl MoveMachine {
                 let written = written_records(&moved)?;
                 stored.follow_on_keys = keys;
                 stored.holding_move(moved, written, log.next_due());
+                told = MoveTold::of(self.table.app(), at, &log.records, (&stored.written, None));
             }
         }
         let touches_effects = touches_effects || !stored.asked_effects.is_empty() || !stored.asked_modules.is_empty();
+        let told = told.or_else(|| MoveTold::of(self.table.app(), at, &log.records, (&[], stored.refused.as_ref())));
+        if let Some(told) = told {
+            self.told.push(told);
+        }
         let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
@@ -4317,6 +4361,10 @@ impl ActorMachine for MoveMachine {
             Some(b'E') => self.run_events(request, txn),
             _ => self.run_asked_write(request, txn),
         }
+    }
+
+    fn take_told(&mut self) -> Vec<MoveTold> {
+        core::mem::take(&mut self.told)
     }
 
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It

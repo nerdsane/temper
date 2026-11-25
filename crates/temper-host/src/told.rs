@@ -1,0 +1,68 @@
+//! What a node says of each move one of its actors committed, once the runtime confirms that commit (S-OBSERVE-03,
+//! S-DOOR-09): one typed view a move, from what the move's own transaction noted (`temper_kernel::moved::MoveTold`).
+//! A move whose append failed, or whose holder was fenced before its check, noted nothing that is ever told.
+//!
+//! The view's words are the ones the operator's monitors read: the app, the record's type and id, the action, the
+//! statuses it left and entered, whether it applied or what refused it, and its trace. Its trace is the request's when
+//! the commit kept a traceparent, and else one of its own, drawn from the actor and the position, as its own id always
+//! is, so a commit told twice is the same. It starts at the move's now and ends when the confirmation was heard.
+
+use temper_ir::values::OpaqueId;
+use temper_ir::views::{PartId, Shown, TraceId, View};
+use temper_kernel::moved::MoveTold;
+
+use crate::node_task::named_app;
+
+/// What a move is called, as a view.
+pub const MOVED: &str = "move";
+
+/// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`.
+pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl FnMut(&View<'_>)) {
+    let Some((_, app)) = named_app(actor) else {
+        return;
+    };
+    // The app's id as a route names it: its handle's name, past the `a` that marks it as an app's. It is hex, which may
+    // start with a digit, so it shows as an id, not a name.
+    let Some(app) = app.as_str().strip_prefix('a').map(|id| OpaqueId::new(id.to_owned())) else {
+        return;
+    };
+    for told in notes.iter().filter_map(|note| MoveTold::from_bytes(note).ok()) {
+        let mut named = actor.as_bytes().to_vec();
+        named.extend_from_slice(&told.position.to_be_bytes());
+        let (trace, parent) = match TraceId::of_traceparent(&told.trace_context) {
+            Some((trace, parent)) => (trace, Some(parent)),
+            None => (TraceId::drawn(&named), None),
+        };
+        let start = told.commit_ms.saturating_mul(1_000_000);
+        let end = now_ms.saturating_mul(1_000_000).max(start);
+        let mut fields = vec![
+            ("trace_id", Shown::Trace(trace)),
+            ("span_id", Shown::Part(PartId::drawn(&named))),
+        ];
+        fields.extend(parent.map(|parent| ("parent_span_id", Shown::Part(parent))));
+        fields.extend([
+            ("start_unix_nano", Shown::Number(start)),
+            ("end_unix_nano", Shown::Number(end)),
+            ("app_id", Shown::Id(&app)),
+            ("entity_type", Shown::Name(&told.set)),
+            ("entity_id", Shown::Id(&told.record)),
+            ("temper.action", Shown::Name(&told.action)),
+            // What the upstream team groups a service's spans by: the action, as the proxy's spans say `move <action>`.
+            ("resource.name", Shown::Name(&told.action)),
+            ("temper.position", Shown::Number(told.position)),
+        ]);
+        fields.extend(told.from.as_ref().map(|from| ("temper.from_status", Shown::Name(from))));
+        fields.extend(told.to.as_ref().map(|to| ("temper.to_status", Shown::Name(to))));
+        fields.extend([
+            ("success", Shown::Flag(told.applied())),
+            ("temper.outcome", Shown::Name(&told.outcome)),
+            // When the move happened, in the milliseconds the span starts at, as the Factory's collector wrote it of every
+            // span, for monitors that order a record's moves.
+            ("factory.transition_ms", Shown::Number(told.commit_ms)),
+        ]);
+        tell(&View {
+            what: MOVED,
+            fields: &fields,
+        });
+    }
+}

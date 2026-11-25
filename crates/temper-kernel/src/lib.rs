@@ -30,6 +30,7 @@ pub mod journal;
 pub mod keys;
 pub mod log;
 pub mod module_call;
+pub mod moved;
 pub mod outcome;
 pub mod outside;
 pub mod overdue;
@@ -255,6 +256,12 @@ pub trait ActorMachine {
     }
     /// Run one due timer.
     fn on_timer(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<(), MachineError>;
+    /// What each move its last run committed did to its record, taken by the host once that run returns: told with the
+    /// run's commit once the runtime confirms it, and never if the run failed (S-OBSERVE-03). It is no part of the
+    /// transaction, so a move can ask nothing of the outside by it. A machine that commits no move tells none.
+    fn take_told(&mut self) -> Vec<moved::MoveTold> {
+        Vec::new()
+    }
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
     /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit
     /// holds the give-up now, in which case the host's record of it goes with this transaction.

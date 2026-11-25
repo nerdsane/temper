@@ -186,7 +186,7 @@ impl Kit {
                 still_owner: *still_owner,
                 pointer: pointer.clone(),
             }),
-            EngineOutput::Confirmed { activation, seq } => {
+            EngineOutput::Confirmed { activation, seq, .. } => {
                 for task in self.listeners.of(activation).to_vec() {
                     self.tell(NodeEvent::CommitHeard {
                         node,

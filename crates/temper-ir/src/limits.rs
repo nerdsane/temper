@@ -1350,3 +1350,32 @@ pub const GIT_SHA256_ID: Limit<Bytes> = Limit::new(
 pub const fn is_a_whole_commit_id(length: u64) -> bool {
     length == GIT_SHA1_ID.value().0 || length == GIT_SHA256_ID.value().0
 }
+
+/// How many bytes of told moves a node holds for its operator's collector while the collector is slow or gone (S-OBSERVE-03:
+/// telemetry never delays, fails or changes a move). Past this, what comes next is dropped and counted, never waited on.
+pub const COLLECTOR_HELD: Limit<Bytes> = Limit::new(
+    "told moves a node holds for its collector",
+    Bytes(8_388_608),
+    Reason::Resource("they sit in the node's memory, which a collector that stops answering must not fill"),
+);
+
+/// How long each step of a send to the collector may take: connecting, sending, and each wait for its answer.
+pub const COLLECTOR_STEP: Limit<Milliseconds> = Limit::new(
+    "each step of a send to the operator's collector",
+    Milliseconds(2_000),
+    Reason::Spec("S-OBSERVE-03: export has a deadline, so a collector that never answers ends here"),
+);
+
+/// How long the collector's answer to one send may be, its head included. It says only whether it took the send.
+pub const COLLECTOR_REPLY: Limit<Bytes> = Limit::new(
+    "the collector's answer to one send",
+    Bytes(65_536),
+    Reason::Resource("OTLP's answer is a status and a short partial-success message"),
+);
+
+/// How long the node's sender to the collector waits after it has sent all it held, before it looks again.
+pub const COLLECTOR_PAUSE: Limit<Milliseconds> = Limit::new(
+    "the pause of the sender to the collector once it holds nothing",
+    Milliseconds(1_000),
+    Reason::Resource("one look a second is what an idle sender costs a node, and a move waits no longer"),
+);

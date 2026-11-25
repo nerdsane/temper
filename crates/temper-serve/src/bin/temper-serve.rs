@@ -3,7 +3,7 @@
 //! It starts as `temper-serve --node <number> --listen <address> --bucket-endpoint <url> --bucket <name>
 //! --bucket-keys <file> --data <directory> --root-key <file> --platform-issuer <file> --messaging <address>
 //! --node-authority <file> --node-certificate <file> --node-key <file>`, with `--stores <directory>`,
-//! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, any number of `--api-name <host>` and
+//! `--vault-store <url>`, `--vault-store-keys <file>`, `--egress-authorities <file>`, `--kernel-commit <hex>`, `--collector <url>`, any number of `--api-name <host>` and
 //! any number of `--app <app's key prefix> <bundle's hash> <verdicts directory>` if told.
 //!
 //! It decides nothing: [`temper_api`] says what a request asks, the node's actors say what comes of it, and a verdict
@@ -16,7 +16,7 @@
 
 use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,11 +25,12 @@ use temper_api::refusal::{Status, answer, unavailable};
 use temper_api::shell::{self, AskEnded, ShellsNode};
 use temper_api::{Admitting, Api, ApiAnswer, ApiRequest, NodeHeard, StatusHeard, StatusMoved, newly_served};
 use temper_egress::authorities::Authorities;
-use temper_egress::client::{Client, OutsideConnections};
+use temper_egress::client::{Addresses, Bounds, Client, Method, OutsideConnections, Request, Target};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
 use temper_egress::sign::StoreKeys;
+use temper_egress::telemetry::TelemetryWriter;
 use temper_egress::vault::Vault;
 use temper_host::door::{adopt_grants, ask_at_the_door, before_a_request};
 use temper_host::grants::{NodeGrants, heard_within_the_window};
@@ -51,12 +52,12 @@ use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
 use temper_ir::limits::{
-    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, COLLECTOR_HELD, COLLECTOR_PAUSE, COLLECTOR_REPLY, COLLECTOR_STEP, Count,
+    Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE, REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_ir::views::View;
+use temper_ir::views::{View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -174,6 +175,9 @@ struct Settings {
     /// The commit this node's kernel was built from, as its operator says it, for a program no release stamped: a
     /// status names each node's (S-CLUSTER-07), and a node that can say none answers no status.
     kernel_commit: Option<String>,
+    /// Where the operator's collector takes each move this node's actors commit, as OTLP over HTTP (S-OBSERVE-03). A
+    /// node told of none tells no one.
+    collector: Option<String>,
     /// The names this cluster's own API answers under, as the operator names them, each a host as the client's one parse
     /// reads it. The door refuses an app's call to any of them on every hop (S-DOOR-07): reading or changing another app
     /// is a message to it (S-WORK-06).
@@ -213,6 +217,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
             "--vault-store-keys" => settings.vault_store_keys = Some(next("--vault-store-keys takes a file")?),
             "--egress-authorities" => settings.egress_authorities = Some(next("--egress-authorities takes a file")?),
             "--kernel-commit" => settings.kernel_commit = Some(next("--kernel-commit takes a commit in hex")?),
+            "--collector" => settings.collector = Some(next("--collector takes a URL")?),
             "--api-name" => settings
                 .api_names
                 .push(api_name_of(&next("--api-name takes a host's name")?)?),
@@ -247,7 +252,7 @@ fn settings_of(args: &[String]) -> Result<Settings, WillNotServe> {
     ];
     if told.iter().any(|setting| setting.is_empty()) {
         return Err(WillNotServe::Usage(
-            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --api-name and --overdue-fires is needed",
+            "every flag but --app, --stores, --vault-store, --vault-store-keys, --egress-authorities, --kernel-commit, --collector, --api-name and --overdue-fires is needed",
         ));
     }
     let names_an_app = |stated: &StatedFires| settings.started_with.names(&stated.prefix);
@@ -863,6 +868,7 @@ impl ProgramSeam for ServeSeam {
                     works.took_up(&actor, epoch);
                 }
                 if let Some(commit) = commit {
+                    tell_the_collector(&io, &commit);
                     status.tell(StatusMoved::Commit(commit.actor.clone()));
                     hear_grants(&commit);
                     works.heard(&commit.actor, commit.epoch);
@@ -1000,6 +1006,13 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // The one count of this node's outside connections, which each client it makes counts in.
     let open = OutsideConnections::default();
     let vault = vault_of(vault_at.as_ref(), (node_number, boot), (&trusted, &open))?;
+    let collector = match &settings.collector {
+        Some(at) => Some(Collector {
+            at: Target::parse(at).map_err(|_| WillNotServe::Usage("--collector takes a URL the client can reach"))?,
+            held: Latest::default(),
+        }),
+        None => None,
+    };
     let shell = Shell {
         api,
         io: ServeIo {
@@ -1007,6 +1020,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             trusted,
             open,
             vault_at,
+            collector,
         },
         kernel_commit,
         starts,
@@ -1024,6 +1038,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
     let io = shell.io.clone();
+    keep_sending_to_the_collector(&io)?;
     let following = grants.started();
     // The node takes connections from now, and answers each request once its program below has ended its start
     // (S-CLUSTER-03): one that comes before then waits for its answer, held under the listener's cap, and is told it
@@ -1120,6 +1135,112 @@ struct ServeIo {
     open: OutsideConnections,
     /// Where its vault is, if its operator named a store for one.
     vault_at: Option<VaultAt>,
+    /// The operator's collector, and what this node holds for it, if its operator named one.
+    collector: Option<Collector>,
+}
+
+/// The operator's collector, and the moves this node holds to send it.
+#[derive(Clone)]
+struct Collector {
+    at: Target,
+    held: Latest<HeldForTheCollector>,
+}
+
+/// What this node holds for its collector: each body to send, in order, their bytes, and how many it dropped, the
+/// collector refused, or went with no answer. A collector that is slow or gone delays no move and fails none (S-OBSERVE-03): past `COLLECTOR_HELD`, what
+/// comes next is dropped and counted.
+#[derive(Clone, Default)]
+struct HeldForTheCollector {
+    bodies: VecDeque<Vec<u8>>,
+    bytes: u64,
+    dropped: u64,
+    refused: u64,
+    failed: u64,
+}
+
+impl Collector {
+    /// Holds this body to send, unless what is held would pass `COLLECTOR_HELD`.
+    fn hold(&self, body: Vec<u8>) {
+        let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
+        self.held.with(|held| {
+            let bytes = held.bytes.saturating_add(size);
+            if bytes > COLLECTOR_HELD.value().0 {
+                held.dropped = held.dropped.saturating_add(1);
+            } else {
+                held.bytes = bytes;
+                held.bodies.push_back(body);
+            }
+        });
+    }
+
+    /// The first body held, no longer held.
+    fn next(&self) -> Option<Vec<u8>> {
+        self.held.with(|held| {
+            let body = held.bodies.pop_front()?;
+            held.bytes = held.bytes.saturating_sub(u64::try_from(body.len()).unwrap_or(u64::MAX));
+            Some(body)
+        })
+    }
+}
+
+/// Each step of a send to the collector and its answer, bounded (S-OBSERVE-03: export has a deadline). The operator
+/// names it, so it may be on this host.
+const COLLECTOR_BOUNDS: Bounds = Bounds {
+    reply: COLLECTOR_REPLY,
+    step: COLLECTOR_STEP,
+    addresses: Addresses::Any,
+};
+
+/// Holds, for this node's collector, each move this confirmed commit noted, written as a typed view (S-DOOR-09), so no
+/// field's value or secret can be in it.
+fn tell_the_collector(io: &ServeIo, commit: &Confirmed) {
+    let Some(collector) = &io.collector else {
+        return;
+    };
+    let mut writer = TelemetryWriter::to(|body| collector.hold(body));
+    let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
+    temper_host::told::tell_moves(&commit.actor, &commit.notes, now_ms, |view| {
+        let Ok(()) = writer.write(view);
+    });
+}
+
+/// Sends what this node holds for its collector, one body a request, on a thread of its own, so a collector that
+/// doesn't answer holds back nothing else. A body the collector did not take is counted and not sent again.
+fn keep_sending_to_the_collector(io: &ServeIo) -> Result<(), WillNotServe> {
+    let Some(collector) = io.collector.clone() else {
+        return Ok(());
+    };
+    let (trusted, open) = (io.trusted.clone(), io.open.clone());
+    io.node
+        .keep_running(COLLECTOR_PAUSE.value().0, move |_node| {
+            let client = Client::on_this_host(&trusted, &open);
+            let lost = |held: &HeldForTheCollector| (held.dropped, held.refused, held.failed);
+            let before = collector.held.with(|held| lost(held));
+            while let Some(body) = collector.next() {
+                let request = Request {
+                    method: Method::Post,
+                    target: &collector.at,
+                    headers: &[("content-type", "application/json")],
+                    body: &body,
+                };
+                // A 2xx took it; a 4xx refused it, and sending it again would be refused again; anything else, as no
+                // answer, is counted and not sent again, so a collector that is down holds nothing back.
+                let answered = temper_io::listen::on_this_thread(client.send(&request, COLLECTOR_BOUNDS));
+                let class = answered.map_or(0, |reply| reply.status / 100);
+                collector.held.with(|held| match class {
+                    2 => {}
+                    4 => held.refused = held.refused.saturating_add(1),
+                    _ => held.failed = held.failed.saturating_add(1),
+                });
+            }
+            let (dropped, refused, failed) = collector.held.with(|held| lost(held));
+            if (dropped, refused, failed) != before {
+                say(&format!(
+                    "serve: the collector lost moves: {dropped} dropped as too many were held, {refused} refused, {failed} with no answer"
+                ));
+            }
+        })
+        .map_err(node_failed("sending to its collector"))
 }
 
 impl NodeIo for ServeIo {

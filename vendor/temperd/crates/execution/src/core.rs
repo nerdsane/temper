@@ -72,6 +72,8 @@ pub enum Event {
         work: u64,
         result: RunResult,
         sends: Vec<Outgoing>,
+        /// What the handler noted, told with its commit once confirmed.
+        notes: Vec<Vec<u8>>,
         timers: TimerReport,
     },
     Committed {
@@ -149,6 +151,8 @@ pub enum Effect {
     Confirmed {
         activation: Activation,
         seq: u64,
+        /// What the run behind it noted.
+        notes: Vec<Vec<u8>>,
     },
     // To the executor.
     Build {
@@ -304,7 +308,7 @@ struct Running {
     nothing: bool,
     cancelled: bool,
     /// The handler returned OK, and its commit has not reported.
-    returned: Option<(Vec<u8>, Vec<Outgoing>)>,
+    returned: Option<(Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>)>,
     /// The handler failed, or its commit did, and its rollback has not reported.
     failed: Option<String>,
 }
@@ -316,6 +320,8 @@ struct Ticket {
     paced: Option<String>,
     outcome: Outcome,
     sends: Vec<Outgoing>,
+    /// What its handler noted, told when it passes its check.
+    notes: Vec<Vec<u8>>,
     retire: Vec<String>,
     /// The commit this ticket stands on.
     seq: u64,
@@ -844,8 +850,9 @@ impl Execution {
                 work,
                 result,
                 sends,
+                notes,
                 timers,
-            } => self.returned(work, result, sends, timers),
+            } => self.returned(work, result, (sends, notes), timers),
             Event::Committed {
                 work,
                 seq,
@@ -1349,7 +1356,7 @@ impl Execution {
         &mut self,
         work: u64,
         result: RunResult,
-        sends: Vec<Outgoing>,
+        (sends, notes): (Vec<Outgoing>, Vec<Vec<u8>>),
         timers: TimerReport,
     ) {
         let Some(actor) = self.running(work) else {
@@ -1378,7 +1385,7 @@ impl Execution {
                 self.out.push(Effect::Rollback { work, actor });
             }
             RunResult::Ok(reply) => {
-                run.returned = Some((reply, sends));
+                run.returned = Some((reply, sends, notes));
                 let cleanup = matches!(run.kind, RunKind::Library(LibraryRun::Cleanup { .. }));
                 let moving = matches!(run.kind, RunKind::Library(LibraryRun::Reconcile));
                 // A cleanup writes nothing. Any other run asks what it does about its entry.
@@ -1397,7 +1404,7 @@ impl Execution {
                 }
             }
             RunResult::NothingDue => {
-                run.returned = Some((vec![], vec![]));
+                run.returned = Some((vec![], vec![], vec![]));
                 run.nothing = true;
                 self.out.push(Effect::Commit {
                     work,
@@ -1433,7 +1440,7 @@ impl Execution {
         let Some(activation) = s.activation.clone() else {
             return;
         };
-        let (reply, sends) = run.returned.unwrap_or_default();
+        let (reply, sends, notes) = run.returned.unwrap_or_default();
         let message = run.message;
         if log_frames != s.log_frames {
             s.log_resettable = false;
@@ -1486,6 +1493,7 @@ impl Execution {
                 paced: run.paced,
                 outcome: Outcome::Ok(reply),
                 sends,
+                notes,
                 retire: retire.clone(),
                 seq,
             },
@@ -1611,6 +1619,7 @@ impl Execution {
                         paced: None,
                         outcome: Outcome::HandlerError(run.failed.unwrap_or_default()),
                         sends: vec![],
+                        notes: vec![],
                         retire: vec![],
                         seq,
                     },
@@ -1657,6 +1666,7 @@ impl Execution {
                     out.push(Effect::Confirmed {
                         activation: a.clone(),
                         seq: t.seq,
+                        notes: t.notes,
                     });
                 }
                 // A caller that has the reply can rely on the sends having left.
