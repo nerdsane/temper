@@ -201,11 +201,12 @@ struct Search {
 /// The filter of `contains(*, 'Word') and status eq 'Settled'` with `more` comparisons after it that leave out no wait
 /// of the run's.
 fn every_field_and(more: usize) -> String {
-    let mut filter = format!("contains(*, '{WORD}') and status eq 'Settled'");
-    for at in 0..more {
-        filter.push_str(&format!(" and id ne 'none-{at}'"));
-    }
-    filter
+    format!("contains(*, '{WORD}') and status eq 'Settled'{}", more_terms(more))
+}
+
+/// So many more comparisons, each one no row fails: `and id ne 'none-<n>'`.
+fn more_terms(more: usize) -> String {
+    (0..more).map(|at| format!(" and id ne 'none-{at}'")).collect()
 }
 
 fn searches() -> Vec<Search> {
@@ -222,6 +223,15 @@ fn searches() -> Vec<Search> {
         Search {
             filter: every_field_and(MOST_TERMS.saturating_sub(2)),
             fields: None,
+        },
+        // The list of three fields counts once too: with 14 more it holds 16 comparisons if a search counts once, and
+        // 18 if each field it names counted.
+        Search {
+            filter: format!(
+                "contains(({named}), '{WORD}') and status eq 'Settled'{}",
+                more_terms(MOST_TERMS.saturating_sub(2))
+            ),
+            fields: Some(NAMED),
         },
     ]
 }
