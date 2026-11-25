@@ -185,3 +185,25 @@ scenario=lists_match_single_reads seed=76 commit=521eaa3bbd0c46b68be7cef5316d38f
 scenario=an_index_of_an_app_started_with_is_heard_with_no_pointer seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=a node started with t00000000000000000000000000000001-a00000000000000000000000000000001- and no pointer serves []
 
 scenario=a_pointer_adopted_after_a_take_up_wakes_the_index_s_pass seed=0 commit=55deb00f8478d88b87b25f29f67dd87be14e8d29 assertion=the board's adopting its app's pointer left the work asleep, its index's take-up kept
+
+## A word found in any text field (S-READ-02, task t-v2-search-across-fields, 24 November 2026)
+
+On the red commit the old grammar reads `*` as one plain field, so `contains(*, 'Word')` is refused `unknown_property`
+naming `*`, and `contains((line0, line3, line6), 'Word')` is not in the grammar, so it is refused `bad_query_value`; the
+17-comparison filter parses and is refused `filter_past_its_bounds` for its length, as at the fix.
+
+scenario=a_word_is_found_in_any_text_field seed=0 commit=204903a0c2e5c978d3c17ab21ce53f90af4966e0 assertion=transition 22072: the list contains((line0, line3, line6), 'Word') and status eq 'Settled' answered 400: {"code":"bad_query_value","names":"$filter"}
+
+## A search of every field reads only text fields (S-READ-02, task t-v2-search-across-fields, 25 November 2026)
+
+On the red commit the old grammar reads `*` as one plain field, so `contains(*, 'Word')` is refused `unknown_property`
+naming `*` (or, by a node that holds no description yet, `not_a_text_field` naming `*` from the index); the search of
+`pokes`, `contains(pokes, '0')`, is refused `not_a_text_field` naming `pokes` there as at the fix, and is judged first
+in each round, so the run fails on the first `*` list. With v2-wake's plant every-text-field-takes-every-indexed-field
+in the green code, `*` names the wait's indexed int field `pokes` beside its text fields, and the index refuses the
+first `*` list `not_a_text_field` naming `pokes`. Were the index also to search `pokes` and read its `0` as text,
+`contains(*, '0')` would list the waits whose `pokes` alone renders `0`, which the scenario names as `*` finding a wait
+by its pokes; a door that answered `contains(pokes, '0')` with anything but that refusal fails the round's search of
+it.
+
+scenario=a_search_of_every_field_reads_only_text_fields seed=0 commit=106bd77ad7aa4e21c863fa65427ee09e22e58cd5 assertion=transition 17494: the list contains(*, 'Word') and status eq 'Settled' answered 400: {"code":"unknown_property","names":"*"}
