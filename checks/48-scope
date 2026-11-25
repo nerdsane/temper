@@ -1539,10 +1539,12 @@ fn is_char_literal(token: &str) -> bool {
 /// Whether a literal holds a format spec that writes one value as `KEY_DIGITS` hex digits, or may: in hex of either
 /// case (`x`, `X`, and their `?` forms), with a name or a position before its colon, any fill and alignment, a sign, and
 /// a width of `KEY_DIGITS` or more (two more with `#`, whose `0x` counts), or a width the call gives (`$`), which could be
-/// that; a precision, which an integer ignores, changes nothing. What this can't tell from a digest's hex is left to the
-/// `.bits()` rule beside it, which keeps an id's bits from being read at all: a value written a byte at a time
-/// (`{byte:02x}`), and a width under `KEY_DIGITS` or none (`{id:x}`), which writes a random id's 128 bits as 32 digits
-/// whenever its top digit is not zero, 15 ids in 16.
+/// that; a precision, which an integer ignores, changes nothing. What this can't tell from a digest's hex it leaves: a
+/// value written a byte at a time (`{byte:02x}`), and a width under `KEY_DIGITS` or none (`{id:x}`, `{:#033x}`), which
+/// writes a random id's 128 bits as 32 digits whenever its top digit is not zero, 15 ids in 16. The `.bits()` rule
+/// beside it keeps an id's bits from being read as a number outside the kernel's scope file; an id's text
+/// (`as_value_text`), padded by a spec that is not hex (`{:0>32}`), is a way past both this and that, which this check
+/// does not watch.
 fn writes_key_form(text: &str) -> bool {
     let mut rest = text;
     while let Some(open) = rest.find('{') {
