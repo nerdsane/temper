@@ -37,7 +37,6 @@ use temper_ir::values::{Name, Type, Value};
 pub use temper_kernel::module_call::FailedCall;
 use temper_kernel::module_call::{CallLimits, DeclaredInputs, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::scope::{AppScope, InputError, RunningScope, Scoped, ScopedMap};
-pub use temper_module_engine::ENGINE_PIN;
 use temper_module_load::{NotLoaded, load_what_was_named};
 use wasmtime::component::{InstancePre, Linker, Val, WasmList};
 use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
