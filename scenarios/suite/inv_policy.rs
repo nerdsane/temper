@@ -28,7 +28,9 @@
 //!   judge: scenarios/issuers' agent_kinds_follow_the_binding holds that, by what the agent is told.
 //! - The record's state: a commit's, the record as the log's commits before it left it. A refusal a client heard
 //!   doesn't say how far the log had come (Sesh, decision 99), so its record may have stood in any state from the log
-//!   as the last look before its ask saw it to the log as served now, and it is judged under each.
+//!   as the last look before its ask saw it to the log as served now, and it is judged under each. A repeat it heard
+//!   (`Replayed { position }`) says where its write committed, which may come before that look: it is judged under the
+//!   state the log's commits before that position left, and no other (S-COMMIT-03).
 //! - A timer's fire runs as the identity its arming stored (S-AUTH-07): a fire whose row names another principal than
 //!   the commit that armed it breaks it. Every commit, a fire's too, is held to the table as its own row names it.
 //!
@@ -1230,12 +1232,70 @@ const NOTES_STATEMENT: &str = "the notes' first statement: Permit CallerPerson M
 /// The notes' moves no route makes.
 const NOTE_UNHOOKED_MOVES: &[&str] = &["write", "reopen", "close", "lapse"];
 
-/// The notes (scenarios/lists' a_word_is_found_in_any_text_field): the waits with indexed text fields on its wait and a
-/// first move, `write`, that its person may make. Its loader is that scenario's, so the table holds the bundle the
-/// scenario installs: an edit that no longer makes it fails the load, which breaks the run rather than passing unjudged.
+/// The notes (scenarios/lists' a_word_is_found_in_any_text_field): the waits with `NOTES_FIELDS` indexed text fields on
+/// its wait, `line0` on, and a first move, `write`, that its person may make. Its loader makes the same bundle that
+/// scenario installs, by the same edit of the waits' text (the suite names none of the scenarios' code,
+/// checks/dst-guards): a bundle the edit no longer makes is one no table here holds, which breaks the run rather than
+/// passing unjudged.
+const NOTES_FIELDS: usize = 20;
+
+fn notes_waits() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
+    const ASKS: &str = "type Ask = NoAsks";
+    const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;
+    const TIMERS: &str = "pure val status_timers";
+    const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
+    const POKE: &str = "pure def poke_guard";
+    const MOVES: &str = r#"moves: ["open", "poke", "settle", "reopen", "close", "lapse"] }"#;
+    apps::waits_edited(|text| {
+        if ![ROW, ASKS, OPEN, TIMERS, OPENED, POKE, MOVES]
+            .iter()
+            .all(|line| text.contains(line))
+        {
+            return None;
+        }
+        let names: Vec<String> = (0..NOTES_FIELDS).map(|at| format!("line{at}")).collect();
+        let joined = |each: &dyn Fn(&String) -> String| names.iter().map(each).collect::<Vec<_>>().join(", ");
+        let typed = joined(&|name| format!("{name}: str"));
+        let marks = joined(&|name| format!(r#"Indexed("{name}")"#));
+        let empty = joined(&|name| format!(r#"{name}: """#));
+        let given = joined(&|name| format!("{name}: i.{name}"));
+        let write = format!(
+            "pure def write_guard(i: WriteIn, c: Ctx): bool = true\n  pure def write_apply(i: WriteIn, c: Ctx): \
+             Move[Row, Do, Msg, Ask] = {{\n    next: {{ status: Settled, pokes: 0, lapses: 0, {given} }},\n    follow: \
+             [],\n  }}\n  {POKE}"
+        );
+        Some(
+            text.replacen(
+                ROW,
+                &format!("type Row = {{ status: WaitStatus, pokes: int, lapses: int, {typed} }}"),
+                1,
+            )
+            .replacen(ASKS, &format!("{ASKS}\n  type WriteIn = {{ {typed} }}"), 1)
+            .replacen(OPEN, &format!("{OPEN}\n    {{ name: \"write\", from: FirstMove }},"), 1)
+            .replacen(
+                TIMERS,
+                &format!("pure val marks: List[Mark] = [{marks}]\n  {TIMERS}"),
+                1,
+            )
+            .replacen(
+                OPENED,
+                &format!("next: {{ status: Waiting, pokes: 0, lapses: 0, {empty} }},"),
+                1,
+            )
+            .replacen(POKE, &write, 1)
+            .replacen(
+                MOVES,
+                r#"moves: ["open", "write", "poke", "settle", "reopen", "close", "lapse"] }"#,
+                1,
+            ),
+        )
+    })
+}
+
 const NOTES: Table = Table {
     name: "notes",
-    loaded: crate::lists::searches::notes,
+    loaded: notes_waits,
     rows: &[
         Row {
             who: CallerKind::Person,
@@ -2264,8 +2324,9 @@ fn states_of_type(app: &App, record: &str, stood: &Stood) -> Result<Vec<State>, 
     Ok(states)
 }
 
-/// Each state this record stood in from the last look before its ask was sent, when its actor's log was `floor`
-/// commits long, to the log as served now: what its move was decided on, at the earliest and at the latest.
+/// Each state this record stood in from the log `floor` commits long to the end of `log`: for a client's ask, from the
+/// last look before it was sent to the log as served now, what its move was decided on at the earliest and at the
+/// latest; for a repeat, given the log before its position and that position as the floor, the one state it was.
 fn states_since(
     app: &App,
     (record, id): (&str, &OpaqueId),
@@ -2427,7 +2488,20 @@ fn judge_heard(
         if log.is_empty() && (floor > 0 || matches!(answer, MoveReply::Applied { .. } | MoveReply::Replayed { .. })) {
             return Err(Unjudged::NotYet(format!("no node shows {}'s log now", heard.actor)));
         }
-        states_since(&bundle.app, (&record, &request.record), &log, floor)?
+        match &answer {
+            // A repeat was decided where its write committed, which may come before the client's last look: the state
+            // the commits before that position left, and no later one (S-COMMIT-03).
+            MoveReply::Replayed { position } => {
+                let Some(before) = usize::try_from(*position).ok().and_then(|position| log.get(..position)) else {
+                    return Err(Unjudged::NotYet(format!(
+                        "no node shows {}'s log as far as {position}, where its repeat committed",
+                        heard.actor
+                    )));
+                };
+                states_since(&bundle.app, (&record, &request.record), before, before.len())?
+            }
+            _ => states_since(&bundle.app, (&record, &request.record), &log, floor)?,
+        }
     } else {
         vec![State::Absent]
     };
