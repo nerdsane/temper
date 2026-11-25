@@ -11,6 +11,7 @@ const PUT: &str = "PUT";
 const TENANTS: &str = "tenants";
 const ISSUERS: &str = "issuers";
 const AGENT_KINDS: &str = "agent-kinds";
+const KEYS: &str = "keys";
 const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
@@ -61,6 +62,10 @@ pub enum Route {
     },
     /// The platform sets the agent kinds of a pair this tenant has bound, the whole list (S-AUTH-08).
     SetAgentKinds {
+        tenant: TenantId,
+    },
+    /// The platform sets the keys of a pair this tenant has bound, the whole set (S-AUTH-02).
+    RotateKeys {
         tenant: TenantId,
     },
     MakeApp,
@@ -192,6 +197,7 @@ impl Route {
             Self::MakeTenant
             | Self::BindIssuer { .. }
             | Self::SetAgentKinds { .. }
+            | Self::RotateKeys { .. }
             | Self::MakeApp
             | Self::Authorize
             | Self::KernelRoutes
@@ -377,6 +383,9 @@ fn post_route(segments: &[&str]) -> Option<Route> {
             tenant: tenant_named(id)?,
         }),
         [TENANTS, id, ISSUERS, AGENT_KINDS] => Some(Route::SetAgentKinds {
+            tenant: tenant_named(id)?,
+        }),
+        [TENANTS, id, ISSUERS, KEYS] => Some(Route::RotateKeys {
             tenant: tenant_named(id)?,
         }),
         [APPS] => Some(Route::MakeApp),

@@ -161,6 +161,23 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
     },
     KernelRoute {
         method: POST,
+        path: "/tenants/{tenant}/issuers/keys",
+        operation: "rotate_keys",
+        principal: "the platform",
+        takes_key: true,
+        body: RouteBody::Json,
+        outcomes: &[
+            "position",
+            "key_conflict",
+            "not_allowed",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
+        ..BASE
+    },
+    KernelRoute {
+        method: POST,
         path: "/apps",
         operation: "make_app",
         principal: "a person, or an agent for one under a binding that manages apps",

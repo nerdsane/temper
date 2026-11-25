@@ -262,10 +262,12 @@ enum Job {
         tenant: TenantId,
         binding: Binding,
     },
-    /// The platform sets the agent kinds of a pair this tenant has bound: its issuer, audience and kinds, in that order.
-    SetAgentKinds {
+    /// The platform sets one part of a pair this tenant has bound, its agent kinds or its keys: the input is its issuer,
+    /// audience and that part, in that order.
+    ChangeBinding {
         key: u64,
         tenant: TenantId,
+        action: PlatformAction,
         input: Vec<(String, Value)>,
     },
     MakeApp {
@@ -443,11 +445,12 @@ enum At {
         binding: Binding,
     },
     Binding,
-    /// Whose a pair is, by its claim in the cluster's log, before its binding's agent kinds are set there.
+    /// Whose a pair is, by its claim in the cluster's log, before a part of its binding is set there.
     TenantOfPair {
         key: u64,
         principal: Principal,
         tenant: TenantId,
+        action: PlatformAction,
         input: Vec<(String, Value)>,
     },
     KeyToWrite {
@@ -1114,21 +1117,21 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
     })
 }
 
-/// A pair and the agent kinds its binding is to list, the whole list, as the platform's request says them.
-fn agent_kinds_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
-    let (mut issuer, mut audience, mut kinds) = (None, None, None);
+/// A pair and one part its binding is to hold, whole (its agent kinds or its keys), as the platform's request says them.
+fn binding_part_of(body: &[u8], part: &str, value_of: fn(Json) -> Option<Value>) -> Option<Vec<(String, Value)>> {
+    let (mut issuer, mut audience, mut held) = (None, None, None);
     for (name, value) in fields_of(body)? {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
             field::AUDIENCE => audience = Some(some_text(value)?),
-            field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),
+            named if named == part => held = Some(value_of(value)?),
             _ => return None,
         }
     }
     Some(vec![
         (field::ISSUER.to_owned(), Value::Text(issuer?.into())),
         (field::AUDIENCE.to_owned(), Value::Text(audience?.into())),
-        (field::AGENT_KINDS.to_owned(), kinds?),
+        (part.to_owned(), held?),
     ])
 }
 
@@ -1656,6 +1659,7 @@ impl Api {
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
             | Route::SetAgentKinds { .. }
+            | Route::RotateKeys { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
             | Route::AnswerHold { .. }
@@ -1711,10 +1715,17 @@ impl Api {
                 tenant,
                 binding: binding_of(body)?,
             },
-            Route::SetAgentKinds { tenant } => Job::SetAgentKinds {
+            Route::SetAgentKinds { tenant } => Job::ChangeBinding {
                 key: numbered,
                 tenant,
-                input: agent_kinds_of(body)?,
+                action: PlatformAction::SetAgentKinds,
+                input: binding_part_of(body, field::AGENT_KINDS, |value| kinds_of(&value))?,
+            },
+            Route::RotateKeys { tenant } => Job::ChangeBinding {
+                key: numbered,
+                tenant,
+                action: PlatformAction::RotateKeys,
+                input: binding_part_of(body, field::KEYS, |value| as_value(value).filter(is_a_key_set))?,
             },
             Route::MakeApp => Job::MakeApp {
                 key: numbered,
@@ -1978,7 +1989,12 @@ impl Api {
                 };
                 Self::ask_log(CLUSTER_LOG, &asked, at)
             }
-            Job::SetAgentKinds { key, tenant, input } => {
+            Job::ChangeBinding {
+                key,
+                tenant,
+                action,
+                input,
+            } => {
                 if caller.acts_in != ActsIn::Platform {
                     return not_allowed();
                 }
@@ -1990,6 +2006,7 @@ impl Api {
                     key,
                     principal: caller.principal,
                     tenant,
+                    action,
                     input,
                 };
                 asking(CLUSTER_LOG.to_owned(), body, at)
@@ -2284,8 +2301,9 @@ impl Api {
                 key,
                 principal,
                 tenant,
+                action,
                 input,
-            } => Self::heard_tenant_of_pair(platform_reply(reply), key, principal, (tenant, input)),
+            } => Self::heard_tenant_of_pair(platform_reply(reply), key, principal, (tenant, action, input)),
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
@@ -2466,13 +2484,13 @@ impl Api {
         Self::ask_log(&log, &asked, At::Binding)
     }
 
-    /// The pair's agent kinds set in the log of the tenant that claimed it, only when that is the tenant the route names:
-    /// a pair another tenant claimed, or none, has no binding here (S-AUTH-02).
+    /// A part of the pair's binding set in the log of the tenant that claimed it, only when that is the tenant the route
+    /// names: a pair another tenant claimed, or none, has no binding here (S-AUTH-02).
     fn heard_tenant_of_pair(
         reply: Option<PlatformReply>,
         key: u64,
         principal: Principal,
-        (tenant, input): (TenantId, Vec<(String, Value)>),
+        (tenant, action, input): (TenantId, PlatformAction, Vec<(String, Value)>),
     ) -> Turn {
         let fact = match found(reply) {
             Ok(fact) => fact,
@@ -2490,7 +2508,7 @@ impl Api {
         }
         let asked = PlatformRequest {
             key,
-            action: PlatformAction::SetAgentKinds,
+            action,
             input,
             principal,
             verified_under: None,
