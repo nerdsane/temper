@@ -46,8 +46,11 @@ pub trait NodeIo: Clone + Send + Sync + 'static {
 pub trait OutsideIo: NodeIo {
     /// Ends this many milliseconds from when it is first polled, on the node's clock, and, dropped before then, waits no
     /// more: a thread that holds the wait ends as it is dropped (`NodeSeam::after`). A node with no thread to spare holds
-    /// the wait where it is first polled, to its end, as it does all its work beside (`NodeIo::beside`).
-    fn after(&self, ms: u64) -> Going<()>;
+    /// the wait where it is first polled, to its end, as it does all its work beside (`NodeIo::beside`). A node whose
+    /// sleep holds no thread, such as the simulator's, has its sleep as this wait, since a sleep dropped is gone.
+    fn after(&self, ms: u64) -> Going<()> {
+        self.sleep(ms)
+    }
     /// The node keeps this actor loaded, or stops doing so, by its engine's own pin.
     fn keep_loaded(&self, actor: &str, keep: bool);
     /// The scope the node's runtime holds this actor under, as the door (`mint_running`) reads the runtime's name for it:

@@ -148,11 +148,6 @@ impl NodeIo for DeskIo {
 }
 
 impl OutsideIo for DeskIo {
-    /// The run's own sleep, which holds no thread, so a wait dropped is gone.
-    fn after(&self, ms: u64) -> Going<()> {
-        self.sleep(ms)
-    }
-
     /// As `temper-serve`'s calls `Node::keep_loaded`, which sends its engine `Input::Pin` or `Input::Unpin`: the run takes
     /// each as the harness's step that gives the node's engine that input.
     fn keep_loaded(&self, actor: &str, keep: bool) {
