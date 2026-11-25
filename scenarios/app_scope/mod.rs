@@ -10,16 +10,16 @@
 //! `there`, each of whose `start` is permitted to an agent of the kind `fixer`, and the faults then begin. The platform
 //! binds the tenant's own issuer, the one that signs its people in, to that tenant again for an audience of its own,
 //! under a key of the runs' own (a program outside v2 holds it), its list `fixer`, bound to `here`: the pair a node's
-//! control plane binds for an app's runs. Its credentials are each an agent of the kind `fixer` acting for the tenant's
-//! person, the very person the site's credentials sign in, since a person is their issuer and subject and not the
-//! audience. What it holds the run to, as callers at the fronts see it:
+//! control plane binds for an app's runs. Its credentials are each an agent of the kind `fixer` acting for a subject of
+//! the runs' own, never the tenant's person, so no permit that names the owner applies to them (t-v2-run-pass-one-app).
+//! What it holds the run to, as callers at the fronts see it:
 //! - the binding is done;
-//! - a pass starts a counter in `here`, which is done;
+//! - a pass starts a counter in `here`, which is done, and asking the front whether it may start another in `here` is allowed;
 //! - the pass starting a counter in `there`, asking the front whether it may start one there (`POST /api/authorize`),
 //!   reading a counter there, and reading the kernel's routes (`GET /api/routes`, a route that names no app) are each
 //!   refused 403 `bound_to_another_app`, the one answer for them all;
-//! - that person's own credential, under the site's pair, reads the kernel's routes, which is done: only the pair bound
-//!   to `here` is held to it.
+//! - the tenant's person's own credential, under the site's pair of the same issuer, reads the kernel's routes, which is
+//!   done: only the pair bound to `here` is held to it.
 //!
 //! After the binding the run lets the window a node's door may answer a binding from what it last heard pass, under the
 //! faults while they are on, as keys_follow_the_binding does. Each request is sent again while it is told 503 or nothing,
@@ -95,8 +95,8 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
     let person = person_of(0, &made.tenant);
     let mut asking = Asking { quiet: false };
     let platform = (&By::Platform, Ends::Answered);
-    let site = By::Person(Box::new(made.issuer.clone()), person.clone());
-    let pass = By::Agent(Box::new(issuer.clone()), here.clone(), person);
+    let site = By::Person(Box::new(made.issuer.clone()), person);
+    let pass = By::Agent(Box::new(issuer.clone()), here.clone(), format!("runs-of-{here}"));
     let start = r#"{"from_count":0}"#;
 
     let bind = format!("/tenants/{}/issuers", made.tenant);
@@ -128,6 +128,16 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         answer.as_ref(),
         "",
         "a pass bound to here, starting a counter in here,",
+    )?;
+    let ask_here = format!(
+        r#"{{"app":"{here}","moves":[{{"set":"Counter","id":"ask-here-{seed}","action":"start","input":{{"from_count":0}}}}]}}"#
+    );
+    let answer = ended(run, &mut asking, (&pass, Ends::Known), ("/api/authorize", ""), &ask_here)?;
+    expect(
+        run,
+        answer.as_ref(),
+        r#""allowed":true"#,
+        "a pass bound to here, asking whether it may start a counter in here,",
     )?;
 
     let in_there = move_path(&there, "Counter", &format!("pass-there-{seed}"), "start");
@@ -174,7 +184,7 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         run,
         answer.as_ref(),
         "",
-        "the pass's person, under the site's pair, reading the kernel's routes,",
+        "the tenant's person, under the site's pair, reading the kernel's routes,",
     )
 }
 
