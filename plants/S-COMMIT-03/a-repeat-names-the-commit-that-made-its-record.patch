@@ -1,5 +1,5 @@
 check: tenants_and_sign_in_hold_through_a_storm
-invariant: policy_holds
+line: keyed ask was answered
 by: lr-plant-2
 why: S-COMMIT-03 (a repeat that matches its key's action, params and principal returns the first receipt): a caller's repeat is told Replayed at the position of the commit that made its record, not at its own key's commit, so a retried ledger amend is told it committed where the entry did not yet stand, a position whose state the policy refuses the amend under (still_draft holds nothing of an absent entry). Only a caller's repeat changes: a first answer, an asked move's repeat and a message's replay are as before.
 
