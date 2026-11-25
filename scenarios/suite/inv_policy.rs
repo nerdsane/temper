@@ -1230,12 +1230,70 @@ const NOTES_STATEMENT: &str = "the notes' first statement: Permit CallerPerson M
 /// The notes' moves no route makes.
 const NOTE_UNHOOKED_MOVES: &[&str] = &["write", "reopen", "close", "lapse"];
 
-/// The notes (scenarios/lists' a_word_is_found_in_any_text_field): the waits with indexed text fields on its wait and a
-/// first move, `write`, that its person may make. Its loader is that scenario's, so the table holds the bundle the
-/// scenario installs: an edit that no longer makes it fails the load, which breaks the run rather than passing unjudged.
+/// The notes (scenarios/lists' a_word_is_found_in_any_text_field): the waits with `NOTES_FIELDS` indexed text fields on
+/// its wait, `line0` on, and a first move, `write`, that its person may make. Its loader makes the same bundle that
+/// scenario installs, by the same edit of the waits' text (the suite names none of the scenarios' code,
+/// checks/dst-guards): a bundle the edit no longer makes is one no table here holds, which breaks the run rather than
+/// passing unjudged.
+const NOTES_FIELDS: usize = 20;
+
+fn notes_waits() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
+    const ASKS: &str = "type Ask = NoAsks";
+    const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;
+    const TIMERS: &str = "pure val status_timers";
+    const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
+    const POKE: &str = "pure def poke_guard";
+    const MOVES: &str = r#"moves: ["open", "poke", "settle", "reopen", "close", "lapse"] }"#;
+    apps::waits_edited(|text| {
+        if ![ROW, ASKS, OPEN, TIMERS, OPENED, POKE, MOVES]
+            .iter()
+            .all(|line| text.contains(line))
+        {
+            return None;
+        }
+        let names: Vec<String> = (0..NOTES_FIELDS).map(|at| format!("line{at}")).collect();
+        let joined = |each: &dyn Fn(&String) -> String| names.iter().map(each).collect::<Vec<_>>().join(", ");
+        let typed = joined(&|name| format!("{name}: str"));
+        let marks = joined(&|name| format!(r#"Indexed("{name}")"#));
+        let empty = joined(&|name| format!(r#"{name}: """#));
+        let given = joined(&|name| format!("{name}: i.{name}"));
+        let write = format!(
+            "pure def write_guard(i: WriteIn, c: Ctx): bool = true\n  pure def write_apply(i: WriteIn, c: Ctx): \
+             Move[Row, Do, Msg, Ask] = {{\n    next: {{ status: Settled, pokes: 0, lapses: 0, {given} }},\n    follow: \
+             [],\n  }}\n  {POKE}"
+        );
+        Some(
+            text.replacen(
+                ROW,
+                &format!("type Row = {{ status: WaitStatus, pokes: int, lapses: int, {typed} }}"),
+                1,
+            )
+            .replacen(ASKS, &format!("{ASKS}\n  type WriteIn = {{ {typed} }}"), 1)
+            .replacen(OPEN, &format!("{OPEN}\n    {{ name: \"write\", from: FirstMove }},"), 1)
+            .replacen(
+                TIMERS,
+                &format!("pure val marks: List[Mark] = [{marks}]\n  {TIMERS}"),
+                1,
+            )
+            .replacen(
+                OPENED,
+                &format!("next: {{ status: Waiting, pokes: 0, lapses: 0, {empty} }},"),
+                1,
+            )
+            .replacen(POKE, &write, 1)
+            .replacen(
+                MOVES,
+                r#"moves: ["open", "write", "poke", "settle", "reopen", "close", "lapse"] }"#,
+                1,
+            ),
+        )
+    })
+}
+
 const NOTES: Table = Table {
     name: "notes",
-    loaded: crate::lists::searches::notes,
+    loaded: notes_waits,
     rows: &[
         Row {
             who: CallerKind::Person,
