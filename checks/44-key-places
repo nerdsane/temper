@@ -241,6 +241,13 @@ fn doors() -> Vec<Door> {
             },
         ),
         key(
+            "in_accented",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "cl\u{e9}".into(),
+            },
+        ),
+        key(
             "in_env_whole",
             KeyPlace::JsonFieldOf {
                 destination: api(),
@@ -439,11 +446,17 @@ fn main() -> ExitCode {
         ("in_json", "{\"SECRET\":\"c\"}"),
         ("in_env", "{\"ENV\":{}}"),
         ("in_json", "{\"\u{17f}ecret\":\"c\"}"),
+        ("in_json", "{\"secret\":\"x\",\"SECRET\":\"c\"}"),
+        ("in_env", "{\"env\":{\"TO\u{212a}EN\":\"c\"}}"),
     ] {
         let (outcome, heard) = call(door, VALUE, body, &[], &[]);
         holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming the key's member twice was not refused");
         holds(heard.is_empty(), "a JSON body naming the key's member twice was sent");
     }
+    // A field named outside ASCII can't be folded as every far side folds it, so its door sends nothing.
+    let (outcome, heard) = call("in_accented", VALUE, "{\"CL\u{c9}\":\"c\"}", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a key in a JSON field named outside ASCII was not refused");
+    holds(heard.is_empty(), "a key in a JSON field named outside ASCII was sent");
     // A field one inside another is one place, in either order.
     for keys in [[("in_env_whole", VALUE), ("in_env", VALUE)], [("in_env", VALUE), ("in_env_whole", VALUE)]] {
         let (outcome, heard) = call_with(&keys, "{}", &[], &[]);
