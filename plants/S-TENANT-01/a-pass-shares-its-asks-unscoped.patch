@@ -1,0 +1,41 @@
+check: 48-scope
+line: keyed by less than its full scope
+why: a pass's batches and its asks again share their Asks, whose `again` is a BTreeMap keyed by bare actor name, through a Mutex. Taking the ScopedMap out because "a pass is one app's already" looks like a harmless saving of two map operations a poll, and it still compiles, since ScopedMap, Scoped and the pass's app handle stay used elsewhere. But it puts back a shared holder over a map keyed by less than its full scope, which S-TENANT-01 forbids: nothing in the type then ties the actors' names to the app they belong to. 48-scope's shared_holders reads `Mutex<Asks>` and `Mutex::new(Asks::default())` through Asks to AskAgain to BTreeMap and refuses both, and `impl Scoped for Asks` exempts nothing.
+by: Claude (review sub-agent, Opus 5.5)
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index b59ed8383d..901250404c 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -599,7 +599,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
+             index: &index,
+             told: named.as_ref().map(|(tenant, app)| (tenant, app, began, round)),
+             app: &app,
+-            asks: Mutex::new(ScopedMap::new()),
++            asks: Mutex::new(Asks::default()),
+         };
+         let scan = async {
+             let (mut behind_on, mut feeds, mut through, mut too_long) = (0_usize, 0_u64, 0_u64, 0_u64);
+@@ -675,7 +675,7 @@ struct Pass<'a, S> {
+     index: &'a str,
+     told: Option<(&'a Name, &'a Name, Option<u64>, u64)>,
+     app: &'a ScopeHandle<AppScope>,
+-    asks: Mutex<ScopedMap<Asks>>,
++    asks: Mutex<Asks>,
+ }
+ 
+ impl<S: NodeSeam> Pass<'_, S> {
+@@ -683,11 +683,8 @@ impl<S: NodeSeam> Pass<'_, S> {
+     /// thread's panic poisoned keeps what it held; a panic in `change` itself ends the pass's one future, and with it
+     /// the pass, so what it took out is never asked for again.
+     fn asks<R>(&self, change: impl FnOnce(&mut Asks) -> R) -> R {
+-        let mut kept = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
+-        let mut asks = kept.remove(self.app).unwrap_or_default();
+-        let changed = change(&mut asks);
+-        kept.insert(self.app, asks);
+-        changed
++        // A pass is one app's already, so what it shares needs no key of its own.
++        change(&mut self.asks.lock().unwrap_or_else(PoisonError::into_inner))
+     }
+ 
+     /// Tells this of the round as a view (S-OBSERVE-01): its tenant, app, epoch if a take-up began it, round, and these
