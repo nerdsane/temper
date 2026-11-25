@@ -126,7 +126,7 @@ module bells {
     DestinationDoor({
       name: "the_hour", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "hour.example.com", port: 443, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "hour.example.com", port: 443, path_prefix: "/", streamed: None }),
     }),
   ]
   pure val statements: List[Statement] = [
