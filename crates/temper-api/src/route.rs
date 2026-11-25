@@ -1,7 +1,7 @@
 use temper_ir::scope::{ActorId, AppId, TenantId};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::platform::{app_in, tenant_in};
+use temper_kernel::platform::{PlatformAction, app_in, tenant_in};
 
 use crate::described::UNDER_THE_ALIAS;
 
@@ -60,13 +60,11 @@ pub enum Route {
     BindIssuer {
         tenant: TenantId,
     },
-    /// The platform sets the agent kinds of a pair this tenant has bound, the whole list (S-AUTH-08).
-    SetAgentKinds {
+    /// The platform sets one part of a pair this tenant has bound, whole: its keys (S-AUTH-02) or its agent kinds
+    /// (S-AUTH-08).
+    ChangeBinding {
         tenant: TenantId,
-    },
-    /// The platform sets the keys of a pair this tenant has bound, the whole set (S-AUTH-02).
-    RotateKeys {
-        tenant: TenantId,
+        action: PlatformAction,
     },
     MakeApp,
     ProposeBundle {
@@ -196,8 +194,7 @@ impl Route {
             Self::Status { app, .. } => *app,
             Self::MakeTenant
             | Self::BindIssuer { .. }
-            | Self::SetAgentKinds { .. }
-            | Self::RotateKeys { .. }
+            | Self::ChangeBinding { .. }
             | Self::MakeApp
             | Self::Authorize
             | Self::KernelRoutes
@@ -382,11 +379,13 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [TENANTS, id, ISSUERS] => Some(Route::BindIssuer {
             tenant: tenant_named(id)?,
         }),
-        [TENANTS, id, ISSUERS, AGENT_KINDS] => Some(Route::SetAgentKinds {
+        [TENANTS, id, ISSUERS, part @ (AGENT_KINDS | KEYS)] => Some(Route::ChangeBinding {
             tenant: tenant_named(id)?,
-        }),
-        [TENANTS, id, ISSUERS, KEYS] => Some(Route::RotateKeys {
-            tenant: tenant_named(id)?,
+            action: if *part == KEYS {
+                PlatformAction::RotateKeys
+            } else {
+                PlatformAction::SetAgentKinds
+            },
         }),
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),

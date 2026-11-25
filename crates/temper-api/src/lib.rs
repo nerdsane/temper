@@ -1658,8 +1658,7 @@ impl Api {
             }
             write @ (Route::MakeTenant
             | Route::BindIssuer { .. }
-            | Route::SetAgentKinds { .. }
-            | Route::RotateKeys { .. }
+            | Route::ChangeBinding { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
             | Route::AnswerHold { .. }
@@ -1715,17 +1714,16 @@ impl Api {
                 tenant,
                 binding: binding_of(body)?,
             },
-            Route::SetAgentKinds { tenant } => Job::ChangeBinding {
+            // The route names only these two actions.
+            Route::ChangeBinding { tenant, action } => Job::ChangeBinding {
                 key: numbered,
                 tenant,
-                action: PlatformAction::SetAgentKinds,
-                input: binding_part_of(body, field::AGENT_KINDS, |value| kinds_of(&value))?,
-            },
-            Route::RotateKeys { tenant } => Job::ChangeBinding {
-                key: numbered,
-                tenant,
-                action: PlatformAction::RotateKeys,
-                input: binding_part_of(body, field::KEYS, |value| as_value(value).filter(is_a_key_set))?,
+                action,
+                input: if action == PlatformAction::RotateKeys {
+                    binding_part_of(body, field::KEYS, |value| as_value(value).filter(is_a_key_set))
+                } else {
+                    binding_part_of(body, field::AGENT_KINDS, |value| kinds_of(&value))
+                }?,
             },
             Route::MakeApp => Job::MakeApp {
                 key: numbered,
