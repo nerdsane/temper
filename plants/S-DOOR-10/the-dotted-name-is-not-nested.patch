@@ -1,0 +1,18 @@
+check: 44-key-places
+line: a key in a nested JSON field is not first in the object its outer name holds
+by: arniops-rehearsal
+why: S-DOOR-10 (v2-run-tokens): a JSON key place written a.b names a member b inside the object a holds, as a run's process takes TEMPER_RUN_PASS in its env. Here the door no longer splits the field on its dots, so env.TOKEN is written at the top of the body under the dotted name, "env.TOKEN":"…", and the process's env never gets the variable while the call still goes out answered.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index f9d8a0661f..d23afc3aa0 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -127,7 +127,7 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
+ /// that member made first in the body's object when the body has none, as a process's `env` takes one variable. A body
+ /// that holds no object, or whose `a` holds something else, has nowhere to put it.
+ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+-    let path: Vec<&str> = field.split('.').collect();
++    let path = [field];
+     let Some(open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+         return Some(nested(&path, plain).into_bytes());
+     };

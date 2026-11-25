@@ -1154,6 +1154,16 @@ pub const EFFECT_WAKE_AFTER: Limit<Milliseconds> = Limit::new(
     Reason::Spec("S-WORK-01: a machine's wake-up behind pending work lets a takeover see it with nothing else asking"),
 );
 
+/// How long the body of one ask a node sends an actor may be: the pinned runtime's messaging refuses a send whose body is
+/// past its `max_message_bytes` (`temperd_messaging::Config`, vendor/temperd/crates/messaging/src/lib.rs) before it
+/// leaves, as one that never ran, which its sender cannot tell from any other ask that failed. So an index's feed is
+/// split to fit it, and a feed too long to send is never read as the index refusing one (S-READ-04).
+pub const ASK_BODY: Limit<Bytes> = Limit::new(
+    "the body of one ask a node sends an actor",
+    Bytes(4_194_304),
+    Reason::Resource("the pinned runtime's messaging carries no message past its max_message_bytes, 4 MiB"),
+);
+
 /// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
 pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     "actors one feed of an index asks and hands at once",
