@@ -1,29 +1,32 @@
 //! A cluster the release before ran, upgraded in place, serves the apps it served (S-EVOLVE-04: kernel, IR and verifier
-//! releases are versioned and rollback-safe). Task W-ir17-upgrade-red (Sesh and Rita, hub chat, 22 Nov 2026).
+//! releases are versioned and rollback-safe). First W-ir17-upgrade-red (Sesh and Rita, hub chat, 22 Nov 2026), on IR 17;
+//! since IR 19 (t-v2-door-middleware), on IR 18, as the release before is always the one this holds.
 //!
-//! `ir17/ir17.freeze` is what a run of seed 0 left at 0bd69c0a28, the last build at IR 17, made by that build's own
-//! storm setup with the seed's faults held (`Run::start_set_up_before_the_faults`), the suite's apps and two more, the
-//! guarded counter and `ir17/hooked.qnt` (a counter with a signed route, whose header still says it was written for the
-//! freeze), installed in three tenants; a fresh record of the first tenant's counter started; and the suite's quiet
-//! phase. Its lines are every object the bucket held then (`object`), every file that build's admission journaled
-//! (`journal`), what that build answered four deliveries to the hooked app's route (`answer`: the two URLs a hooks
-//! door could give its path, each unsigned and signed), the run's places (`place`, which this reads nothing of) and
-//! what its setup made (`made`). Nothing here writes it.
+//! `ir18/ir18.freeze` is what a run of seed 0 left at 5fabdff4af, a scratch build over ed230fd699, the last build at
+//! IR 18, made by that build's own storm setup with the seed's faults held (`Run::start_set_up_before_the_faults`), the
+//! suite's apps and two more, the guarded counter and `ir18/hooked.qnt` (a counter with a signed route, whose header
+//! still says it was written for the freeze), installed in three tenants; a fresh record of the first tenant's counter
+//! started; and the suite's quiet phase. Its lines are every object the bucket held then (`object`), every file that
+//! build's admission journaled (`journal`), what that build answered four deliveries to the hooked app's route
+//! (`answer`: the two URLs a hooks door could give its path, each unsigned and signed), the run's places (`place`, which
+//! this reads nothing of) and what its setup made (`made`). Nothing here writes it. The texts beside it are each app's
+//! as that build held them.
 //!
 //! The run of any seed starts on that cluster (`Run::start_upgraded`): the bucket holds those objects before any node
 //! boots, admission's store those files, and the nodes, issuers, root key and store are seed 0's; the run's own seed
 //! draws its faults and its steps. Nothing is installed again. Then:
-//! - (v) before any node boots, each bundle the freeze's verdicts store at IR 17 reads, through the kernel's one reader
+//! - (v) before any node boots, each bundle the freeze's verdicts store at IR 18 reads, through the kernel's one reader
 //!   of what it serves (`temper_kernel::served::table_of_stored`), as exactly the app today's loader makes of that
-//!   app's text: the suite's own, whose texts are 0bd69c0a28's, and the hooked app's frozen text without its route.
-//!   At IR 17 a route was declared and never served (only the route check and the policy sheet read it), and the
-//!   release after serves a route as it moves records, so a route read from IR 17 is read as dropped. Nothing else of
-//!   an app is read differently from one release to the next, which this holds on every frozen bundle;
-//! - (iv) an update of the first tenant's counter over its IR 17 version goes through admission's parse step and its
+//!   app's frozen text, said in IR 19's words (`as_said_at_19`). At IR 18 a key handle held its place; at IR 19 a key
+//!   handle is its name, a route's verifier names the header it reads, and a destination's keys go only to the signing
+//!   module it names. So a key read from IR 18 keeps its name, a route reads the header its key's place named, and a
+//!   destination reads as naming no middleware, no params and no keys. Nothing else of an app is read differently from
+//!   one release to the next, which this holds on every frozen bundle;
+//! - (iv) an update of the first tenant's counter over its IR 18 version goes through admission's parse step and its
 //!   check of the version it replaces, to the rules' step, which stops with no solver named (`gate::verdict_on`); the
 //!   same update over that version's files hashed at a version two back, or over files that are not that version, is
 //!   refused as over no version it names;
-//! - (iii) under the seed's faults, each of the four deliveries is answered what IR 17 answered, its status and its
+//! - (iii) under the seed's faults, each of the four deliveries is answered what IR 18 answered, its status and its
 //!   body, asked again a lease later while it is told 503, at most `ASKS` times; one the faults kept from any answer
 //!   in those asks is asked again after the quiet phase, and must be answered so there;
 //! - (i) every tenant's counter is asked to start a record, under the seed's faults, whatever they make of it;
@@ -65,10 +68,10 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: a_cluster_upgraded_from_the_release_before_serves_its_apps,
 }];
 
-/// What the cluster at IR 17 left (the module's head says how it was made).
-const FREEZE: &str = include_str!("ir17/ir17.freeze");
-/// The hooked app's text as 0bd69c0a28's admission was given it.
-const HOOKED: &str = include_str!("ir17/hooked.qnt");
+/// What the cluster at IR 18 left (the module's head says how it was made).
+const FREEZE: &str = include_str!("ir18/ir18.freeze");
+/// The hooked app's text as 5fabdff4af's admission was given it.
+const HOOKED: &str = include_str!("ir18/hooked.qnt");
 /// The seed whose run left the freeze, which names its cluster.
 const FROZEN_SEED: u64 = 0;
 /// How many times a request here is asked, a lease apart, while it is told 503.
@@ -84,30 +87,30 @@ const FAULT_REASONS: &[&str] = &["store-cannot-write", "recovery-failed"];
 type Installed = (usize, &'static str, &'static [(&'static str, &'static str)]);
 
 /// The apps the freeze's setup installed, by their places in each tenant: the storm's six (`APP_NAMES`), then the two
-/// the freeze added, each with the files it was made of at the freeze's build (`ir17/`, as 0bd69c0a28 held them). A
+/// the freeze added, each with the files it was made of at the freeze's build (`ir18/`, as 5fabdff4af held them). A
 /// bundle is judged against its own text, so a later change to a suite app's text leaves what the freeze stored as it was.
 const INSTALLED: &[Installed] = &[
-    (0, "counter", &[("counter.qnt", include_str!("ir17/counter.qnt"))]),
-    (1, "relay", &[("relay.qnt", include_str!("ir17/relay.qnt"))]),
+    (0, "counter", &[("counter.qnt", include_str!("ir18/counter.qnt"))]),
+    (1, "relay", &[("relay.qnt", include_str!("ir18/relay.qnt"))]),
     (
         2,
         "pager",
         &[
-            ("pager.qnt", include_str!("ir17/pager.qnt")),
-            ("pager.rs", include_str!("ir17/pager.rs")),
+            ("pager.qnt", include_str!("ir18/pager.qnt")),
+            ("pager.rs", include_str!("ir18/pager.rs")),
         ],
     ),
-    (3, "waits", &[("waits.qnt", include_str!("ir17/waits.qnt"))]),
+    (3, "waits", &[("waits.qnt", include_str!("ir18/waits.qnt"))]),
     (
         4,
         "keyed",
         &[
-            ("keyed.qnt", include_str!("ir17/keyed.qnt")),
-            ("keyed.rs", include_str!("ir17/keyed.rs")),
+            ("keyed.qnt", include_str!("ir18/keyed.qnt")),
+            ("keyed.rs", include_str!("ir18/keyed.rs")),
         ],
     ),
-    (5, "teller", &[("teller.qnt", include_str!("ir17/teller.qnt"))]),
-    (6, "guarded", &[("guarded.qnt", include_str!("ir17/guarded.qnt"))]),
+    (5, "teller", &[("teller.qnt", include_str!("ir18/teller.qnt"))]),
+    (6, "guarded", &[("guarded.qnt", include_str!("ir18/guarded.qnt"))]),
     (7, "hooked", &[("hooked.qnt", HOOKED)]),
 ];
 /// The hooked app's place.
@@ -119,7 +122,7 @@ struct Frozen {
     answers: Vec<Delivery>,
 }
 
-/// A delivery's URL, whether it was signed, and what IR 17 answered it: its status and its body.
+/// A delivery's URL, whether it was signed, and what IR 18 answered it: its status and its body.
 type Delivery = (String, bool, u16, Vec<u8>);
 
 fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Ending {
@@ -130,7 +133,7 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
     // Read before any node boots, and told once the run is up, so a failure here names the run's trace as any other.
     let read = each_bundle_reads_as_its_text(&frozen.upgraded)
         .map_err(|why| format!("(v) {why}"))
-        .and_then(|()| an_update_over_its_ir17_version(&frozen.upgraded).map_err(|why| format!("(iv) {why}")));
+        .and_then(|()| an_update_over_its_ir18_version(&frozen.upgraded).map_err(|why| format!("(iv) {why}")));
     let answers = frozen.answers;
     if answers.is_empty() {
         return Ending::failed(String::new(), "nothing tested: the freeze holds no delivery".to_owned());
@@ -147,12 +150,12 @@ fn a_cluster_upgraded_from_the_release_before_serves_its_apps(seed: u64) -> Endi
         let failure = failed(&run, why);
         return run.ended(Some(failure));
     }
-    let failure = each_delivery_answered_as_at_ir17(&mut run, answers)
+    let failure = each_delivery_answered_as_at_ir18(&mut run, answers)
         .and_then(|unanswered| {
             each_counter_starts_a_record(&mut run)?;
             no_app_failed(&mut run)?;
             quiet::settle(&mut run)?;
-            let still = each_delivery_answered_as_at_ir17(&mut run, unanswered)?;
+            let still = each_delivery_answered_as_at_ir18(&mut run, unanswered)?;
             match still.first() {
                 Some((url, ..)) => Err(failed(
                     &run,
@@ -255,15 +258,10 @@ fn hooked_place(upgraded: &Upgraded) -> Result<Place, String> {
         .ok_or_else(|| "the freeze made no hooked app".to_owned())
 }
 
-/// The app today's loader makes of these files, the first its spec, without the route doors IR 17 never served (a
-/// route there is dropped, as a node at IR 17 read none).
+/// The app today's loader makes of these files, the first its spec as IR 18's skin wrote it, said in IR 19's words.
 fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
     let ((path, spec), sources) = files.split_first().ok_or_else(|| "an app of no files".to_owned())?;
-    let text: String = spec
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("RouteDoor("))
-        .map(|line| format!("{line}\n"))
-        .collect();
+    let text = as_said_at_19(spec)?;
     let written = generate_marked_part(&text).map_err(|why| format!("the generator refused {path}: {why:?}"))?;
     let mut bundle = vec![BundleFile {
         path: (*path).to_owned(),
@@ -280,7 +278,43 @@ fn loaded_from(files: &[(&str, &str)]) -> Result<App, String> {
     Ok(admitted.ir)
 }
 
-/// The verdict admission at IR 17 journaled on each app the freeze's setup made: its place, its bundle and the record.
+/// A spec written in IR 18's Quint skin, said in IR 19's, as `temper_ir::encoding::before` reads what IR 18 stored: a
+/// key handle `KeyDoor({ name: N, place: P })` is `KeyDoor({ name: N })`, a route whose key's place was
+/// `InHeader(H)` reads `header: H` after its `key: N,`, and a destination's `reach:` line is followed by no middleware,
+/// no params and no keys. Each frozen text writes a key handle on one line and a route's key on a line of its own.
+fn as_said_at_19(spec: &str) -> Result<String, String> {
+    let mut headers: Vec<(String, String)> = vec![];
+    let mut said = String::new();
+    for line in spec.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.get(..line.len() - trimmed.len()).unwrap_or_default();
+        if let Some(rest) = trimmed.strip_prefix("KeyDoor({ name: \"") {
+            let (name, place) = rest
+                .split_once("\", place: ")
+                .ok_or_else(|| format!("a key handle IR 18's skin did not write: {trimmed}"))?;
+            if let Some(header) = place.strip_prefix("InHeader(\"").and_then(|rest| rest.split_once('"')) {
+                headers.push((name.to_owned(), header.0.to_owned()));
+            }
+            said.push_str(&format!("{indent}KeyDoor({{ name: \"{name}\" }}),\n"));
+            continue;
+        }
+        said.push_str(line);
+        said.push('\n');
+        if let Some(key) = trimmed.strip_prefix("key: \"").and_then(|rest| rest.strip_suffix("\",")) {
+            let (_, header) = headers
+                .iter()
+                .find(|(name, _)| name == key)
+                .ok_or_else(|| format!("a route's key {key} has no header before it"))?;
+            said.push_str(&format!("{indent}header: \"{header}\",\n"));
+        }
+        if trimmed.starts_with("reach: ") {
+            said.push_str(&format!("{indent}middleware: None, params: [], keys: [],\n"));
+        }
+    }
+    Ok(said)
+}
+
+/// The verdict admission at IR 18 journaled on each app the freeze's setup made: its place, its bundle and the record.
 fn frozen_verdicts(upgraded: &Upgraded) -> Result<Vec<(usize, VerdictRecord)>, String> {
     let mut verdicts = vec![];
     for (at, place) in places(upgraded)? {
@@ -311,7 +345,7 @@ fn each_bundle_reads_as_its_text(upgraded: &Upgraded) -> Result<(), String> {
         let stored = record
             .stored
             .as_ref()
-            .ok_or_else(|| format!("the {name}'s IR 17 verdict on {} stores no IR", record.key.bundle))?;
+            .ok_or_else(|| format!("the {name}'s IR 18 verdict on {} stores no IR", record.key.bundle))?;
         let table = table_of_stored(stored).map_err(|why| {
             format!(
                 "the {name}'s bundle {}, stored at IR {}, does not read: {why:?}",
@@ -343,11 +377,11 @@ fn version_of(stored: &[u8]) -> String {
         .map_or_else(|| "none".to_owned(), |first| u64::from_be_bytes(first).to_string())
 }
 
-/// (iv): the first tenant's counter's next version, over the version IR 17 admitted, as its author proposes it: its
+/// (iv): the first tenant's counter's next version, over the version IR 18 admitted, as its author proposes it: its
 /// text, a `parent` file naming that version's hash, and that version's files under `parent/`. It goes through to the
 /// rules' step. The same proposal naming those files' hash under a version two back, which no release now reads, is
 /// refused as not over the version it names, and so is one whose files under `parent/` are not the version it names.
-fn an_update_over_its_ir17_version(upgraded: &Upgraded) -> Result<(), String> {
+fn an_update_over_its_ir18_version(upgraded: &Upgraded) -> Result<(), String> {
     let Some((_, first)) = frozen_verdicts(upgraded)?.into_iter().find(|(at, _)| *at == 0) else {
         return Err("nothing tested: the freeze made no counter".to_owned());
     };
@@ -358,7 +392,7 @@ fn an_update_over_its_ir17_version(upgraded: &Upgraded) -> Result<(), String> {
         Some(why) if why.contains("no solver was named") => {}
         other => {
             return Err(format!(
-                "the counter's next version over its IR 17 version {parent} stopped at {other:?}, not at the rules' \
+                "the counter's next version over its IR 18 version {parent} stopped at {other:?}, not at the rules' \
                  step with no solver named"
             ));
         }
@@ -417,9 +451,9 @@ fn over_this(text: &str, parent: &str, replaced: &str) -> Result<Option<String>,
     Ok(verdict_on(&bundle_of_files(&files), vec![]).refused_at)
 }
 
-/// (iii): each delivery the freeze holds is answered what IR 17 answered it, or, while the faults keep every node from
+/// (iii): each delivery the freeze holds is answered what IR 18 answered it, or, while the faults keep every node from
 /// answering it, handed back to be asked again once they stop.
-fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: Vec<Delivery>) -> Result<Vec<Delivery>, Failure> {
+fn each_delivery_answered_as_at_ir18(run: &mut Run, answers: Vec<Delivery>) -> Result<Vec<Delivery>, Failure> {
     let mut unanswered = vec![];
     for delivery in answers {
         let (url, signed, status, body) = &delivery;
@@ -443,7 +477,7 @@ fn each_delivery_answered_as_at_ir17(run: &mut Run, answers: Vec<Delivery>) -> R
                 return Err(failed(
                     run,
                     format!(
-                        "the {how} delivery to {url} was answered {:?} where IR 17 answered {status} {}",
+                        "the {how} delivery to {url} was answered {:?} where IR 18 answered {status} {}",
                         said.map(|said| (said.status, String::from_utf8_lossy(&said.body).into_owned())),
                         String::from_utf8_lossy(body)
                     ),

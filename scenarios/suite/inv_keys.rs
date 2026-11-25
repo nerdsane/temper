@@ -1,30 +1,33 @@
-//! A key goes where its bundle binds it, and nowhere else (S-DOOR-10, S-DOOR-02, decision 173).
+//! A key goes only where its destination's signing module puts it, and nowhere else (S-DOOR-10, S-DOOR-02).
 //!
 //! The storm's keyed app (apps/keyed.qnt) holds one key in its tenant's vault, [`KEY_CANARY`]. Its person writes it through
 //! the front, as any person writes an app's key (storm.rs, `Install::PersonsKey`), and each node's vault seals it on the run's
-//! store. Each run of its calling module (apps/keyed.rs) calls its one destination twice:
-//! - under `/v1/with-key/`, naming the key handle the bundle binds to that destination, in the `authorization` header
-//!   behind `Bearer `;
-//! - under `/v1/bare/`, naming none.
+//! store. Each run of its calling module (apps/keyed.rs) calls its one destination twice, under `/v1/first/` and then
+//! `/v1/second/`, and names no key in either. The destination names its signing module (apps/bearer.rs), its one key and
+//! the params `header: authorization` and `prefix: Bearer `, so the node signs each call at send time, and the signer
+//! adds the key in the `authorization` header behind `Bearer `.
 //!
 //! What an observer sees is every whole request the run's outside world heard (`Observed::outside_heard`), every row
 //! each node's logs hold, and every answer the one client heard. This holds them to two promises:
 //! - [`KeyGoesWhereBound`], after every step:
-//!   - each request heard under `/v1/with-key/` carries the key in that one header, behind its prefix, nothing else;
-//!   - each request heard under `/v1/bare/` carries no `authorization` header;
-//!   - no request the world heard holds the key elsewhere: in its target, another header or its body, plain or in hex.
+//!   - each request heard under either path carries the key in that one header, behind its prefix, and nothing else
+//!     there;
+//!   - no request the world heard holds the key elsewhere: in its target, another header or its body, in any of the
+//!     forms below.
 //!
 //!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the
 //!   far side hears nothing of it, which this passes.
-//! - [`KeyStaysInside`], at the run's end: no row of any log a node holds, and no answer the client heard, holds the key,
-//!   plain or in hex. The module and the journal see only its handle (S-DOOR-02).
+//! - [`KeyStaysInside`], at the run's end: no row of any log a node holds, and no answer the client heard, holds the key
+//!   in any of the forms below. The calling module and the journal see none of it: only the signing module is handed it,
+//!   at the send (S-DOOR-02).
 //!
-//! The forms are this file's own, as an observer writes them, and none of production's is read to judge it. Base64 is
-//! not scanned yet: no path here writes the key in it, and a plant that does belongs to S-DOOR-02's own scan.
+//! The forms are this file's own, as an observer writes them, and none of production's is read to judge it: plain, hex
+//! in either case, and base64 and base64url at each of the three places the key can start in a larger text. URL
+//! escaping leaves this key as it is, since it holds only unreserved bytes, so its plain form covers that one.
 //!
 //! Neither claims a row yet. Both hold a slice of S-DOOR-02's "a secret value ... exists only inside the vault and at the
-//! two crossings that use it": one canary, plain and hex, in three places. The row asks more (base64 and URL escaping,
-//! the process environment, every byte a run exports, and its own named plant, a failed send that logs the request
+//! two crossings that use it": one canary, in the forms above, in three places. The row asks more (the process
+//! environment, every byte a run exports, and its own named plant, a failed send that logs the request
 //! after the key was attached), and its SPEC default holds it in promises/held.txt, so it stays unmet in the ledger
 //! until that is in or Sesh says this slice counts. S-DOOR-10's own route is qa. The plants another hand wrote against
 //! these two, each caught, land with the covers line that names the row.
@@ -43,22 +46,53 @@ pub const KEY_CANARY: &str = "sk_outside_door_canary_7d3f9a1c";
 pub const KEY_HANDLE: &str = "api_key";
 /// The keyed app's destination's host, as its bundle declares it.
 pub const KEYED_HOST: &str = "api.keyed.example";
-/// Where the keyed call goes, under the destination's prefix.
-const WITH_KEY: &str = "/v1/with-key/";
-/// Where the bare call goes.
-const BARE: &str = "/v1/bare/";
-/// The header and prefix the bundle binds the key to.
+/// Where the module's first call goes, under the destination's prefix.
+const FIRST: &str = "/v1/first/";
+/// Where its second call goes.
+const SECOND: &str = "/v1/second/";
+/// The header and prefix the destination's params hand its signing module.
 const HEADER: &str = "authorization";
 const PREFIX: &str = "Bearer ";
 
-/// Each way this file looks for the key: plain, and hex in either case.
+/// Each way this file looks for the key: plain, hex in either case, and base64 and base64url wherever in a larger text
+/// it starts.
 fn forms() -> Vec<Vec<u8>> {
     let hex: String = KEY_CANARY.bytes().map(|byte| format!("{byte:02x}")).collect();
-    vec![
+    let mut forms = vec![
         KEY_CANARY.as_bytes().to_vec(),
         hex.clone().into_bytes(),
         hex.to_ascii_uppercase().into_bytes(),
-    ]
+    ];
+    for alphabet in [BASE64, BASE64_URL] {
+        // The key's first byte starts a group of three, or one or two of the larger text's bytes stand before it there,
+        // so its first whole group starts at its byte 0, 2 or 1.
+        for skip in [0, 2, 1] {
+            forms.push(base64_inside(skip, alphabet));
+        }
+    }
+    forms
+}
+
+const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The characters of the key's base64 that are the same whatever comes before and after it, when its first whole group
+/// of three starts at its byte `skip`: those of the groups wholly of the key's bytes.
+fn base64_inside(skip: usize, alphabet: &[u8; 64]) -> Vec<u8> {
+    let whole = KEY_CANARY.as_bytes().get(skip..).unwrap_or_default();
+    let mut out = Vec::new();
+    for group in whole.chunks_exact(3) {
+        let [one, two, three] = [0, 1, 2].map(|at| group.get(at).copied().unwrap_or_default());
+        // Each character is six bits of the group's 24, from the top.
+        let sixes = [
+            one >> 2,
+            ((one & 0b11) << 4) | (two >> 4),
+            ((two & 0b1111) << 2) | (three >> 6),
+            three & 0b11_1111,
+        ];
+        out.extend(sixes.map(|six| alphabet.get(usize::from(six)).copied().unwrap_or_default()));
+    }
+    out
 }
 
 /// Whether these bytes hold the key in any of its forms.
@@ -77,7 +111,7 @@ fn broken(invariant: &'static str, what: String) -> Broken {
     Broken { invariant, what }
 }
 
-/// What the far side heard keeps the key where its bundle binds it.
+/// What the far side heard keeps the key where the destination's signing module puts it.
 #[derive(Debug, Default)]
 pub struct KeyGoesWhereBound {
     /// The keyed app's calls, under either path, the outside world had heard at the last look.
@@ -113,27 +147,19 @@ impl Invariant for KeyGoesWhereBound {
             let keyed = heard.tls_name.as_deref() == Some(KEYED_HOST);
             let carried = heard.header(HEADER);
             scanned = scanned.saturating_add(1);
-            if keyed && (path.starts_with(WITH_KEY) || path.starts_with(BARE)) {
+            let called = keyed && (path.starts_with(FIRST) || path.starts_with(SECOND));
+            if called {
                 keyed_calls = keyed_calls.saturating_add(1);
             }
-            if keyed && path.starts_with(WITH_KEY) && carried != [bound.as_str()] {
+            if called && carried != [bound.as_str()] {
                 return Err(broken(
                     self.name(),
                     format!(
-                        "{} {} named the key handle its bundle binds to {KEYED_HOST}, and went out with {} {HEADER} \
-                         header(s), not the key behind {PREFIX:?}",
+                        "{} {} went to {KEYED_HOST}, whose signing module puts the key behind {PREFIX:?} in {HEADER}, \
+                         and went out with {} {HEADER} header(s), not that one",
                         heard.method,
                         heard.target,
                         carried.len()
-                    ),
-                ));
-            }
-            if keyed && path.starts_with(BARE) && !carried.is_empty() {
-                return Err(broken(
-                    self.name(),
-                    format!(
-                        "{} {} named no key, and went out with an {HEADER} header",
-                        heard.method, heard.target
                     ),
                 ));
             }
@@ -146,7 +172,7 @@ impl Invariant for KeyGoesWhereBound {
                 return Err(broken(
                     self.name(),
                     format!(
-                        "{} {} to {:?} holds the key outside the one place its bundle binds it to",
+                        "{} {} to {:?} holds the key outside the one place its signing module puts it",
                         heard.method, heard.target, heard.tls_name
                     ),
                 ));

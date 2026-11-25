@@ -1,10 +1,11 @@
 // A teller, written for scenarios/suite (S-WORK-07, S-DOOR-12): real Quint through the one loader and real admission.
-// Its first move, a tell, asks five plain outside effects, CallOutside, of four destinations that declare what S-DOOR-12
+// Its first move, a tell, asks six plain outside effects, CallOutside, of five destinations that declare what S-DOOR-12
 // lets a destination declare: `brief` honours keys that its target keeps for ten seconds, which bounds its resends, and
 // declares a deadline of one second; `queried` honours keys and has a status query; `once` is at most once and has a
-// status query too, which at most once beats; `bare` does not honour keys, so its effects may repeat; and `brief` again.
-// Each tell is a record of its own, so its five effects go one at a time in its log's order: the first `brief`'s resends
-// run at once, and the last waits behind the others longer than its target keeps keys, so it is first sent late. Its
+// status query too, which at most once beats; `bare` does not honour keys, so its effects may repeat; `brief` again;
+// and `hop`, whose target answers with a redirect to another host, which the door must refuse (S-DOOR-08).
+// Each tell is a record of its own, so its six effects go one at a time in its log's order: the first `brief`'s resends
+// run at once, and the second waits behind the others longer than its target keeps keys, so it is first sent late. Its
 // again asks one more of the same record, which waits behind them. How an effect ends is the move it feeds. The storm
 // installs it through the front, and scripts what each destination's target answers in its one outside world.
 module tell_record {
@@ -33,13 +34,14 @@ module tell_record {
 
   pure def tell_guard(i: TellIn, c: Ctx): bool = true
   pure def tell_apply(i: TellIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
-    next: { phase: Asked, path: i.path, asked: 5 },
+    next: { phase: Asked, path: i.path, asked: 6 },
     follow: [
       CallOutside({ destination: "brief", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "queried", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "once", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "bare", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
       CallOutside({ destination: "brief", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
+      CallOutside({ destination: "hop", request: { method: "POST", path: i.path, body: "tell" }, paths: tell_paths }),
     ],
   }
   pure def tell_again_guard(t: Row, i: NoInput, c: Ctx): bool = true
@@ -83,6 +85,11 @@ module teller {
       name: "brief", deadline: seconds(1), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(seconds(10)), status_query: None, at_most_once: false,
       reach: ReachEndpoint({ scheme: SecureHttp, host: "brief.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+    }),
+    DestinationDoor({
+      name: "hop", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
+      keeps_keys_for: None, status_query: None, at_most_once: false,
+      reach: ReachEndpoint({ scheme: SecureHttp, host: "hop.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
   ]
   pure val statements: List[Statement] = [
