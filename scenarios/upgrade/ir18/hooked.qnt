@@ -1,5 +1,5 @@
-// SCRATCH (IR 17 freeze, never lands): a counter whose bump a signed route also asks, so the frozen IR 17 rows hold a
-// Route door as 0bd69c0a28's own admission lowers and journals it.
+// SCRATCH (IR 18 freeze, never lands): a counter whose bump a signed route also asks, so the frozen IR 18 rows hold a
+// Route door as ed230fd699's own admission lowers and journals it.
 module hooked_record {
   import temper.* from "./temper"
 
@@ -34,11 +34,19 @@ module hooked {
 
   pure val doors: List[DoorDecl] = [
     KeyDoor({ name: "hook_key", place: InHeader("x-signature") }),
-    RouteDoor({ name: "bumped", path: "/hooks/bumped", verifier: "hmac", key: "hook_key", move: "bump" }),
+    RouteDoor({
+      name: "bumped",
+      path: "/hooks/bumped",
+      verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }),
+      key: "hook_key",
+      event_id: None,
+      moves: [{ when: [], move: "bump", id: FromBody("/id"), inputs: [{ field: "amount", part: FromBody("/amount") }] }],
+    }),
   ]
   pure val statements: List[Statement] = [
     { decide: Permit, who: CallerPerson, what: MovesOf({ record: "Counter", moves: ["start", "bump", "stop"] }), when: Always },
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Counter", fields: AllFields }), when: Always },
+    { decide: Permit, who: CallerHook, what: MovesOf({ record: "Counter", moves: ["bump"] }), when: Always },
   ]
   // temper:generated begin
   // temper:generated end

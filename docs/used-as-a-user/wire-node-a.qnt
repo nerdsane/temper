@@ -40,7 +40,7 @@ module members {
     DestinationDoor({
       name: "mailer", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "mailer.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "mailer.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
   ]
   pure val statements: List[Statement] = [

@@ -19,11 +19,9 @@ use temper_egress::authorities::{Authorities, NotAnAuthority};
 use temper_egress::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, OutsideConnections, Reply, Request, Target,
 };
-use temper_egress::secret::door::send_with_keys;
 use temper_egress::secret::inbound::{matches, presented};
 use temper_io::net::{CertificateRefused, NetError};
 use temper_ir::errors::InputError;
-use temper_ir::kinds::door::KeyPlace;
 use temper_ir::limits::{EFFECT_FIRST_RESEND_WAIT, REPLY_THROUGH_THE_DOOR};
 use temper_ir::values::Name;
 
@@ -331,25 +329,11 @@ fn main() -> ExitCode {
     done.send(()).expect("the far side still holds the call");
     holding.join().expect("the far side ends");
 
-    // ---- a key's two crossings ----
+    // ---- a key's inbound crossing ----
+    // A key goes out only through its destination's signing module, which checks/44-signed-calls runs over the production
+    // door: on this socket what it writes is a header like any other, which the calls above send.
     let handle = || Name::parse("the_key").expect("a plain name");
-    let (address, hearing) = far_side(format!("{OK_HEAD}content-length: 0\r\n\r\n"));
-    let keyed = target(&format!("http://{address}/"));
     let key = presented(handle(), b"sekret".to_vec());
-    let place = KeyPlace::HeaderOf {
-        destination: Name::parse("far").expect("a plain name"),
-        header: "authorization".into(),
-        prefix: "Bearer ".into(),
-    };
-    let got = body_of(&finished(send_with_keys(&client, &plain_get(&keyed), &[(&place, &key)], BOUNDS)));
-    expect("a call with a key attached", got == Ok((200, String::new())), format!("{got:?}"));
-    let heard = String::from_utf8_lossy(&hearing.join().expect("the far side ends")).into_owned();
-    expect(
-        "the key in the header it was given",
-        heard.contains("\r\nauthorization: Bearer sekret\r\n"),
-        heard.clone(),
-    );
-
     for (what, bytes, wanted) in [
         ("the same bytes", b"sekret".to_vec(), true),
         ("one byte different", b"sekreT".to_vec(), false),
