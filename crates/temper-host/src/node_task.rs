@@ -32,7 +32,7 @@ use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Worki
 use temper_kernel::keys::{KeyId, VaultKey};
 use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
-use temper_kernel::scope::{ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
@@ -644,9 +644,9 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     }
 }
 
-/// What a pass asks again: each actor whose rows did not get through, by its name, with where its files stood, the
-/// wait its own last failure made, if it has failed, and when on the node's clock it may be asked again.
-type AskAgain = BTreeMap<String, (StoredAt, Option<Milliseconds>, u64)>;
+/// What a pass asks again: each actor whose rows did not get through, by its id under the pass's app, with where its
+/// files stood, the wait its own last failure made, if it has failed, and when on the node's clock it may be asked again.
+type AskAgain = BTreeMap<ActorId, (StoredAt, Option<Milliseconds>, u64)>;
 
 /// What a pass's batches and its asks again share: what it asks again; the index's own wait since the last feed it did
 /// not take, and when that ends, while no feed has got through since; when the next pass is due, once its own batches
@@ -782,15 +782,16 @@ impl<S: NodeSeam> Pass<'_, S> {
         let now = self.seam.mono_ms();
         self.asks(|asks| {
             for (actor, at) in asked {
-                let own = asks.again.get(actor).and_then(|(_, wait, _)| *wait);
+                // A name the runtime holds an actor under is one id's (`ScopeHandle::runtime_name`).
+                let Ok(id) = ActorId::new(actor) else { continue };
+                let own = asks.again.get(&id).and_then(|(_, wait, _)| *wait);
                 if ended.failed.iter().any(|(other, _)| other == actor) {
                     let wait = ask_again_after(own);
-                    asks.again
-                        .insert(actor.clone(), (*at, Some(wait), now.saturating_add(wait.0)));
+                    asks.again.insert(id, (*at, Some(wait), now.saturating_add(wait.0)));
                 } else if ended.refused.iter().any(|(other, _)| other == actor) {
-                    asks.again.insert(actor.clone(), (*at, own, now));
+                    asks.again.insert(id, (*at, own, now));
                 } else {
-                    asks.again.remove(actor);
+                    asks.again.remove(&id);
                 }
             }
         });
@@ -856,7 +857,7 @@ impl<S: NodeSeam> Pass<'_, S> {
             asks.again
                 .iter()
                 .filter(|(_, (_, _, due))| (*due).max(index_ends) <= now)
-                .map(|(actor, (at, _, due))| (*due, actor.clone(), *at))
+                .map(|(actor, (at, _, due))| (*due, actor.as_str().to_owned(), *at))
                 .collect()
         });
         due.sort_unstable();
