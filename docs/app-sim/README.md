@@ -11,9 +11,10 @@ fuel and inputs), and its answer comes to the move its spec names for that outco
 Nothing leaves but a calling module's door call to a destination the request names in `oracles`, at the oracle's `url`
 (by default where the app declares the destination), at most `budget` times, heard as a node's door tells a module. To a
 destination that names no signing module the runner sends the call itself, as the module made it. To one that names a
-signing module the call goes as a node's does: signed at send time by the app's own signer, handed the key in the
-oracle's `key_file` (never a vault's) as the value of each key the destination lists, at the virtual clock's time, then
-through the node's egress door, whose checks and reply scrub are the node's, so it reaches no private address. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
+signing module the call goes as a node's does: signed at send time by the app's own signer, at the virtual clock's
+time, through the node's egress door, whose checks and reply scrub are the node's, so it reaches no private address.
+The runner reads no vault and holds no key, so a signed destination that lists a key is refused `no_key`, with nothing
+sent. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
 `trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
 call, is refused. `checks/44-app-sim-replay` holds this.
 
@@ -31,7 +32,7 @@ the same refusals.
   "moves": [{"action": "write", "record": "Note('first')", "input": {"says": "hi"},
              "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}],
   "run_until_ms": 1764000030000,
-  "oracles": {"<destination>": {"budget": 2, "url": "https://...", "key_file": "<a file holding the key>"}},
+  "oracles": {"<destination>": {"budget": 2, "url": "https://..."}},
   "limits": {"steps": 1000, "oracle_cost": 0}
 }
 ```

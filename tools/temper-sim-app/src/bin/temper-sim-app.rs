@@ -12,11 +12,12 @@
 //! the request names an oracle, within the oracle's budget, and its reply is journaled, so `replay` answers it from the
 //! journal and calls nothing. To a destination that names no signing module this program makes that call itself, as the
 //! module made it, at the oracle's url. To one that names a signing module the call goes as a node's goes
-//! (`node_task::signed`): [`DoorCall::of_module_call`], signed by the app's own signer with the destination's keys, each
-//! the oracle's key and never a vault's, at the virtual clock's time and fresh random bytes, then through the node's
-//! [`EgressDoor`] over the app's destinations, the oracle's at its url, so the door's checks and its scrub of the reply
-//! are the node's, and so is its refusal of a private address. The key goes only to the signer. Any other door call is
-//! refused, as is an outside call, and a grant and a message to another app are left pending, named.
+//! (`node_task::signed`): [`DoorCall::of_module_call`], to be signed by the app's own signer with the destination's keys,
+//! at the virtual clock's time and fresh random bytes, then through the node's [`EgressDoor`] over the app's
+//! destinations, the oracle's at its url, so the door's checks and its scrub of the reply are the node's, and so is its
+//! refusal of a private address. This program reads no vault and holds no key, so a signed destination that lists a key
+//! is refused `no_key` here, with nothing sent; one that lists none is signed and sent. Any other door call is refused,
+//! as is an outside call, and a grant and a message to another app are left pending, named.
 //!
 //! What it doesn't do yet: the read door's check of what a guard reads of other records, minted ids, an outside call to
 //! an oracle, and a snapshot read from a node (unit 4).
@@ -35,7 +36,6 @@ use temper_egress::client::{
 };
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
-use temper_egress::secret::vault::unsealed;
 use temper_host::Jitter;
 use temper_host::modules::artefacts_named;
 use temper_io::listen::on_this_thread;
@@ -189,13 +189,11 @@ fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), Wi
 
 // ---- oracles ----
 
-/// A destination the request names an oracle: calls to it go to `url`, as many times as the request's `budget` says, and
-/// `key` is the value of each key its destination lists, handed only to its signing module.
+/// A destination the request names an oracle: calls to it go to `url`, as many times as the request's `budget` says.
 struct Oracle {
     url: String,
     /// How many more calls the request lets this program make to it.
     calls_left: u64,
-    key: Option<String>,
 }
 
 /// Where an oracle's replies come from: the oracles themselves, or a journal's answers, in their order, which a replay
@@ -417,19 +415,19 @@ impl Asking {
     ) -> DoorReply {
         let declared = destination_named(doors, &request.destination);
         match declared.and_then(|declared| Some((declared, declared.middleware.as_ref()?))) {
-            Some(signing) => self.signed(oracle, signing, (place, request), at),
+            Some(signing) => self.signed(signing, (place, request), at),
             None => sent_as_made(&self.client, oracle, request),
         }
     }
 
     /// A call to a destination that names a signing module, as a node sends one (`node_task::signed`): the module's own
-    /// call under the run's key and its place, signed by the app's signer of that name with the destination's keys, each
-    /// the oracle's key, at the virtual clock's time and fresh random bytes, then through the node's door, which checks
-    /// the signer and its keys, signs it, walks its hops and scrubs the reply. An app with no signer of that name sends
-    /// it unsigned, and the door refuses it.
+    /// call under the run's key and its place, signed by the app's signer of that name with the destination's keys, at
+    /// the virtual clock's time and fresh random bytes, then through the node's door, which checks the signer and its
+    /// keys, signs it, walks its hops and scrubs the reply. This program reads no vault, so it hands no key's value: a
+    /// destination that lists a key is refused `no_key` with nothing sent, as a node's call missing one is. An app with no
+    /// signer of that name sends it unsigned, and the door refuses it.
     fn signed(
         &mut self,
-        oracle: &Oracle,
         (declared, module): (&Destination, &Name),
         (place, request): (u32, &DoorRequest),
         at: &SignedAt<'_>,
@@ -442,12 +440,7 @@ impl Asking {
         };
         let call = match at.modules.signer(module) {
             Some(signer) => {
-                let mut call = call.signed_by(signer, &declared.keys);
-                if let Some(value) = &oracle.key {
-                    for handle in &declared.keys {
-                        call = call.with_key(unsealed(handle.clone(), value.as_bytes().to_vec()));
-                    }
-                }
+                let call = call.signed_by(signer, &declared.keys);
                 // With nothing to draw the send's random bytes from, nothing is sent: a failure with no status, as a
                 // node's call that can't go yet is.
                 let Some(random) = self.fresh() else {
@@ -1149,7 +1142,7 @@ fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<
     Ok(reached)
 }
 
-/// The oracles the request names, each `{"budget": n, "url": "...", "key_file": "..."}` or just its budget, answered by
+/// The oracles the request names, each `{"budget": n, "url": "..."}` or just its budget, answered by
 /// themselves or, for a replay, by `journal`'s oracle lines in their order. A run with oracles reaches https ones under the
 /// authorities in the request's `authorities` file, or this host's usual bundle.
 fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracles, WillNotRun> {
@@ -1170,16 +1163,7 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
                     will_not(format!("the oracle {destination} has no url and the app declares none"))
                 })?,
             };
-            let key = match member(said, "key_file") {
-                Some(Json::Text(file)) => Some(
-                    read_text(file)
-                        .map_err(|_| will_not(format!("the oracle {destination}'s key file can't be read")))?
-                        .trim()
-                        .to_string(),
-                ),
-                Some(_) | None => None,
-            };
-            named.insert(name, Oracle { url, calls_left, key });
+            named.insert(name, Oracle { url, calls_left });
         }
     }
     let replies = match journal {
