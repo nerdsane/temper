@@ -1,0 +1,30 @@
+check: a_word_is_found_in_any_text_field
+line: filter_past_its_bounds
+why: S-READ-04's stated term limit counts a search as one comparison however many fields it reads; here a search counts once for each field it reads, the fields it names and each indexed text field of the record for `*`, so contains((line0, line3, line6), 'Word') with 14 comparisons more is 18, and contains(*, 'Word') and status eq 'Settled' on a record of 20 text fields is 21, and each is refused filter_past_its_bounds, and a connector's find over a record type with more text fields than the bound can never be asked.
+by: v2-wake
+
+diff --git a/crates/temper-api/src/query.rs b/crates/temper-api/src/query.rs
+index ca4fe87b7c..378b9b8e27 100644
+--- a/crates/temper-api/src/query.rs
++++ b/crates/temper-api/src/query.rs
+@@ -375,6 +375,11 @@ impl ListAsk {
+                 if text_fields(record).next().is_none() {
+                     return Err(refused_naming(Status::Malformed, "not_a_text_field", EVERY_TEXT_FIELD));
+                 }
++                let named = self.compared.iter().filter(|other| other.field != EVERY_TEXT_FIELD).count();
++                let terms = u64::try_from(named.saturating_add(text_fields(record).count())).unwrap_or(u64::MAX);
++                if FILTER_TERMS.within(Count(terms)).is_err() {
++                    return Err(past_limit("filter_past_its_bounds", FILTER, FILTER_TERMS));
++                }
+                 continue;
+             }
+             indexed(record, &comparison.field)?;
+@@ -678,7 +683,7 @@ impl FilterReader {
+                 literal: Literal::Text,
+                 searches: true,
+             }));
+-            self.terms = self.terms.saturating_add(1);
++            self.terms = self.terms.saturating_add(fields.len());
+             return Some(Filter::Search { fields, text, how });
+         }
+         let field = word;
