@@ -202,6 +202,8 @@ fn key(called: &str, place: KeyPlace) -> Door {
 
 /// How many names the deep key's field has: far more frames than a serving thread's stack holds, were each one a call.
 const DEEP: usize = 200_000;
+/// How long the deep walk may take: about 4 ms when each byte is read once, minutes when the body is read once a name.
+const WALK_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn doors() -> Vec<Door> {
     let api = || name("api");
@@ -450,12 +452,21 @@ fn main() -> ExitCode {
         heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
         "a key in a JSON field of 200,000 names is not that deep",
     );
-    // And walked: a body already holding all but its last name is read once, not once a name.
+    // And walked: a body already holding all but its last name is read once, not once a name. A door that reads it
+    // once a name takes minutes here and one that reads each byte once takes milliseconds, so a door still walking
+    // after WALK_BOUND fails the check rather than hanging it.
     let held = format!("{}{{}}{}", "{\"a\":".repeat(DEEP - 1), "}".repeat(DEEP - 1));
-    let (outcome, heard) = call("deep", "plain", &held, &[], &[]);
-    holds(answered(&outcome), "a key in a JSON field of 200,000 names the body holds was not answered");
+    let (walked, walking) = std::sync::mpsc::channel();
+    std::thread::spawn(move || walked.send(call("deep", "plain", &held, &[], &[])));
+    let walked = walking.recv_timeout(WALK_BOUND);
     holds(
-        heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
+        walked.as_ref().is_ok_and(|(outcome, _)| answered(outcome)),
+        "a key in a JSON field of 200,000 names the body holds was not answered within the bound",
+    );
+    holds(
+        walked.is_ok_and(|(_, heard)| {
+            heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP))))
+        }),
         "a key in a JSON field of 200,000 names the body holds is not in its innermost object",
     );
 
