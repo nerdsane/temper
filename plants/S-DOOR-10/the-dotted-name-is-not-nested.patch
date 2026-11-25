@@ -4,13 +4,13 @@ by: arniops-rehearsal
 why: S-DOOR-10 (v2-run-tokens): a JSON key place written a.b names a member b inside the object a holds, as a run's process takes TEMPER_RUN_PASS in its env. Here the door no longer splits the field on its dots, so env.TOKEN is written at the top of the body under the dotted name, "env.TOKEN":"…", and the process's env never gets the variable while the call still goes out answered.
 
 diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
-index bababcb0cf..b4d11a311d 100644
+index 8f60d54f57..1d7efb20e8 100644
 --- a/crates/temper-egress/src/secret/door.rs
 +++ b/crates/temper-egress/src/secret/door.rs
-@@ -128,7 +128,7 @@ fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Resu
- /// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
- /// it. The path is walked and written in loops, not by recursion, so its length bounds no stack.
- fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+@@ -126,7 +126,7 @@ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+     if !field.is_ascii() {
+         return None;
+     }
 -    let path: Vec<&str> = field.split('.').collect();
 +    let path = [field];
      let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {

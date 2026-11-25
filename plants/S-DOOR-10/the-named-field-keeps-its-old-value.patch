@@ -4,21 +4,19 @@ by: arniops-rehearsal
 why: S-DOOR-10 (v2-run-tokens review, P0 door.rs:165): a key placed in a JSON field the body already names must be that field's one value. Here the door no longer replaces the value it finds at the field's last name; it writes the key as a new member first in that object, beside the old one, so the body carries two members of one name ("TOKEN":"plain","TOKEN":"x") and the far side chooses which it reads, while the call still goes out answered.
 
 diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
-index bababcb0cf..e1f1a93ae3 100644
+index 8f60d54f57..b2a1a39a33 100644
 --- a/crates/temper-egress/src/secret/door.rs
 +++ b/crates/temper-egress/src/secret/door.rs
-@@ -140,13 +140,7 @@ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
-         let rest = path.get(depth.saturating_add(1)..)?;
-         match member_value(body, inner_at, name)? {
-             Some(value) if !rest.is_empty() => open = value,
--            Some(value) => {
+@@ -143,9 +143,9 @@ fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
+             }
+             Ok(value) => {
+                 let after = past_value(body, value)?;
 -                let mut out = body.get(..value)?.to_vec();
 -                out.extend_from_slice(json_text(plain).as_bytes());
--                out.extend_from_slice(body.get(past_value(body, value)?..)?);
--                return Some(out);
--            }
--            None => {
-+            Some(_) | None => {
-                 let inner = body.get(inner_at..)?;
-                 let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
-                 let mut out = body.get(..inner_at)?.to_vec();
+-                out.extend_from_slice(body.get(after..)?);
++                let mut out = body.get(..inner_at)?.to_vec();
++                out.extend_from_slice(format!("{}:{},", json_text(name), json_text(plain)).as_bytes());
++                out.extend_from_slice(body.get(inner_at..)?);
+                 (out, after)
+             }
+             Err(_) => {
