@@ -182,7 +182,7 @@ pub fn value_text(value: &Value) -> Option<String> {
             format!("(variant_of {} {held})", quoted(variant.as_str()))
         }
         Value::Id { record, id } => format!("(id_of_record {} {})", quoted(record.as_str()), text_of_id(id)),
-        Value::Blob(_) | Value::ForeignId { .. } | Value::Principal(_) => return None,
+        Value::Blob(_) | Value::Bytes(_) | Value::ForeignId { .. } | Value::Principal(_) => return None,
     })
 }
 
