@@ -207,8 +207,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # 24 November).
                                                 ("scenarios/issuers/mod.rs", "agent_kinds_follow_the_binding"),
                                                 # A binding's keys as the platform last named them (task
-                                                # t-v2-run-tokens, focus-temper-v2, Forum a Forum post,
-                                                # 25 November).
+                                                # t-v2-run-tokens, focus-temper-v2, Forum a Forum post; Rita,
+                                                # standing in for Sesh, hub chat, 25 November 01:28 ET).
                                                 ("scenarios/keys/mod.rs", "keys_follow_the_binding")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
