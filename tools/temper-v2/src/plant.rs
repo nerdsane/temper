@@ -74,7 +74,7 @@ enum Base {
     /// A check script that ended with no answer on the clean tree, an exit other than 0 and 1, run there once more for a
     /// plant that names a line: each run's exit and what it said.
     NoAnswer { first: (i32, String), again: (i32, String) },
-    /// One of the suite's storm scenarios: the seeds it passes on.
+    /// One of the suite's storm scenarios, or a scenario red on the clean tree: the seeds it passes on.
     Seeds(Clean),
 }
 
@@ -459,13 +459,18 @@ impl Bench {
     }
 
     /// A check's answer on the clean tree, which its plants are judged against: a storm's seeds, or the check's whole
-    /// run. A script with no answer on the clean tree runs there once more for a line plant, so that a timeout or a stop
-    /// under load is never what the plant is held to.
+    /// run. A scenario red on the clean tree is judged as a storm is, on the seeds it passes on there, so one red seed
+    /// (a known red in RED.md, or one no gate has run yet) never leaves every plant of it unjudged. A script with no
+    /// answer on the clean tree runs there once more for a line plant, so that a timeout or a stop under load is never
+    /// what the plant is held to.
     fn clean_answer(&self, check: &str, results: &[DstLine], storm: bool, by_line: bool) -> Result<Base> {
         if storm {
             return self.clean_seeds(check).map(Base::Seeds);
         }
         let first = self.base(check, results)?;
+        if first.0 == 1 && !self.is_script(check) {
+            return self.clean_seeds(check).map(Base::Seeds);
+        }
         if first.0 == 0 || first.0 == 1 || !by_line || !self.is_script(check) {
             return Ok(Base::Whole(first.0, first.1));
         }
@@ -903,7 +908,7 @@ impl Bench {
                 return Ok((
                     "error",
                     format!(
-                        "it names seeds, but {} is none of the suite's storms, and only a storm's plant runs on seeds",
+                        "it names seeds, but {} is no storm and passes on the clean tree, and only a plant judged on seeds runs on seeds",
                         plant.check
                     ),
                 ));
