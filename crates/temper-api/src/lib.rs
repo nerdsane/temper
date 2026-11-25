@@ -445,13 +445,10 @@ enum At {
         binding: Binding,
     },
     Binding,
-    /// Whose a pair is, by its claim in the cluster's log, before a part of its binding is set there.
+    /// Whose a pair is, by its claim in the cluster's log, before a part of its binding is set there by `asked`.
     TenantOfPair {
-        key: u64,
-        principal: Principal,
         tenant: TenantId,
-        action: PlatformAction,
-        input: Vec<(String, Value)>,
+        asked: PlatformRequest,
     },
     KeyToWrite {
         writing: Box<KeyWriting>,
@@ -2000,14 +1997,14 @@ impl Api {
                 let Some(body) = platform_read(PlatformAction::ResolveIssuer, pair) else {
                     return done(unavailable());
                 };
-                let at = At::TenantOfPair {
+                let asked = PlatformRequest {
                     key,
-                    principal: caller.principal,
-                    tenant,
                     action,
                     input,
+                    principal: caller.principal,
+                    verified_under: None,
                 };
-                asking(CLUSTER_LOG.to_owned(), body, at)
+                asking(CLUSTER_LOG.to_owned(), body, At::TenantOfPair { tenant, asked })
             }
             Job::MakeApp { key, readable, nonce } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
@@ -2295,13 +2292,7 @@ impl Api {
                 binding,
             } => Self::heard_claim(platform_reply(reply), key, principal, binding),
             At::Binding => Self::heard_binding(platform_reply(reply), platform_head(reply).as_ref()),
-            At::TenantOfPair {
-                key,
-                principal,
-                tenant,
-                action,
-                input,
-            } => Self::heard_tenant_of_pair(platform_reply(reply), key, principal, (tenant, action, input)),
+            At::TenantOfPair { tenant, asked } => Self::heard_tenant_of_pair(platform_reply(reply), tenant, &asked),
             At::KeyToWrite { writing } => Self::heard_key_to_write(platform_reply(reply), writing),
             At::KeyWriteDecided { writing } => Self::heard_key_write_decided(control_reply(reply), *writing),
             At::WritingVaultKey => Self::heard_vault_write(platform_reply(reply)),
@@ -2484,12 +2475,7 @@ impl Api {
 
     /// A part of the pair's binding set in the log of the tenant that claimed it, only when that is the tenant the route
     /// names: a pair another tenant claimed, or none, has no binding here (S-AUTH-02).
-    fn heard_tenant_of_pair(
-        reply: Option<PlatformReply>,
-        key: u64,
-        principal: Principal,
-        (tenant, action, input): (TenantId, PlatformAction, Vec<(String, Value)>),
-    ) -> Turn {
+    fn heard_tenant_of_pair(reply: Option<PlatformReply>, tenant: TenantId, asked: &PlatformRequest) -> Turn {
         let fact = match found(reply) {
             Ok(fact) => fact,
             Err(turn) => return turn,
@@ -2504,14 +2490,7 @@ impl Api {
         if claimed != tenant {
             return done(of_platform(&PlatformRefusal::NoSuch));
         }
-        let asked = PlatformRequest {
-            key,
-            action,
-            input,
-            principal,
-            verified_under: None,
-        };
-        Self::ask_log(&log, &asked, At::Binding)
+        Self::ask_log(&log, asked, At::Binding)
     }
 
     fn heard_binding(reply: Option<PlatformReply>, head: Option<&HeadNamed>) -> Turn {

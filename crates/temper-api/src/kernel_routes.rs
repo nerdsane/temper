@@ -47,6 +47,23 @@ const BASE: KernelRoute = KernelRoute {
     outcomes: &[],
 };
 
+/// The platform's change of one part of a pair's binding, whole: its agent kinds (S-AUTH-08) or its keys (S-AUTH-02).
+const CHANGE_BINDING: KernelRoute = KernelRoute {
+    method: POST,
+    principal: "the platform",
+    takes_key: true,
+    body: RouteBody::Json,
+    outcomes: &[
+        "position",
+        "key_conflict",
+        "not_allowed",
+        "no_such",
+        "gone",
+        "unavailable",
+    ],
+    ..BASE
+};
+
 /// What a write of a vault key answers, a person's or the platform's.
 const VAULT_WRITE_OUTCOMES: &[&str] = &[
     "version",
@@ -143,38 +160,14 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         ..BASE
     },
     KernelRoute {
-        method: POST,
         path: "/tenants/{tenant}/issuers/agent-kinds",
         operation: "set_agent_kinds",
-        principal: "the platform",
-        takes_key: true,
-        body: RouteBody::Json,
-        outcomes: &[
-            "position",
-            "key_conflict",
-            "not_allowed",
-            "no_such",
-            "gone",
-            "unavailable",
-        ],
-        ..BASE
+        ..CHANGE_BINDING
     },
     KernelRoute {
-        method: POST,
         path: "/tenants/{tenant}/issuers/keys",
         operation: "rotate_keys",
-        principal: "the platform",
-        takes_key: true,
-        body: RouteBody::Json,
-        outcomes: &[
-            "position",
-            "key_conflict",
-            "not_allowed",
-            "no_such",
-            "gone",
-            "unavailable",
-        ],
-        ..BASE
+        ..CHANGE_BINDING
     },
     KernelRoute {
         method: POST,
