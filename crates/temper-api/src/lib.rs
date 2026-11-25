@@ -3620,7 +3620,8 @@ impl Api {
         (actors, bundle): (&str, &str),
         (set, ask, pinned): (&Name, &ListAsk, Option<&str>),
     ) -> Turn {
-        if let Some(held) = self.held_of(actors, bundle) {
+        let held = self.held_of(actors, bundle);
+        if let Some(held) = &held {
             let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
                 Some(record) => match ask.held_to(held.app(), record) {
@@ -3638,14 +3639,23 @@ impl Api {
                 bundle,
             ));
         }
-        let IndexAsk {
+        let record = held.as_ref().and_then(|held| held.app().record(set));
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
+        let Some(IndexAsk {
             filter,
             order,
             top,
             count,
             after,
             next_before,
-        } = ask.of_the_index();
+        }) = ask.of_the_index(record)
+        else {
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
+        };
         let asked = ListAsked {
             principal: serving.principal.clone(),
             record: set.clone(),
@@ -3676,7 +3686,8 @@ impl Api {
         (actors, bundle): (&str, &str),
         (set, ask, after): (&Name, &ListAsk, Option<u64>),
     ) -> Turn {
-        if let Some(held) = self.held_of(actors, bundle) {
+        let held = self.held_of(actors, bundle);
+        if let Some(held) = &held {
             let refused = match held.app().record(set) {
                 None => Some(refused_naming(Status::NotFound, "undeclared_set", set.as_str())),
                 Some(record) => ask.held_to(held.app(), record).err(),
@@ -3685,7 +3696,15 @@ impl Api {
                 return done(under_bundle(refusal, bundle));
             }
         }
-        let IndexAsk { filter, top, .. } = ask.of_the_index();
+        let record = held.as_ref().and_then(|held| held.app().record(set));
+        // A search of every text field names them from the record type's IR, which this node does not hold yet: as
+        // `served` answers it, a try again will find it.
+        let Some(IndexAsk { filter, top, .. }) = ask.of_the_index(record) else {
+            return done(under_bundle(
+                refused(Status::Unavailable, "description_not_held"),
+                bundle,
+            ));
+        };
         let asked = EventsAsked {
             principal: serving.principal.clone(),
             record: set.clone(),

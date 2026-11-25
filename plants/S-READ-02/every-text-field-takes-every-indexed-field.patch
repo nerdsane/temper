@@ -1,0 +1,18 @@
+check: a_search_of_every_field_reads_only_text_fields
+line: reached pokes
+why: S-READ-02/S-READ-04: a search of every text field (*) reads the record's indexed text fields only; here it names every indexed field of the record, its status and counts too, so the index is asked to search fields that hold no text and refuses the list not_a_text_field, where a single read finds the word.
+by: v2-wake
+
+diff --git a/crates/temper-api/src/query.rs b/crates/temper-api/src/query.rs
+index 3d957060d9..ee730db160 100644
+--- a/crates/temper-api/src/query.rs
++++ b/crates/temper-api/src/query.rs
+@@ -395,7 +395,7 @@ fn text_fields(record: &Record) -> impl Iterator<Item = String> + '_ {
+     record
+         .fields
+         .iter()
+-        .filter(|field| field.index && matches!(field.ty, Type::Text))
++        .filter(|field| field.index)
+         .map(|field| field.name.as_str().to_owned())
+ }
+ 
