@@ -11,7 +11,7 @@ use core::fmt::Write;
 
 use temper_ir::views::{Shown, View, ViewWriter};
 
-/// Hands each view's bytes to `Export`, which sends them on through the client.
+/// Hands each view's bytes, one OTLP span in its JSON, to `Export`.
 pub struct TelemetryWriter<Export> {
     export: Export,
 }
