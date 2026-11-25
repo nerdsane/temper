@@ -1005,24 +1005,28 @@ async fn door_call(
     }
 }
 
-/// This call with the value of the key it asks for, if it asks for one (decision 173): its app's own key under that handle,
-/// at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to attach only where the
-/// app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle is the only permission:
-/// its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is read, never a user's. A call whose key the log
-/// or the vault holds no value for, or none that opens, goes on with none, which the door refuses `no_key` with nothing
-/// sent; a call that asks for none goes as it is. `None` is a call that can't go yet: what its app's tenant's log or
-/// vault holds of that key could not be read now, so nothing was sent, and the same call can go again.
-async fn keyed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
-    let (Some(handle), Some(app)) = (call.handle().cloned(), seam.app_of(actor)) else {
+/// This call with the values of the keys it asks for, none if it asks for none (decision 173): for each, its app's own key
+/// under that handle, at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to
+/// attach only where the app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle
+/// is the only permission: its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is
+/// read, never a user's. A key the log or the vault holds no value for, or none that opens, is left without one, and the
+/// door refuses a call missing any key `no_key` with nothing sent; a call that asks for none goes as it is. `None` is a
+/// call that can't go yet: what its app's tenant's log or vault holds of one of its keys could not be read now, so
+/// nothing was sent, and the same call can go again.
+async fn keyed(seam: &dyn NodeSeam, actor: &str, mut call: DoorCall) -> Option<DoorCall> {
+    let handles: Vec<Name> = call.handles().cloned().collect();
+    let Some(app) = seam.app_of(actor).filter(|_| !handles.is_empty()) else {
         return Some(call);
     };
-    let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
-    let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
-    let version = vault_entry_version(&said)?;
-    let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) else {
-        return Some(call);
-    };
-    seam.read_key(&key, version, call).await
+    for handle in handles {
+        let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
+        let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
+        let version = vault_entry_version(&said)?;
+        if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
+            call = seam.read_key(&key, version, call).await?;
+        }
+    }
+    Some(call)
 }
 
 /// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,

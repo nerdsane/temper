@@ -14,34 +14,59 @@ const UNRESERVED: &[u8] = b"-._~";
 /// one byte or two.
 const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
 
-/// Sends `request` with `key` attached in the one place its handle declares, in place of anything the caller put
-/// there, and with nothing of it anywhere else. What comes back holds nothing of the key, in any common encoding,
-/// whatever the far side chose to send (S-DOOR-02): each such form reads as the key's handle.
-pub async fn send_with_key(
+/// Sends `request` with each key attached in the one place its handle declares, in place of anything the caller put
+/// there, and with nothing of it anywhere else: the keys in the order given, each into the request the one before it
+/// left, which the door has checked hold no two in one place. What comes back holds nothing of any key, in any common
+/// encoding, whatever the far side chose to send (S-DOOR-02): each such form reads as its key's handle.
+pub async fn send_with_keys(
     client: &Client,
     request: &Request<'_>,
-    place: &KeyPlace,
-    key: &Secret,
+    keys: &[(&KeyPlace, &Secret)],
     bounds: Bounds,
 ) -> Result<Reply, ClientError> {
-    let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
-    let attached = attached(request, place, plain)?;
-    let keeping = |name: &&(&str, &str)| !attached.overrides.iter().any(|one| name.0.eq_ignore_ascii_case(one));
-    let mut headers: Vec<(&str, &str)> = request.headers.iter().filter(keeping).copied().collect();
-    let added: Vec<(&str, &str)> = attached
+    let mut headers: Vec<(String, String)> = request
         .headers
         .iter()
-        .map(|(name, value)| (*name, value.as_str()))
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
         .collect();
-    headers.extend(added);
+    let mut body = request.body.to_vec();
+    for (place, key) in keys {
+        let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
+        let held: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let so_far = Request {
+            method: request.method,
+            target: request.target,
+            headers: &held,
+            body: &body,
+        };
+        let attached = attached(&so_far, place, plain)?;
+        headers.retain(|(name, _)| !attached.overrides.iter().any(|one| name.eq_ignore_ascii_case(one)));
+        headers.extend(
+            attached
+                .headers
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), value.clone())),
+        );
+        if let Some(new) = attached.body {
+            body = new;
+        }
+    }
+    let held: Vec<(&str, &str)> = headers
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
     let sent = Request {
         method: request.method,
         target: request.target,
-        headers: &headers,
-        body: attached.body.as_deref().unwrap_or(request.body),
+        headers: &held,
+        body: &body,
     };
     let reply = client.send(&sent, bounds).await?;
-    Ok(scrubbed(reply, key))
+    let keys: Vec<&Secret> = keys.iter().map(|(_, key)| *key).collect();
+    Ok(scrubbed(reply, &keys))
 }
 
 /// A request with a key in its place: the headers to add, the ones that replaces, and a new body if it has one.
@@ -271,11 +296,24 @@ fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
     left
 }
 
-/// A reply with nothing of this key in it.
-fn scrubbed(reply: Reply, key: &Secret) -> Reply {
-    let forms = forms_of(key.open());
-    let handle = key.handle().as_str().as_bytes();
-    let clean = |text: &str| String::from_utf8_lossy(&without(text.as_bytes(), &forms, handle)).into_owned();
+/// A reply with nothing of these keys in it: every form of every key, longest first across them all, so a key whose
+/// value holds another's is read as its own handle whole and not broken up by the shorter one first.
+fn scrubbed(reply: Reply, keys: &[&Secret]) -> Reply {
+    let mut forms: Vec<(Form, &[u8])> = keys
+        .iter()
+        .flat_map(|key| {
+            forms_of(key.open())
+                .into_iter()
+                .map(|form| (form, key.handle().as_str().as_bytes()))
+        })
+        .collect();
+    forms.sort_by_key(|(form, _)| core::cmp::Reverse(form.bytes.len()));
+    let without_all = |text: &[u8]| {
+        forms.iter().fold(text.to_vec(), |left, (form, handle)| {
+            without(&left, core::slice::from_ref(form), handle)
+        })
+    };
+    let clean = |text: &str| String::from_utf8_lossy(&without_all(text.as_bytes())).into_owned();
     Reply {
         status: reply.status,
         headers: reply
@@ -283,6 +321,6 @@ fn scrubbed(reply: Reply, key: &Secret) -> Reply {
             .iter()
             .map(|(name, value)| (clean(name), clean(value)))
             .collect(),
-        body: without(&reply.body, &forms, handle),
+        body: without_all(&reply.body),
     }
 }

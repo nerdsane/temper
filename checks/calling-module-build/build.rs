@@ -35,11 +35,11 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
     let Input { body, header, path, then, then_body, value } = input;
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push((header, value));
-    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, key: None });
+    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, keys: Vec::new() });
     let reply = match then {
         Input_then::Again(again) => {
             let none: Vec<(String, String)> = Vec::new();
-            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, key: None })
+            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, keys: Vec::new() })
         }
         Input_then::Once => first,
     };
@@ -65,11 +65,11 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
     let Input { body, header, path, then, then_body, value } = input;
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push((header, value));
-    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, key: None });
+    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, keys: Vec::new() });
     let reply = match then {
         Input_then::Again(again) => {
             let none: Vec<(String, String)> = Vec::new();
-            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, key: None })
+            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, keys: Vec::new() })
         }
         Input_then::Once => first,
     };
@@ -243,7 +243,7 @@ fn request(method: DoorMethod, path: &str, headers: &[(&str, &str)], body: &str)
         path: path.to_owned(),
         headers: headers.iter().map(|(header, value)| ((*header).to_owned(), (*value).to_owned())).collect(),
         body: body.to_owned(),
-        key: None,
+        keys: Vec::new(),
     }
 }
 
