@@ -104,9 +104,9 @@ pub struct DoorCall {
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
     headers: Vec<(String, String)>,
     body: String,
-    /// The key this call asks to go with, by its handle, if it asks for one (decision 173), with that key's value once
-    /// its node has read it from the app's vault.
-    key_asked: Option<(Name, Option<Secret>)>,
+    /// The keys this call asks to go with, by their handles, none if it asks for none (decision 173), each with its
+    /// value once its node has read it from the app's vault.
+    keys_asked: Vec<(Name, Option<Secret>)>,
 }
 
 /// A call of the door still under way.
@@ -126,7 +126,7 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: field(request, "body")?.to_owned(),
-            key_asked: handle.map(|handle| (handle, None)),
+            keys_asked: handle.into_iter().map(|handle| (handle, None)).collect(),
         })
     }
 
@@ -148,7 +148,7 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
-            key_asked: request.key.clone().map(|handle| (handle, None)),
+            keys_asked: request.keys.iter().map(|handle| (handle.clone(), None)).collect(),
         })
     }
 
@@ -186,27 +186,27 @@ impl DoorCall {
             key: key.to_owned(),
             headers: Vec::new(),
             body: String::new(),
-            key_asked: None,
+            keys_asked: Vec::new(),
         }
     }
 
-    /// The key this call asks to go with, by its handle, if it asks for one.
-    pub fn handle(&self) -> Option<&Name> {
-        self.key_asked.as_ref().map(|(handle, _)| handle)
+    /// The keys this call asks to go with, by their handles, in the order it asks for them.
+    pub fn handles(&self) -> impl Iterator<Item = &Name> {
+        self.keys_asked.iter().map(|(handle, _)| handle)
     }
 
-    /// This call, handed the value of the key it asks for. A value under another handle, or for a call that asks for
-    /// none, is not this call's, and it goes as it was.
+    /// This call, handed the value of one key it asks for. A value under a handle it does not ask for is not this
+    /// call's, and it goes as it was.
     #[must_use]
     pub fn with_key(mut self, secret: Secret) -> Self {
-        if self.handle() == Some(secret.handle()) {
-            self.key_asked = self.key_asked.map(|(handle, _)| (handle, Some(secret)));
+        if let Some(asked) = self.keys_asked.iter_mut().find(|(handle, _)| handle == secret.handle()) {
+            asked.1 = Some(secret);
         }
         self
     }
 
-    /// This call, through this door: with the key it asks for, where the door attaches it, or with none if it asks for
-    /// none. A call that asks for a key it was not handed sends nothing (decision 173).
+    /// This call, through this door: with the keys it asks for, where the door attaches each, or with none if it asks
+    /// for none. A call that asks for a key it was not handed sends nothing (decision 173).
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
         let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
@@ -217,10 +217,25 @@ impl DoorCall {
             headers: &headers,
             body: self.body.as_bytes(),
         };
-        match &self.key_asked {
-            None => door.call(&descriptor).await,
-            Some((_, Some(secret))) => door.call_with_key(&descriptor, secret).await,
-            Some((_, None)) => Outcome::Refused(Refused {
+        if self.keys_asked.is_empty() {
+            return door.call(&descriptor).await;
+        }
+        // One key twice is two keys in one place, refused as the door refuses any two, before any is missed.
+        let twice = self
+            .keys_asked
+            .iter()
+            .enumerate()
+            .any(|(at, (handle, _))| self.keys_asked.iter().take(at).any(|(earlier, _)| earlier == handle));
+        if twice {
+            return Outcome::Refused(Refused {
+                hop: 0,
+                cause: RefusedFor::KeysSharePlace,
+            });
+        }
+        let handed: Option<Vec<&Secret>> = self.keys_asked.iter().map(|(_, secret)| secret.as_ref()).collect();
+        match handed {
+            Some(keys) => door.call_with_keys(&descriptor, &keys).await,
+            None => Outcome::Refused(Refused {
                 hop: 0,
                 cause: RefusedFor::NoKey,
             }),
