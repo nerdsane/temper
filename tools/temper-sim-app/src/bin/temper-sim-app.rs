@@ -9,9 +9,14 @@
 //! its due time, an arming replacing the actor's earlier one of that name. A module call runs as the node runs it, by
 //! temper-wasm's [`AppModules::run`] on what admission compiled, and its answer comes to the move its spec names for that
 //! outcome, the first whose guard holds ([`guard_holds`]). Nothing leaves but a calling module's door call to a destination
-//! the request names an oracle: this program makes that call itself, with the request's key and never a vault's, within
-//! the oracle's budget, and journals its reply, so `replay` answers it from the journal and calls nothing. Any other door
-//! call is refused, as is an outside call, and a grant and a message to another app are left pending, named.
+//! the request names an oracle, within the oracle's budget, and its reply is journaled, so `replay` answers it from the
+//! journal and calls nothing. To a destination that names no signing module this program makes that call itself, as the
+//! module made it, at the oracle's url. To one that names a signing module the call goes as a node's goes
+//! (`node_task::signed`): [`DoorCall::of_module_call`], signed by the app's own signer with the destination's keys, each
+//! the oracle's key and never a vault's, at the virtual clock's time and fresh random bytes, then through the node's
+//! [`EgressDoor`] over the app's destinations, the oracle's at its url, so the door's checks and its scrub of the reply
+//! are the node's, and so is its refusal of a private address. The key goes only to the signer. Any other door call is
+//! refused, as is an outside call, and a grant and a message to another app are left pending, named.
 //!
 //! What it doesn't do yet: the read door's check of what a guard reads of other records, minted ids, an outside call to
 //! an oracle, and a snapshot read from a node (unit 4).
@@ -25,18 +30,22 @@ use std::task::{Context, Poll, Waker};
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
 use temper_egress::authorities::Authorities;
-use temper_egress::client::{Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target};
-use temper_egress::door::Outcome;
+use temper_egress::client::{
+    Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Scheme as ClientScheme, Target,
+};
+use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
+use temper_egress::secret::vault::unsealed;
+use temper_host::Jitter;
 use temper_host::modules::artefacts_named;
 use temper_io::listen::on_this_thread;
-use temper_io::{ExitCode, arguments, files_in, read_text, say};
+use temper_io::{ExitCode, arguments, files_in, read_text, run_for_bytes, say};
 use temper_ir::encoding::read_stored;
 use temper_ir::hash::{hex_of, sha256};
-use temper_ir::json::{Json, fields_to_json};
+use temper_ir::json::{Json, base64_of, bytes_of_base64, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
-use temper_ir::kinds::door::{Door, Reach, Scheme};
+use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION, REPLY_THROUGH_THE_DOOR};
@@ -46,7 +55,7 @@ use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::claims::actor_at_the_door;
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
 use temper_kernel::module_call::{
-    DoorHeard, DoorReply, DoorRequest, Encoding, ModuleEnded, Piece, RunStopped, answer_as_input,
+    DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input, door_call_key,
 };
 use temper_kernel::policy::{Authority, HeldGrant, PolicyAnswer, PolicyDoor, PolicyRequest};
 use temper_policy::CedarDoor;
@@ -180,8 +189,8 @@ fn app_of(bundle: &str, directory: &str) -> Result<(App, Vec<NamedArtefact>), Wi
 
 // ---- oracles ----
 
-/// A destination the request names an oracle: this program calls it itself at `url`, with `key` where the app's key handle
-/// for it places one, as many times as the request's `budget` says.
+/// A destination the request names an oracle: calls to it go to `url`, as many times as the request's `budget` says, and
+/// `key` is the value of each key its destination lists, handed only to its signing module.
 struct Oracle {
     url: String,
     /// How many more calls the request lets this program make to it.
@@ -189,11 +198,31 @@ struct Oracle {
     key: Option<String>,
 }
 
-/// Where an oracle's replies come from: the oracles themselves, through this program's own client, or a journal's
-/// answers, in their order, which a replay holds to.
+/// Where an oracle's replies come from: the oracles themselves, or a journal's answers, in their order, which a replay
+/// holds to.
 enum Replies {
-    Asked(Box<Client>),
+    Asked(Box<Asking>),
     Journaled(VecDeque<Json>),
+}
+
+/// How this program asks the oracles themselves.
+struct Asking {
+    /// This program's own client, for a call to a destination that names no signing module: the oracle is the request's
+    /// own endpoint, so any address may be reached.
+    client: Client,
+    /// The node's door over the app's destinations, each oracle's at its url, for a call that is signed.
+    door: EgressDoor,
+    /// The fresh random bytes each signed call is handed, drawn as a node draws them, from a seed no one else holds:
+    /// drawn from this machine at the first signed call.
+    draws: Option<Jitter>,
+}
+
+/// What a signed call is handed besides the oracle's key: the app's modules, whose signer signs it, the virtual clock's
+/// time, and the run's own key for the idempotency key the door sends.
+struct SignedAt<'a> {
+    modules: &'a AppModules,
+    now_ms: u64,
+    run: &'a str,
 }
 
 struct Oracles {
@@ -210,13 +239,27 @@ struct Oracles {
 fn reply_json(reply: &DoorReply) -> Json {
     let status = |status: &u16| Json::Number(Int::from_i128(i128::from(*status)));
     match reply {
-        DoorReply::Answered { status: code, body } => texts(&[(
-            "answered",
-            texts(&[("status", status(code)), ("body", said_text(body))]),
-        )]),
+        DoorReply::Answered {
+            status: code,
+            headers,
+            body,
+        } => {
+            let headers = headers
+                .iter()
+                .map(|(name, value)| Json::Array(vec![said_text(name), said_text(value)]))
+                .collect();
+            texts(&[(
+                "answered",
+                texts(&[
+                    ("status", status(code)),
+                    ("headers", Json::Array(headers)),
+                    ("body", said_text(&base64_of(body))),
+                ]),
+            )])
+        }
         DoorReply::Failed { status: code } => texts(&[("failed", texts(&[("status", status(code))]))]),
         DoorReply::Refused => said_text("refused"),
-        DoorReply::KeyWithoutPieces => said_text("key_without_pieces"),
+        DoorReply::KeyWithoutMiddleware => said_text("key_without_middleware"),
         DoorReply::Unknown => said_text("unknown"),
         DoorReply::TooLarge { status: code, bytes } => texts(&[(
             "too_large",
@@ -238,15 +281,28 @@ fn reply_of(json: &Json) -> Option<DoorReply> {
     match json {
         Json::Text(word) if word == "refused" => Some(DoorReply::Refused),
         Json::Text(word) if word == "unknown" => Some(DoorReply::Unknown),
-        Json::Text(word) if word == "key_without_pieces" => Some(DoorReply::KeyWithoutPieces),
+        Json::Text(word) if word == "key_without_middleware" => Some(DoorReply::KeyWithoutMiddleware),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
                 let Some(Json::Text(body)) = member(answered, "body") else {
                     return None;
                 };
+                let headers = list(answered, "headers")
+                    .iter()
+                    .map(|pair| {
+                        let Json::Array(pair) = pair else {
+                            return None;
+                        };
+                        let [Json::Text(name), Json::Text(value)] = pair.as_slice() else {
+                            return None;
+                        };
+                        Some((name.clone(), value.clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
                 Some(DoorReply::Answered {
                     status: status(answered)?,
-                    body: body.clone(),
+                    headers,
+                    body: bytes_of_base64(body)?,
                 })
             } else if let Some(too_large) = member(json, "too_large") {
                 Some(DoorReply::TooLarge {
@@ -287,8 +343,9 @@ fn declared_url(doors: &[Door], destination: &Name) -> Option<String> {
 
 impl Oracles {
     /// The reply to one door call of a calling module's run, journaled when an oracle gave it or a journal held it. A
-    /// destination no oracle names is refused, as the door refuses what it may not send.
-    fn reply(&mut self, place: u32, request: &DoorRequest) -> DoorReply {
+    /// destination no oracle names is refused, as the door refuses what it may not send, and a call that asks for a key
+    /// itself, as a module admitted under IR 18 or before does, sends nothing, as the kernel refuses it.
+    fn reply(&mut self, place: u32, request: &DoorRequest, at: &SignedAt<'_>) -> DoorReply {
         let Some(oracle) = self.named.get_mut(&request.destination) else {
             return DoorReply::Refused;
         };
@@ -313,12 +370,14 @@ impl Oracles {
                     }
                 }
             }
-            Replies::Asked(client) => {
-                if oracle.calls_left == 0 {
+            Replies::Asked(asking) => {
+                if !request.old_form_keys.is_empty() {
+                    DoorReply::KeyWithoutMiddleware
+                } else if oracle.calls_left == 0 {
                     DoorReply::Refused
                 } else {
                     oracle.calls_left = oracle.calls_left.saturating_sub(1);
-                    sent(client, oracle, &self.doors, request)
+                    asking.sent(oracle, &self.doors, (place, request), at)
                 }
             }
         };
@@ -332,49 +391,99 @@ impl Oracles {
     }
 }
 
-/// One door call sent to its oracle by this program's own client, and how it ended as the node's door tells a module
-/// ([`DoorCall::heard_by_a_module`]). The oracle is the request's own endpoint, so any address may be reached.
-fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest) -> DoorReply {
-    // A key goes only to a destination the app lists it for, and only as this program can write it: raw, from the one
-    // key an oracle is given. A call that asks for another key, or for one encoded, sends nothing.
-    let lists = |handle| {
-        doors.iter().any(|door| match door {
-            Door::Destination(declared) => declared.name == request.destination && declared.keys.contains(handle),
-            Door::KeyHandle(..) | Door::Route(..) | Door::Mark(..) => false,
-        })
-    };
-    let handles = request.handles();
-    let key = match (handles.as_slice(), &oracle.key) {
-        ([], _) => None,
-        ([handle], Some(key)) if lists(*handle) => Some(key.as_str()),
-        ([..], _) => return DoorReply::Failed { status: 0 },
-    };
-    let written = |pieces: &[Piece]| -> Option<String> {
-        pieces
-            .iter()
-            .map(|piece| match piece {
-                Piece::Text(text) => Some(text.clone()),
-                Piece::Secret(secret) if secret.encoding == Encoding::Raw => key.map(str::to_owned),
-                Piece::Secret(_) | Piece::Encoded { .. } => None,
-            })
-            .collect()
-    };
-    let (Some(path), Some(body)) = (written(&request.path), written(&request.body)) else {
-        return DoorReply::Failed { status: 0 };
-    };
-    let Some(headers) = request
-        .headers
-        .iter()
-        .map(|(name, value)| Some((name.clone(), written(value)?)))
-        .collect::<Option<Vec<(String, String)>>>()
-    else {
-        return DoorReply::Failed { status: 0 };
-    };
-    let url = format!("{}{}", oracle.url, path.trim_start_matches('/'));
+/// The destination of this name the app declares.
+fn destination_named<'a>(doors: &'a [Door], name: &Name) -> Option<&'a Destination> {
+    doors.iter().find_map(|door| match door {
+        Door::Destination(declared) if declared.name == *name => Some(declared),
+        Door::Destination(..) | Door::Route(..) | Door::KeyHandle(..) | Door::Mark(..) => None,
+    })
+}
+
+/// How a call through a door ended, as the node's door tells a module ([`DoorCall::heard_by_a_module`]).
+fn as_a_module_hears(outcome: Outcome) -> DoorReply {
+    let heard: DoorHeard = on_this_thread(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
+    heard.as_the_module_reads_it()
+}
+
+impl Asking {
+    /// One door call sent to its oracle: signed and through the node's door when its destination names a signing
+    /// module, and as the module made it by this program's own client when it names none.
+    fn sent(
+        &mut self,
+        oracle: &Oracle,
+        doors: &[Door],
+        (place, request): (u32, &DoorRequest),
+        at: &SignedAt<'_>,
+    ) -> DoorReply {
+        let declared = destination_named(doors, &request.destination);
+        match declared.and_then(|declared| Some((declared, declared.middleware.as_ref()?))) {
+            Some(signing) => self.signed(oracle, signing, (place, request), at),
+            None => sent_as_made(&self.client, oracle, request),
+        }
+    }
+
+    /// A call to a destination that names a signing module, as a node sends one (`node_task::signed`): the module's own
+    /// call under the run's key and its place, signed by the app's signer of that name with the destination's keys, each
+    /// the oracle's key, at the virtual clock's time and fresh random bytes, then through the node's door, which checks
+    /// the signer and its keys, signs it, walks its hops and scrubs the reply. An app with no signer of that name sends
+    /// it unsigned, and the door refuses it.
+    fn signed(
+        &mut self,
+        oracle: &Oracle,
+        (declared, module): (&Destination, &Name),
+        (place, request): (u32, &DoorRequest),
+        at: &SignedAt<'_>,
+    ) -> DoorReply {
+        let Ok(key) = door_call_key(at.run, place) else {
+            return DoorReply::Failed { status: 0 };
+        };
+        let Some(call) = DoorCall::of_module_call(request, &key) else {
+            return DoorReply::Refused;
+        };
+        let call = match at.modules.signer(module) {
+            Some(signer) => {
+                let mut call = call.signed_by(signer, &declared.keys);
+                if let Some(value) = &oracle.key {
+                    for handle in &declared.keys {
+                        call = call.with_key(unsealed(handle.clone(), value.as_bytes().to_vec()));
+                    }
+                }
+                // With nothing to draw the send's random bytes from, nothing is sent: a failure with no status, as a
+                // node's call that can't go yet is.
+                let Some(random) = self.fresh() else {
+                    return DoorReply::Failed { status: 0 };
+                };
+                call.sent_at(at.now_ms, &random)
+            }
+            None => call,
+        };
+        as_a_module_hears(on_this_thread(call.through(&self.door)))
+    }
+
+    /// The next fresh random bytes, as a node draws them ([`Jitter`]): from a seed this machine drew at the first signed
+    /// call, which nothing journals, and how many draws came before.
+    fn fresh(&mut self) -> Option<Vec<u8>> {
+        if self.draws.is_none() {
+            let asked = ["-c", "32", "/dev/urandom"].map(str::to_owned);
+            let drawn = run_for_bytes("head", &asked).ok().filter(|drawn| drawn.code == Some(0))?;
+            let seed: [u8; 32] = drawn.output.as_slice().try_into().ok()?;
+            self.draws = Some(Jitter::from_seed(seed));
+        }
+        let draws = self.draws.as_ref()?;
+        Some((0..4).flat_map(|_| draws.random().to_be_bytes()).collect())
+    }
+}
+
+/// One door call to a destination that names no signing module, sent to its oracle by this program's own client as the
+/// module made it, and how it ended as the node's door tells a module. The oracle is the request's own endpoint, so any
+/// address may be reached.
+fn sent_as_made(client: &Client, oracle: &Oracle, request: &DoorRequest) -> DoorReply {
+    let url = format!("{}{}", oracle.url, request.path.trim_start_matches('/'));
     let Ok(target) = Target::parse(&url) else {
         return DoorReply::Refused;
     };
-    let headers: Vec<(&str, &str)> = headers
+    let headers: Vec<(&str, &str)> = request
+        .headers
         .iter()
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
@@ -382,7 +491,7 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest)
         method: request.method,
         target: &target,
         headers: &headers,
-        body: body.as_bytes(),
+        body: &request.body,
     };
     let bounds = Bounds {
         reply: REPLY_THROUGH_THE_DOOR,
@@ -396,8 +505,7 @@ fn sent(client: &Client, oracle: &Oracle, doors: &[Door], request: &DoorRequest)
             Outcome::Failed(failed)
         }
     };
-    let heard: DoorHeard = on_this_thread(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
-    heard.as_the_module_reads_it()
+    as_a_module_hears(outcome)
 }
 
 // ---- the policy, as a node's door asks it ----
@@ -767,7 +875,8 @@ impl World {
                     }
                 }
                 Planned::ModuleCall { module, input, paths } => {
-                    let ended = self.run_module(module, input)?;
+                    let run = format!("{}/{}", record_name(&own, &request.record), module.as_str());
+                    let ended = self.run_module(&run, module, input)?;
                     let candidates: Vec<MoveRequest> = Self::candidates(paths, ended.as_ref())
                         .iter()
                         .map(|action| {
@@ -824,8 +933,8 @@ impl World {
     /// contract's inputs gathered from that input, a pure module called with its fuel, and a calling module's run waiting on
     /// each door call. As a node's door asks its actor, the run asks this world: each call goes over a channel with one of
     /// its own for the reply, and the world answers it between polls of the run, from its oracles. None is a run told not
-    /// to go on, which comes to nothing.
-    fn run_module(&mut self, module: &Name, input: &Value) -> Result<Option<ModuleEnded>, WillNotRun> {
+    /// to go on, which comes to nothing. `run` names the run, as its stored key does on a node.
+    fn run_module(&mut self, run: &str, module: &Name, input: &Value) -> Result<Option<ModuleEnded>, WillNotRun> {
         let (asking, asks) = mpsc::channel::<(u32, DoorRequest, mpsc::Sender<DoorReply>)>();
         let door: ModuleDoor = Box::new(move |place, request, _ran| {
             let (replying, reply) = mpsc::channel();
@@ -844,7 +953,12 @@ impl World {
             }
             // The run waits on a door call this world answers now, or it yielded and is polled again.
             while let Ok((place, request, replying)) = asks.try_recv() {
-                let answered = replying.send(self.oracles.reply(place, &request));
+                let at = SignedAt {
+                    modules: &self.modules,
+                    now_ms: self.now_ms,
+                    run,
+                };
+                let answered = replying.send(self.oracles.reply(place, &request, &at));
                 drop(answered);
             }
         };
@@ -999,6 +1113,35 @@ impl World {
     }
 }
 
+/// The app's doors with each destination an oracle names reached at that oracle's url, its scheme, host and port, and its
+/// path the destination's prefix, for the node's door a signed call goes through.
+fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<Door>, WillNotRun> {
+    let mut reached = doors.to_vec();
+    for door in &mut reached {
+        let Door::Destination(declared) = door else {
+            continue;
+        };
+        let (Some(oracle), Reach::Endpoint(endpoint)) = (named.get(&declared.name), &declared.reach) else {
+            continue;
+        };
+        let target = Target::parse(&oracle.url)
+            .map_err(|_| will_not(format!("the oracle {}'s url is no url", declared.name.as_str())))?;
+        let scheme = match target.scheme() {
+            ClientScheme::Http => Scheme::Http,
+            ClientScheme::Https => Scheme::Https,
+        };
+        let path = target.path_and_query().split('?').next().unwrap_or_default();
+        declared.reach = Reach::Endpoint(Endpoint {
+            scheme,
+            host: target.host().into(),
+            port: target.port(),
+            path_prefix: path.into(),
+            streamed: endpoint.streamed,
+        });
+    }
+    Ok(reached)
+}
+
 /// The oracles the request names, each `{"budget": n, "url": "...", "key_file": "..."}` or just its budget, answered by
 /// themselves or, for a replay, by `journal`'s oracle lines in their order. A run with oracles reaches https ones under the
 /// authorities in the request's `authorities` file, or this host's usual bundle.
@@ -1050,7 +1193,17 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
             let trusted = pem
                 .and_then(|pem| Authorities::from_pem(&pem).ok())
                 .unwrap_or_else(Authorities::none);
-            Replies::Asked(Box::new(Client::on_this_host(&trusted, &OutsideConnections::default())))
+            let open = OutsideConnections::default();
+            let doors = at_the_oracles(&app.doors, &named)?;
+            Replies::Asked(Box::new(Asking {
+                client: Client::on_this_host(&trusted, &open),
+                door: EgressDoor::new(
+                    Client::on_this_host(&trusted, &open),
+                    (&doors, &app.module_contracts),
+                    &[],
+                ),
+                draws: None,
+            }))
         }
     };
     Ok(Oracles {

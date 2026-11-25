@@ -8,10 +8,12 @@ is a program outside the node, as admission is (C-15): it runs on no serving nod
 A module call runs as a node runs it, by temper-wasm's own module runner on what admission compiled (the same engine,
 fuel and inputs), and its answer comes to the move its spec names for that outcome, the first whose guard holds.
 
-Nothing leaves but a calling module's door call to a destination the request names in `oracles`: the runner makes that
-call itself, at the oracle's `url` (by default where the app declares the destination) with the key in its `key_file`
-where the app's key handle places it, never a vault's, at most `budget` times, and hears it as a node's door tells a
-module. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
+Nothing leaves but a calling module's door call to a destination the request names in `oracles`, at the oracle's `url`
+(by default where the app declares the destination), at most `budget` times, heard as a node's door tells a module. To a
+destination that names no signing module the runner sends the call itself, as the module made it. To one that names a
+signing module the call goes as a node's does: signed at send time by the app's own signer, handed the key in the
+oracle's `key_file` (never a vault's) as the value of each key the destination lists, at the virtual clock's time, then
+through the node's egress door, whose checks and reply scrub are the node's, so it reaches no private address. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
 `trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
 call, is refused. `checks/44-app-sim-replay` holds this.
 
