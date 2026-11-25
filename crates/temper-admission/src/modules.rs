@@ -35,7 +35,7 @@ use crate::opaque_core::{StandIn, asked_in, stand_ins_text};
 use crate::opaque_std::{Opaque, named_by, proof_text};
 use guest_kits::expanded;
 
-mod guest_kits;
+pub mod guest_kits;
 
 /// What an author's source may not name, whatever else it does: each is a way to have Verus trust what it did not prove,
 /// or to reach past the module's one import. The door's function and the stand-ins of f64's and

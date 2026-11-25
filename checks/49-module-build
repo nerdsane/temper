@@ -21,6 +21,9 @@
 # nothing that could build one. A module that starts from admission's guest kit, its first line naming the kit by its
 # sha256, is admitted through the install checks and its build answers what the kit and its body say, and one naming a
 # kit admission holds none of is refused at the modules' step.
+# A module on the JSON kit and the middleware kit is admitted and answers each published vector: SHA-256's (FIPS 180-4),
+# HMAC-SHA256's (RFC 4231), base64's (RFC 4648), Basic's (RFC 7617), Slack's example and Stripe's scheme, with each
+# webhook signature outside its window or under another secret refused.
 # covers = ["S-MODULE-03"]
 # route = "structure"
 set -euo pipefail

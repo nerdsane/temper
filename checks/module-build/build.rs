@@ -13,6 +13,7 @@ mod compiled;
 
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use compiled::{Compiler, Read};
+use temper_admission::modules::guest_kits::pin_line;
 use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path, trusted_lines};
 use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
@@ -870,10 +871,221 @@ fn a_guest_kit_builds_with_its_module(found: &Found, compiler: &Compiler, broken
     Ok(())
 }
 
+/// A module on the JSON and middleware kits that answers 1 where what a kit function makes of its input is the
+/// expected bytes, and 0 where it is not. Its text is fields joined by `|`: an operation's letter, then each argument
+/// and last the expected bytes, each in hex. For a webhook check the expected bytes are one byte, 1 or 0.
+const ON_THE_MIDDLEWARE_KIT_BODY: &str = r#"
+fn fields(b: &[u8]) -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    let mut one: Vec<u8> = Vec::new();
+    let n = b.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant n == b.len(), i <= n,
+        decreases n - i,
+    {
+        if b[i] == 124 {
+            all.push(one);
+            one = Vec::new();
+        } else {
+            one.push(b[i]);
+        }
+        i = i + 1;
+    }
+    all.push(one);
+    all
+}
+
+fn number(b: &Vec<u8>) -> i64 {
+    match int_of(b.as_slice()) {
+        Some(x) => x,
+        None => 0,
+    }
+}
+
+fn verdict(holds: bool) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.push(if holds { 1 } else { 0 });
+    out
+}
+
+fn made(op: u8, a: &Vec<Vec<u8>>) -> Option<Vec<u8>> {
+    let n = a.len();
+    if op == 115 && n == 1 {
+        Some(to_hex(sha256(a[0].as_slice()).as_slice()))
+    } else if op == 104 && n == 2 {
+        Some(to_hex(hmac_sha256(a[0].as_slice(), a[1].as_slice()).as_slice()))
+    } else if op == 98 && n == 1 {
+        Some(to_base64(a[0].as_slice()))
+    } else if op == 117 && n == 1 {
+        Some(to_base64url(a[0].as_slice()))
+    } else if op == 120 && n == 1 {
+        from_hex(a[0].as_slice())
+    } else if op == 66 && n == 1 {
+        Some(bearer(a[0].as_slice()))
+    } else if op == 112 && n == 2 {
+        Some(prefixed(a[0].as_slice(), a[1].as_slice()))
+    } else if op == 65 && n == 2 {
+        Some(basic(a[0].as_slice(), a[1].as_slice()))
+    } else if op == 102 && n == 3 {
+        match fill_json(&text_bytes(a[0].as_slice()), a[1].as_slice(), a[2].as_slice()) {
+            Some(filled) => Some(copy_bytes(filled.as_bytes())),
+            None => Some(copy_bytes(b"none")),
+        }
+    } else if op == 83 && n == 5 {
+        Some(verdict(stripe_verify(a[0].as_slice(), a[1].as_slice(), a[2].as_slice(), number(&a[3]), number(&a[4]))))
+    } else if op == 75 && n == 6 {
+        Some(verdict(slack_verify(
+            a[0].as_slice(), a[1].as_slice(), a[2].as_slice(), a[3].as_slice(), number(&a[4]), number(&a[5]),
+        )))
+    } else {
+        None
+    }
+}
+
+pub fn call(input: Input) -> Option<Answer> {
+    let parts = fields(input.says.as_bytes());
+    let count = parts.len();
+    if count < 2 || parts[0].len() != 1 {
+        return None;
+    }
+    let op = parts[0][0];
+    let mut args: Vec<Vec<u8>> = Vec::new();
+    let mut k: usize = 1;
+    while count - k > 1
+        invariant count == parts.len(), 1 <= k <= count,
+        decreases count - k,
+    {
+        match from_hex(parts[k].as_slice()) {
+            Some(arg) => args.push(arg),
+            None => return None,
+        }
+        k = k + 1;
+    }
+    let expected = match from_hex(parts[count - 1].as_slice()) {
+        Some(e) => e,
+        None => return None,
+    };
+    match made(op, &args) {
+        Some(got) => Some(if ct_eq(got.as_slice(), expected.as_slice()) { 1 } else { 0 }),
+        None => None,
+    }
+}
+"#;
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// What the module is given for one vector: the operation's letter, each argument and the expected bytes, in hex.
+fn vector(op: char, args: &[&[u8]], expected: &[u8]) -> String {
+    let mut fields = vec![op.to_string()];
+    fields.extend(args.iter().map(|arg| hex_of(arg)));
+    fields.push(hex_of(expected));
+    fields.join("|")
+}
+
+const SLACK_BODY: &[u8] = b"token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c";
+const STRIPE_BODY: &[u8] = br#"{"id":"evt_test","object":"event"}"#;
+const STRIPE_V1: &str = "691252e266ce41cb94d709c84e9580d4172b117a510bbc81723f657d2cd5d215";
+
+/// Each vector, named for the line a wrong answer prints: SHA-256's from FIPS 180-4's examples, HMAC-SHA256's from
+/// RFC 4231 (case 5's is truncated there and is left out), base64's from RFC 4648 section 10, Basic's from RFC 7617,
+/// Slack's from its published example, and Stripe's from its scheme (`t.body` under the endpoint secret).
+fn middleware_vectors() -> Vec<(String, String)> {
+    let long_key = [0xaa_u8; 131];
+    let stripe = |header: String, now: &str| {
+        vector('S', &[header.as_bytes(), STRIPE_BODY, b"whsec_test_secret", now.as_bytes(), b"300"], &[1])
+    };
+    let mut all = vec![
+        ("SHA-256 of \"abc\" (FIPS 180-4)", vector('s', &[b"abc"], b"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")),
+        ("SHA-256 of nothing (FIPS 180-4)", vector('s', &[b""], b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")),
+        ("SHA-256 of the 448-bit message (FIPS 180-4)", vector('s', &[b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"], b"248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")),
+        ("SHA-256 of the 896-bit message (FIPS 180-4)", vector('s', &[b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"], b"cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1")),
+        ("HMAC-SHA256 RFC 4231 case 1", vector('h', &[&[0x0b; 20], b"Hi There"], b"b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")),
+        ("HMAC-SHA256 RFC 4231 case 2", vector('h', &[b"Jefe", b"what do ya want for nothing?"], b"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")),
+        ("HMAC-SHA256 RFC 4231 case 3", vector('h', &[&[0xaa; 20], &[0xdd; 50]], b"773ea91e36800e46854db8ebd09181a72959098b3ef8c122d9635514ced565fe")),
+        ("HMAC-SHA256 RFC 4231 case 4", vector('h', &[&(1..=25).collect::<Vec<u8>>(), &[0xcd; 50]], b"82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b")),
+        ("HMAC-SHA256 RFC 4231 case 6", vector('h', &[&long_key, b"Test Using Larger Than Block-Size Key - Hash Key First"], b"60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")),
+        ("HMAC-SHA256 RFC 4231 case 7", vector('h', &[&long_key, b"This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm."], b"9b09ffa71b942fcb27635fbcd5b0e944bfdc63644f0713938a7f51535c3a35e2")),
+        ("base64 of \"\" (RFC 4648)", vector('b', &[b""], b"")),
+        ("base64 of \"f\" (RFC 4648)", vector('b', &[b"f"], b"Zg==")),
+        ("base64 of \"fo\" (RFC 4648)", vector('b', &[b"fo"], b"Zm8=")),
+        ("base64 of \"foobar\" (RFC 4648)", vector('b', &[b"foobar"], b"Zm9vYmFy")),
+        ("base64url of fb ff 66 6f, unpadded", vector('u', &[&[0xfb, 0xff, 0x66, 0x6f]], b"-_9mbw")),
+        ("hex read back, either case", vector('x', &[b"00ff7Aa9"], &[0x00, 0xff, 0x7a, 0xa9])),
+        ("Bearer header value", vector('B', &[b"sk-test"], b"Bearer sk-test")),
+        ("prefixed header value", vector('p', &[b"Token ", b"abc"], b"Token abc")),
+        ("Basic of Aladdin:open sesame (RFC 7617)", vector('A', &[b"Aladdin", b"open sesame"], b"Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==")),
+        ("a secret filled at env.CODEX_API_KEY", vector('f', &[br#"{"cmd":"run","env":{"A":"1"}}"#, b"env.CODEX_API_KEY", b"sk-\"q\""], br#"{"cmd":"run","env":{"A":"1","CODEX_API_KEY":"sk-\"q\""}}"#)),
+        ("a secret filled where no object was", vector('f', &[b"", b"env.KEY", b"v"], br#"{"env":{"KEY":"v"}}"#)),
+        ("a fill into a body that is no object", vector('f', &[b"[1]", b"env.KEY", b"v"], b"none")),
+        ("Slack's published example", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a5", b"1531420700", b"300"], &[1])),
+        ("Slack's example 301 s after its timestamp, outside its window", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a5", b"1531420919", b"300"], &[0])),
+        ("Slack's example under another secret", vector('K', &[b"1531420618", b"v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503", SLACK_BODY, b"8f742231b10e8888abcd99yyyzzz85a6", b"1531420700", b"300"], &[0])),
+    ]
+    .into_iter()
+    .map(|(label, says)| (label.to_string(), says))
+    .collect::<Vec<_>>();
+    all.push(("Stripe's signature within its window".to_string(), stripe(format!("t=1492774577,v1={STRIPE_V1}"), "1492774587")));
+    all.push(("Stripe's signature as the second v1".to_string(), stripe(format!("t=1492774577,v1={},v1={STRIPE_V1}", "0".repeat(64)), "1492774587")));
+    let refused = |says: String| says.rsplit_once('|').map(|(head, _)| format!("{head}|00")).unwrap_or(says);
+    all.push(("Stripe's signature 301 s after its t, outside its window".to_string(), refused(stripe(format!("t=1492774577,v1={STRIPE_V1}"), "1492774878"))));
+    all.push(("Stripe's signature 301 s before its t, outside its window".to_string(), refused(stripe(format!("t=1492774577,v1={STRIPE_V1}"), "1492774276"))));
+    all.push(("Stripe's header with another t".to_string(), refused(stripe(format!("t=1492774578,v1={STRIPE_V1}"), "1492774587"))));
+    all
+}
+
+/// A bundle whose module starts from the JSON kit and the middleware kit is admitted through the install checks, and
+/// its build answers each vector as the kits' functions should: SHA-256, HMAC-SHA256, hex and base64, the header
+/// values, a secret filled at a JSON path, and Stripe's and Slack's webhook signatures, each out of its window refused.
+fn the_middleware_kit_answers_its_vectors(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let (Some(json), Some(middleware)) = (pin_line("json-calendar-v1"), pin_line("middleware-v1")) else {
+        broken.push("admission holds no guest kit named middleware-v1 after json-calendar-v1".to_string());
+        return Ok(());
+    };
+    let source = format!("{json}{middleware}{ON_THE_MIDDLEWARE_KIT_BODY}");
+    let files = app_files("true", "", "", "", &source);
+    let mut builder = found.builder("middleware-kit");
+    let mut reviewer = PassesAll;
+    let steps = ModuleSteps {
+        tools: &mut builder,
+        reviewer: Some(&mut reviewer),
+        stored: &[],
+    };
+    let verdict = verdict_with_modules(&bundle_of_files(&files), Vec::new(), steps);
+    if !verdict.is_admitting() {
+        broken.push(format!("a module on the middleware kit should be admitted, and it says {:?}", verdict.refused_at));
+        return Ok(());
+    }
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let app = load(&files, &ceilings)
+        .map_err(|why| format!("the middleware kit's app did not load: {why:?}"))?
+        .ir;
+    let contract = app.module_contracts.first().ok_or("the middleware kit's app has no module")?.clone();
+    let compiled = compiler.compile(&built_bytes("middleware-kit", found, &contract)?);
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module on the middleware kit did not load: {why:?}"))?;
+    for (label, says) in middleware_vectors() {
+        let given: BTreeMap<Name, Given<'_>> = [(name("says"), Given::Built(Value::Text(says.into())))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(Some(answer)) if *answer == int(1)) {
+            broken.push(format!("middleware kit: {label}: came to {ended:?}, not its vector"));
+        }
+    }
+    Ok(())
+}
+
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
     a_guest_kit_builds_with_its_module(found, compiler, broken)?;
+    the_middleware_kit_answers_its_vectors(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;
     of_alloc_too(found, compiler, broken)?;
