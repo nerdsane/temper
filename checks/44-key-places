@@ -200,6 +200,9 @@ fn key(called: &str, place: KeyPlace) -> Door {
     })
 }
 
+/// How many names the deep key's field has: far more frames than a serving thread's stack holds, were each one a call.
+const DEEP: usize = 200_000;
+
 fn doors() -> Vec<Door> {
     let api = || name("api");
     vec![
@@ -232,6 +235,20 @@ fn doors() -> Vec<Door> {
             KeyPlace::JsonFieldOf {
                 destination: api(),
                 field: "env.TOKEN".into(),
+            },
+        ),
+        key(
+            "in_env_whole",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: "env".into(),
+            },
+        ),
+        key(
+            "deep",
+            KeyPlace::JsonFieldOf {
+                destination: api(),
+                field: format!("{}a", "a.".repeat(DEEP - 1)).into(),
             },
         ),
         key(
@@ -391,6 +408,37 @@ fn main() -> ExitCode {
     let (outcome, heard) = call("in_env", VALUE, "{\"env\":\"text\"}", &[], &[]);
     holds(refused_for(&outcome, RefusedFor::Header), "a nested JSON field under no object was not refused");
     holds(heard.is_empty(), "a nested JSON field under no object was sent");
+    // The field's value is replaced where it was, so the far side reads one, the key.
+    let (_, heard) = call("in_env", "plain", "{\"env\":{\"A\":\"1\",\"TOKEN\":\"x\"}}", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"env\":{\"A\":\"1\",\"TOKEN\":\"plain\"}}")),
+        "a key in a nested JSON field the body already names is not its one value",
+    );
+    let (_, heard) = call("in_json", "plain", "{\"secret\":\"x\",\"a\":1}", &[], &[]);
+    holds(
+        heard.first().is_some_and(|one| one.ends_with("{\"secret\":\"plain\",\"a\":1}")),
+        "a key in a JSON field the body already names is not its one value",
+    );
+    // A name written with an escape can't be compared, so it sends nothing rather than a second member of that name.
+    let (outcome, heard) = call("in_env", VALUE, "{\"\\u0065nv\":{}}", &[], &[]);
+    holds(refused_for(&outcome, RefusedFor::Header), "a JSON body naming a member with an escape was not refused");
+    holds(heard.is_empty(), "a JSON body naming a member with an escape was sent");
+    // A field one inside another is one place, in either order.
+    for keys in [[("in_env_whole", VALUE), ("in_env", VALUE)], [("in_env", VALUE), ("in_env_whole", VALUE)]] {
+        let (outcome, heard) = call_with(&keys, "{}", &[], &[]);
+        holds(
+            refused_for(&outcome, RefusedFor::KeysSharePlace),
+            "two keys whose JSON fields are one inside the other were not refused as one place",
+        );
+        holds(heard.is_empty(), "two keys whose JSON fields are one inside the other were sent");
+    }
+    // A field of any depth is placed: the door walks and writes it without a call per name.
+    let (outcome, heard) = call("deep", "plain", "{}", &[], &[]);
+    holds(answered(&outcome), "a key in a JSON field of 200,000 names was not answered");
+    holds(
+        heard.first().is_some_and(|one| one.ends_with(&format!("\"plain\"{}", "}".repeat(DEEP)))),
+        "a key in a JSON field of 200,000 names is not that deep",
+    );
 
     let (outcome, heard) = call("in_form", VALUE, "a=1", &[], &[]);
     holds(answered(&outcome), "a key in a form body was not answered");
