@@ -558,10 +558,10 @@ fn feeds_within<'a, T: Clone>(
 /// next pass, which lists every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after
 /// the wait of up to 10 s for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's
 /// slowest ask, so an actor whose holder has come back, with no more than a batch due before it and the index taking
-/// feeds, is fed within 150 s of its own wait's end, the feeds of the batch then under way and its own, and the scan's
-/// feeds and asks of which actors are behind that take the pass's turn at the index between them, a page's ask each (a
-/// run of pages with none behind takes the turn page after page, so each such page adds an ask of up to 65 s); each
-/// further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass
+/// feeds, is fed within 150 s of its own wait's end, the feeds of the batch then under way and its own, and between its
+/// feeds at most one turn of the scan's, a feed or a page's ask of which actors are behind (up to 65 s), since a turn
+/// ending with a feed waiting is handed to it ([`Pass::ends_its_turn`]); each further batch due before it adds 75 s and
+/// its feeds. Before, its rows waited for the next pass
 /// (lists_match_single_reads seed 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their
 /// holders, and their rows stayed stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after
 /// this one's own batches end.
@@ -574,10 +574,13 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
     let control = format!("{prefix}{CONTROL_ACTOR}");
     let page = usize::try_from(INDEX_PASS_PAGE.value().0).unwrap_or(usize::MAX);
     let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+    // An index's passes are its app's, and what they share is kept under that app's scope. A name the door reads as no
+    // app's never passes, and is not begun again either, as the board serves it.
+    let Some(app) = seam.app_of(&index) else {
+        return core::future::pending().await;
+    };
     seam.after(INDEX_PASS_AFTER_START.value()).await;
     let (named, mut round) = (named_app(&prefix), 0_u64);
-    // An index's passes are its app's, and what they share is kept under that app's scope.
-    let Some(app) = seam.app_of(&index) else { return };
     loop {
         // The index names an actor as its own machine does, by what follows its app's prefix.
         let Some(listing) = seam.files_for_the_index(&prefix).await else {
@@ -677,7 +680,8 @@ struct Pass<'a, S> {
 
 impl<S: NodeSeam> Pass<'_, S> {
     /// What its batches and its asks again share, under its app's scope, for this to read or change. A lock some other
-    /// thread's panic poisoned keeps what it held.
+    /// thread's panic poisoned keeps what it held; a panic in `change` itself ends the pass's one future, and with it
+    /// the pass, so what it took out is never asked for again.
     fn asks<R>(&self, change: impl FnOnce(&mut Asks) -> R) -> R {
         let mut kept = self.asks.lock().unwrap_or_else(PoisonError::into_inner);
         let mut asks = kept.remove(self.app).unwrap_or_default();
