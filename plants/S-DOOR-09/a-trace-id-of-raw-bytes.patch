@@ -31,4 +31,4 @@ index b67f1a5fbb..9ecfe48abc 100644
 +    }
  }
  
- impl PartId {
+ impl SpanId {

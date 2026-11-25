@@ -16,7 +16,7 @@ use crate::limits::{DepthLeft, RECURSION};
 use crate::values::{Name, OpaqueId};
 
 /// What a field of a view shows. The list is closed, and none of it holds text or bytes from a run: a
-/// new form is a new variant here that holds a `&Name`, a `&OpaqueId`, a `u64`, a `bool`, a `TraceId` or a `PartId`,
+/// new form is a new variant here that holds a `&Name`, a `&OpaqueId`, a `u64`, a `bool`, a `TraceId` or a `SpanId`,
 /// and the check refuses any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shown<'a> {
@@ -29,7 +29,7 @@ pub enum Shown<'a> {
     Number(u64),
     Flag(bool),
     Trace(TraceId),
-    Part(PartId),
+    SpanId(SpanId),
 }
 
 /// A trace's id: the 16 bytes W3C Trace Context gives one, as one number. Its number is private, so one is made only
@@ -38,15 +38,15 @@ pub enum Shown<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TraceId(u128);
 
-/// The id of one part of a trace, which OTLP calls a span: 8 bytes, made as a trace's id is.
+/// The id of one span of a trace, as OTLP names it: 8 bytes, made as a trace's id is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PartId(u64);
+pub struct SpanId(u64);
 
 impl TraceId {
     /// The trace and the caller's span a W3C traceparent names, `00-<32 hex>-<16 hex>-<2 hex>` in lower-case hex, if
     /// this is one whose ids are not all zeros, as Trace Context says a receiver reads it.
     #[must_use]
-    pub fn of_traceparent(traceparent: &[u8]) -> Option<(Self, PartId)> {
+    pub fn of_traceparent(traceparent: &[u8]) -> Option<(Self, SpanId)> {
         let text = core::str::from_utf8(traceparent).ok()?;
         let mut parts = text.split('-');
         let (version, trace, part, flags) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -60,7 +60,7 @@ impl TraceId {
         }
         let trace = u128::from_str_radix(digits(trace, size_of::<u128>())?, 16).ok()?;
         let part = u64::from_str_radix(digits(part, size_of::<u64>())?, 16).ok()?;
-        (trace != 0 && part != 0).then_some((Self(trace), PartId(part)))
+        (trace != 0 && part != 0).then_some((Self(trace), SpanId(part)))
     }
 
     /// The first bytes of these bytes' hash, for work no traceparent came with: what they name, never what they are.
@@ -75,7 +75,7 @@ impl TraceId {
     }
 }
 
-impl PartId {
+impl SpanId {
     /// The last bytes of these bytes' hash.
     #[must_use]
     pub fn drawn(of: &[u8]) -> Self {
@@ -90,7 +90,7 @@ impl fmt::Display for TraceId {
     }
 }
 
-impl fmt::Display for PartId {
+impl fmt::Display for SpanId {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "{:016x}", self.0)
     }
@@ -137,8 +137,8 @@ impl View<'_> {
                     put_word("trace", &mut out);
                     out.extend_from_slice(&id.to_be_bytes());
                 }
-                Shown::Part(PartId(id)) => {
-                    put_word("part", &mut out);
+                Shown::SpanId(SpanId(id)) => {
+                    put_word("span", &mut out);
                     out.extend_from_slice(&id.to_be_bytes());
                 }
             }
@@ -166,7 +166,7 @@ impl fmt::Display for View<'_> {
                 Shown::Number(number) => write!(out, " {label}={number}")?,
                 Shown::Flag(flag) => write!(out, " {label}={flag}")?,
                 Shown::Trace(id) => write!(out, " {label}={id}")?,
-                Shown::Part(id) => write!(out, " {label}={id}")?,
+                Shown::SpanId(id) => write!(out, " {label}={id}")?,
             }
         }
         Ok(())

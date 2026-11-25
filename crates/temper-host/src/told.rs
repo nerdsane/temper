@@ -8,7 +8,7 @@
 //! is, so a commit told twice is the same. It starts at the move's now and ends when the confirmation was heard.
 
 use temper_ir::values::OpaqueId;
-use temper_ir::views::{PartId, Shown, TraceId, View};
+use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::moved::MoveTold;
 
 use crate::node_task::named_app;
@@ -37,9 +37,9 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
         let end = now_ms.saturating_mul(1_000_000).max(start);
         let mut fields = vec![
             ("trace_id", Shown::Trace(trace)),
-            ("span_id", Shown::Part(PartId::drawn(&named))),
+            ("span_id", Shown::SpanId(SpanId::drawn(&named))),
         ];
-        fields.extend(parent.map(|parent| ("parent_span_id", Shown::Part(parent))));
+        fields.extend(parent.map(|parent| ("parent_span_id", Shown::SpanId(parent))));
         fields.extend([
             ("start_unix_nano", Shown::Number(start)),
             ("end_unix_nano", Shown::Number(end)),

@@ -48,8 +48,8 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
         for (label, shown) in view.fields {
             let own = match (*label, shown) {
                 ("trace_id", Shown::Trace(id)) => Some(("traceId", id.to_string())),
-                ("span_id", Shown::Part(id)) => Some(("spanId", id.to_string())),
-                ("parent_span_id", Shown::Part(id)) => Some(("parentSpanId", id.to_string())),
+                ("span_id", Shown::SpanId(id)) => Some(("spanId", id.to_string())),
+                ("parent_span_id", Shown::SpanId(id)) => Some(("parentSpanId", id.to_string())),
                 ("start_unix_nano", Shown::Number(at)) => Some(("startTimeUnixNano", at.to_string())),
                 ("end_unix_nano", Shown::Number(at)) => Some(("endTimeUnixNano", at.to_string())),
                 _ => None,
@@ -86,7 +86,7 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
                 Shown::Trace(id) => {
                     let _written = write!(attributes, "\"stringValue\":\"{id}\"");
                 }
-                Shown::Part(id) => {
+                Shown::SpanId(id) => {
                     let _written = write!(attributes, "\"stringValue\":\"{id}\"");
                 }
             }
