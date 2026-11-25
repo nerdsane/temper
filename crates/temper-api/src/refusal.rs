@@ -152,30 +152,30 @@ pub fn of_platform(reason: &PlatformRefusal) -> ApiAnswer {
 }
 
 fn code_of_move(reason: &RefusedFor) -> (Status, &'static str, Option<&str>) {
-    match reason {
-        RefusedFor::UndeclaredAction => (Status::NotFound, "undeclared_action", None),
-        RefusedFor::InvalidId => (Status::Malformed, "invalid_id", None),
-        RefusedFor::BadInput { why } => (Status::Malformed, "bad_input", Some(why)),
-        RefusedFor::RecordExists => (Status::Conflict, "record_exists", None),
-        RefusedFor::NoSuchRecord => (Status::NotFound, "no_such_record", None),
-        RefusedFor::WrongStatus => (Status::Conflict, "wrong_status", None),
-        RefusedFor::Guard { sentence } => (Status::Refused, "guard", Some(&sentence.0)),
-        RefusedFor::NoSuchChild { record } => (Status::NotFound, "no_such_child", Some(record.as_str())),
-        RefusedFor::ChildExists { record } => (Status::Conflict, "child_exists", Some(record.as_str())),
-        RefusedFor::ChildOfAnother { record } => (Status::Conflict, "child_of_another", Some(record.as_str())),
-        RefusedFor::RuleBroken { sentence, .. } => (Status::Refused, "rule_broken", Some(&sentence.0)),
-        RefusedFor::RuleUnreadable { rule, .. } => (Status::Refused, "rule_unreadable", Some(rule.as_str())),
-        RefusedFor::EffectCannotApply { effect } => (Status::Refused, "effect", Some(effect.as_str())),
-        RefusedFor::CouldNotRun { .. } => (Status::Refused, "could_not_run", None),
-        RefusedFor::NoKey => (Status::Malformed, "no_idempotency_key", None),
-        RefusedFor::KeyConflict => (Status::Conflict, "key_conflict", None),
-        RefusedFor::RecordMoved => (Status::MovedPast, "record_moved", None),
-        RefusedFor::PolicyRefused => (Status::NotAllowed, NOT_ALLOWED, None),
-        RefusedFor::EngineError { .. } => (Status::Unavailable, "unavailable", None),
-        RefusedFor::NeedsClaims { .. } => (Status::Unavailable, "unavailable", None),
-        RefusedFor::DispatchTransient => (Status::Unavailable, "DispatchTransient", None),
-        RefusedFor::KeyHeld { .. } => (Status::Conflict, "key_held", None),
-    }
+    let (status, why) = match reason {
+        RefusedFor::UndeclaredAction | RefusedFor::NoSuchRecord => (Status::NotFound, None),
+        RefusedFor::InvalidId | RefusedFor::NoKey => (Status::Malformed, None),
+        RefusedFor::BadInput { why } => (Status::Malformed, Some(why.as_str())),
+        RefusedFor::RecordExists | RefusedFor::WrongStatus | RefusedFor::KeyConflict | RefusedFor::KeyHeld { .. } => {
+            (Status::Conflict, None)
+        }
+        RefusedFor::Guard { sentence } | RefusedFor::RuleBroken { sentence, .. } => {
+            (Status::Refused, Some(sentence.0.as_str()))
+        }
+        RefusedFor::NoSuchChild { record } => (Status::NotFound, Some(record.as_str())),
+        RefusedFor::ChildExists { record } | RefusedFor::ChildOfAnother { record } => {
+            (Status::Conflict, Some(record.as_str()))
+        }
+        RefusedFor::RuleUnreadable { rule, .. } => (Status::Refused, Some(rule.as_str())),
+        RefusedFor::EffectCannotApply { effect } => (Status::Refused, Some(effect.as_str())),
+        RefusedFor::CouldNotRun { .. } => (Status::Refused, None),
+        RefusedFor::RecordMoved => (Status::MovedPast, None),
+        RefusedFor::PolicyRefused => (Status::NotAllowed, None),
+        RefusedFor::EngineError { .. } | RefusedFor::NeedsClaims { .. } | RefusedFor::DispatchTransient => {
+            (Status::Unavailable, None)
+        }
+    };
+    (status, reason.code(), why)
 }
 
 const NOT_ALLOWED: &str = "not_allowed";

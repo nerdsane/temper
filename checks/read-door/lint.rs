@@ -55,6 +55,10 @@ const READ_THE_FOLD: [(&str, &[&str]); 2] = [
             // What the policy is asked about.
             "policy::for_move",
             "policy::for_move::{closure#0}",
+            // The status a move's record stood in before it, as its telemetry tells it (S-DOOR-09, Rita's approval of
+            // typed non-secret telemetry, 24 November 2026): only the status's variant, a name the app declares, is
+            // kept, never a field's value, and it goes to the operator's collector, not to a caller.
+            "moved::of",
         ],
     ),
     ("ActorRecords::ids_of::", &["commit::others_of_type"]),

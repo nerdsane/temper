@@ -3,10 +3,10 @@ line: crates/temper-kernel/src/platform.rs: written takes `String`, and a caller
 why: S-DOOR-09: a fact takes a raw `String` on its way into a commit, as `written` did before: what a caller sends is no longer read by a type first.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 52fd17eab..d58486255 100644
+index f75e157a41..4a57704334 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -3151,7 +3151,7 @@ pub(crate) fn append_fact_move(
+@@ -4115,7 +4115,7 @@ pub(crate) fn append_fact_move(
  ) -> Result<(), MachineError> {
      let cause = CommitCause::Move(cause);
      let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
@@ -15,11 +15,31 @@ index 52fd17eab..d58486255 100644
      MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
      Ok(())
  }
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index 61c880f753..9597d31b2a 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -944,13 +944,13 @@ fn stored_at_entry(actor: &str, at: StoredAt) -> Result<WrittenRecord, MachineEr
+         actor: OpaqueId::parse(actor)?,
+         epoch: at.epoch,
+         txid: at.txid,
+-    })?)
++    }, String::new())?)
+ }
+ 
+ /// The fact each commit of an index names its latest checkpoint by: the position of a commit that holds every copy and
+ /// every actor's files' place, as the index stood there.
+ fn checkpoint_entry(at: u64) -> Result<WrittenRecord, MachineError> {
+-    Ok(written_fact(&Fact::IndexCheckpoint { at })?)
++    Ok(written_fact(&Fact::IndexCheckpoint { at }, String::new())?)
+ }
+ 
+ /// What a kernel record of an index's commit says, if it is one of its own and not a copy.
 diff --git a/crates/temper-kernel/src/platform.rs b/crates/temper-kernel/src/platform.rs
-index ddedcb9a0..0c470ffe9 100644
+index d906ad00a1..ef6d6e98a6 100644
 --- a/crates/temper-kernel/src/platform.rs
 +++ b/crates/temper-kernel/src/platform.rs
-@@ -519,7 +519,7 @@ fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Va
+@@ -593,7 +593,7 @@ fn listed_record<const N: usize>(shown: [(&str, Option<Value>); N]) -> Result<Va
  }
  
  /// One fact as a commit writes it, every part of it through its type (S-DOOR-09).
@@ -28,7 +48,7 @@ index ddedcb9a0..0c470ffe9 100644
      let (record, id, fields) = fact.parts()?;
      Ok(WrittenRecord { record, id, fields })
  }
-@@ -1425,7 +1425,7 @@ impl Asked<'_> {
+@@ -1607,7 +1607,7 @@ impl Asked<'_> {
          let decided = self.decide_by_table()?;
          if let Decided::Moved { writes, .. } = &decided {
              for one in writes {

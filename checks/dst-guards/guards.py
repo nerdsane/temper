@@ -210,6 +210,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-run-tokens, focus-temper-v2, Forum a Forum post; Rita,
                                                 # standing in for Sesh, hub chat, 25 November 01:28 ET).
                                                 ("scenarios/keys/mod.rs", "keys_follow_the_binding"),
+                                                # Each committed move told once as a typed view (S-DOOR-09, task
+                                                # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
+                                                ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
