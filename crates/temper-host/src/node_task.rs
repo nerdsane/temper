@@ -548,20 +548,23 @@ fn feeds_within<'a, T: Clone>(
 /// the app's actors as the store names their files, each with its newest file; asks the index, a page at a time, which
 /// of them it has not caught up with since their newest file; asks those, a batch at a time and each beside the others,
 /// for their records as they stand; and feeds each batch's answers with where their files stood, in feeds that fit in
-/// an ask ([`feeds_within`]), so the index asks again only an actor that has a newer file. What a pass has fed stays fed
-/// when its node ends. An actor whose ask failed, or whose rows were in a feed that did not get through, is asked again
-/// on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an actor by
-/// its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the index's
-/// wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on beside the
-/// pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest due first, each begun as the last ends once the
-/// soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the next pass, which lists
-/// every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after the wait of up to 10 s
-/// for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's slowest ask, so an actor
-/// whose holder has come back, with no more than a batch due before it and the index taking feeds, is fed within 150 s
-/// of its own wait's end, the feeds of the batch then under way and its own, and the scan's feeds that take the pass's
-/// turn at the index between them; each further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass (lists_match_single_reads seed
-/// 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their holders, and their rows stayed
-/// stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after this one's own batches end.
+/// an ask ([`feeds_within`]), so the index asks again only an actor that has a newer file. What a pass has fed stays
+/// fed when its node ends. An actor whose ask failed, or whose rows were in a feed that did not get through, is asked
+/// again on the index's rule for its asks (`ask_again_after`, the feed's too), each cause on its own as the feed's: an
+/// actor by its own failures, and the index by its refusals. The pass asks the index one feed at a time, each once the
+/// index's wait has ended ([`Pass::fed`]), so the index is asked at most one feed for each wait. Its asks again go on
+/// beside the pass's batches, a batch (`INDEX_FEED_ACTORS`) at a time, the soonest by its own wait first, each begun as
+/// the last ends once the soonest actor's own wait and the index's have ended ([`Pass::beside`]), and none once the
+/// next pass, which lists every actor afresh, is due. Each rows ask ends within 75 s, `Node::ask`'s bound of 65 s after
+/// the wait of up to 10 s for the app's current grants (`GRANTS_ASK_AGAIN`), and a batch's feed waits for the batch's
+/// slowest ask, so an actor whose holder has come back, with no more than a batch due before it and the index taking
+/// feeds, is fed within 150 s of its own wait's end, the feeds of the batch then under way and its own, and the scan's
+/// feeds and asks of which actors are behind that take the pass's turn at the index between them, a page's ask each (a
+/// run of pages with none behind takes the turn page after page, so each such page adds an ask of up to 65 s); each
+/// further batch due before it adds 75 s and its feeds. Before, its rows waited for the next pass
+/// (lists_match_single_reads seed 76, 24 November: three lapsed waits' asks failed as the quiet phase restarted their
+/// holders, and their rows stayed stale for the 300 s to the next pass). The next pass is due `INDEX_PASS_EVERY` after
+/// this one's own batches end.
 ///
 /// Each round that listed any actor is told as a view (S-OBSERVE-01, DST-FINDINGS 258): how many it listed, how many of
 /// those the index was behind on and were asked for their rows, how many feeds it sent and got through, and how many
@@ -599,8 +602,11 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                 let Ok(body) = behind_ask(listed) else {
                     continue;
                 };
+                pass.takes_its_turn().await;
                 pass.index_waits().await;
-                let Some(behind) = seam.ask(&index, body).await.ok().and_then(|reply| behind_of(&reply)) else {
+                let asked = seam.ask(&index, body).await;
+                pass.ends_its_turn();
+                let Some(behind) = asked.ok().and_then(|reply| behind_of(&reply)) else {
                     continue;
                 };
                 let behind: BTreeSet<String> = behind.into_iter().collect();
@@ -646,7 +652,8 @@ type AskAgain = BTreeMap<String, (StoredAt, Option<Milliseconds>, u64)>;
 
 /// What a pass's batches and its asks again share: what it asks again; the index's own wait since the last feed it did
 /// not take, and when that ends, while no feed has got through since; when the next pass is due, once its own batches
-/// have ended; and whether a feed of the pass is being asked of the index now, with what waits for its turn.
+/// have ended; and whether a feed of the pass, or its ask of which actors are behind, is being asked of the index now,
+/// with what waits for its turn.
 #[derive(Default)]
 struct Asks {
     again: AskAgain,
@@ -695,6 +702,34 @@ impl<S: NodeSeam> Pass<'_, S> {
         self.seam.tell(&View { what, fields: &fields });
     }
 
+    /// Takes the pass's one turn at its index: a feed, or an ask of which actors are behind, asked while no other of the
+    /// pass's is. Only a feed in its turn changes the index's wait, so the wait read after taking the turn holds until the
+    /// turn ends ([`Self::ends_its_turn`]).
+    async fn takes_its_turn(&self) {
+        core::future::poll_fn(|cx| {
+            let mut asks = self.asks();
+            if asks.feeding {
+                asks.waits_its_turn = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            asks.feeding = true;
+            Poll::Ready(())
+        })
+        .await;
+    }
+
+    /// Ends the pass's turn at its index, and wakes what waits for it.
+    fn ends_its_turn(&self) {
+        let turn = {
+            let mut asks = self.asks();
+            asks.feeding = false;
+            asks.waits_its_turn.take()
+        };
+        if let Some(turn) = turn {
+            turn.wake();
+        }
+    }
+
     /// Waits until the index's own wait ends, if one is under way.
     async fn index_waits(&self) {
         let (now, ends) = (self.seam.mono_ms(), self.asks().index_ends());
@@ -718,27 +753,15 @@ impl<S: NodeSeam> Pass<'_, S> {
             pass_feed_of(&answers)
         };
         for (body, part) in feeds_within(&answers, &feed, &mut ended) {
-            core::future::poll_fn(|cx| {
-                let mut asks = self.asks();
-                if asks.feeding {
-                    asks.waits_its_turn = Some(cx.waker().clone());
-                    return Poll::Pending;
-                }
-                asks.feeding = true;
-                Poll::Ready(())
-            })
-            .await;
+            self.takes_its_turn().await;
             self.index_waits().await;
             let through = self.seam.ask(self.index, body).await.is_ok();
-            let (now, mut asks) = (self.seam.mono_ms(), self.asks());
-            let wait = (!through).then(|| ask_again_after(asks.index_waited.map(|(wait, _)| wait)));
-            asks.index_waited = wait.map(|wait| (wait, now.saturating_add(wait.0)));
-            asks.feeding = false;
-            let turn = asks.waits_its_turn.take();
-            drop(asks);
-            if let Some(turn) = turn {
-                turn.wake();
+            {
+                let (now, mut asks) = (self.seam.mono_ms(), self.asks());
+                let wait = (!through).then(|| ask_again_after(asks.index_waited.map(|(wait, _)| wait)));
+                asks.index_waited = wait.map(|wait| (wait, now.saturating_add(wait.0)));
             }
+            self.ends_its_turn();
             ended.sent = ended.sent.saturating_add(1);
             ended.through = ended.through.saturating_add(u64::from(through));
             if !through {
@@ -818,9 +841,10 @@ impl<S: NodeSeam> Pass<'_, S> {
         .await;
     }
 
-    /// One batch of asks again: the actors whose own wait and the index's have ended by `now`, the soonest due first, up
-    /// to a batch of them (`INDEX_FEED_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told
-    /// as a view (S-OBSERVE-01): how many it asked again, how many feeds it sent and got through, how many actors' rows
+    /// One batch of asks again: the actors whose own wait and the index's have ended by `now`, the one whose own wait
+    /// ended soonest first, so an actor due before the index's wait ended is never held behind those due after it, up to a
+    /// batch of them (`INDEX_FEED_ACTORS`), asked and fed as the pass's own batches are ([`Self::fed`]). It is told as a
+    /// view (S-OBSERVE-01): how many it asked again, how many feeds it sent and got through, how many actors' rows
     /// no feed could carry, and how many are left to ask again, none of them under way, so a round that fed nothing and
     /// caught up on its asks again says so.
     async fn again(&self, now: u64) {
@@ -830,8 +854,8 @@ impl<S: NodeSeam> Pass<'_, S> {
             let index_ends = asks.index_ends();
             asks.again
                 .iter()
-                .map(|(actor, (at, _, due))| ((*due).max(index_ends), actor.clone(), *at))
-                .filter(|(due, _, _)| *due <= now)
+                .filter(|(_, (_, _, due))| (*due).max(index_ends) <= now)
+                .map(|(actor, (at, _, due))| (*due, actor.clone(), *at))
                 .collect()
         };
         due.sort_unstable();

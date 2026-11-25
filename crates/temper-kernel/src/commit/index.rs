@@ -315,16 +315,23 @@ pub enum Filter {
         field: String,
         among: Vec<Literal>,
     },
-    /// `contains(field, 'text')`, ignoring case: a declared text field holds this text.
-    Contains {
-        field: String,
+    /// `contains(field, 'text')` and `startswith(field, 'text')`, each ignoring case, and each over a list of fields
+    /// too, `contains((a, b), 'text')`: one of these declared text fields holds this text, or begins with it. The list
+    /// is never empty and names no field twice.
+    Search {
+        fields: Vec<String>,
         text: String,
+        how: Searched,
     },
-    /// `startswith(field, 'text')`, ignoring case as `contains` does: a declared text field begins with this text.
-    StartsWith {
-        field: String,
-        text: String,
-    },
+}
+
+/// How a search tests a text field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Searched {
+    /// The field holds the text anywhere.
+    Contains,
+    /// The field begins with the text.
+    StartsWith,
 }
 
 /// What a caller asks of an index: one page of one record type's list.
@@ -556,6 +563,23 @@ impl Compared {
     }
 }
 
+impl Searched {
+    const fn tag(self) -> u8 {
+        match self {
+            Self::Contains => b's',
+            Self::StartsWith => b'p',
+        }
+    }
+
+    fn of_tag(tag: u8) -> Result<Self, InputError> {
+        Ok(match tag {
+            b's' => Self::Contains,
+            b'p' => Self::StartsWith,
+            _ => return Err(malformed("a search's test")),
+        })
+    }
+}
+
 impl Filter {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
@@ -582,14 +606,17 @@ impl Filter {
                 put_text(field, out)?;
                 put_list(among, out, |one, out| one.put(out))?;
             }
-            Self::Contains { field, text } => {
-                out.push(b's');
-                put_text(field, out)?;
-                put_text(text, out)?;
-            }
-            Self::StartsWith { field, text } => {
-                out.push(b'p');
-                put_text(field, out)?;
+            // A search of one field keeps the form a release before wrote, since a list ask crosses nodes to the
+            // index's holder and a cluster takes a release one node at a time (S-EVOLVE-04); only a search of several
+            // fields takes the new one.
+            Self::Search { fields, text, how } => {
+                if let [field] = fields.as_slice() {
+                    out.push(how.tag());
+                    put_text(field, out)?;
+                } else {
+                    out.extend([b'x', how.tag()]);
+                    put_list(fields, out, |field, out| put_text(field, out))?;
+                }
                 put_text(text, out)?;
             }
         }
@@ -618,14 +645,21 @@ impl Filter {
                 let among = reader.many(Literal::read)?;
                 Self::Within { field, among }
             }
-            b's' => Self::Contains {
-                field: reader.text()?,
+            tag @ (b's' | b'p') => Self::Search {
+                fields: vec![reader.text()?],
                 text: reader.text()?,
+                how: Searched::of_tag(tag)?,
             },
-            b'p' => Self::StartsWith {
-                field: reader.text()?,
-                text: reader.text()?,
-            },
+            b'x' => {
+                let how = Searched::of_tag(reader.byte()?)?;
+                let fields = reader.many(Reader::text)?;
+                let mut seen = BTreeSet::new();
+                if fields.is_empty() || !fields.iter().all(|field| seen.insert(field.as_str())) {
+                    return Err(malformed("a search's fields"));
+                }
+                let text = reader.text()?;
+                Self::Search { fields, text, how }
+            }
             _ => return Err(malformed("a filter")),
         })
     }
@@ -635,12 +669,8 @@ impl Filter {
         match self {
             Self::Every(all) | Self::Either(all) => all.iter().for_each(|one| one.fields(into)),
             Self::Not(one) => one.fields(into),
-            Self::Compare { field, .. }
-            | Self::Within { field, .. }
-            | Self::Contains { field, .. }
-            | Self::StartsWith { field, .. } => {
-                into.push(field.as_str());
-            }
+            Self::Compare { field, .. } | Self::Within { field, .. } => into.push(field.as_str()),
+            Self::Search { fields, .. } => into.extend(fields.iter().map(String::as_str)),
         }
     }
 
@@ -666,14 +696,17 @@ impl Filter {
                     .iter()
                     .any(|literal| compare(&value, literal) == Some(Ordering::Equal))
             }),
-            Self::Contains { field, text } => match field_value(id, fields, field) {
-                Some(Value::Text(held)) => held.holds_folded(text),
+            Self::Search {
+                fields: searched,
+                text,
+                how,
+            } => searched.iter().any(|field| match field_value(id, fields, field) {
+                Some(Value::Text(held)) => match how {
+                    Searched::Contains => held.holds_folded(text),
+                    Searched::StartsWith => held.starts_folded(text),
+                },
                 _ => false,
-            },
-            Self::StartsWith { field, text } => match field_value(id, fields, field) {
-                Some(Value::Text(held)) => held.starts_folded(text),
-                _ => false,
-            },
+            }),
         }
     }
 }
@@ -1605,7 +1638,7 @@ fn searches<'a>(filter: &'a Filter, into: &mut Vec<&'a str>) {
     match filter {
         Filter::Every(all) | Filter::Either(all) => all.iter().for_each(|one| searches(one, into)),
         Filter::Not(one) => searches(one, into),
-        Filter::Contains { field, .. } | Filter::StartsWith { field, .. } => into.push(field.as_str()),
+        Filter::Search { fields, .. } => into.extend(fields.iter().map(String::as_str)),
         Filter::Compare { .. } | Filter::Within { .. } => {}
     }
 }

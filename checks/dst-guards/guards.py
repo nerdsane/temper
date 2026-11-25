@@ -209,7 +209,14 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A binding's keys as the platform last named them (task
                                                 # t-v2-run-tokens, focus-temper-v2, Forum a Forum post; Rita,
                                                 # standing in for Sesh, hub chat, 25 November 01:28 ET).
-                                                ("scenarios/keys/mod.rs", "keys_follow_the_binding")},
+                                                ("scenarios/keys/mod.rs", "keys_follow_the_binding"),
+                                                # A search across a record's text fields (task
+                                                # t-v2-search-across-fields, 24 November).
+                                                ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
+                                                # A search of every field reads only text fields (task
+                                                # t-v2-search-across-fields, 25 November).
+                                                ("scenarios/lists/text_only.rs",
+                                                 "a_search_of_every_field_reads_only_text_fields")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
