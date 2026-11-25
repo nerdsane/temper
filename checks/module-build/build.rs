@@ -13,7 +13,6 @@ mod compiled;
 
 use common::{Found, PassesAll, app_files, name, pure_contract};
 use compiled::{Compiler, Read};
-use temper_admission::modules::guest_kits::pin_line;
 use temper_admission::modules::{BUILT_IN_MODULES, build_file, built_module_path, trusted_lines};
 use temper_admission::opaque_core::{CoreHome, asked_in};
 use temper_admission::opaque_std::{Home, every_one};
@@ -788,6 +787,27 @@ fn none_in_the_tree(broken: &mut Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// The kits a module may name, each from the repository's `kits/`, which admission holds no copy of: a bundle brings
+/// the kits its modules name, each at `kits/<the sha256 of its bytes>`.
+const JSON_KIT: &str = include_str!("../../kits/json-calendar-v1.rs");
+const MIDDLEWARE_KIT: &str = include_str!("../../kits/middleware-v1.rs");
+
+/// What admission says of a module whose kit the bundle holds no file of, at that kit's hash, by those bytes.
+const NO_KIT: &str = "is not in the bundle at kits/";
+
+/// A kit as a bundle carries it, at `kits/<the sha256 of its bytes>`.
+fn kit_file(kit: &str) -> BundleFile {
+    BundleFile {
+        path: format!("kits/{}", sha256(kit.as_bytes()).hex()),
+        text: kit.to_string(),
+    }
+}
+
+/// The line a module's source starts with to name a kit.
+fn pin_line(kit: &str) -> String {
+    format!("// temper-guest-kit-sha256: {}\n", sha256(kit.as_bytes()).hex())
+}
+
 /// A module that starts from admission's JSON and calendar guest kit, named on its first line by the sha256 of the kit's
 /// text: what is in the bundle is this, and what Verus proves and rustc builds is the kit and then the body. It answers
 /// the integer at `"n"` of the JSON object its text holds.
@@ -806,7 +826,8 @@ pub fn call(input: Input) -> Option<Answer> {
 /// node's engine answering what the kit and its body say; a kit no hash of admission's names is refused at the modules'
 /// step.
 fn a_guest_kit_builds_with_its_module(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
-    let files = app_files("true", "", "", "", ON_THE_KIT);
+    let mut files = app_files("true", "", "", "", ON_THE_KIT);
+    files.push(kit_file(JSON_KIT));
     let mut builder = found.builder("guest-kit");
     let mut reviewer = PassesAll;
     let steps = ModuleSteps {
@@ -852,21 +873,30 @@ fn a_guest_kit_builds_with_its_module(found: &Found, compiler: &Compiler, broken
             broken.push(format!("a module on the guest kit given {says:?} came to {ended:?}, not {expected:?}"));
         }
     }
-    let unknown = ON_THE_KIT.replacen("d5d61a83", "00000000", 1);
-    let mut builder = found.builder("guest-kit-unknown");
-    let mut reviewer = PassesAll;
-    let steps = ModuleSteps {
-        tools: &mut builder,
-        reviewer: Some(&mut reviewer),
-        stored: &[],
-    };
-    let verdict = verdict_with_modules(&bundle_of_files(&app_files("true", "", "", "", &unknown)), Vec::new(), steps);
-    let refused_so = |why: &String| why.starts_with(MODULES) && why.contains("unknown guest kit hash");
-    if verdict.is_admitting() || !verdict.refused_at.as_ref().is_some_and(refused_so) {
-        broken.push(format!(
-            "a module naming a guest kit admission holds no kit of should be refused at the modules' step as unknown, and it says {:?}",
-            verdict.refused_at
-        ));
+    let mut changed = kit_file(JSON_KIT);
+    changed.text = format!("?{}", &JSON_KIT[1..]);
+    let mut changed_files = app_files("true", "", "", "", ON_THE_KIT);
+    changed_files.push(changed);
+    let cases = [
+        ("a bundle that holds no file of the kit its module names", app_files("true", "", "", "", ON_THE_KIT)),
+        ("a bundle whose kit file has one byte changed", changed_files),
+    ];
+    for (case, files) in cases {
+        let mut builder = found.builder("guest-kit-missing");
+        let mut reviewer = PassesAll;
+        let steps = ModuleSteps {
+            tools: &mut builder,
+            reviewer: Some(&mut reviewer),
+            stored: &[],
+        };
+        let verdict = verdict_with_modules(&bundle_of_files(&files), Vec::new(), steps);
+        let refused_so = |why: &String| why.starts_with(MODULES) && why.contains(NO_KIT);
+        if verdict.is_admitting() || !verdict.refused_at.as_ref().is_some_and(refused_so) {
+            broken.push(format!(
+                "{case} should be refused at the modules' step, its kit {NO_KIT}, and it says {:?}",
+                verdict.refused_at
+            ));
+        }
     }
     Ok(())
 }
@@ -1089,12 +1119,9 @@ fn middleware_vectors() -> Vec<(String, String)> {
 /// its build answers each vector as the kits' functions should: SHA-256, HMAC-SHA256, hex and base64, the header
 /// values, a secret filled at a JSON path, and Stripe's and Slack's webhook signatures, each out of its window refused.
 fn the_middleware_kit_answers_its_vectors(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
-    let (Some(json), Some(middleware)) = (pin_line("json-calendar-v1"), pin_line("middleware-v1")) else {
-        broken.push("admission holds no guest kit named middleware-v1 after json-calendar-v1".to_string());
-        return Ok(());
-    };
-    let source = format!("{json}{middleware}{ON_THE_MIDDLEWARE_KIT_BODY}");
-    let files = app_files("true", "", "", "", &source);
+    let source = format!("{}{}{ON_THE_MIDDLEWARE_KIT_BODY}", pin_line(JSON_KIT), pin_line(MIDDLEWARE_KIT));
+    let mut files = app_files("true", "", "", "", &source);
+    files.extend([kit_file(JSON_KIT), kit_file(MIDDLEWARE_KIT)]);
     let mut builder = found.builder("middleware-kit");
     let mut reviewer = PassesAll;
     let steps = ModuleSteps {
