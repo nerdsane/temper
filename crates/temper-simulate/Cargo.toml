@@ -1,0 +1,12 @@
+[package]
+name = "temper-simulate"
+version = "0.1.0"
+description = "What a simulation decides: one app's moves over the one step and its policy, from a request's bytes"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -604,6 +604,10 @@ impl ShellsNode for Shell {
             .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
         core::future::ready(read)
     }
+    /// No simulation program runs from this node yet (docs/design/sim-anywhere.md, unit 4's green runs it as a child).
+    fn simulate(&self, _request: &[u8]) -> impl Future<Output = Option<Vec<u8>>> {
+        core::future::ready(None)
+    }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>> {

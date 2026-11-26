@@ -1018,6 +1018,12 @@ impl ShellsNode for OnNode {
     fn file(&self, object: &str) -> impl Future<Output = Option<Option<Vec<u8>>>> {
         self.on_the_vault(|vault| vault.fetching(object.to_owned()))
     }
+    /// As serve's shell runs the simulation program in a process of its own: here the same program's function runs on the
+    /// world's one thread, since the process is the I/O boundary, as the module host's is, and what it decides is that
+    /// function's alone (S-READ-10).
+    fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>> {
+        core::future::ready(Some(temper_simulate::answer(request)))
+    }
     /// As serve's shell checks a delivery to an inbound route: on the vault this node's life kept when the try began, as
     /// `carry_out` runs on it, and `None` if that life ends or the time a node promises an ask passes first.
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>> {

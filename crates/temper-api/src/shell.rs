@@ -98,6 +98,10 @@ pub trait ShellsNode {
     /// a delivery that does not verify, or a key that holds no value that opens; `None` is a vault that could not be read
     /// now, or a node that keeps none.
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>>;
+    /// Runs the simulation program on this request, in a process apart from every serving process (S-READ-10, C-15),
+    /// as serve's shell runs `temper-sim-app simulate` with the request on its standard input: what it answered, or none
+    /// if it did not end, for no free slot, a run past its time or a crash, which the route answers as unavailable.
+    fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>>;
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
