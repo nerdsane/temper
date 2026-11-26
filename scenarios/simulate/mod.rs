@@ -17,7 +17,12 @@
 //! 3. The counter is read again, and its log must stand where it stood: a simulation appends nothing to any log.
 //! 4. The same three moves are made for real, under keys of their own. Each must end as the forecast said: applied, or
 //!    refused with the status and code the forecast names. The counter is read, and its fields must be the forecast's.
-//! 5. A simulation of a move as another person must be refused `not_your_move`: a caller simulates only itself.
+//! 5. A simulation of a bump whose amount is drawn, run for three seeds, is asked twice. Each answer must hold one run
+//!    per seed in the order asked, each run's drawn amount within the draw's ends, and the two answers must agree run
+//!    for run: the same seed on the same snapshot gives the same draw and the same trace.
+//! 6. A simulation of a move as another person must be refused `not_your_move`: the counter's policy does not let the
+//!    caller read the app's grants, and a caller simulates another person only when it may read them and every record
+//!    the run reads.
 //!
 //! On the ledger, by the same person: an entry is opened for real, and a simulation of its amend must be answered a
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
@@ -55,7 +60,10 @@ const TRIES: usize = 6;
 const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
 /// Who a move is simulated as when its caller names a person other than itself.
-const AS_ANOTHER: &str = r#""as":{"subject":"someone-else"}"#;
+const AS_ANOTHER: &str = r#""as":{"person":"someone-else"}"#;
+/// The seeds of the many-seed simulation, in the order asked, and the ends of its drawn amount.
+const SEEDS: [u64; 3] = [5, 1, 9];
+const DRAWN: (u64, u64) = (1, 6);
 
 /// Who asks: the first tenant's first person, as its issuer signs them in.
 #[derive(Clone)]
@@ -169,6 +177,7 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
         return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
     };
     let forecast = a_forecast(run, &answer, &record)?;
+    let forecast = first_run(&forecast);
     // A simulation appends nothing to any log (S-LOG-04, S-READ-02).
     let Some((after, _)) = read(run, person, counter, (COUNTER, id))? else {
         return Ok(Tried::Stopped(
@@ -184,7 +193,7 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
             ),
         ));
     }
-    let outcomes = asked_outcomes(&forecast);
+    let outcomes = asked_outcomes(forecast);
     if outcomes.len() != asked.len() {
         return Err(failed(
             run,
@@ -206,7 +215,7 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
     let Some((_, fields)) = read(run, person, counter, (COUNTER, id))? else {
         return Ok(Tried::Stopped("its last read was told no end".to_owned()));
     };
-    let foreseen = record_in(&forecast, &record).and_then(|said| member(said, "fields"));
+    let foreseen = record_in(forecast, &record).and_then(|said| member(said, "fields"));
     if foreseen != fields.as_ref() {
         return Err(failed(
             run,
@@ -216,7 +225,10 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
             ),
         ));
     }
-    // A caller simulates only its own moves, and its own agents'.
+    if let Tried::Stopped(why) = many_seeds(run, person, counter, &record)? {
+        return Ok(Tried::Stopped(why));
+    }
+    // A caller simulates another person only when the policy lets it read the app's grants; the counter's does not.
     let as_another = format!(
         r#"{{"moves":[{{"record":"{record}","action":"bump","input":{{"amount":1}},"at_ms":0,{AS_ANOTHER}}}]}}"#
     );
@@ -229,8 +241,8 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
         return Err(failed(
             run,
             format!(
-                "a simulation of a move as another person was answered {} {}: S-READ-10, a caller simulates only its \
-                 own moves",
+                "a simulation of a move as another person, by a caller the policy does not let read the app's \
+                 grants, was answered {} {}: S-READ-10",
                 refused.status,
                 text_of(&refused)
             ),
@@ -260,9 +272,10 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
     let Some(answer) = simulated(run, person, ledger, &body)? else {
         return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
     };
-    let forecast = a_forecast(run, &answer, &record)?;
+    let whole = a_forecast(run, &answer, &record)?;
+    let forecast = first_run(&whole);
     // The person may read no entry: the answer names neither the record nor its field (S-READ-01).
-    if record_in(&forecast, &record).is_some() || text_of(&answer).contains("\"edits\"") {
+    if record_in(forecast, &record).is_some() || text_of(&answer).contains("\"edits\"") {
         return Err(failed(
             run,
             format!(
@@ -272,7 +285,7 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
             ),
         ));
     }
-    let outcomes = asked_outcomes(&forecast);
+    let outcomes = asked_outcomes(forecast);
     let [outcome] = outcomes.as_slice() else {
         return Err(failed(
             run,
@@ -295,6 +308,76 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
     };
     same_end(run, (&record, "amend", 0), outcome, &real)?;
     Ok(Tried::Judged)
+}
+
+/// Step 5: a bump with a drawn amount, simulated for `SEEDS` twice. Each answer holds a run per seed in the order
+/// asked, each drawn amount within `DRAWN`, and the two answers agree run for run on the draw and the trace.
+fn many_seeds(run: &mut Run, person: &Person, counter: Installed, record: &str) -> Result<Tried, Failure> {
+    let (lo, hi) = DRAWN;
+    let seeds: Vec<String> = SEEDS.iter().map(u64::to_string).collect();
+    let drawn = format!(r#"{{"amount":{{"draw":{{"int":[{lo},{hi}]}}}}}}"#);
+    let one = format!(r#"{{"record":"{record}","action":"bump","input":{drawn},"at_ms":0}}"#);
+    let body = format!(r#"{{"moves":[{one}],"seeds":[{}]}}"#, seeds.join(","));
+    let mut answers = vec![];
+    for _ in 0..2 {
+        let Some(answer) = simulated(run, person, counter, &body)? else {
+            return Ok(Tried::Stopped("its many-seed simulation was told no end".to_owned()));
+        };
+        let forecast = a_forecast(run, &answer, record)?;
+        let runs: Vec<(String, String, String)> = match member(&forecast, "runs") {
+            Some(Json::Array(runs)) => runs.iter().map(|one| drawn_run(one)).collect(),
+            _ => vec![],
+        };
+        let in_order = runs.iter().map(|(seed, _, _)| seed.clone()).eq(seeds.iter().cloned());
+        let within = runs
+            .iter()
+            .all(|(_, amount, _)| amount.parse::<u64>().is_ok_and(|amount| (lo..=hi).contains(&amount)));
+        if !in_order || !within {
+            return Err(failed(
+                run,
+                format!(
+                    "a simulation of {record}'s bump with an amount drawn from {lo} to {hi}, for seeds {seeds:?}, was \
+                     answered runs (seed, amount, trace) {runs:?}: S-READ-10, one run per seed in the order asked, \
+                     each draw within its ends ({})",
+                    text_of(&answer)
+                ),
+            ));
+        }
+        answers.push(runs);
+    }
+    if answers[0] != answers[1] {
+        return Err(failed(
+            run,
+            format!(
+                "the same many-seed simulation of {record}, asked twice of the same snapshot, was answered runs \
+                 (seed, amount, trace) {:?} and then {:?}: S-READ-10, a seed always gives the same run",
+                answers[0], answers[1]
+            ),
+        ));
+    }
+    Ok(Tried::Judged)
+}
+
+/// One run of a forecast as (seed, the drawn amount of its asked move, its trace hash), each as text, empty if absent.
+fn drawn_run(one: &Json) -> (String, String, String) {
+    let text = |json: Option<&Json>| json.map(text_json).unwrap_or_default();
+    let amount = asked_outcomes(one)
+        .first()
+        .and_then(|outcome| {
+            member(outcome, "input")
+                .and_then(|input| member(input, "amount"))
+                .map(text_json)
+        })
+        .unwrap_or_default();
+    (text(member(one, "seed")), amount, text(member(one, "trace_hash")))
+}
+
+/// A forecast's first run, which is its only one when no seeds were asked; null when it holds none.
+fn first_run(forecast: &Json) -> &Json {
+    match member(forecast, "runs") {
+        Some(Json::Array(runs)) => runs.first().unwrap_or(&Json::Null),
+        _ => &Json::Null,
+    }
 }
 
 /// The simulation's answer read as a forecast: 200, `"code": "forecast"`, its JSON whole.
@@ -347,7 +430,7 @@ fn same_end(
     ))
 }
 
-/// The forecast's outcomes of the moves its caller asked, in their order.
+/// A run's outcomes of the moves its caller asked, in their order.
 fn asked_outcomes(forecast: &Json) -> Vec<Json> {
     let Some(Json::Array(outcomes)) = member(forecast, "outcomes") else {
         return vec![];
@@ -359,7 +442,7 @@ fn asked_outcomes(forecast: &Json) -> Vec<Json> {
         .collect()
 }
 
-/// The forecast's end of this record, as `{"record": ..., "fields": ...}`.
+/// A run's end of this record, as `{"record": ..., "fields": ...}`.
 fn record_in<'a>(forecast: &'a Json, record: &str) -> Option<&'a Json> {
     let Some(Json::Array(records)) = member(forecast, "records") else {
         return None;
