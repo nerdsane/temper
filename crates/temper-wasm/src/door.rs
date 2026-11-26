@@ -347,6 +347,12 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
 pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
     let failed = |status: &u16| case(FAILED, Some(Val::U64(u64::from(*status))));
+    // A case whose payload is a record of the status and these fields after it.
+    let of_status = |name: &str, status: &u16, rest: Vec<(&str, Val)>| {
+        let fields = core::iter::once((STATUS, Val::U64(u64::from(*status)))).chain(rest);
+        let fields: Vec<(String, Val)> = fields.map(|(field, val)| (field.to_owned(), val)).collect();
+        case(name, Some(Val::Record(fields)))
+    };
     let pairs = |headers: &[(String, String)]| {
         let pair =
             |(name, value): &(String, String)| Val::Tuple(vec![Val::String(name.clone()), Val::String(value.clone())]);
@@ -354,25 +360,17 @@ pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     };
     match reply {
         DoorReply::Answered { status, headers, body } => match form {
-            ReplyForm::Bytes => case(
-                ANSWERED,
-                Some(Val::Record(vec![
-                    (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                    (HEADERS.to_owned(), pairs(headers)),
-                    (BODY.to_owned(), Val::List(body.iter().copied().map(Val::U8).collect())),
-                ])),
-            ),
+            ReplyForm::Bytes => {
+                let body = Val::List(body.iter().copied().map(Val::U8).collect());
+                of_status(ANSWERED, status, vec![(HEADERS, pairs(headers)), (BODY, body)])
+            }
             // A form before bodies were bytes was answered only a 2xx with a text body, was unknown on a 5xx but a 503,
             // which says nothing of what was done there, and failed under its status else.
             ReplyForm::FourCases | ReplyForm::WithTooLarge => match core::str::from_utf8(body) {
                 _ if (500..600).contains(status) && *status != 503 => case(UNKNOWN, None),
-                Ok(text) if (200..300).contains(status) => case(
-                    ANSWERED,
-                    Some(Val::Record(vec![
-                        (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                        (BODY.to_owned(), Val::String(text.to_owned())),
-                    ])),
-                ),
+                Ok(text) if (200..300).contains(status) => {
+                    of_status(ANSWERED, status, vec![(BODY, Val::String(text.to_owned()))])
+                }
                 Ok(_) | Err(_) => failed(status),
             },
         },
@@ -380,13 +378,7 @@ pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
         DoorReply::Refused | DoorReply::KeyWithoutMiddleware => case(REFUSED, None),
         DoorReply::Unknown => case(UNKNOWN, None),
         DoorReply::TooLarge { status, bytes } => match form {
-            ReplyForm::WithTooLarge | ReplyForm::Bytes => case(
-                TOO_LARGE,
-                Some(Val::Record(vec![
-                    (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                    (BYTES.to_owned(), Val::U64(*bytes)),
-                ])),
-            ),
+            ReplyForm::WithTooLarge | ReplyForm::Bytes => of_status(TOO_LARGE, status, vec![(BYTES, Val::U64(*bytes))]),
             ReplyForm::FourCases => failed(status),
         },
     }

@@ -646,8 +646,13 @@ fn door_shown(app: &App, destination: &Destination) -> DoorShown {
     let mut reach = reach_words(&destination.reach);
     if let Some(module) = &destination.middleware {
         reach.push_str(&format!(", signed by {}", middleware_words(app, module)));
-        if !destination.params.is_empty() {
-            reach.push_str(&format!(" with {}", params_words(&destination.params)));
+        let params: Vec<String> = destination
+            .params
+            .iter()
+            .map(|(name, value)| format!("{} = {:?}", name.as_str(), value.as_str()))
+            .collect();
+        if !params.is_empty() {
+            reach.push_str(&format!(" with {}", params.join(", ")));
         }
     }
     DoorShown {
@@ -691,15 +696,6 @@ fn middleware_words(app: &App, module: &Name) -> String {
         .find(|contract| contract.name == *module)
         .map_or_else(String::new, |contract| hex_of(&contract.source_hash));
     format!("{} (source {hash})", module.as_str())
-}
-
-/// A door's plain parameters, as `name = "value"`.
-fn params_words(params: &temper_ir::sorted::SortedMap<Name, temper_ir::values::Text>) -> String {
-    let said: Vec<String> = params
-        .iter()
-        .map(|(name, value)| format!("{} = {:?}", name.as_str(), value.as_str()))
-        .collect();
-    said.join(", ")
 }
 
 fn secrets_shown(app: &App) -> Vec<SecretShown> {

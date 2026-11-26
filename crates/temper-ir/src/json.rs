@@ -106,72 +106,61 @@ fn principal_form(principal: &Principal) -> Json {
     Json::Object(form)
 }
 
-/// The letters base64 writes six bits each as (RFC 4648 section 4).
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+/// The letters base64 writes six bits each as (RFC 4648 section 4), and the ones its URL-safe form writes (section 5).
+pub const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// These bytes in base64, padded to whole groups of four letters.
-pub fn base64_of(bytes: &[u8]) -> String {
+/// These bytes in base64 under these letters, with no padding: a last letter holds what bits are left, the rest zero.
+pub fn base64_in(bytes: &[u8], letters: &[u8; 64]) -> String {
     let letter = |bits: u32| {
-        let at = usize::try_from(bits & 63).unwrap_or(0);
-        char::from(BASE64.get(at).copied().unwrap_or(b'A'))
+        char::from(
+            letters
+                .get(usize::try_from(bits & 63).unwrap_or(0))
+                .copied()
+                .unwrap_or(b'A'),
+        )
     };
-    let mut text = String::new();
-    for group in bytes.chunks(3) {
-        let held = group
-            .iter()
-            .fold(0_u32, |held, byte| held.rotate_left(8) | u32::from(*byte));
-        let held = held
-            .checked_shl(8_u32.saturating_mul(3_u32.saturating_sub(u32::try_from(group.len()).unwrap_or(3))))
-            .unwrap_or(0);
-        for at in 0..4_u32 {
-            if usize::try_from(at).unwrap_or(4) <= group.len() {
-                text.push(letter(
-                    held.checked_shr(18_u32.saturating_sub(at.saturating_mul(6)))
-                        .unwrap_or(0),
-                ));
-            } else {
-                text.push('=');
-            }
+    let (mut text, mut held, mut count) = (String::new(), 0_u32, 0_u32);
+    for byte in bytes {
+        held = held.checked_shl(8).unwrap_or(0) | u32::from(*byte);
+        count = count.saturating_add(8);
+        while count >= 6 {
+            count = count.saturating_sub(6);
+            text.push(letter(held.checked_shr(count).unwrap_or(0)));
         }
+        held &= 1_u32.checked_shl(count).unwrap_or(0).saturating_sub(1);
+    }
+    if count > 0 {
+        text.push(letter(held.checked_shl(6_u32.saturating_sub(count)).unwrap_or(0)));
     }
     text
 }
 
-/// The bytes this base64 holds, if it is base64 padded to whole groups of four letters with each group's unused bits
-/// zero, so bytes have one form.
+/// These bytes in base64, padded to whole groups of four letters.
+pub fn base64_of(bytes: &[u8]) -> String {
+    let text = base64_in(bytes, BASE64);
+    let padding = 4_usize
+        .saturating_sub(text.len().checked_rem(4).unwrap_or(0))
+        .checked_rem(4)
+        .unwrap_or(0);
+    text + &"=".repeat(padding)
+}
+
+/// The bytes this base64 holds, if it is the one form [`base64_of`] writes of them: padded to whole groups of four
+/// letters, with each group's unused bits zero, so bytes have one form.
 pub fn bytes_of_base64(text: &str) -> Option<Vec<u8>> {
-    let letters = text.as_bytes();
-    if letters.len().checked_rem(4) != Some(0) {
-        return None;
+    let (mut bytes, mut held, mut count) = (Vec::new(), 0_u32, 0_u32);
+    for letter in text.trim_end_matches('=').bytes() {
+        let bits = u32::try_from(BASE64.iter().position(|one| *one == letter)?).ok()?;
+        held = held.checked_shl(6)? | bits;
+        count = count.saturating_add(6);
+        if count >= 8 {
+            count = count.saturating_sub(8);
+            bytes.push(u8::try_from(held.checked_shr(count)? & 0xff).ok()?);
+        }
+        held &= 1_u32.checked_shl(count)?.saturating_sub(1);
     }
-    let mut groups = letters.chunks(4).peekable();
-    let mut bytes = Vec::new();
-    while let Some(group) = groups.next() {
-        let padding = group.iter().rev().take_while(|letter| **letter == b'=').count();
-        if padding > 2 || (padding > 0 && groups.peek().is_some()) {
-            return None;
-        }
-        let mut held = 0_u32;
-        for letter in group {
-            let bits = if *letter == b'=' {
-                0
-            } else {
-                u32::try_from(BASE64.iter().position(|one| one == letter)?).ok()?
-            };
-            held = held.checked_shl(6)? | bits;
-        }
-        let kept = 3_usize.saturating_sub(padding);
-        let unused_bits = 8_u32.saturating_mul(u32::try_from(padding).ok()?);
-        let unused = held & 1_u32.checked_shl(unused_bits)?.saturating_sub(1);
-        if unused != 0 {
-            return None;
-        }
-        for at in 0..kept {
-            let shift = 16_u32.saturating_sub(8_u32.saturating_mul(u32::try_from(at).ok()?));
-            bytes.push(u8::try_from(held.checked_shr(shift)? & 0xff).ok()?);
-        }
-    }
-    Some(bytes)
+    (base64_of(&bytes) == text).then_some(bytes)
 }
 
 fn blob_form(blob: &Blob) -> Json {

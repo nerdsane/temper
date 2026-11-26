@@ -9,6 +9,7 @@
 //! to another host. What comes back holds nothing of any key the module was handed, in any common encoding, whatever the
 //! far side chose to send: each such form reads as its key's handle (S-DOOR-02).
 
+use temper_ir::json::{BASE64, BASE64_URL, base64_in};
 use temper_ir::kinds::door::{self, Endpoint};
 use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REDIRECTS_A_CALL_FOLLOWS, REPLY_THROUGH_THE_DOOR};
 use temper_ir::sorted::SortedMap;
@@ -23,8 +24,6 @@ use crate::client::{
 use crate::door::{EffectDescriptor, Outcome, RefusedFor, refused};
 
 const HEX: &[u8] = b"0123456789abcdef";
-const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 /// What URL escaping leaves as it is, besides letters and digits.
 const UNRESERVED: &[u8] = b"-._~";
 /// What can stand before a key inside a larger text, as `user:` does in `user:password`, for what base64 reads: none,
@@ -455,34 +454,6 @@ fn hex(bytes: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// These bytes in base64 under these letters, with nothing for what a shorter tail would need.
-fn base64(bytes: &[u8], letters: &[u8]) -> Vec<u8> {
-    // A set of one letter or none carries no bits, and no text can be written in it.
-    let Some(bits_a_letter) = letters.len().checked_ilog2().filter(|bits| *bits > 0) else {
-        return Vec::new();
-    };
-    let letter = |bits: u32| {
-        let at = usize::try_from(bits).unwrap_or(0) & letters.len().saturating_sub(1);
-        letters.get(at).copied().unwrap_or_default()
-    };
-    let mut out = Vec::new();
-    let (mut held, mut count) = (0_u32, 0_u32);
-    for byte in bytes {
-        held = (held << u8::BITS) | u32::from(*byte);
-        count = count.saturating_add(u8::BITS);
-        while count >= bits_a_letter {
-            count = count.saturating_sub(bits_a_letter);
-            out.push(letter(held.checked_shr(count).unwrap_or(0)));
-        }
-        held &= 1_u32.checked_shl(count).map_or(0, |bit| bit.saturating_sub(1));
-    }
-    if count > 0 {
-        let last = held.checked_shl(bits_a_letter.saturating_sub(count)).unwrap_or(0);
-        out.push(letter(last));
-    }
-    out
-}
-
 /// One way a key can be written, and whether its letters' case says anything: a hex digit's doesn't.
 struct Form {
     bytes: Vec<u8>,
@@ -513,7 +484,7 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
     for lead in LEADS {
         let aligned = [lead, plain].concat();
         for letters in [BASE64, BASE64_URL] {
-            let written = base64(&aligned, letters);
+            let written = base64_in(&aligned, letters).into_bytes();
             // The last two letters can hold what comes after it, and each byte before it reads into one more.
             let end = written.len().saturating_sub(1).saturating_sub(1);
             let inner = written.get(lead.len().saturating_add(1)..end).unwrap_or_default();
