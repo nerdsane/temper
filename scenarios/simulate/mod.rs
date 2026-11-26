@@ -325,7 +325,7 @@ fn many_seeds(run: &mut Run, person: &Person, counter: Installed, record: &str) 
         };
         let forecast = a_forecast(run, &answer, record)?;
         let runs: Vec<(String, String, String)> = match member(&forecast, "runs") {
-            Some(Json::Array(runs)) => runs.iter().map(|one| drawn_run(one)).collect(),
+            Some(Json::Array(runs)) => runs.iter().map(drawn_run).collect(),
             _ => vec![],
         };
         let in_order = runs.iter().map(|(seed, _, _)| seed.clone()).eq(seeds.iter().cloned());
