@@ -354,3 +354,37 @@ All have the shape `{"code": "<code>", ...}`, the API's usual refusal.
 Determinism: a request's answer is a function of the snapshot (`as_of`), the bundle, the request and the seeds. Runs fan out over the node's simulation slots in parallel, and their order in `runs` is the request's.
 
 Randomness, real versus simulated: a real move today has no random source. Its next state is a pure function of its records, its input, its principal and the commit's time. A minted id is a digest of the commit's key. Modules have no random source either. So in a simulation, randomness enters exactly where it enters a real move: as move inputs (and `at_ms`), drawn before the move from the run's seed. Every simulated move is a move that could be made for real with that input. An app that wants stochastic dynamics inside its own model (EventNode timers, SendToRecord messages) takes a seed as an input once (`{"draw": "seed"}`), keeps it in a record, and derives what it needs from it in its guards, effects or a pure module. Real and simulated runs then can't diverge. A kernel-given draw on every move (a `Ctx` value, from the commit's key) would be an IR vocabulary change with a version bump; not proposed here.
+
+## 8. Inside the node: the route, the snapshot ask and the program
+
+Three pieces, joined by two byte formats. Nothing else crosses between them.
+
+**The snapshot ask (temper-kernel, `crates/temper-kernel/src/snapshot.rs`).** `SnapshotAsk` is an ask body (`to_bytes`/`from_bytes`, first byte `b's'`, as `asked.rs`'s `AskedMove` is `b'a'`) that any actor's move machine answers through `ShellsNode::ask(actor, body)` with `ActorSnapshot` bytes: the actor's position (none for an actor with no log yet) and its records whole, in the kernel's own encoding, which only `temper-simulate` decodes. It reads only: no log append, no stored decision, no dedup entry, no timer change. It is the only code that makes an `ActorSnapshot`, and nothing in temper-api reads inside it (the S-READ-01 clause): the API carries it as opaque bytes.
+
+**The program (`crates/temper-simulate`, `pub fn answer(request: &[u8]) -> Vec<u8>`).** Pure: no I/O, no clock, no randomness but the seeds. `tools/temper-sim-app` becomes a thin bin whose `simulate` subcommand reads the request on standard input and writes the answer on standard output; its `run`/`replay` subcommands go (they were the hand-fed CLI). The request is JSON, written by temper-api:
+
+```json
+{
+  "asked": {"moves": [...], "seeds": [...], "...": "the caller's body, verbatim"},
+  "app": "<app id hex>",
+  "bundle": "<bundle hash>",
+  "verdict": "<the serving VerdictRecord, as its text>",
+  "artefacts": {"<file name the verdict's module lines name>": "<hex bytes>"},
+  "principal": {"subject": "...", "issuer": "...", "client_id": "...", "agent_kind": "...", "...": "as the route's caller resolved"},
+  "grants": [{"subject": "...", "role": "..."}],
+  "reads_grants": true,
+  "now_ms": 0,
+  "actors": {"<actor name as the door gives it>": "<hex ActorSnapshot bytes>"}
+}
+```
+
+The answer is JSON, one of:
+
+- `{"needs": ["<actor name>", ...]}`: the run reached actors the request did not carry. The route asks each for its snapshot and asks again with them added. The first ask carries no actors, so the program, not the route, decides which actors a request reaches (from its moves and their follow-ons).
+- `{"status": 200, "body": {"code": "forecast", ...}}`, or any status and body of section 7's table: the route answers it as is.
+
+`reads_grants` is the route's Cedar answer to "may this caller read the app's grants" (`MayRead { part: AppPart::Grants }`), which `as.person` needs; the program checks every record a run reads with the door itself, from the verdict's app and `grants`. Another bundle (`asked.bundle`) is resolved by the route: it needs `MayRead`/AppReadProposals, then sends that bundle's verdict and artefacts.
+
+**The route (temper-api, `POST /apps/{app}/simulations`).** A `Job::Simulate` whose turns are: the pointer (which bundle serves), the grants from the control log, the policy answers above, then `Turn::Simulate(request bytes)`, which the shell runs by `ShellsNode::simulate`; on `needs`, one `Turn::Ask` per named actor with `SnapshotAsk`, then `Turn::Simulate` again. The rounds end when the program answers anything but `needs`; an actor count past the run's memory bound ends them `413 too_much` (`what: actors`). `None` from the shell is `503 unavailable` or `busy`, as the shell says.
+
+**The shell (temper-serve).** `ShellsNode::simulate` runs `temper-sim-app simulate` as a child process with the request on stdin, never on a serving thread (C-15): a fixed number of slots, each a child (one CPU each, the node's measured share; none free answers `busy`), killed past its time budget. temper-io gains a run-a-program-with-these-stdin-bytes call. The DST front (`scenarios/suite/front.rs`) calls `temper_simulate::answer` in process, so the scenario runs the same program.
