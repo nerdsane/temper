@@ -1,7 +1,11 @@
 # Red before green: simulate anywhere (unit 4, S-READ-10)
 
-Each line is what `temper-v2 dst` printed on the red commit, before the route existed: a simulation of a caller's own
-moves was answered `undeclared_route`, not a forecast.
+What `temper-v2 dst a_forecast_is_what_the_moves_then_do --seeds 3 --twice` printed at 242c5d9e17, before
+`POST /apps/{app}/simulations` existed, on the warm pool (temper-v2-warm-9, 16 CPUs), 26 November 2026. Seeds 0 to 2 all
+failed the same way, twice: the first simulation of a caller's own moves was answered `undeclared_route`, not a forecast.
 
 ## A forecast is what the moves then do (S-READ-10)
 
+scenario=a_forecast_is_what_the_moves_then_do seed=0 commit=242c5d9e175757dad77bf58ac30255c7500be436 assertion=transition 15615: a simulation of Counter('sim-c-0')'s own moves by its caller was answered 404 {"code":"undeclared_route","names":"POST /apps/64d4b0eb7c3da6f4df2b4ee6c47e43cf/simulations"}, not a forecast: S-READ-10
+scenario=a_forecast_is_what_the_moves_then_do seed=1 commit=242c5d9e175757dad77bf58ac30255c7500be436 assertion=transition 9774: a simulation of Counter('sim-c-0')'s own moves by its caller was answered 404 {"code":"undeclared_route","names":"POST /apps/64d4b0eb7c3da6f4df2b4ee6c47e43cf/simulations"}, not a forecast: S-READ-10
+scenario=a_forecast_is_what_the_moves_then_do seed=2 commit=242c5d9e175757dad77bf58ac30255c7500be436 assertion=transition 16089: a simulation of Counter('sim-c-0')'s own moves by its caller was answered 404 {"code":"undeclared_route","names":"POST /apps/64d4b0eb7c3da6f4df2b4ee6c47e43cf/simulations"}, not a forecast: S-READ-10
