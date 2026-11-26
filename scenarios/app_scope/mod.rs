@@ -133,7 +133,13 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
     let ask_here = format!(
         r#"{{"app":"{here}","moves":[{{"set":"Counter","id":"ask-here-{seed}","action":"start","input":{{"from_count":0}}}}]}}"#
     );
-    let answer = ended(run, &mut asking, (&pass, Ends::Known), ("/api/authorize", ""), &ask_here)?;
+    let answer = ended(
+        run,
+        &mut asking,
+        (&pass, Ends::Known),
+        ("/api/authorize", ""),
+        &ask_here,
+    )?;
     expect(
         run,
         answer.as_ref(),
