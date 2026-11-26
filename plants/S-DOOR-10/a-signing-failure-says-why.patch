@@ -4,21 +4,24 @@ by: door-mw-simapp
 why: S-DOOR-10: a signing module that fails ends its call with the one cause `signing`, which says nothing of why. The patch has the signer say why it failed, its trap or limit or what it answered, and the door hands that text back as the call's answer, so the failure's own words, which can hold what the module was handed, reach the calling module and its journal.
 
 diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
-index d8fab80ce6..70f4f09adc 100644
+index 9a67093b25..886990d567 100644
 --- a/crates/temper-egress/src/secret/door.rs
 +++ b/crates/temper-egress/src/secret/door.rs
-@@ -89,8 +89,8 @@ pub async fn send(
-     let (made, handed) = match signing {
-         None => (as_made, &[][..]),
-         Some(signing) => match signed(&as_made, signing) {
--            Some(made) => (made, signing.keys),
--            None => return refused(0, RefusedFor::Signing),
-+            Ok(made) => (made, signing.keys),
-+            Err(why) => return Outcome::Answered(Reply { status: 500, headers: Vec::new(), body: why.into_bytes() }),
-         },
+@@ -95,9 +95,10 @@ pub async fn send(
+             if let Err(cause) = sendable(cluster_api_names, endpoint, &as_made) {
+                 return refused(0, cause);
+             }
+-            match signed(&as_made, signing).filter(|made| sendable(cluster_api_names, endpoint, made).is_ok()) {
+-                Some(made) => (made, signing.keys),
+-                None => return refused(0, RefusedFor::Signing),
++            match signed(&as_made, signing) {
++                Ok(made) if sendable(cluster_api_names, endpoint, &made).is_ok() => (made, signing.keys),
++                Ok(_) => return refused(0, RefusedFor::Signing),
++                Err(why) => return Outcome::Answered(Reply { status: 500, headers: Vec::new(), body: why.into_bytes() }),
+             }
+         }
      };
-     let own = match first_target(endpoint, &made.path_and_query) {
-@@ -137,7 +137,7 @@ pub async fn send(
+@@ -145,7 +146,7 @@ pub async fn send(
  }
  
  /// The request this call's signing module makes of it, or none if it makes none the door can read.
@@ -27,7 +30,7 @@ index d8fab80ce6..70f4f09adc 100644
      let mut params = SortedMap::default();
      for (name, value) in signing.params.iter() {
          params.insert(Value::Text(name.as_str().into()), Value::Text(value.clone()));
-@@ -150,14 +150,15 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
+@@ -158,14 +159,15 @@ fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
          );
      }
      let input = record(vec![
