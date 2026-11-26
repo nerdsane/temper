@@ -31,9 +31,7 @@ use std::task::{Context, Poll, Waker};
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
 use temper_egress::authorities::Authorities;
-use temper_egress::client::{
-    Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target,
-};
+use temper_egress::client::{Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target};
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
 use temper_host::Jitter;
