@@ -666,10 +666,7 @@ fn door_shown(app: &App, destination: &Destination) -> DoorShown {
 }
 
 fn destinations_of(app: &App) -> impl Iterator<Item = &Destination> {
-    app.doors.iter().filter_map(|door| match door {
-        Door::Destination(destination) => Some(destination),
-        Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
-    })
+    app.doors.iter().filter_map(Door::destination)
 }
 
 fn flows_shown(app: &App) -> Vec<FlowShown> {

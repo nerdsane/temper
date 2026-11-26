@@ -148,10 +148,11 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
 
     /// The destination's signing module, from the modules of the actor's own app, and the keys the destination lists.
     fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)> {
-        let destination = match self.doors.iter().find(|door| door.name() == Some(destination))? {
-            Door::Destination(destination) => destination,
-            Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => return None,
-        };
+        let destination = self
+            .doors
+            .iter()
+            .find(|door| door.name() == Some(destination))?
+            .destination()?;
         let module = destination.middleware.as_ref()?;
         let app = self.app_of(actor)?;
         let signer = self.modules.held.get(&app)?.signer(module)?;

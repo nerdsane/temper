@@ -997,10 +997,10 @@ impl EffectsSoFar {
 
 /// The destination this name is, among those the bundle declares.
 pub(crate) fn destination_named<'a>(app: &'a App, name: &Name) -> Option<&'a Destination> {
-    app.doors.iter().find_map(|door| match door {
-        Door::Destination(destination) if destination.name == *name => Some(destination),
-        Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
-    })
+    app.doors
+        .iter()
+        .filter_map(Door::destination)
+        .find(|destination| destination.name == *name)
 }
 
 /// The text of a follow-on's stored key, as a commit keeps it for an effect and every attempt sends it.

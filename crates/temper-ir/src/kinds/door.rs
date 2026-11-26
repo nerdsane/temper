@@ -77,6 +77,14 @@ impl Door {
             Door::Mark(_) => None,
         }
     }
+
+    /// The destination this door is, if it is one.
+    pub fn destination(&self) -> Option<&Destination> {
+        match self {
+            Door::Destination(destination) => Some(destination),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
+        }
+    }
 }
 
 //@ verus! {

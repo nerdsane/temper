@@ -2984,9 +2984,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 expires_after,
             };
             let of = self.literal_name(index, item, "of")?;
-            let is_destination = doors
-                .iter()
-                .any(|door| matches!(door, Door::Destination(destination) if destination.name == of));
+            let is_destination = doors.iter().filter_map(Door::destination).any(|door| door.name == of);
             if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
                 return self.refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
             }

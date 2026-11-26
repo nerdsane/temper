@@ -1659,10 +1659,8 @@ fn check_doors(app: &App, ceilings: &Ceilings) -> Result<(), LoaderRefusal> {
 
 fn check_personal_flows(app: &App) -> Result<(), LoaderRefusal> {
     let declared = |named: &Name| {
-        app.doors.iter().any(|door| {
-            matches!(door, Door::Destination(destination)
-                if destination.name == *named && destination.may_carry_personal_data)
-        })
+        let mut destinations = app.doors.iter().filter_map(Door::destination);
+        destinations.any(|door| door.name == *named && door.may_carry_personal_data)
     };
     for flow in sheet_reads::personal_flows(app) {
         if !declared(flow.destination) {
