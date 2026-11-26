@@ -27,7 +27,7 @@ use temper_step::interpret::{
 
 use crate::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use crate::evolution::{NOT_CHECKED, compare};
-use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load};
+use crate::loader::{Admitted, BundleFile, LoadRefusal, is_the_parent, load, with_kits};
 pub use crate::loader::{PARENT, REPLACED};
 use crate::loader_checks::Ceilings;
 use crate::loader_checks::raising::a_move_that_raises;
@@ -777,14 +777,19 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
                 format!("{MODULES}: {name}: its contract has no bytes to review"),
             );
         };
-        if let Err(why) = tools.prove_and_build(contract, source) {
+        // What is proved and built is the source with its kits pasted in; the review reads what the author wrote.
+        let built = match with_kits(source, sources) {
+            Ok(built) => built,
+            Err(why) => return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {why}")),
+        };
+        if let Err(why) = tools.prove_and_build(contract, &built) {
             return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));
         }
         match tools.compile_for_a_node(contract) {
             Ok((hash, bytes)) => {
                 held.push((format!("{name} {hash}"), bytes));
                 compiled.push(format!("{name} {hash}"));
-                trusted.extend(tools.trusted_calls(contract, source));
+                trusted.extend(tools.trusted_calls(contract, &built));
             }
             Err(why) => {
                 return Judged::stopped_at(MODULES, format!("{MODULES}: {name}: {}", on_one_line(&why.to_string())));

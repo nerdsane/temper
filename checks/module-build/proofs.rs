@@ -262,9 +262,8 @@ const THE_RULE: &str =
 const SCORES: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures answer matches Some(a) ==> a < 100,\n{\n    Some(1)\n}\n";
 const SCORES_TOO_HIGH: &str = "pub fn call(input: Input) -> (answer: Option<Answer>)\n    ensures true,\n{\n    Some(1000)\n}\n";
 
-/// The first line of a source that starts from admission's JSON and calendar guest kit, which names the kit by the sha256
-/// of its text.
-const ON_THE_KIT: &str = "// temper-guest-kit-sha256: d5d61a830a13fa633bd98b9929adfde68f3dd4143d2587a96d4c327637c62202\n";
+/// The JSON kit pasted before a module's own text, as the install checks give the module step a source that names it.
+const ON_THE_KIT: &str = concat!(include_str!("../../kits/json-calendar-v1.rs"), "\n");
 
 /// The kit is proved with each module that starts from it, nothing of it taken on trust: a call that keeps to its
 /// `weekday`'s `requires` proves through its `ensures`, and the same call past them is refused.

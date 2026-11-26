@@ -1,38 +1,4 @@
-//! Guest kits: Verus source a module may start from instead of carrying it. A module's first line names a kit by the
-//! sha256 of its text, `// temper-guest-kit-sha256: <hex>`, and its own source follows. Admission's source scan, Verus
-//! and rustc read the kit and then the body, so the kit is proved with each module that uses it and nothing of it is
-//! trusted. The bundle holds the short source, whose hash (the contract's `source_hash`) covers the line that names the
-//! kit, and so the kit's bytes. A kit is never edited: a changed kit is a new entry here, so each pin keeps naming the
-//! bytes it was proved with.
-
-use std::borrow::Cow;
-
-use temper_check::gate::ModuleStepFailed;
-use temper_ir::hash::sha256;
-
-const NAMES_A_KIT: &str = "// temper-guest-kit-sha256: ";
-
-/// Each kit a module may name.
-const KITS: [&str; 1] = [JSON_CALENDAR_V1];
-
-/// The source the tools read of this one: the kit its first line names and then the rest, or itself when it names none.
-pub fn expanded(source: &str) -> Result<Cow<'_, str>, ModuleStepFailed> {
-    let Some(named) = source.strip_prefix(NAMES_A_KIT) else {
-        return Ok(Cow::Borrowed(source));
-    };
-    let (digest, body) = named
-        .split_once('\n')
-        .ok_or(ModuleStepFailed::Source("guest kit declaration has no module body"))?;
-    let kit = KITS
-        .iter()
-        .find(|kit| sha256(kit.as_bytes()).hex() == digest)
-        .ok_or(ModuleStepFailed::Source("unknown guest kit hash"))?;
-    Ok(Cow::Owned(format!("{kit}\n{body}")))
-}
-
-/// JSON as V1's serde_json read and wrote it, and calendar days, as 13 of Axia's modules each held them word for word
-/// (t-v2-app-ergonomics).
-const JSON_CALENDAR_V1: &str = r#"// ---- JSON as V1's serde_json read and wrote it, by hand: a V2 module holds no serde. A number and a string keep their
+// ---- JSON as V1's serde_json read and wrote it, by hand: a V2 module holds no serde. A number and a string keep their
 // raw text (a string's between its quotes, its escapes as written), so what is written back is what was read; `text_of`
 // gives a string's own text, unescaped, where V1 compared or measured it.
 
@@ -1138,4 +1104,3 @@ pub fn done(out: Vec<u8>) -> String {
         Err(_) => String::new(),
     }
 }
-"#;
