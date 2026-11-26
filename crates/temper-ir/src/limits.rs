@@ -369,10 +369,7 @@ pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
 pub const ACTORS_ONE_SIMULATION_READS: Limit<Count> = Limit::new(
     "actors one simulation reads",
     Count(64),
-    Reason::Resource(
-        "each is one ask of one actor, whose records the simulation program holds whole in its memory and its request, \
-         and each that a run reaches runs the program once more",
-    ),
+    Reason::Resource("each actor's records are held whole in the program's memory, and each one reached runs it again"),
 );
 
 /// How long one simulation program may run before the node kills it (S-READ-10, C-15).
