@@ -18,6 +18,7 @@ use temper_wasm::Signer;
 use super::Secret;
 use crate::client::{
     Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
+    may_carry,
 };
 use crate::door::{EffectDescriptor, Outcome, RefusedFor, refused};
 
@@ -88,10 +89,17 @@ pub async fn send(
     };
     let (made, handed) = match signing {
         None => (as_made, &[][..]),
-        Some(signing) => match signed(&as_made, signing) {
-            Some(made) => (made, signing.keys),
-            None => return refused(0, RefusedFor::Signing),
-        },
+        Some(signing) => {
+            // What the call got wrong itself keeps its own cause; what its signing module made that can't go ends as
+            // `signing` alone, which says nothing of the keys it was handed (S-DOOR-10).
+            if let Err(cause) = sendable(cluster_api_names, endpoint, &as_made) {
+                return refused(0, cause);
+            }
+            match signed(&as_made, signing).filter(|made| sendable(cluster_api_names, endpoint, made).is_ok()) {
+                Some(made) => (made, signing.keys),
+                None => return refused(0, RefusedFor::Signing),
+            }
+        }
     };
     let own = match first_target(endpoint, &made.path_and_query) {
         Ok(own) => own,
@@ -223,6 +231,19 @@ fn made_of(answer: &Value) -> Option<Made> {
 
 /// The door's policy check, the same on every hop, on the value the connection then uses: a hop to any other scheme,
 /// host or port than the destination's own is refused, so a key filled in for it never leaves to another.
+/// What the door refuses of a request before anything of it leaves: its target, what every hop is checked for, and its
+/// headers, but a `Host`, which only the client writes.
+fn sendable(cluster_api_names: &[String], endpoint: &Endpoint, made: &Made) -> Result<(), RefusedFor> {
+    let own = first_target(endpoint, &made.path_and_query).map_err(RefusedFor::NoParse)?;
+    check(cluster_api_names, &own, &endpoint.path_prefix, &own)?;
+    let carried = made
+        .headers
+        .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("host"))
+        .all(|(name, value)| may_carry(name, value));
+    if carried { Ok(()) } else { Err(RefusedFor::Header) }
+}
+
 fn check(cluster_api_names: &[String], own: &Target, prefix: &str, target: &Target) -> Result<(), RefusedFor> {
     if cluster_api_names.iter().any(|name| name == target.host()) {
         return Err(RefusedFor::ClusterApi);

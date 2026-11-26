@@ -114,6 +114,8 @@ pub enum Problem {
     RouteHeaderNotAName,
     /// A destination's middleware names no signing module.
     NotMiddleware(Name),
+    /// A move calls a signing module, which only its destination's door runs, at send time (S-DOOR-10).
+    CallsMiddleware(Name),
     /// A destination names keys or parameters but no middleware, which alone would be handed them (S-DOOR-10).
     KeysWithoutMiddleware,
     /// A middleware module's input or answer is not the one its form fixes.
@@ -1287,8 +1289,13 @@ fn check_follow_on(app: &App, action: &Action, follow_on: &FollowOn, site: &Site
             check_paths(app, action, paths)?;
         }
         FollowOn::ModuleCall { module, paths, .. } => {
-            let declared = app.module_contracts.iter().any(|contract| contract.name == *module);
-            must_declare(declared, kind, &action.name, module)?;
+            let contract = app.module_contracts.iter().find(|contract| contract.name == *module);
+            must_declare(contract.is_some(), kind, &action.name, module)?;
+            refuse_if(
+                at,
+                contract.is_some_and(|contract| contract.form == ModuleForm::Signing),
+                Problem::CallsMiddleware(module.clone()),
+            )?;
             for path in paths.named() {
                 action_in_actor(app, Kind::Action, &action.name, (&action.record, &action.record), path)?;
             }

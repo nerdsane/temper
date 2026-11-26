@@ -123,8 +123,16 @@ pub type DoorCalling<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
 
 impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
-    /// no door can send has no call, and is a typed failure that leaves nothing.
+    /// no door can send has no call, and is a typed failure that leaves nothing. So is one an app of IR 18 stored with a
+    /// `key_handle`: a key now goes only through its destination's signing module, and sending the call without it would
+    /// spend an attempt on what the far side refuses.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
+        let Value::Record(fields) = request else {
+            return None;
+        };
+        if fields.iter().any(|(name, _)| name.as_str() == "key_handle") {
+            return None;
+        }
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,

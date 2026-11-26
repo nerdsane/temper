@@ -76,8 +76,9 @@ pub trait NodeSeam: Send + Sync {
     fn now_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
-    /// Fresh random bytes for a signing module at a send, which no one off the node can work out and nothing journals.
-    fn fresh_bytes(&self) -> [u8; 32];
+    /// Fresh random bytes for this actor's signing module at a send, which no one off the node, and no other app's
+    /// module, can work out, and which nothing journals.
+    fn fresh_bytes(&self, actor: &str) -> [u8; 32];
     /// The signing module of this destination of this actor's app, if the destination names one and the app's module
     /// loaded, and the keys the destination lists (S-DOOR-10).
     fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)>;
@@ -1204,7 +1205,7 @@ async fn signed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<Door
             }
         }
     }
-    Some(call.sent_at(seam.now_ms(), &seam.fresh_bytes()))
+    Some(call.sent_at(seam.now_ms(), &seam.fresh_bytes(actor)))
 }
 
 /// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,

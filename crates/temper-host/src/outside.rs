@@ -139,9 +139,11 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         self.jitter.random()
     }
 
-    /// The next draw of the same jitter, whole: its seed is the root key's, so no one off the node can work it out.
-    fn fresh_bytes(&self) -> [u8; 32] {
-        self.jitter.drawn()
+    /// The next draw of the same jitter, whole, digested with the actor it is for. Its seed is the root key's, so no one
+    /// off the node can work it out. Every app's seam on a node starts from the same seed, so the n-th draw is the same
+    /// in each: digesting it with the actor keeps what one app's signer is handed from telling anything of another's.
+    fn fresh_bytes(&self, actor: &str) -> [u8; 32] {
+        temper_ir::hash::sha256(&[self.jitter.drawn().as_slice(), actor.as_bytes()].concat()).0
     }
 
     /// The destination's signing module, from the modules of the actor's own app, and the keys the destination lists.
