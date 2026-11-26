@@ -1084,10 +1084,17 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
     let mut audience = None;
     let mut keys = None;
     let mut kinds = None;
+    let mut app = None;
     let mut marks = Vec::new();
     for (name, value) in fields_of(body)? {
         match name.as_str() {
             field::ISSUER => issuer = Some(some_text(value)?),
+            // An app is read here so a malformed one is refused before the pair is claimed for this tenant.
+            field::APP => {
+                let named = Value::Text(some_text(value)?.into());
+                app_in(&named)?;
+                app = Some(named);
+            }
             field::AUDIENCE => audience = Some(some_text(value)?),
             field::KEYS => keys = Some(as_value(value)?),
             field::AGENT_KINDS => kinds = Some(kinds_of(&value)?),
@@ -1107,6 +1114,7 @@ fn binding_of(body: &[u8]) -> Option<Binding> {
     ];
     input.extend(marks);
     input.extend(kinds.map(|kinds| (field::AGENT_KINDS.to_owned(), kinds)));
+    input.extend(app.map(|app| (field::APP.to_owned(), app)));
     Some(Binding {
         issuer,
         audience,

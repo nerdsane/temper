@@ -13,6 +13,8 @@
 
 use std::process::ExitCode;
 
+#[path = "../../../scenarios/app_scope/mod.rs"]
+mod app_scope;
 mod client;
 #[path = "../../../scenarios/clock/mod.rs"]
 mod clock;
@@ -108,6 +110,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(issuers::SCENARIOS)
         .chain(keys::SCENARIOS)
         .chain(telemetry::SCENARIOS)
+        .chain(app_scope::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
