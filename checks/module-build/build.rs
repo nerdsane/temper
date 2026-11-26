@@ -22,7 +22,7 @@ use temper_check::loader::{BundleFile, LoadRefusal, load};
 use temper_check::loader_checks::Ceilings;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
-use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
+use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING};
 use temper_ir::values::{Int, Name, Type, Value};
 use temper_kernel::module_call::{DeclaredInputs, FailedCall, Given};
 use temper_wasm::ModuleHost;
@@ -183,6 +183,80 @@ fn floats_here(input: i64) -> Option<i64> {
     let whole = x.floor() * 1000.0 + x.ceil();
     let root = x.abs().sqrt();
     Some((whole * 1000.0 + root * 1000.0) as i64)
+}
+
+/// A module of plain integer work in a loop of a fixed count, the kind a simulation's inner loop does.
+const LOOPS: &str = r#"
+pub fn call(input: Input) -> Option<Answer> {
+    let mut state: u64 = input as u64;
+    let mut mixed: u64 = 0;
+    let mut i: u64 = 0;
+    while i < 4096
+        invariant i <= 4096,
+        decreases 4096 - i,
+    {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        mixed = mixed ^ (state >> 33);
+        i = i + 1;
+    }
+    Some((mixed >> 1) as i64)
+}
+"#;
+
+/// What [`LOOPS`] gives here, by the same Rust.
+fn loops_here(input: i64) -> i64 {
+    let mut state = input as u64;
+    let mut mixed = 0u64;
+    for _ in 0..4096 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        mixed ^= state >> 33;
+    }
+    (mixed >> 1) as i64
+}
+
+/// The instructions one call of [`LOOPS`] spends on the node's engine as admission builds it, at opt-level 3. Built at
+/// opt-level s, as admission did until 25 November 2026, it spent 73796. The fuel a module spends is what its call's
+/// ceiling counts, so this number is which modules fit. It pins the instructions, not the level: a level that builds
+/// this loop to the same code passes too.
+const LOOPS_FUEL: u64 = 36920;
+
+/// A module's work spends the instructions admission's build of it spends, answering what the same Rust gives here: the
+/// pinned rustc and engine make the count one number, which moves only when how admission builds a module or how the
+/// engine counts does.
+fn spends_what_its_build_spends(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("loops", LOOPS, Type::Int, Type::Int);
+    if let Err(why) = found.builder("loops").prove_and_build(&contract, LOOPS) {
+        broken.push(format!("a module of a fixed loop was refused: {why}"));
+        return Ok(());
+    }
+    let bytes = built_bytes("loops", found, &contract)?;
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&bytes);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of a fixed loop did not load: {why:?}"))?;
+    let given: BTreeMap<Name, Given<'_>> = [(name("loops"), Given::Built(int(7)))].into();
+    let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+    let report = module.call(&inputs);
+    let expected = Some(int(i128::from(loops_here(7))));
+    if !matches!(&report.ended, Ok(answer) if *answer == expected) {
+        broken.push(format!("a module of a fixed loop came to {:?}, and {expected:?} here", report.ended));
+    }
+    let Count(spent) = report.instructions;
+    if spent != LOOPS_FUEL {
+        broken.push(format!(
+            "a call of a module of a fixed loop spent {spent} instructions, and admission's build of it at opt-level 3 \
+             spends {LOOPS_FUEL}: admission built it another way, or the engine counts otherwise"
+        ));
+    }
+    Ok(())
 }
 
 /// A module that calls f64's floor, ceil and sqrt proves and builds, reads as taking nothing but its one import, and
@@ -873,6 +947,7 @@ fn a_guest_kit_builds_with_its_module(found: &Found, compiler: &Compiler, broken
 fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
     runs_as_it_says(found, compiler, broken)?;
     floats_are_their_own(found, compiler, broken)?;
+    spends_what_its_build_spends(found, compiler, broken)?;
     a_guest_kit_builds_with_its_module(found, compiler, broken)?;
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;

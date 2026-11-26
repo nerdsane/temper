@@ -13,5 +13,5 @@ index 189914123..a5b1e1906 100644
 -        "--target=wasm32-unknown-unknown",
 +        "--target=wasm32-wasip2",
          "-Clinker=wasm-component-ld",
-         "-Copt-level=s",
+         "-Copt-level=3",
          "-Cpanic=abort",
