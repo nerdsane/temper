@@ -526,6 +526,60 @@ fn of_alloc_too(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) ->
     Ok(())
 }
 
+/// A module that asks of a name what its end is, by core's `str::strip_suffix` and `str::ends_with`: 1 for one ending
+/// in `.json`, 2 for one ending in `er` but not `.json`, 3 for neither, and none past the three names.
+const ENDINGS: &str = r#"pub fn call(input: Input) -> Option<Answer> {
+    let text: &str = if input == 0 { "temper.json" } else if input == 1 { "temper" } else if input == 2 { "x" } else { return None; };
+    match text.strip_suffix(".json") {
+        Some(_) => Some(1),
+        None => if text.ends_with("er") { Some(2) } else { Some(3) },
+    }
+}
+"#;
+
+/// A function of core's whose pattern is bounded for every lifetime, `for<'a> P::Searcher<'a>: ReverseSearcher<'a>`, as
+/// `str::strip_suffix`'s and `str::ends_with`'s are, is given as any other is: the module proves and builds, its trusted
+/// lines name both, and on the node's engine it answers what the same Rust gives here (an Arni Ops module's
+/// `ends_with` was refused E0261 when its stand-in lost the `for<'a>`).
+fn bounded_for_every_lifetime(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(), String> {
+    let contract = pure_contract("endings", ENDINGS, Type::Int, Type::Int);
+    let mut builder = found.builder("endings");
+    if let Err(why) = builder.prove_and_build(&contract, ENDINGS) {
+        broken.push(format!("a module of str::strip_suffix and str::ends_with was refused: {why}"));
+        return Ok(());
+    }
+    let named = called_in(&builder.trusted_calls(&contract, ENDINGS), "endings");
+    if !named.iter().any(|one| one.ends_with("strip_suffix")) || !named.iter().any(|one| one.ends_with("ends_with")) {
+        broken.push(format!("a module of str::strip_suffix and str::ends_with is said to trust {named:?}"));
+    }
+    let host = ModuleHost::new().map_err(|why| format!("{why:?}"))?;
+    let ceilings = Ceilings {
+        destination_deadline: DESTINATION_DEADLINE_CEILING.value(),
+    };
+    let source = "pub fn call(input: Input) -> Option<Answer> { None }\n";
+    let app = load(&app_files("true", "", "", "", source), &ceilings)
+        .map_err(|why| format!("the fixture app did not load: {why:?}"))?
+        .ir;
+    let compiled = compiler.compile(&built_bytes("endings", found, &contract)?);
+    let module = host
+        .load(&app, &contract, &compiled.named, &compiled.bytes)
+        .map_err(|why| format!("a module of str::strip_suffix did not load: {why:?}"))?;
+    for input in [-1, 0, 1, 2, 3] {
+        let given: BTreeMap<Name, Given<'_>> = [(name("endings"), Given::Built(int(i128::from(input))))].into();
+        let inputs = DeclaredInputs::gather(&contract, &given).map_err(|why| format!("{why:?}"))?;
+        let text = ["temper.json", "temper", "x"].get(usize::try_from(input).unwrap_or(usize::MAX));
+        let expected = text.map(|text| {
+            let answer = if text.strip_suffix(".json").is_some() { 1 } else if text.ends_with("er") { 2 } else { 3 };
+            int(answer)
+        });
+        let ended = module.call(&inputs).ended;
+        if !matches!(&ended, Ok(answer) if *answer == expected) {
+            broken.push(format!("the endings module of {input} came to {ended:?}, and {expected:?} here"));
+        }
+    }
+    Ok(())
+}
+
 /// What is given no stand-in, through the pinned Verus: a trait's inherited method, here the count an iterator of
 /// `char::decode_utf16` takes from Iterator, which the pinned Verus takes no stand-in for, is refused, naming it and
 /// saying to call the type's own method.
@@ -1240,6 +1294,7 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     clamp_stops_its_call(found, compiler, broken)?;
     core_and_alloc_are_opaque(found, compiler, broken)?;
     of_alloc_too(found, compiler, broken)?;
+    bounded_for_every_lifetime(found, compiler, broken)?;
     what_is_not_given(found, broken);
     stand_ins_as_verus_declares(broken);
     every_float_function_builds(found, compiler, broken)?;

@@ -242,9 +242,77 @@ fn function_stand_in(declared: &str) -> Option<(String, String, bool)> {
     let declaration = format!(
         "pub assume_specification{}[{named}]{}",
         from_alloc(generics),
-        from_alloc(after)
+        bound_for_every_lifetime(generics, &from_alloc(after))
     );
     promises_nothing(&declaration).then(|| (declaration, shown(&named), false))
+}
+
+/// The where clause of a stand-in with each bound for every lifetime said so again: the pinned Verus writes
+/// `str::ends_with`'s `for<'a> P::Searcher<'a>: ReverseSearcher<'a>` without its `for<'a>`, which rustc refuses
+/// (E0261). A lifetime a predicate names that the generics do not declare can only be one its binder declared, so
+/// each such predicate is bound for those lifetimes again, and one that names only declared lifetimes is kept as is.
+fn bound_for_every_lifetime(generics: &str, after: &str) -> String {
+    let Some((signature, clause)) = after
+        .find(" where ")
+        .and_then(|at| at.checked_add(" where ".len()))
+        .and_then(|at| after.split_at_checked(at))
+    else {
+        return after.to_string();
+    };
+    let declared = lifetimes_in(generics);
+    let mut bound = String::from(signature);
+    let mut predicate = String::new();
+    let mut depth = 0usize;
+    let mut previous = ' ';
+    for c in clause.chars() {
+        match c {
+            '<' | '(' | '[' => depth = depth.saturating_add(1),
+            '>' if previous != '-' => depth = depth.saturating_sub(1),
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (c == ',' || c == ';') {
+            bound.push_str(&bound_again(&predicate, &declared));
+            bound.push(c);
+            predicate.clear();
+        } else {
+            predicate.push(c);
+        }
+        previous = c;
+    }
+    bound.push_str(&bound_again(&predicate, &declared));
+    bound
+}
+
+/// One where predicate, bound for each lifetime it names that `declared` does not hold, unless it is bound already.
+fn bound_again(predicate: &str, declared: &[String]) -> String {
+    let text = predicate.trim_start();
+    let space = predicate.strip_suffix(text).unwrap_or_default();
+    let mut free: Vec<String> = Vec::new();
+    for lifetime in lifetimes_in(text) {
+        if lifetime != "'static" && lifetime != "'_" && !declared.contains(&lifetime) && !free.contains(&lifetime) {
+            free.push(lifetime);
+        }
+    }
+    if free.is_empty() || text.starts_with("for<") {
+        return predicate.to_string();
+    }
+    format!("{space}for<{}> {text}", free.join(", "))
+}
+
+/// Each lifetime this text names, `'` and the word after it, in order.
+fn lifetimes_in(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\'') {
+        let after = rest.get(at..).and_then(|from| from.get(1..)).unwrap_or_default();
+        let word: String = after.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        if !word.is_empty() {
+            found.push(format!("'{word}"));
+        }
+        rest = after.get(word.len()..).unwrap_or_default();
+    }
+    found
 }
 
 /// A type's stand-in, its attributes and `pub struct Ex..(path)`, made opaque, `external_body`, so Verus reads nothing
