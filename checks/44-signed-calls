@@ -2,8 +2,9 @@
 # A destination's keys go only to the signing module it names, at the hash of its source the bundle names, and what that
 # module makes goes only to the destination's own host: run against the production door over a network at the I/O
 # boundary, with an actual secret and the keyed suite app's own signing module as admission compiled it. A signing
-# module that fails is one cause and says nothing else. What comes back holds nothing of the key, in any common
-# encoding. Route qa is what counts for this ID: this holds the door's part of it for every push.
+# module that fails is one cause and says nothing else. Each send signs afresh, in an instance of its own, with the time
+# and random bytes it was handed. What comes back holds nothing of the key, in any common encoding. Route qa is what
+# counts for this ID: this holds the door's part of it for every push.
 # covers = ["S-DOOR-10"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
@@ -289,6 +290,17 @@ struct Setup {
 /// One call to `api` through the production door, signed by `signer` with these keys if `signed`, what it came to, and
 /// each request as the far side read it.
 fn call(setup: &Setup, signed: bool, keys: &[(&str, &[u8])], answers: &[String]) -> (Outcome, Vec<String>) {
+    call_at(setup, signed, keys, answers, (1_764_000_000_000, &[7; 32]))
+}
+
+/// The same, sent at this time with these random bytes.
+fn call_at(
+    setup: &Setup,
+    signed: bool,
+    keys: &[(&str, &[u8])],
+    answers: &[String],
+    (now, random): (i128, &[u8]),
+) -> (Outcome, Vec<String>) {
     let boundary = Boundary::new();
     boundary.answers.lock().unwrap().extend(answers.iter().cloned());
     let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), (&setup.doors, &setup.contracts), &[]);
@@ -302,7 +314,7 @@ fn call(setup: &Setup, signed: bool, keys: &[(&str, &[u8])], answers: &[String])
         headers: &[("x-asked", "plain")],
         body: b"the body",
     };
-    let signed_by = SignedBy { signer: &setup.signer, keys: &held, now: 1_764_000_000_000, random: &[7; 32] };
+    let signed_by = SignedBy { signer: &setup.signer, keys: &held, now, random };
     let outcome = ended(door.call_signed(&descriptor, signed.then_some(&signed_by)));
     let heard = boundary.heard.lock().unwrap();
     (outcome, heard.iter().map(|one| String::from_utf8_lossy(one).into_owned()).collect())
@@ -370,6 +382,22 @@ fn main() -> ExitCode {
     holds(one.contains(&format!("authorization: Bearer {VALUE}\r\n")), "a signed call does not carry the module's header");
     holds(one.contains("x-asked: plain\r\n") && one.ends_with("the body"), "a signed call lost what its call made");
     holds(one.matches(VALUE).count() == 1, "a signed call carries its key somewhere besides the module's header");
+
+    // Each send signs afresh, in an instance of its own: the far side hears the time and random bytes that send was
+    // handed, and a second send through the same signer signs too, though bearer writes into room for more than half the
+    // memory its bundle gives it, which a second call into one instance would run out of.
+    let mut sends = Vec::new();
+    for (now, fill) in [(1_764_000_000_000_i128, 7_u8), (1_764_000_000_001, 9)] {
+        sends.push((now, fill, call_at(&base, true, key, &[], (now, &[fill; 32]))));
+    }
+    for (now, fill, (outcome, heard)) in &sends {
+        holds(matches!(outcome, Outcome::Answered(reply) if reply.status == 200), "a send through a signer that signed before was not signed");
+        let nonce = format!("{fill:02x}").repeat(32);
+        holds(
+            heard.first().is_some_and(|one| one.contains(&format!("x-signed-at: {now}\r\n")) && one.contains(&format!("x-nonce: {nonce}\r\n"))),
+            "a send was not signed with the time and random bytes it was handed",
+        );
+    }
 
     // A far side that echoes the key, in every form the door scrubs, in a header and in the body.
     let forms = echoes();

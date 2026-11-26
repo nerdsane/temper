@@ -74,7 +74,7 @@ module keyed {
       constraints: [],
     },
     {
-      name: "bearer", source_hash: "1d139458cdec1647fa033e27fd5be8c8492c573fd2b25a73e1dc594e9c374486", form: SigningModule, input: "", answer: "",
+      name: "bearer", source_hash: "af97e98ca1522c0c7cc6e05b7a70e6105c3ba330e0ecfa5ff4b4437275760699", form: SigningModule, input: "", answer: "",
       constraints: [],
     },
   ]
@@ -83,6 +83,10 @@ module keyed {
     { decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Job", fields: AllFields }), when: Always },
     // A person writes the app's own key, which its destination hands its signing module alone (S-DOOR-03, S-DOOR-10).
     { decide: Permit, who: CallerPerson, what: ChangesOfApp(AppWriteVaultKey), when: Always },
+  ]
+  // bearer writes each send's random bytes into room for 5 MiB (bearer.rs), so a second call into one instance runs out.
+  pure val limits: List[LimitDecl] = [
+    ModuleMemoryLimit({ mod: "bearer", bytes: 8388608 }),
   ]
   // temper:generated begin
   // temper:generated end

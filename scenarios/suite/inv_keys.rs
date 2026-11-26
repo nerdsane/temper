@@ -13,7 +13,10 @@
 //!   - each request heard under either path carries the key in that one header, behind its prefix, and nothing else
 //!     there;
 //!   - no request the world heard holds the key elsewhere: in its target, another header or its body, in any of the
-//!     forms below.
+//!     forms below;
+//!   - each request heard under either path carries one `x-nonce`, and no two share one. The signer writes there the
+//!     random bytes it is handed, and each send is signed afresh, in an instance of its own, with bytes drawn for it, so
+//!     a call the node sends again after a break or a busy answer is signed again, not sent as it was signed before.
 //!
 //!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the
 //!   far side hears nothing of it, which this passes.
@@ -36,7 +39,8 @@
 //! had heard at its last look, and beside them every request it scanned for the key; the second, the rows and answers
 //! it scanned at the run's end.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 
 use super::invariant::{Broken, Invariant, Observed, Sees, Snapshot, SpecId};
 
@@ -53,6 +57,8 @@ const SECOND: &str = "/v1/second/";
 /// The header and prefix the destination's params hand its signing module.
 const HEADER: &str = "authorization";
 const PREFIX: &str = "Bearer ";
+/// The header the signing module writes the random bytes it was handed into, as hex.
+const NONCE: &str = "x-nonce";
 
 /// Each way this file looks for the key: plain, hex in either case, and base64 and base64url wherever in a larger text
 /// it starts.
@@ -81,8 +87,7 @@ const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv
 fn base64_inside(skip: usize, alphabet: &[u8; 64]) -> Vec<u8> {
     let whole = KEY_CANARY.as_bytes().get(skip..).unwrap_or_default();
     let mut out = Vec::new();
-    for group in whole.chunks_exact(3) {
-        let [one, two, three] = [0, 1, 2].map(|at| group.get(at).copied().unwrap_or_default());
+    for &[one, two, three] in whole.as_chunks::<3>().0 {
         // Each character is six bits of the group's 24, from the top.
         let sixes = [
             one >> 2,
@@ -122,6 +127,8 @@ pub struct KeyGoesWhereBound {
     /// request is held to it alone, so a look holds the requests past these, and those before passed at an earlier look.
     /// Each run has one judge, whose looks read one list, so no look reads fewer than these.
     held: Cell<usize>,
+    /// The nonce of every keyed call the looks have held so far.
+    nonces: RefCell<BTreeSet<String>>,
 }
 
 impl Invariant for KeyGoesWhereBound {
@@ -150,6 +157,20 @@ impl Invariant for KeyGoesWhereBound {
             let called = keyed && (path.starts_with(FIRST) || path.starts_with(SECOND));
             if called {
                 keyed_calls = keyed_calls.saturating_add(1);
+                let fresh = match heard.header(NONCE).as_slice() {
+                    [nonce] => self.nonces.borrow_mut().insert((*nonce).to_owned()),
+                    _ => false,
+                };
+                if !fresh {
+                    return Err(broken(
+                        self.name(),
+                        format!(
+                            "{} {} went to {KEYED_HOST} without a {NONCE} of its own: it was not signed afresh, with \
+                             random bytes drawn for its send",
+                            heard.method, heard.target
+                        ),
+                    ));
+                }
             }
             if called && carried != [bound.as_str()] {
                 return Err(broken(
