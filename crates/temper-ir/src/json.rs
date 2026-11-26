@@ -106,59 +106,59 @@ fn principal_form(principal: &Principal) -> Json {
     Json::Object(form)
 }
 
-/// The letters base64 writes six bits each as (RFC 4648 section 4), and the ones its URL-safe form writes (section 5).
-pub const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-pub const BASE64_URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+/// The letters base64 writes, each at the value it writes (RFC 4648 section 4), and the ones its URL-safe form writes
+/// (section 5).
+pub const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub const BASE64_URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// These bytes in base64 under these letters, with no padding: a last letter holds what bits are left, the rest zero.
-pub fn base64_in(bytes: &[u8], letters: &[u8; 64]) -> String {
+pub fn base64_in(bytes: &[u8], letters: &[u8]) -> String {
+    let Some(bits_a_letter) = letters.len().checked_ilog2().filter(|bits| *bits > 0) else {
+        return String::new();
+    };
     let letter = |bits: u32| {
-        char::from(
-            letters
-                .get(usize::try_from(bits & 63).unwrap_or(0))
-                .copied()
-                .unwrap_or(b'A'),
-        )
+        let at = usize::try_from(bits & 1_u32.wrapping_shl(bits_a_letter).wrapping_sub(1)).unwrap_or(0);
+        char::from(letters.get(at).copied().unwrap_or(b'A'))
     };
     let (mut text, mut held, mut count) = (String::new(), 0_u32, 0_u32);
     for byte in bytes {
-        held = held.checked_shl(8).unwrap_or(0) | u32::from(*byte);
-        count = count.saturating_add(8);
-        while count >= 6 {
-            count = count.saturating_sub(6);
-            text.push(letter(held.checked_shr(count).unwrap_or(0)));
+        held = held.wrapping_shl(u8::BITS) | u32::from(*byte);
+        count = count.wrapping_add(u8::BITS);
+        while count >= bits_a_letter {
+            count = count.wrapping_sub(bits_a_letter);
+            text.push(letter(held.wrapping_shr(count)));
         }
-        held &= 1_u32.checked_shl(count).unwrap_or(0).saturating_sub(1);
+        held &= 1_u32.wrapping_shl(count).wrapping_sub(1);
     }
     if count > 0 {
-        text.push(letter(held.checked_shl(6_u32.saturating_sub(count)).unwrap_or(0)));
+        text.push(letter(held.wrapping_shl(bits_a_letter.wrapping_sub(count))));
     }
     text
 }
 
-/// These bytes in base64, padded to whole groups of four letters.
+/// These bytes in base64, padded to whole groups of four letters, each three bytes.
 pub fn base64_of(bytes: &[u8]) -> String {
-    let text = base64_in(bytes, BASE64);
-    let padding = 4_usize
-        .saturating_sub(text.len().checked_rem(4).unwrap_or(0))
-        .checked_rem(4)
-        .unwrap_or(0);
-    text + &"=".repeat(padding)
+    let mut text = base64_in(bytes, BASE64);
+    while text.len().checked_rem(4).is_some_and(|left| left > 0) {
+        text.push('=');
+    }
+    text
 }
 
 /// The bytes this base64 holds, if it is the one form [`base64_of`] writes of them: padded to whole groups of four
 /// letters, with each group's unused bits zero, so bytes have one form.
 pub fn bytes_of_base64(text: &str) -> Option<Vec<u8>> {
+    let bits_a_letter = BASE64.len().checked_ilog2()?;
     let (mut bytes, mut held, mut count) = (Vec::new(), 0_u32, 0_u32);
     for letter in text.trim_end_matches('=').bytes() {
         let bits = u32::try_from(BASE64.iter().position(|one| *one == letter)?).ok()?;
-        held = held.checked_shl(6)? | bits;
-        count = count.saturating_add(6);
-        if count >= 8 {
-            count = count.saturating_sub(8);
-            bytes.push(u8::try_from(held.checked_shr(count)? & 0xff).ok()?);
+        held = held.wrapping_shl(bits_a_letter) | bits;
+        count = count.wrapping_add(bits_a_letter);
+        if count >= u8::BITS {
+            count = count.wrapping_sub(u8::BITS);
+            bytes.push(*held.wrapping_shr(count).to_le_bytes().first()?);
         }
-        held &= 1_u32.checked_shl(count)?.saturating_sub(1);
+        held &= 1_u32.wrapping_shl(count).wrapping_sub(1);
     }
     (base64_of(&bytes) == text).then_some(bytes)
 }

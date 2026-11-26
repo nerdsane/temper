@@ -78,7 +78,7 @@ pub trait NodeSeam: Send + Sync {
     fn random(&self) -> u64;
     /// Fresh random bytes for this actor's signing module at a send, which no one off the node, and no other app's
     /// module, can work out, and which nothing journals.
-    fn fresh_bytes(&self, actor: &str) -> [u8; 32];
+    fn fresh_bytes(&self, actor: &str) -> temper_kernel::seal::KeyBytes;
     /// The signing module of this destination of this actor's app, if the destination names one and the app's module
     /// loaded, and the keys the destination lists (S-DOOR-10).
     fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)>;

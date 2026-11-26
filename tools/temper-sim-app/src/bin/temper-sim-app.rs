@@ -463,11 +463,10 @@ impl Asking {
             let drawn = run_for_bytes("head", &asked)
                 .ok()
                 .filter(|drawn| drawn.code == Some(0))?;
-            let seed: [u8; 32] = drawn.output.as_slice().try_into().ok()?;
-            self.draws = Some(Jitter::from_seed(seed));
+            self.draws = Some(Jitter::from_seed(drawn.output.as_slice().try_into().ok()?));
         }
         let draws = self.draws.as_ref()?;
-        Some((0..4).flat_map(|_| draws.random().to_be_bytes()).collect())
+        Some(draws.drawn().to_vec())
     }
 }
 

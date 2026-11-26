@@ -359,9 +359,6 @@ impl DoorRequest {
     }
 }
 
-/// How a journal spells [`DoorReply::KeyWithoutMiddleware`], which no end a node hears has.
-const KEY_WITHOUT_MIDDLEWARE: u8 = b'k';
-
 impl DoorReply {
     /// How a journal spells it: as its node would have heard it, and a reply too large to hand over as its own tag, with
     /// its status and length, so a replay hands back the same whatever form of the door the module was built against.
@@ -381,8 +378,9 @@ impl DoorReply {
                 temper_ir::encoding::write_u64(*bytes, out);
                 return Ok(());
             }
+            // A tag no end a node hears has.
             Self::KeyWithoutMiddleware => {
-                out.push(KEY_WITHOUT_MIDDLEWARE);
+                out.push(b'k');
                 return Ok(());
             }
         };
@@ -391,7 +389,7 @@ impl DoorReply {
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         let tag = reader.byte()?;
-        if tag == KEY_WITHOUT_MIDDLEWARE {
+        if tag == b'k' {
             return Ok(Self::KeyWithoutMiddleware);
         }
         Ok(match DoorHeard::read_or_too_large(tag, reader)? {

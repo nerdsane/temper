@@ -63,24 +63,11 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     }
 }
 
-/// How the far side's answer reads: a 2xx is its body undecoded, a 429 or a 503 means nothing was performed, another
-/// 5xx is not known, and any other is a typed failure.
-fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
-    match status {
-        429 | 503 => AttemptHeard::Transient,
-        _ => match status / 100 {
-            2 => AttemptHeard::Answered(body),
-            5 => AttemptHeard::Unknown,
-            _ => AttemptHeard::Failed,
-        },
-    }
-}
-
 /// How a call through the door reads. Nothing left the kernel when no connection could be made, which is what a
 /// transient failure means. A reply over its bound is refused before any of it is kept, as a typed failure.
 fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard {
     match outcome {
-        Outcome::Answered(reply) => heard_of_status(reply.status, reply.body),
+        Outcome::Answered(reply) => AttemptHeard::of_status(reply.status, reply.body),
         Outcome::Refused(refused) => {
             let paths = OutcomePaths {
                 refused: refused_path.cloned(),
@@ -291,7 +278,7 @@ pub async fn status_heard(call: DoorCalling<'_>, deadline: impl Future<Output = 
     let Some(Outcome::Answered(reply)) = within(call, deadline).await else {
         return None;
     };
-    match heard_of_status(reply.status, reply.body) {
+    match AttemptHeard::of_status(reply.status, reply.body) {
         AttemptHeard::Answered(body) => Some(body),
         AttemptHeard::Transient | AttemptHeard::Unknown | AttemptHeard::Failed | AttemptHeard::Refused(_) => None,
     }

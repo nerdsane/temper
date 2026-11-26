@@ -25,6 +25,7 @@
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
+use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
@@ -364,14 +365,15 @@ pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
                 let body = Val::List(body.iter().copied().map(Val::U8).collect());
                 of_status(ANSWERED, status, vec![(HEADERS, pairs(headers)), (BODY, body)])
             }
-            // A form before bodies were bytes was answered only a 2xx with a text body, was unknown on a 5xx but a 503,
-            // which says nothing of what was done there, and failed under its status else.
-            ReplyForm::FourCases | ReplyForm::WithTooLarge => match core::str::from_utf8(body) {
-                _ if (500..600).contains(status) && *status != 503 => case(UNKNOWN, None),
-                Ok(text) if (200..300).contains(status) => {
-                    of_status(ANSWERED, status, vec![(BODY, Val::String(text.to_owned()))])
-                }
-                Ok(_) | Err(_) => failed(status),
+            // A form before bodies were bytes was answered only a 2xx with a text body, was unknown where an attempt is
+            // (AttemptHeard::of_status), and failed under its status else.
+            ReplyForm::FourCases | ReplyForm::WithTooLarge => match AttemptHeard::of_status(*status, body.clone()) {
+                AttemptHeard::Answered(body) => match String::from_utf8(body) {
+                    Ok(text) => of_status(ANSWERED, status, vec![(BODY, Val::String(text))]),
+                    Err(_) => failed(status),
+                },
+                AttemptHeard::Unknown => case(UNKNOWN, None),
+                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => failed(status),
             },
         },
         DoorReply::Failed { status } => failed(status),
