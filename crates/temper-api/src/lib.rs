@@ -4010,8 +4010,8 @@ impl Api {
         })
     }
 
-    /// What the judge said of a held bundle: of its stored verdicts that hold it for the approver, the bound lines that
-    /// name the version it was compared with.
+    /// What the judge said of a held bundle: of its stored verdicts that hold it for the approver, the lines the
+    /// evolution step wrote of the version it was compared with.
     fn held_why(&self, actors: &str, bundle: &str, parent: &str) -> Vec<String> {
         let Some(finds) = self.finds.as_ref() else {
             return Vec::new();
@@ -4021,9 +4021,9 @@ impl Api {
             if !verdict.held || verdict.compared_with.as_deref() != Some(parent) {
                 continue;
             }
-            for line in &verdict.basis.bounds {
-                if line.contains(parent) && !why.contains(line) {
-                    why.push(line.clone());
+            for line in verdict.compared_with_lines(parent) {
+                if !why.iter().any(|said| said == line) {
+                    why.push(line.to_string());
                 }
             }
         }

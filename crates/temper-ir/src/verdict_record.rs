@@ -357,6 +357,17 @@ fn line(text: &mut String, word: &str, value: &str) -> Result<(), NoText> {
 }
 
 impl VerdictRecord {
+    /// What the evolution step said of the version this was compared with, for a person to read: each line of its basis
+    /// that opens with `COMPARED_WITH` and that version's hash. Only these lines: a line of how a seed ran is admission's
+    /// seed program's, which no node reads (checks/85-suite-verdicts-are-admissions).
+    pub fn compared_with_lines<'a>(&'a self, parent: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.basis
+            .bounds
+            .iter()
+            .map(String::as_str)
+            .filter(move |line| line.strip_prefix(COMPARED_WITH).is_some_and(|rest| rest.starts_with(parent)))
+    }
+
     /// A record's text. Its fields' order is fixed, and it holds nothing but them, so one record has one text.
     pub fn text(&self) -> Result<String, NoText> {
         let mut text = String::from("temper-verdict\n");
