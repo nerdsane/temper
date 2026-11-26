@@ -208,7 +208,9 @@ pub enum ControlRequest {
     /// Each proposal whose admission is held for the app's approver and not answered yet (S-EVOLVE-06), for the holder
     /// of the app's approver grant, who alone answers one (`AnswerHold`): anyone else is refused as one that is not its
     /// answerer. It writes nothing.
-    Holds { principal: Principal },
+    Holds {
+        principal: Principal,
+    },
     /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for its first
     /// proposal and each it made again after an admission ended unknown (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
     /// made, and one that finds a bundle another request deployed hears that it made none (decision 190, DST-FINDINGS
@@ -1651,7 +1653,8 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
     /// Whether this principal's own id holds the app's approver grant now: who answers a hold, and who alone reads
     /// which wait.
     fn is_its_approver(&self, principal: &Principal, txn: &impl Txn) -> bool {
-        let approves = |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
+        let approves =
+            |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
         self.authority(&self.decided_at(txn)).grants.iter().any(approves)
     }
 

@@ -3996,7 +3996,7 @@ impl Api {
                         ("bundle", quoted(&held.bundle)),
                         ("parent", quoted(&held.parent)),
                         ("proposer", proposer),
-                        ("proposed_at", at.to_string()),
+                        ("proposed_at", at.to_decimal()),
                         ("why", json_array(why.iter().map(|line| quoted(line)))),
                     ]));
                 }
