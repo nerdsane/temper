@@ -4,7 +4,7 @@ Task: t-v2-sim-anywhere. Source: Rita's cue of 26 November 2026 (Steerflow `a Fo
 as a general V2 capability for all apps, a live snapshot read from the node and a general runtime simulate call, so any
 app or agent can run counterfactuals on temper-step, off the serving hot path (C-15). Callers hand-craft no files.
 
-Status: design. The SPEC rows below are drafts, pending Rita's yes. Nothing here is built yet.
+Status: Rita approved it all on 26 Nov 2026, 3:34 PM ET (R1, S-READ-10, front.rs, checks/crates.txt, and simulating as other people when the caller's policy lets it read every grant and record the run reads); many-seed runs added at her word, 4:13 PM ET. The contract in section 7 replaces the request and response sketches in section 2.
 
 ## 1. How it works today
 
@@ -247,3 +247,110 @@ Each unit ends in a check before the next. Protected paths are named; each waits
 
 Protected paths this plan touches: `scenarios/suite/front.rs`; S-READ-01 (R1) and the new S-READ-10 in SPEC.md; any line
 in `crates/temper-sim/`. Everything else is new files or ordinary code under the push gate's checks.
+
+## 7. The contract
+
+Caller: any signed-in caller of the app's tenant (person, or agent for a person), with a Bearer credential, as every route. No Idempotency-Key: it writes nothing. JSON in, JSON out.
+
+### Request
+
+```json
+{
+  "moves": [
+    {
+      "record": "World('w1')",
+      "action": "tick",
+      "input": {"amount": 3, "roll": {"draw": {"int": [1, 6]}}, "seed": {"draw": "seed"}},
+      "at_ms": 0,
+      "as": {"person": "<a person id as GET grants names it>", "client_id": "broom", "agent_kind": "helper"}
+    }
+  ],
+  "run_for_ms": 30000,
+  "steps": 5000,
+  "seeds": [1, 2, 3],
+  "seed_start": 1, "count": 100,
+  "bundle": "<hex hash>",
+  "replies": {"<destination>": [{"answered": {"status": 200, "body": "..."}}, {"failed": {"status": 503}}, "refused"]}
+}
+```
+
+- `moves` (array, required, at least 1). Each move:
+  - `record` (string): `Type('id')`, as routes name a record.
+  - `action` (string): one of the app's actions.
+  - `input` (object): the action's input as its route's body takes it.
+  - `at_ms` (integer ≥ 0, default 0): milliseconds after the snapshot's time.
+  - `as` (object, optional). Omitted means the caller itself. `client_id` and `agent_kind` without `person` mean an agent acting for the caller's own person. `person` means another person, allowed only when the app's Cedar policy lets the caller read the app's grants (AppGrants) and every record the run reads. Otherwise the request is refused `not_your_move`.
+- Draws: any value in `input`, or `at_ms`, may be a draw, filled per run from that run's seed before the move runs. A draw is one of:
+  - `{"draw": "seed"}`: the run's seed itself.
+  - `{"draw": {"int": [lo, hi]}}`: a whole number, both ends included.
+  - `{"draw": {"one_of": [v, ...]}}`: one of the listed values.
+  - The generator is fixed and named in the answer (`draws`), so a seed always gives the same values.
+  - To be literal JSON `{"draw": ...}` in an input, write `{"literal": {...}}`.
+- `run_for_ms` (integer ≥ 0, default 0): how far the virtual clock runs past the last move, so due timers fire.
+- `steps` (integer ≥ 1, optional): most steps per run. Defaults to, and is capped at, the node's measured per-run budget.
+- Seeds, mutually exclusive: `seeds` (array of integers ≥ 0, distinct) or `seed_start` + `count`. Neither means one run with seed 0.
+- `bundle` (string, optional): another admitted bundle of this app. Needs the policy to let the caller read the app's proposals (AppReadProposals).
+- `replies` (object, optional): per destination, the replies a door or outside call hears, in order. A call past the list, or to an unlisted destination, hears `refused`. Nothing ever leaves the node.
+
+Scope: there is no scope field because none is needed. A run reads only the actors its moves name and its follow-ons reach, each whole at its position, so a World's run reads that World's actors and nothing else of the app.
+
+### Response 200
+
+```json
+{
+  "code": "forecast",
+  "bundle": "<hex hash>",
+  "as_of": {"World('w1')": 41},
+  "draws": "sha256-counter-v1",
+  "runs": [
+    {
+      "seed": 1,
+      "outcomes": [
+        {"step": 1, "at_ms": 0, "cause": "request", "record": "World('w1')", "action": "tick", "asked": true,
+         "input": {"amount": 3, "roll": 4, "seed": 1}, "applied": true},
+        {"step": 2, "at_ms": 0, "cause": "timer", "record": "World('w1')", "action": "settle", "applied": true},
+        {"step": 3, "at_ms": 5, "cause": "request", "record": "World('w1')", "action": "close", "asked": true,
+         "refused": {"status": 403, "code": "not_allowed"}}
+      ],
+      "records": [{"record": "World('w1')", "fields": {"phase": "Settled", "count": 7}}],
+      "pending": [{"timer": "remind", "record": "World('w1')", "due_ms": 90000},
+                  {"grant": "not run here", "record": "World('w1')"}],
+      "trace_hash": "<hex>"
+    }
+  ],
+  "summary": {
+    "runs": 3,
+    "moves": [{"asked": 0, "applied": 3, "refused": {}}, {"asked": 1, "applied": 1, "refused": {"not_allowed": 2}}],
+    "records": [{"record": "World('w1')", "ends": [{"fields": {"phase": "Settled", "count": 7}, "runs": 2},
+                                                    {"fields": {"phase": "Open", "count": 4}, "runs": 1}]}]
+  }
+}
+```
+
+- `as_of`: each actor the run read, named by its record as the route names it (the actor's entity root), with the log position it was read at. Every run starts from the same snapshot.
+- `runs`: one per seed, in the order asked.
+  - `outcomes` holds every asked move (`asked: true`, with its drawn `input`), and each follow-on (`intent`, `message`, `timer`, `module_answer`, `outside_answer`) on a record the caller may read at the end.
+  - `refused.status` and `code` are what a real caller of that move would hear.
+  - `records` holds the end state of each record the run touched that the caller may read, `fields` as GET of that record gives them.
+  - `pending` holds timers and messages still due at the end, plus what a simulation does not run: `grant`, `to_other_app`, `give_up`, `make_minted`, named.
+  - `trace_hash`: sha256 of the bundle, `as_of`, the request, the seed and the run's outcomes. The same seed on the same snapshot always gives the same hash.
+- `summary` is general and computed from `runs` alone. `moves[i]` counts how asked move i ended across runs (applied, or refused by code). `records[*].ends` counts the distinct end `fields` across runs. A record a run did not reach, or that the caller may not read, is not counted.
+
+### Errors
+
+All have the shape `{"code": "<code>", ...}`, the API's usual refusal.
+
+| status | code | when / extra fields |
+|---|---|---|
+| 400 | `bad_request` | `why`: malformed JSON, an unknown field, `seeds` and `seed_start` both given, a bad draw, a record or action the bundle does not declare, an input its schema refuses (per move, `move`: index) |
+| 403 | `not_your_move` | `move`: index. `as` names another person and the caller may not read the app's grants, or a record that run reads, wholly |
+| 403 | `not_allowed` | `bundle` names another bundle and the caller may not read proposals |
+| 404 | `bundle_not_admitted` | `bundle` holds no admitting verdict in this app's store |
+| 413 | `too_much` | `what`: `steps` (count x steps over the per-request budget, with `most`), `actors` (the run reaches more actors than one run's memory holds, with `most`), `answer` (over the reply cap) |
+| 503 | `busy` | every simulation slot on the node is taken; ask again |
+| 503 | `unavailable` | a fault kept it from its end; ask again (it changes nothing) |
+| 404/410 | `no_such`, `gone`, `no_bundle` | as every app route |
+
+Determinism: a request's answer is a function of the snapshot (`as_of`), the bundle, the request and the seeds. Runs fan out over the node's simulation slots in parallel, and their order in `runs` is the request's.
+
+Randomness, real versus simulated: a real move today has no random source. Its next state is a pure function of its records, its input, its principal and the commit's time. A minted id is a digest of the commit's key. Modules have no random source either. So in a simulation, randomness enters exactly where it enters a real move: as move inputs (and `at_ms`), drawn before the move from the run's seed. Every simulated move is a move that could be made for real with that input. An app that wants stochastic dynamics inside its own model (EventNode timers, SendToRecord messages) takes a seed as an input once (`{"draw": "seed"}`), keeps it in a record, and derives what it needs from it in its guards, effects or a pure module. Real and simulated runs then can't diverge. A kernel-given draw on every move (a `Ctx` value, from the commit's key) would be an IR vocabulary change with a version bump; not proposed here.
