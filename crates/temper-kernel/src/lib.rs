@@ -43,6 +43,7 @@ pub mod refusal;
 pub mod scope;
 pub mod seal;
 pub mod served;
+pub mod snapshot;
 pub mod start;
 pub mod status;
 

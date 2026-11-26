@@ -122,6 +122,7 @@ use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
 use crate::served::{LoadedBundle, share_bundle};
+use crate::snapshot::{ActorSnapshot, SnapshotAsk};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -2600,6 +2601,17 @@ impl MoveMachine {
         answer.to_bytes()
     }
 
+    /// The actor's records whole at the position its log stands at, for a simulation (S-READ-10): read as a read of
+    /// one record reads them, each as this bundle's converters map it, and nothing of that is kept.
+    fn run_snapshot(&self, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        if let Some(converted) = self.conversions(log.next_position, &log, &now)? {
+            log.records = converted.moved().next_records().clone();
+        }
+        ActorSnapshot::of(log.last_position(), self.table.app(), &log.records).to_bytes()
+    }
+
     /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
     /// caller may hear it.
     fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
@@ -4311,6 +4323,10 @@ impl ActorMachine for MoveMachine {
                 self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
+            Some(b's') => {
+                SnapshotAsk::from_bytes(request)?;
+                self.run_snapshot(txn)
+            }
             Some(b'G') => self.run_range(request, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
