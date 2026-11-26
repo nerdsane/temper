@@ -66,6 +66,25 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
     }
 }
 
+/// What the simulation program answered whole (S-READ-10): its JSON body under its status, if that is a status an API
+/// answer has.
+pub fn written_answer(status: u16, body: Vec<u8>) -> Option<ApiAnswer> {
+    let known = [
+        Status::Done,
+        Status::Malformed,
+        Status::NotAllowed,
+        Status::NotFound,
+        Status::Gone,
+        Status::BodyTooLong,
+        Status::Unavailable,
+    ];
+    known.iter().any(|one| one.http_status() == status).then(|| ApiAnswer {
+        status,
+        headers: vec![(JSON_TYPE.0.to_owned(), JSON_TYPE.1.to_owned())],
+        body,
+    })
+}
+
 /// A record's file, as bytes of no type of their own, since what an upload said its type was is never kept (S-READ-08),
 /// under the position of the read that let it through, which an upload's If-Match names.
 pub fn file(bytes: Vec<u8>, position: u64) -> ApiAnswer {

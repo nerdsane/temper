@@ -365,6 +365,30 @@ pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
     Reason::Resource("repeated items repeat the read of each, so depth alone bounds nothing"),
 );
 
+/// How many actors one simulation reads (S-READ-10).
+pub const ACTORS_ONE_SIMULATION_READS: Limit<Count> = Limit::new(
+    "actors one simulation reads",
+    Count(64),
+    Reason::Resource(
+        "each is one ask of one actor, whose records the simulation program holds whole in its memory and its request, \
+         and each that a run reaches runs the program once more",
+    ),
+);
+
+/// How long one simulation program may run before the node kills it (S-READ-10, C-15).
+pub const SIMULATION_RUNS_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a node lets one simulation program run",
+    Milliseconds(30_000),
+    Reason::Resource("a run holds one CPU of the node and its caller's connection thread until it ends"),
+);
+
+/// How often a node looks whether a program it runs has exited.
+pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
+    "time between a node's looks at whether a program it runs has exited",
+    Milliseconds(5),
+    Reason::Resource("each look is one system call, and its caller waits at most this past the program's end"),
+);
+
 /// How many moves one `POST /api/authorize` may ask about (S-READ-03, S-READ-02).
 pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
     "moves one request to authorize asks about",

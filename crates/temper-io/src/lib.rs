@@ -11,6 +11,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
+
+use temper_ir::limits::PROGRAM_EXIT_LOOKED_AT_EVERY;
 
 pub use std::process::ExitCode;
 
@@ -137,6 +140,16 @@ pub fn find_on_path(program: &str) -> Option<(String, String)> {
     ))
 }
 
+/// A program of this name in the directory this program runs from, as a release puts its programs side by side, or
+/// else the first on the search path.
+pub fn program_beside_this_one(program: &str) -> Option<String> {
+    let beside = env::current_exe().ok()?.parent()?.join(program);
+    if beside.is_file() {
+        return Some(beside.to_string_lossy().into_owned());
+    }
+    find_on_path(program).map(|(_, file)| file)
+}
+
 pub fn files_in(directory: &str) -> Result<Vec<String>, IoFailure> {
     let doing = "listing a directory";
     let mut paths = Vec::new();
@@ -202,6 +215,50 @@ pub fn run_for_bytes(program: &str, args: &[String]) -> Result<FinishedBytes, Io
         output,
         errors: String::from_utf8_lossy(&errors).into_owned(),
     })
+}
+
+/// What a program wrote on its standard output given these bytes on its standard input, or none if it did not exit 0
+/// within this time, when it is killed (S-READ-10's simulation program, which runs apart from the node, C-15).
+pub fn run_bytes_within(program: &str, args: &[String], input: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
+    let mut child = Command::new(program)
+        .args(args)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdin = child.stdin.take();
+    let feeder = thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            drop(stdin.write_all(&input));
+        }
+    });
+    let stdout = child.stdout.take();
+    let reader = thread::spawn(move || {
+        let mut output = Vec::new();
+        if let Some(mut stdout) = stdout {
+            drop(io::Read::read_to_end(&mut stdout, &mut output));
+        }
+        output
+    });
+    let deadline = Instant::now() + within;
+    let exited = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(PROGRAM_EXIT_LOOKED_AT_EVERY.value().0))
+            }
+            Ok(None) | Err(_) => break None,
+        }
+    };
+    if exited.is_none() {
+        drop(child.kill());
+        drop(child.wait());
+    }
+    drop(feeder.join());
+    let output = reader.join().ok()?;
+    exited.filter(std::process::ExitStatus::success).map(|_| output)
 }
 
 fn run_under(program: &str, args: &[String], input: &str, settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {

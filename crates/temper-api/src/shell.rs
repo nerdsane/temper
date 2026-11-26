@@ -122,6 +122,10 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                 };
                 turn = api.hook_checked(asking, said);
             }
+            Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Simulate) => {
+                let answered = node.simulate(&asking.body).await;
+                turn = api.simulated(asking, answered);
+            }
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
                 node.hold_until(asking.status_waits_on(), &|heard| asking.moved_by(heard))
                     .await;
