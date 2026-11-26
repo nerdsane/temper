@@ -370,13 +370,15 @@ Three pieces, joined by two byte formats. Nothing else crosses between them.
   "bundle": "<bundle hash>",
   "verdict": "<the serving VerdictRecord, as its text>",
   "artefacts": {"<file name the verdict's module lines name>": "<hex bytes>"},
-  "principal": {"subject": "...", "issuer": "...", "client_id": "...", "agent_kind": "...", "...": "as the route's caller resolved"},
-  "grants": [{"subject": "...", "role": "..."}],
+  "principal": {"kind": "person", "id": "...", "acting_for": null, "agent_kind": "..."},
+  "grants": "<hex of the control actor's ControlReply::Grants bytes, as it answered ControlRequest::Grants>",
   "reads_grants": true,
   "now_ms": 0,
   "actors": {"<actor name as the door gives it>": "<hex ActorSnapshot bytes>"}
 }
 ```
+
+`principal` is the route's resolved caller in temper-ir's JSON form of a principal (`to_json(&Value::Principal(..))`: `kind` is `person` or `agent_for_person`, `agent_kind` only when it has one). `grants` is the control actor's own reply, untouched: the program reads it with `ControlReply::from_bytes` and gives each move `AdoptedGrants { position, grants }.authority_at(<the move's time>)`, as the read route does (`heard_grants_to_serve`). `now_ms` is the route's clock, the snapshot's time 0 for `at_ms`.
 
 The answer is JSON, one of:
 
