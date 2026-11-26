@@ -221,6 +221,13 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         ],
         ..BASE
     },
+    KernelRoute {
+        path: "/apps/{app}/holds",
+        operation: "read_holds",
+        principal: "the holder of the app's approver grant; anyone else is answered as for a missing app",
+        outcomes: &["holds", "no_such", "gone", "unavailable"],
+        ..BASE
+    },
     described("/apps/{app}/$metadata", "read_metadata"),
     KernelRoute {
         method: POST,

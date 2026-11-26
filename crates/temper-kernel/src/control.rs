@@ -205,6 +205,10 @@ pub enum ControlRequest {
         proposal: u64,
         principal: Principal,
     },
+    /// Each proposal whose admission is held for the app's approver and not answered yet (S-EVOLVE-06), for the holder
+    /// of the app's approver grant, who alone answers one (`AnswerHold`): anyone else is refused as one that is not its
+    /// answerer. It writes nothing.
+    Holds { principal: Principal },
     /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for its first
     /// proposal and each it made again after an admission ended unknown (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
     /// made, and one that finds a bundle another request deployed hears that it made none (decision 190, DST-FINDINGS
@@ -256,6 +260,7 @@ impl ControlRequest {
                 | Self::MayRead { .. }
                 | Self::MayPropose { .. }
                 | Self::ProposalOf { .. }
+                | Self::Holds { .. }
                 | Self::ProposedUnder { .. }
         )
     }
@@ -300,6 +305,7 @@ impl ControlRequest {
             | Self::MayRead { .. }
             | Self::MayPropose { .. }
             | Self::ProposalOf { .. }
+            | Self::Holds { .. }
             | Self::ProposedUnder { .. } => None,
         }
     }
@@ -413,6 +419,10 @@ impl ControlRequest {
                 write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
+            Self::Holds { principal } => {
+                out.push(b'f');
+                write_value(&Value::Principal(principal.clone()), &mut out)?;
+            }
             Self::ProposedUnder { principal, keys } => {
                 out.push(b'y');
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
@@ -518,6 +528,9 @@ impl ControlRequest {
             },
             b'q' => Self::ProposalOf {
                 proposal: reader.number()?,
+                principal: principal(&mut reader)?,
+            },
+            b'f' => Self::Holds {
                 principal: principal(&mut reader)?,
             },
             b'y' => {
@@ -645,6 +658,15 @@ pub enum ControlReply {
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
     Grants { position: u64, grants: Vec<Grant> },
+    /// Whether this principal's own id holds the app's approver grant now: who answers a hold, and who alone reads
+    /// which wait.
+    fn is_its_approver(&self, principal: &Principal, txn: &impl Txn) -> bool {
+        let approves = |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
+        self.authority(&self.decided_at(txn)).grants.iter().any(approves)
+    }
+
+    /// Each proposal held for the approver and not answered yet, in the order they were journaled.
+    Holds { holds: Vec<HeldProposal> },
     /// The policy of the version the pointer names lets this caller do what it asked.
     Permitted,
     /// It did not happen.
@@ -792,6 +814,10 @@ impl ControlReply {
                 write_u64(*position, &mut out);
                 put_list(grants, &mut out, |grant, out| grant.write(out))?;
             }
+            Self::Holds { holds } => {
+                out.push(b'l');
+                put_list(holds, &mut out, |held, out| held.write(out))?;
+            }
             Self::Refused { reason } => {
                 out.push(b'r');
                 reason.write(&mut out)?;
@@ -849,6 +875,13 @@ impl ControlReply {
                 }
                 Self::Grants { position, grants }
             }
+            b'l' => {
+                let mut holds = Vec::new();
+                for _ in 0..reader.number()? {
+                    holds.push(HeldProposal::read(&mut reader)?);
+                }
+                Self::Holds { holds }
+            }
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
             },
@@ -862,6 +895,57 @@ impl ControlReply {
         };
         let head = head_named_after(&mut reader)?;
         Ok((reply, head))
+    }
+}
+
+/// A proposal held for the app's approver (S-EVOLVE-06), as [`ControlRequest::Holds`] answers it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldProposal {
+    /// The position of the control actor's log that journaled it, which an answer names.
+    pub proposal: u64,
+    /// The bundle's hash, in lower-case hex, which an answer names too.
+    pub bundle: String,
+    /// The hash of the version it was checked against, in lower-case hex, or empty for an app's first.
+    pub parent: String,
+    /// Who proposed it.
+    pub proposer: Principal,
+    /// When it was journaled: its first row's commit time.
+    pub at: Time,
+}
+
+impl HeldProposal {
+    fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
+        write_u64(self.proposal, out);
+        put_text(&self.bundle, out)?;
+        put_text(&self.parent, out)?;
+        write_value(&Value::Principal(self.proposer.clone()), out)?;
+        write_value(&Value::Time(self.at.clone()), out)?;
+        Ok(())
+    }
+
+    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
+        let proposal = reader.number()?;
+        let bundle = reader.text()?;
+        let parent = reader.text()?;
+        let Value::Principal(proposer) = read_value(reader)? else {
+            return Err(InputError::Malformed {
+                reading: "who proposed a held proposal",
+            }
+            .into());
+        };
+        let Value::Time(at) = read_value(reader)? else {
+            return Err(InputError::Malformed {
+                reading: "when a held proposal was journaled",
+            }
+            .into());
+        };
+        Ok(Self {
+            proposal,
+            bundle,
+            parent,
+            proposer,
+            at,
+        })
     }
 }
 
@@ -1216,6 +1300,8 @@ struct Proposal {
     source: Option<String>,
     /// Who proposed it: the principal of its first row's commit.
     proposer: Principal,
+    /// When it was journaled: its first row's commit time.
+    at: Time,
 }
 
 /// A control actor's log as the transaction sees it.
@@ -1267,6 +1353,7 @@ impl ControlLog {
             outcome,
             source: text_of(fields, SOURCE),
             proposer: first.principal.clone(),
+            at: first.commit_time.clone(),
         })
     }
 
@@ -1606,8 +1693,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             return refused(ControlRefusal::OwnRequest);
         }
         // The approver's answerer: the holder of a live approver grant, by its own id (S-POLICY-10).
-        let answers = |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
-        if !self.authority(&self.decided_at(txn)).grants.iter().any(answers) {
+        if !self.is_its_approver(principal, txn) {
             return refused(ControlRefusal::NotItsAnswerer);
         }
         // Its row says the proposal is admitted, as its admission's end does.
@@ -2070,6 +2156,40 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         commit_time_after(self.log.commits.last().map(|last| &last.commit_time), txn.now())
     }
 
+    /// Each proposal held for the approver and not answered yet, for the holder of the app's approver grant, by the rule
+    /// an answer to one is held to ([`Self::answer_hold`]): its own id holds the grant now. Anyone else is refused as not
+    /// its answerer.
+    fn holds(&self, principal: &Principal, txn: &impl Txn) -> ControlReply {
+        if !self.is_its_approver(principal, txn) {
+            return ControlReply::Refused {
+                reason: ControlRefusal::NotItsAnswerer,
+            };
+        }
+        let mut journaled: Vec<u64> = Vec::new();
+        for commit in &self.log.commits {
+            if let Some(row) = written_of(commit, PROPOSAL)
+                && let Ok(at) = row.id.to_string().parse::<u64>()
+                && !journaled.contains(&at)
+            {
+                journaled.push(at);
+            }
+        }
+        let holds = journaled
+            .into_iter()
+            .filter_map(|at| {
+                let asked = self.log.proposal(at, txn.epoch())?;
+                matches!(asked.outcome, AdmissionOutcome::Held).then(|| HeldProposal {
+                    proposal: at,
+                    bundle: asked.bundle.hex(),
+                    parent: asked.parent.text(),
+                    proposer: asked.proposer,
+                    at: asked.at,
+                })
+            })
+            .collect();
+        ControlReply::Holds { holds }
+    }
+
     /// Where the admission of the proposal at this position stands.
     fn admission_of(&self, proposal: u64, txn: &impl Txn) -> ControlReply {
         match self.log.proposal(proposal, txn.epoch()) {
@@ -2206,6 +2326,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             | ControlRequest::MayRead { .. }
             | ControlRequest::MayPropose { .. }
             | ControlRequest::ProposalOf { .. }
+            | ControlRequest::Holds { .. }
             | ControlRequest::ProposedUnder { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
@@ -2222,6 +2343,7 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                     Err(reason) => ControlReply::Refused { reason },
                 },
             ),
+            ControlRequest::Holds { principal } => Ok(self.holds(principal, txn)),
             ControlRequest::ProposedUnder { principal, keys } => Ok(self.proposed_under(principal, keys)),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
@@ -2382,9 +2504,8 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
             | ControlReply::Waiting { position }),
         ) => Some(position),
         (_, &ControlReply::Pointer { position, .. }) if position > 0 => Some(position),
-        (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. }) => {
-            next.checked_sub(1)
-        }
+        (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. })
+        | (ControlRequest::Holds { .. }, ControlReply::Holds { .. }) => next.checked_sub(1),
         _ => None,
     }
 }

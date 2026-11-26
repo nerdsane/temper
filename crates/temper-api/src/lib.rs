@@ -355,6 +355,9 @@ enum Job {
         app: AppId,
         proposal: u64,
     },
+    ReadHolds {
+        app: AppId,
+    },
     Named {
         owner: String,
         readable: String,
@@ -610,6 +613,12 @@ enum At {
         principal: Principal,
     },
     Proposal,
+    HoldsToRead {
+        principal: Principal,
+    },
+    Holds {
+        actors: String,
+    },
     AppNamed {
         rest: String,
     },
@@ -1598,6 +1607,11 @@ impl Api {
                 body_empty()?;
                 Ok(Read::Job(Job::ReadProposal { app, proposal }))
             }
+            Route::Holds { app } => {
+                options.none()?;
+                body_empty()?;
+                Ok(Read::Job(Job::ReadHolds { app }))
+            }
             Route::Authorize => {
                 options.none()?;
                 let Some((app, moves)) = authorize_ask(&request.body) else {
@@ -1815,6 +1829,7 @@ impl Api {
                 conditions,
             },
             Route::ProposalOf { .. }
+            | Route::Holds { .. }
             | Route::Described { .. }
             | Route::List { .. }
             | Route::Events { .. }
@@ -1943,6 +1958,10 @@ impl Api {
                 };
                 let principal = asked.principal.clone();
                 Self::ask_log(&log, &asked, At::ProposalToRead { proposal, principal })
+            }
+            Job::ReadHolds { app } => {
+                let principal = caller.principal.clone();
+                Self::ask_its_log(&caller, app, At::HoldsToRead { principal })
             }
             Job::Named { owner, readable, rest } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
@@ -2420,6 +2439,8 @@ impl Api {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }
             At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
+            At::HoldsToRead { principal } => Self::heard_holds_to_read(platform_reply(reply), principal),
+            At::Holds { actors } => self.heard_holds(control_reply(reply), &actors),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
         }
@@ -3943,6 +3964,70 @@ impl Api {
             &ControlRequest::ProposalOf { proposal, principal },
             At::Proposal,
         )
+    }
+
+    fn heard_holds_to_read(reply: Option<PlatformReply>, principal: Principal) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
+            Err(turn) => return turn,
+        };
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::Holds { principal }, At::Holds { actors })
+    }
+
+    /// The proposals held for the app's approver, each with what the judge said of it: the lines of its stored verdict
+    /// that name the version it was compared with, the evolution check's reason it is held (S-EVOLVE-06). Anyone but the
+    /// approver hears what a caller hears of an app that does not exist, so the route says nothing of the app to them.
+    fn heard_holds(&self, reply: Option<ControlReply>, actors: &str) -> Turn {
+        done(match reply {
+            Some(ControlReply::Holds { holds }) => {
+                let mut each = Vec::new();
+                for held in &holds {
+                    let Some(proposer) = to_json(&Value::Principal(held.proposer.clone()), DepthLeft::of(RECURSION))
+                        .ok()
+                        .and_then(|json| written(&json, DepthLeft::of(RECURSION)))
+                    else {
+                        return done(unavailable());
+                    };
+                    let Time(at) = &held.at;
+                    let why = self.held_why(actors, &held.bundle, &held.parent);
+                    each.push(written_object(&[
+                        ("proposal", held.proposal.to_string()),
+                        ("bundle", quoted(&held.bundle)),
+                        ("parent", quoted(&held.parent)),
+                        ("proposer", proposer),
+                        ("proposed_at", at.to_string()),
+                        ("why", json_array(why.iter().map(|line| quoted(line)))),
+                    ]));
+                }
+                answer(Status::Done, &[("holds", json_array(each.into_iter()))])
+            }
+            Some(ControlReply::Refused {
+                reason: ControlRefusal::NotItsAnswerer,
+            }) => of_platform(&PlatformRefusal::NoSuch),
+            Some(ControlReply::Refused { reason }) => of_control(&reason),
+            Some(_) | None => unavailable(),
+        })
+    }
+
+    /// What the judge said of a held bundle: of its stored verdicts that hold it for the approver, the bound lines that
+    /// name the version it was compared with.
+    fn held_why(&self, actors: &str, bundle: &str, parent: &str) -> Vec<String> {
+        let Some(finds) = self.finds.as_ref() else {
+            return Vec::new();
+        };
+        let mut why = Vec::new();
+        for verdict in finds.verdicts(actors, bundle) {
+            if !verdict.held || verdict.compared_with.as_deref() != Some(parent) {
+                continue;
+            }
+            for line in &verdict.basis.bounds {
+                if line.contains(parent) && !why.contains(line) {
+                    why.push(line.clone());
+                }
+            }
+        }
+        why
     }
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
