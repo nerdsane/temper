@@ -1319,7 +1319,9 @@ fn could_not_run(tool: &'static str, failure: &temper_io::IoFailure) -> ModuleSt
 /// The one toolchain over a module's generated file, with no dependency to link and no path from where it ran left in
 /// what it writes, so one source and one toolchain give one component, wherever they ran. The target is
 /// `wasm32-unknown-unknown`, whose standard library reaches no host (decision 191 (o)), and the toolchain's own
-/// `wasm-component-ld`, the linker `wasm32-wasip2` builds with, makes the component from the interface.
+/// `wasm-component-ld`, the linker `wasm32-wasip2` builds with, makes the component from the interface. It optimises at
+/// opt-level 3, not for size: a call's fuel counts the WebAssembly instructions it runs against its ceiling, and the
+/// fixed loop in `checks/49-module-build` spends half as many built at 3 as at s.
 fn build(
     tools: &ModuleToolPaths,
     file: &str,
@@ -1333,7 +1335,7 @@ fn build(
         "--crate-name=temper_module",
         "--target=wasm32-unknown-unknown",
         "-Clinker=wasm-component-ld",
-        "-Copt-level=s",
+        "-Copt-level=3",
         "-Cpanic=abort",
         "-Cdebuginfo=0",
         "-Cstrip=debuginfo",

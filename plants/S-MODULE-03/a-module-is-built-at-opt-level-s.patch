@@ -1,0 +1,17 @@
+check: 49-module-build
+line: spent 73796 instructions
+why: S-MODULE-03: admission builds a module at opt-level s again, not 3, so a call of a module's fixed loop spends 73796 instructions where its build at the level admission builds at spends 36920, and the fuel a module may spend, which its call's ceiling counts, covers half the work it did.
+
+diff --git a/crates/temper-admission/src/modules.rs b/crates/temper-admission/src/modules.rs
+index ccc73479da..0e8c3a989b 100644
+--- a/crates/temper-admission/src/modules.rs
++++ b/crates/temper-admission/src/modules.rs
+@@ -1335,7 +1335,7 @@ fn build(
+         "--crate-name=temper_module",
+         "--target=wasm32-unknown-unknown",
+         "-Clinker=wasm-component-ld",
+-        "-Copt-level=3",
++        "-Copt-level=s",
+         "-Cpanic=abort",
+         "-Cdebuginfo=0",
+         "-Cstrip=debuginfo",
