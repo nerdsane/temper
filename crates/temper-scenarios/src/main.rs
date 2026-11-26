@@ -36,6 +36,8 @@ mod leases;
 mod lists;
 #[path = "../../../scenarios/migrate/mod.rs"]
 mod migrate;
+#[path = "../../../scenarios/simulate/mod.rs"]
+mod simulate;
 #[path = "../../../scenarios/status/mod.rs"]
 mod status;
 #[path = "../../../scenarios/suite/mod.rs"]
@@ -111,6 +113,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(keys::SCENARIOS)
         .chain(telemetry::SCENARIOS)
         .chain(app_scope::SCENARIOS)
+        .chain(simulate::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

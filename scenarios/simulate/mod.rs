@@ -1,0 +1,492 @@
+//! A forecast is what the moves then do (S-READ-10, docs/design/sim-anywhere.md). A caller asks the node to simulate
+//! moves of its own (`POST /apps/{app}/simulations`) and sends only the moves: the node reads the bundle, the grants
+//! and each actor the run reaches itself, runs the moves through its own decisions off the serving path, and answers
+//! only what the read door lets the caller read of the run's end state. The node is the oracle: the same moves, then
+//! made for real by the same caller, must come to what the forecast said, record for record and refusal for refusal.
+//!
+//! Two apps are installed by the storm's own setup with the seed's faults held, which then begin
+//! (`Run::start_set_up_before_the_faults`, decision 207), and stay on for the whole run: the guarded counter
+//! (apps/guarded.qnt), whose people read every counter and whose stop takes a role no one holds here, and the ledger
+//! (apps/ledger.qnt), whose policy lets its people open and amend an entry and read none.
+//!
+//! On the counter, by the tenant's first person, all through the front under the seed's faults, each asked again a
+//! lease later while no try was told an end:
+//!
+//! 1. A fresh counter is started for real and read: its fields and the position its log stands at.
+//! 2. A simulation of three moves of it: two bumps and a stop. It must be answered a forecast.
+//! 3. The counter is read again, and its log must stand where it stood: a simulation appends nothing to any log.
+//! 4. The same three moves are made for real, under keys of their own. Each must end as the forecast said: applied, or
+//!    refused with the status and code the forecast names. The counter is read, and its fields must be the forecast's.
+//! 5. A simulation of a move as another person must be refused `not_your_move`: a caller simulates only itself.
+//!
+//! On the ledger, by the same person: an entry is opened for real, and a simulation of its amend must be answered a
+//! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
+//! the person may not read.
+//!
+//! A counter or entry whose start, read or real move was told no end in `ASKS` asks is set aside for a fresh one, at
+//! most `TRIES`; if none came through, the run says "nothing tested" and fails.
+//!
+//! check = "a_forecast_is_what_the_moves_then_do"
+//! covers = ["S-READ-10"]
+//! route = "dst"
+
+use temper_api::ApiAnswer;
+use temper_api::json::parse;
+use temper_ir::json::Json;
+use temper_sim::Failure;
+
+use crate::client::To;
+use crate::suite::apps::{self, Place};
+use crate::suite::caller::{Claims, Issuer};
+use crate::suite::front;
+use crate::suite::storm::{AUDIENCE, Run, person_of};
+use crate::{Ending, Entry};
+
+pub const SCENARIOS: &[Entry] = &[Entry {
+    name: "a_forecast_is_what_the_moves_then_do",
+    run: a_forecast_is_what_the_moves_then_do,
+}];
+
+/// How many times a request is asked under its key, a lease apart, while none of its tries was told an end.
+const ASKS: usize = 8;
+/// How many fresh counters, and then entries, are tried at most for one that comes through the faults.
+const TRIES: usize = 6;
+/// The counter's record type, and the ledger's.
+const COUNTER: &str = "Counter";
+const ENTRY: &str = "Entry";
+/// Who a move is simulated as when its caller names a person other than itself.
+const AS_ANOTHER: &str = r#""as":{"subject":"someone-else"}"#;
+
+/// Who asks: the first tenant's first person, as its issuer signs them in.
+#[derive(Clone)]
+struct Person {
+    issuer: Issuer,
+    subject: String,
+}
+
+/// An installed app as its routes name it.
+#[derive(Clone, Copy)]
+struct Installed {
+    place: Place,
+}
+
+impl Installed {
+    fn app(self) -> String {
+        format!("{:x}", self.place.app)
+    }
+}
+
+/// What a try came to: judged, or set aside for this reason.
+enum Tried {
+    Judged,
+    Stopped(String),
+}
+
+pub fn a_forecast_is_what_the_moves_then_do(seed: u64) -> Ending {
+    let started = apps::guarded()
+        .and_then(|guarded| apps::ledger().map(|ledger| (guarded, ledger)))
+        .map_err(|why| Ending::failed(String::new(), why))
+        .and_then(|(guarded, ledger)| {
+            Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded), ("entries", ledger)])
+        });
+    let mut run = match started {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let failure = forecasts(&mut run).err();
+    run.ended(failure)
+}
+
+fn forecasts(run: &mut Run) -> Result<(), Failure> {
+    let (Some(counter), Some(ledger)) = (run.more.first().copied().flatten(), run.more.get(1).copied().flatten())
+    else {
+        return Err(failed(
+            run,
+            "nothing tested: the guarded counter or the ledger was not installed".to_owned(),
+        ));
+    };
+    let Some(made) = run.made.first().cloned() else {
+        return Err(failed(run, "nothing tested: the run made no tenant".to_owned()));
+    };
+    let person = Person {
+        issuer: made.issuer.clone(),
+        subject: person_of(0, &made.tenant),
+    };
+    let (counter, ledger) = (Installed { place: counter }, Installed { place: ledger });
+    let mut why_not = vec![];
+    let mut judged = false;
+    for at in 0..TRIES {
+        match counter_try(run, &person, counter, &format!("sim-c-{at}"))? {
+            Tried::Judged => {
+                judged = true;
+                break;
+            }
+            Tried::Stopped(why) => why_not.push(format!("counter {at}: {why}")),
+        }
+    }
+    if !judged {
+        return Err(nothing_tested(run, &why_not));
+    }
+    for at in 0..TRIES {
+        match entry_try(run, &person, ledger, &format!("sim-e-{at}"))? {
+            Tried::Judged => return Ok(()),
+            Tried::Stopped(why) => why_not.push(format!("entry {at}: {why}")),
+        }
+    }
+    Err(nothing_tested(run, &why_not))
+}
+
+/// Steps 1 to 5 on one fresh counter.
+fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> Result<Tried, Failure> {
+    let start = r#"{"from_count":2}"#;
+    let Some(started) = moved(
+        run,
+        person,
+        counter,
+        (COUNTER, id, "start"),
+        (start, &format!("{id}-start")),
+    )?
+    else {
+        return Ok(Tried::Stopped("its start was told no end".to_owned()));
+    };
+    if !front::done(&started) {
+        return Ok(Tried::Stopped(format!("its start was told {}", started.status)));
+    }
+    let Some((before, _)) = read(run, person, counter, (COUNTER, id))? else {
+        return Ok(Tried::Stopped("its first read was told no end".to_owned()));
+    };
+    let record = format!("{COUNTER}('{id}')");
+    let asked = [("bump", r#"{"amount":3}"#), ("bump", r#"{"amount":4}"#), ("stop", "{}")];
+    let moves: Vec<String> = asked
+        .iter()
+        .enumerate()
+        .map(|(at, (action, input))| {
+            format!(r#"{{"record":"{COUNTER}('{id}')","action":"{action}","input":{input},"at_ms":{at}}}"#)
+        })
+        .collect();
+    let body = format!(r#"{{"moves":[{}],"run_for_ms":0}}"#, moves.join(","));
+    let Some(answer) = simulated(run, person, counter, &body)? else {
+        return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
+    };
+    let forecast = a_forecast(run, &answer, &record)?;
+    // A simulation appends nothing to any log (S-LOG-04, S-READ-02).
+    let Some((after, _)) = read(run, person, counter, (COUNTER, id))? else {
+        return Ok(Tried::Stopped(
+            "its read after the simulation was told no end".to_owned(),
+        ));
+    };
+    if after != before {
+        return Err(failed(
+            run,
+            format!(
+                "{record}'s log stood at {before} before its simulation and at {after} after it, and nothing but the \
+                 simulation was asked of it: S-READ-10, a simulation appends nothing to any log"
+            ),
+        ));
+    }
+    let outcomes = asked_outcomes(&forecast);
+    if outcomes.len() != asked.len() {
+        return Err(failed(
+            run,
+            format!(
+                "the forecast of {record} names {} outcomes of the {} moves its caller asked: S-READ-10 ({})",
+                outcomes.len(),
+                asked.len(),
+                text_of(&answer)
+            ),
+        ));
+    }
+    for (at, ((action, input), outcome)) in asked.iter().zip(&outcomes).enumerate() {
+        let key = format!("{id}-real-{at}");
+        let Some(real) = moved(run, person, counter, (COUNTER, id, action), (input, &key))? else {
+            return Ok(Tried::Stopped(format!("its real {action} {at} was told no end")));
+        };
+        same_end(run, (&record, action, at), outcome, &real)?;
+    }
+    let Some((_, fields)) = read(run, person, counter, (COUNTER, id))? else {
+        return Ok(Tried::Stopped("its last read was told no end".to_owned()));
+    };
+    let foreseen = record_in(&forecast, &record).and_then(|said| member(said, "fields"));
+    if foreseen != fields.as_ref() {
+        return Err(failed(
+            run,
+            format!(
+                "the forecast said {record} would hold {foreseen:?}, and the same moves made for real left it holding \
+                 {fields:?}: S-READ-10, a simulation decides each move as the node does"
+            ),
+        ));
+    }
+    // A caller simulates only its own moves, and its own agents'.
+    let as_another = format!(
+        r#"{{"moves":[{{"record":"{record}","action":"bump","input":{{"amount":1}},"at_ms":0,{AS_ANOTHER}}}]}}"#
+    );
+    let Some(refused) = simulated(run, person, counter, &as_another)? else {
+        return Ok(Tried::Stopped(
+            "its simulation as another person was told no end".to_owned(),
+        ));
+    };
+    if front::said(&refused, "code").as_deref() != Some("not_your_move") {
+        return Err(failed(
+            run,
+            format!(
+                "a simulation of a move as another person was answered {} {}: S-READ-10, a caller simulates only its \
+                 own moves",
+                refused.status,
+                text_of(&refused)
+            ),
+        ));
+    }
+    Ok(Tried::Judged)
+}
+
+/// The ledger's entry: opened for real, its amend simulated and then made for real.
+fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Result<Tried, Failure> {
+    let Some(opened) = moved(
+        run,
+        person,
+        ledger,
+        (ENTRY, id, "open_entry"),
+        ("{}", &format!("{id}-open")),
+    )?
+    else {
+        return Ok(Tried::Stopped("its open was told no end".to_owned()));
+    };
+    if !front::done(&opened) {
+        return Ok(Tried::Stopped(format!("its open was told {}", opened.status)));
+    }
+    let record = format!("{ENTRY}('{id}')");
+    let body =
+        format!(r#"{{"moves":[{{"record":"{record}","action":"amend","input":{{}},"at_ms":0}}],"run_for_ms":0}}"#);
+    let Some(answer) = simulated(run, person, ledger, &body)? else {
+        return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
+    };
+    let forecast = a_forecast(run, &answer, &record)?;
+    // The person may read no entry: the answer names neither the record nor its field (S-READ-01).
+    if record_in(&forecast, &record).is_some() || text_of(&answer).contains("\"edits\"") {
+        return Err(failed(
+            run,
+            format!(
+                "the forecast of {record}'s amend, whose caller may read no entry, holds the entry: S-READ-10, an \
+                 answer holds only what the read door mints for its caller ({})",
+                text_of(&answer)
+            ),
+        ));
+    }
+    let outcomes = asked_outcomes(&forecast);
+    let [outcome] = outcomes.as_slice() else {
+        return Err(failed(
+            run,
+            format!(
+                "the forecast of {record}'s one amend names {} outcomes of it: S-READ-10 ({})",
+                outcomes.len(),
+                text_of(&answer)
+            ),
+        ));
+    };
+    let Some(real) = moved(
+        run,
+        person,
+        ledger,
+        (ENTRY, id, "amend"),
+        ("{}", &format!("{id}-amend")),
+    )?
+    else {
+        return Ok(Tried::Stopped("its real amend was told no end".to_owned()));
+    };
+    same_end(run, (&record, "amend", 0), outcome, &real)?;
+    Ok(Tried::Judged)
+}
+
+/// The simulation's answer read as a forecast: 200, `"code": "forecast"`, its JSON whole.
+fn a_forecast(run: &Run, answer: &ApiAnswer, record: &str) -> Result<Json, Failure> {
+    let forecast = parse(&answer.body).filter(|json| member(json, "code") == Some(&Json::Text("forecast".to_owned())));
+    match forecast {
+        Some(json) if front::done(answer) => Ok(json),
+        Some(_) | None => Err(failed(
+            run,
+            format!(
+                "a simulation of {record}'s own moves by its caller was answered {} {}, not a forecast: S-READ-10",
+                answer.status,
+                text_of(answer)
+            ),
+        )),
+    }
+}
+
+/// That a real move ended as the forecast said it would: applied as a 200, or refused with the forecast's status and
+/// code.
+fn same_end(
+    run: &Run,
+    (record, action, at): (&str, &str, usize),
+    outcome: &Json,
+    real: &ApiAnswer,
+) -> Result<(), Failure> {
+    let applied = member(outcome, "applied") == Some(&Json::Bool(true));
+    let refused = member(outcome, "refused");
+    let status = refused.and_then(|said| member(said, "status")).map(text_json);
+    let code = refused.and_then(|said| member(said, "code"));
+    let agrees = if front::done(real) {
+        applied && refused.is_none()
+    } else {
+        !applied
+            && status.as_deref() == Some(real.status.to_string().as_str())
+            && code == front::said(real, "code").map(Json::Text).as_ref()
+    };
+    if agrees {
+        return Ok(());
+    }
+    Err(failed(
+        run,
+        format!(
+            "the forecast said {record}'s {action} {at} would end {}, and made for real it was answered {} {}: \
+             S-READ-10, a simulation's outcomes are what its caller would hear",
+            text_json(outcome),
+            real.status,
+            text_of(real)
+        ),
+    ))
+}
+
+/// The forecast's outcomes of the moves its caller asked, in their order.
+fn asked_outcomes(forecast: &Json) -> Vec<Json> {
+    let Some(Json::Array(outcomes)) = member(forecast, "outcomes") else {
+        return vec![];
+    };
+    outcomes
+        .iter()
+        .filter(|outcome| member(outcome, "asked") == Some(&Json::Bool(true)))
+        .cloned()
+        .collect()
+}
+
+/// The forecast's end of this record, as `{"record": ..., "fields": ...}`.
+fn record_in<'a>(forecast: &'a Json, record: &str) -> Option<&'a Json> {
+    let Some(Json::Array(records)) = member(forecast, "records") else {
+        return None;
+    };
+    records
+        .iter()
+        .find(|said| member(said, "record") == Some(&Json::Text(record.to_owned())))
+}
+
+fn member<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
+    let Json::Object(fields) = json else {
+        return None;
+    };
+    fields.iter().find(|(name, _)| name == key).map(|(_, value)| value)
+}
+
+fn text_json(json: &Json) -> String {
+    match json {
+        Json::Number(number) => number.to_decimal(),
+        Json::Text(text) => text.clone(),
+        Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => format!("{json:?}"),
+    }
+}
+
+fn text_of(answer: &ApiAnswer) -> String {
+    String::from_utf8_lossy(&answer.body).into_owned()
+}
+
+/// A real move of one record by the person through the front, with this input, under this key: the first end it was
+/// told.
+fn moved(
+    run: &mut Run,
+    person: &Person,
+    app: Installed,
+    (set, id, action): (&str, &str, &str),
+    (input, key): (&str, &str),
+) -> Result<Option<ApiAnswer>, Failure> {
+    let path = apps::move_path(&app.app(), set, id, action);
+    let actor = app.place.record(set, id);
+    to_an_end(run, person, (&path, key, Some(&actor)), input)
+}
+
+/// A simulation asked of the app by the person: the first end it was told. It changes nothing, so it carries no key.
+fn simulated(run: &mut Run, person: &Person, app: Installed, body: &str) -> Result<Option<ApiAnswer>, Failure> {
+    let path = format!("/apps/{}/simulations", app.app());
+    to_an_end(run, person, (&path, "", None), body)
+}
+
+/// A single read of one record by the person: the position its log stands at and its fields, or none if no try was
+/// told an end. A read the policy refuses has no fields.
+fn read(
+    run: &mut Run,
+    person: &Person,
+    app: Installed,
+    (set, id): (&str, &str),
+) -> Result<Option<(u64, Option<Json>)>, Failure> {
+    let path = format!("/apps/{}/tdata/{set}('{id}')", app.app());
+    for at in 0..ASKS {
+        if at > 0 {
+            pass_a_lease(run)?;
+        }
+        let (issuer, subject, path) = (person.issuer.clone(), person.subject.clone(), path.clone());
+        let signed = move |now_ms: u64| {
+            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+            front::get(&path, Some(&credential))
+        };
+        let Some(answer) = run.at_a_front(To::Any, None, Box::new(signed))? else {
+            continue;
+        };
+        if !front::done(&answer) {
+            continue;
+        }
+        let Some(position) = front::number(&answer, "position") else {
+            continue;
+        };
+        let fields = parse(&answer.body).and_then(|json| member(&json, "fields").cloned());
+        return Ok(Some((position, fields)));
+    }
+    Ok(None)
+}
+
+/// A POST of this body at this path, signed as the person, under this key if it has one, by the client's tries, asked
+/// again a lease later while no try was told an end, at most `ASKS` times: the first end it was told.
+fn to_an_end(
+    run: &mut Run,
+    person: &Person,
+    (path, key, actor): (&str, &str, Option<&str>),
+    body: &str,
+) -> Result<Option<ApiAnswer>, Failure> {
+    for at in 0..ASKS {
+        if at > 0 {
+            pass_a_lease(run)?;
+        }
+        let (issuer, subject) = (person.issuer.clone(), person.subject.clone());
+        let (path, key, body) = (path.to_owned(), key.to_owned(), body.to_owned());
+        let signed = move |now_ms: u64| {
+            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+            front::post(&path, &key, Some(&credential), &body)
+        };
+        let answer = run.at_a_front(To::Any, actor, Box::new(signed))?;
+        if let Some(answer) = answer.filter(|answer| !front::unavailable(answer) && !front::under_way(answer)) {
+            return Ok(Some(answer));
+        }
+    }
+    Ok(None)
+}
+
+fn pass_a_lease(run: &mut Run) -> Result<(), Failure> {
+    let (every, lease_ms) = (run.swarm.nodes.clone(), run.sim.lease_ms());
+    run.sim.pass(lease_ms, &every, &mut run.judge)
+}
+
+fn nothing_tested(run: &Run, why_not: &[String]) -> Failure {
+    failed(
+        run,
+        format!(
+            "nothing tested: in {TRIES} tries no counter, or no entry, came through the faults ({})",
+            why_not.join("; ")
+        ),
+    )
+}
+
+fn failed(run: &Run, message: String) -> Failure {
+    Failure {
+        seed: run.swarm.seed,
+        transition: run.sim.world().transition(),
+        message,
+        trace: run.sim.trace_hash(),
+    }
+}
