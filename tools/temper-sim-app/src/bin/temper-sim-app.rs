@@ -14,8 +14,8 @@
 //! module made it, at the oracle's url. To one that names a signing module the call goes as a node's goes
 //! (`node_task::signed`): [`DoorCall::of_module_call`], to be signed by the app's own signer with the destination's keys,
 //! at the virtual clock's time and fresh random bytes, then through the node's [`EgressDoor`] over the app's
-//! destinations, the oracle's at its url, so the door's checks and its scrub of the reply are the node's, and so is its
-//! refusal of a private address. This program reads no vault and holds no key, so a signed destination that lists a key
+//! destinations as its bundle declares them, so the door's checks and its scrub of the reply are the node's: the call
+//! goes only to the declared endpoint, and an oracle whose url is elsewhere is refused it, with nothing sent. This program reads no vault and holds no key, so a signed destination that lists a key
 //! is refused `no_key` here, with nothing sent; one that lists none is signed and sent. Any other door call is refused,
 //! as is an outside call, and a grant and a message to another app are left pending, named.
 //!
@@ -32,7 +32,7 @@ use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::of_move;
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{
-    Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Scheme as ClientScheme, Target,
+    Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target,
 };
 use temper_egress::door::{EgressDoor, Outcome};
 use temper_egress::effects::DoorCall;
@@ -45,7 +45,7 @@ use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, base64_of, bytes_of_base64, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
-use temper_ir::kinds::door::{Destination, Door, Endpoint, Reach, Scheme};
+use temper_ir::kinds::door::{Destination, Door, Reach, Scheme};
 use temper_ir::kinds::policy::{Grantable, RoleRef};
 use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, DepthLeft, POLICY_WORK, RECURSION, REPLY_THROUGH_THE_DOOR};
@@ -208,15 +208,15 @@ struct Asking {
     /// This program's own client, for a call to a destination that names no signing module: the oracle is the request's
     /// own endpoint, so any address may be reached.
     client: Client,
-    /// The node's door over the app's destinations, each oracle's at its url, for a call that is signed.
+    /// The node's door over the app's destinations as its bundle declares them, for a call that is signed.
     door: EgressDoor,
     /// The fresh random bytes each signed call is handed, drawn as a node draws them, from a seed no one else holds:
     /// drawn from this machine at the first signed call.
     draws: Option<Jitter>,
 }
 
-/// What a signed call is handed besides the oracle's key: the app's modules, whose signer signs it, the virtual clock's
-/// time, and the run's own key for the idempotency key the door sends.
+/// What a signed call is handed: the app's modules, whose signer signs it, the virtual clock's time, and the run's own
+/// key for the idempotency key the door sends.
 struct SignedAt<'a> {
     modules: &'a AppModules,
     now_ms: u64,
@@ -405,7 +405,8 @@ fn as_a_module_hears(outcome: Outcome) -> DoorReply {
 
 impl Asking {
     /// One door call sent to its oracle: signed and through the node's door when its destination names a signing
-    /// module, and as the module made it by this program's own client when it names none.
+    /// module, and as the module made it by this program's own client when it names none. The door sends a signed call
+    /// only to the host the bundle declares, so an oracle elsewhere can't take one: it is refused, with nothing sent.
     fn sent(
         &mut self,
         oracle: &Oracle,
@@ -415,6 +416,9 @@ impl Asking {
     ) -> DoorReply {
         let declared = destination_named(doors, &request.destination);
         match declared.and_then(|declared| Some((declared, declared.middleware.as_ref()?))) {
+            Some(_) if declared_url(doors, &request.destination).as_deref() != Some(oracle.url.as_str()) => {
+                DoorReply::Refused
+            }
             Some(signing) => self.signed(signing, (place, request), at),
             None => sent_as_made(&self.client, oracle, request),
         }
@@ -1108,40 +1112,6 @@ impl World {
     }
 }
 
-/// The app's doors with each destination an oracle names reached at that oracle's url, its scheme, host and port, and its
-/// path the destination's prefix, for the node's door a signed call goes through.
-fn at_the_oracles(doors: &[Door], named: &BTreeMap<Name, Oracle>) -> Result<Vec<Door>, WillNotRun> {
-    let mut reached = doors.to_vec();
-    for door in &mut reached {
-        let declared = match door {
-            Door::Destination(declared) => declared,
-            Door::Route(..) | Door::KeyHandle(..) | Door::Mark(..) => continue,
-        };
-        let streamed = match &declared.reach {
-            Reach::Endpoint(Endpoint { streamed, .. }) => *streamed,
-            Reach::ConnectionService { .. } => continue,
-        };
-        let Some(oracle) = named.get(&declared.name) else {
-            continue;
-        };
-        let target = Target::parse(&oracle.url)
-            .map_err(|_| will_not(format!("the oracle {}'s url is no url", declared.name.as_str())))?;
-        let scheme = match target.scheme() {
-            ClientScheme::Http => Scheme::Http,
-            ClientScheme::Https => Scheme::Https,
-        };
-        let path = target.path_and_query().split('?').next().unwrap_or_default();
-        declared.reach = Reach::Endpoint(Endpoint {
-            scheme,
-            host: target.host().into(),
-            port: target.port(),
-            path_prefix: path.into(),
-            streamed,
-        });
-    }
-    Ok(reached)
-}
-
 /// The oracles the request names, each `{"budget": n, "url": "..."}` or just its budget, answered by
 /// themselves or, for a replay, by `journal`'s oracle lines in their order. A run with oracles reaches https ones under the
 /// authorities in the request's `authorities` file, or this host's usual bundle.
@@ -1185,12 +1155,11 @@ fn oracles_of(request: &Json, app: &App, journal: Option<&str>) -> Result<Oracle
                 .and_then(|pem| Authorities::from_pem(&pem).ok())
                 .unwrap_or_else(Authorities::none);
             let open = OutsideConnections::default();
-            let doors = at_the_oracles(&app.doors, &named)?;
             Replies::Asked(Box::new(Asking {
                 client: Client::on_this_host(&trusted, &open),
                 door: EgressDoor::new(
                     Client::on_this_host(&trusted, &open),
-                    (&doors, &app.module_contracts),
+                    (&app.doors, &app.module_contracts),
                     &[],
                 ),
                 draws: None,

@@ -12,8 +12,9 @@ Nothing leaves but a calling module's door call to a destination the request nam
 (by default where the app declares the destination), at most `budget` times, heard as a node's door tells a module. To a
 destination that names no signing module the runner sends the call itself, as the module made it. To one that names a
 signing module the call goes as a node's does: signed at send time by the app's own signer, at the virtual clock's
-time, through the node's egress door, whose checks and reply scrub are the node's, so it reaches no private address.
-The runner reads no vault and holds no key, so a signed destination that lists a key is refused `no_key`, with nothing
+time, through the node's egress door over the bundle's own destinations, whose checks and reply scrub are the node's: it
+goes only to the declared endpoint and reaches no private address, so an oracle whose `url` is elsewhere is refused it,
+with nothing sent. The runner reads no vault and holds no key, so a signed destination that lists a key is refused `no_key`, with nothing
 sent. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
 `trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
 call, is refused. `checks/44-app-sim-replay` holds this.
