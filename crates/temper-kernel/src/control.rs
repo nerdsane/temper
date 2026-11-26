@@ -658,13 +658,6 @@ pub enum ControlReply {
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
     Grants { position: u64, grants: Vec<Grant> },
-    /// Whether this principal's own id holds the app's approver grant now: who answers a hold, and who alone reads
-    /// which wait.
-    fn is_its_approver(&self, principal: &Principal, txn: &impl Txn) -> bool {
-        let approves = |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
-        self.authority(&self.decided_at(txn)).grants.iter().any(approves)
-    }
-
     /// Each proposal held for the approver and not answered yet, in the order they were journaled.
     Holds { holds: Vec<HeldProposal> },
     /// The policy of the version the pointer names lets this caller do what it asked.
@@ -1653,6 +1646,13 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             outcome,
             source: asked.source,
         })
+    }
+
+    /// Whether this principal's own id holds the app's approver grant now: who answers a hold, and who alone reads
+    /// which wait.
+    fn is_its_approver(&self, principal: &Principal, txn: &impl Txn) -> bool {
+        let approves = |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
+        self.authority(&self.decided_at(txn)).grants.iter().any(approves)
     }
 
     /// An answer to a hold on this proposal's version (S-EVOLVE-06, S-POLICY-05, S-POLICY-10), journaled once under its
