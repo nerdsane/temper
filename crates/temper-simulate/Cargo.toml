@@ -7,6 +7,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+temper-api = { path = "../temper-api" }
+temper-ir = { path = "../temper-ir" }
+temper-kernel = { path = "../temper-kernel" }
+temper-policy = { path = "../temper-policy" }
+temper-step = { path = "../temper-step" }
+temper-wasm = { path = "../temper-wasm" }
 
 [lints]
 workspace = true

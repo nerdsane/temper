@@ -19,6 +19,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::Require;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_step::ActorRecords;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::CommitRecord;
@@ -55,6 +56,13 @@ impl UnderPolicy {
         }
     }
 
+    /// What a decision is made under that is no machine's: this door, under these grants. The simulation program
+    /// (S-READ-10) decides its moves and mints its answers under the door it makes of the bundle it runs.
+    #[must_use]
+    pub fn of(door: alloc::boxed::Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        Self { door, authority }
+    }
+
     /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
     /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
     /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.
@@ -78,7 +86,7 @@ impl UnderPolicy {
 
 /// One record's stored value at a named position of its actor's log, which the door may be asked about.
 #[derive(Debug)]
-pub(crate) struct StoredRecord {
+pub struct StoredRecord {
     pub(crate) record: Name,
     pub(crate) id: OpaqueId,
     pub(crate) position: u64,
@@ -87,9 +95,42 @@ pub(crate) struct StoredRecord {
 
 /// Why this read happens and when: the move's cause, or a request, and the time it is decided at.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ReadAt<'a> {
-    pub(crate) cause: Cause,
-    pub(crate) now: &'a Time,
+pub struct ReadAt<'a> {
+    pub cause: Cause,
+    pub now: &'a Time,
+}
+
+/// One record of a simulation's run (S-READ-10), as the run's fold of its actor's snapshot and its simulated moves
+/// left it at this simulated position: the only other maker of a [`StoredRecord`], so what a simulation answers or a
+/// guard there reads is decided by the door as a node's read is. Its records start as an `ActorSnapshot`, which only an
+/// actor's machine makes, and change only by the step's moves the program decides.
+#[must_use]
+pub fn of_a_simulation(
+    records: &ActorRecords,
+    (record, id): (&Name, &OpaqueId),
+    position: u64,
+) -> Option<StoredRecord> {
+    Some(StoredRecord {
+        record: record.clone(),
+        id: id.clone(),
+        position,
+        fields: records.record(record, id)?,
+    })
+}
+
+/// What the door lets this caller read of a simulation's record, or none when it lets nothing through or could not
+/// decide (S-AUTH-11).
+#[must_use]
+pub fn read_of_a_simulation(
+    stored: StoredRecord,
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> Option<AuthorizedRead> {
+    match AuthorizedRead::mint(stored, caller, at, Some(under)) {
+        Minted::Read(read) => Some(read),
+        Minted::Refused | Minted::Undecided { .. } => None,
+    }
 }
 
 /// Record data on its way out: what the door let one caller have of one record's stored value at one position of its
@@ -255,7 +296,7 @@ pub(crate) fn decided_read_of_nothing(
 
 /// What the door says of a guard's reads.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum GuardRead {
+pub enum GuardRead {
     Allowed,
     /// The caller may not read something the guard reads, and this says nothing of what.
     Refused,
@@ -269,7 +310,7 @@ pub(crate) enum GuardRead {
 /// and the value of a reference picks the row, which only the step knows, so this asks of every row the table holds
 /// but the move's own: a caller who may not read one row of a table the guard reads can't make the move. `stored`
 /// gives those rows.
-pub(crate) fn guard_may_read(
+pub fn guard_may_read(
     guard: &[Require],
     stored: impl Fn(&Name) -> Vec<StoredRecord>,
     caller: &Principal,
