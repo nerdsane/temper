@@ -525,24 +525,30 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
     forms
 }
 
-/// This text with each of these forms read as the handle.
-fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
-    let mut left = text.to_vec();
-    for form in forms {
-        let mut out = Vec::new();
-        let mut rest = left.as_slice();
-        while let Some((first, after)) = rest.split_first() {
-            if form.starts(rest) {
-                out.extend_from_slice(handle);
-                rest = rest.get(form.bytes.len()..).unwrap_or_default();
-            } else {
-                out.push(*first);
-                rest = after;
-            }
+/// This text in pieces, each start of this form in it read as the handle.
+fn without<'a>(text: &[u8], form: &Form, handle: &'a [u8]) -> Vec<Piece<'a>> {
+    let mut pieces = Vec::new();
+    let mut run = Vec::new();
+    let mut rest = text;
+    while let Some((first, after)) = rest.split_first() {
+        if form.starts(rest) {
+            pieces.push(Piece::Left(core::mem::take(&mut run)));
+            pieces.push(Piece::Read(handle));
+            rest = rest.get(form.bytes.len()..).unwrap_or_default();
+        } else {
+            run.push(*first);
+            rest = after;
         }
-        left = out;
     }
-    left
+    pieces.push(Piece::Left(run));
+    pieces
+}
+
+/// A reply's text as the scrub reads it: what is left of what came back, or a handle a form of a key was read as, which
+/// no later form reads again, so a handle that holds a short key's bytes never grows the text pass by pass.
+enum Piece<'a> {
+    Left(Vec<u8>),
+    Read(&'a [u8]),
 }
 
 /// A reply with nothing of these keys in it: every form of every key, longest first across them all, so a key whose
@@ -557,10 +563,24 @@ fn scrubbed(reply: Reply, keys: &[&Secret]) -> Reply {
         })
         .collect();
     forms.sort_by_key(|(form, _)| core::cmp::Reverse(form.bytes.len()));
-    let without_all = |text: &[u8]| {
-        forms.iter().fold(text.to_vec(), |left, (form, handle)| {
-            without(&left, core::slice::from_ref(form), handle)
-        })
+    let without_all = |text: &[u8]| -> Vec<u8> {
+        let read = forms
+            .iter()
+            .fold(vec![Piece::Left(text.to_vec())], |pieces, (form, handle)| {
+                pieces
+                    .into_iter()
+                    .flat_map(|piece| match piece {
+                        Piece::Left(left) => without(&left, form, handle),
+                        Piece::Read(handle) => vec![Piece::Read(handle)],
+                    })
+                    .collect()
+            });
+        read.into_iter()
+            .flat_map(|piece| match piece {
+                Piece::Left(left) => left,
+                Piece::Read(handle) => handle.to_vec(),
+            })
+            .collect()
     };
     let clean = |text: &str| String::from_utf8_lossy(&without_all(text.as_bytes())).into_owned();
     Reply {
