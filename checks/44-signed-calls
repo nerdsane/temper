@@ -226,17 +226,41 @@ fn ok_with(headers: &[(&str, &str)], body: &str) -> String {
     format!("HTTP/1.1 200 OK\r\n{lines}content-length: {}\r\n\r\n{body}", body.len())
 }
 
-/// What the far side sends back when it echoes the key in every form a door scrubs.
-fn echoes() -> Vec<String> {
-    let forms = [
+/// What the far side sends back when it echoes the key in every form a door scrubs, each with what of it must not come
+/// back: the whole of it, or for a key base64 writes inside a longer text, all but the letters that also hold the bytes
+/// around it.
+fn echoes() -> Vec<(String, String)> {
+    let escaped = |upper: bool| -> String {
+        VALUE
+            .bytes()
+            .map(|byte| match (byte.is_ascii_alphanumeric() || b"-._~".contains(&byte), upper) {
+                (true, _) => char::from(byte).to_string(),
+                (false, false) => format!("%{byte:02x}"),
+                (false, true) => format!("%{byte:02X}"),
+            })
+            .collect()
+    };
+    let mut forms: Vec<String> = vec![
         VALUE.to_owned(),
         b64(VALUE.as_bytes(), false),
         b64(VALUE.as_bytes(), true),
         VALUE.bytes().map(|byte| format!("{byte:02x}")).collect(),
         VALUE.bytes().map(|byte| format!("{byte:02X}")).collect(),
         VALUE.bytes().map(|byte| format!("%{byte:02x}")).collect(),
+        VALUE.bytes().map(|byte| format!("%{byte:02X}")).collect(),
+        escaped(false),
+        escaped(true),
     ];
-    forms.to_vec()
+    let mut echoed: Vec<(String, String)> = forms.drain(..).map(|form| (form.clone(), form)).collect();
+    // The key one and two bytes into what base64 writes: its letters then fall on other boundaries.
+    for lead in [&b"x"[..], b"xy"] {
+        for url in [false, true] {
+            let written = b64(&[lead, VALUE.as_bytes()].concat(), url);
+            let inner = written[lead.len() + 1..written.len() - 2].to_owned();
+            echoed.push((written, inner));
+        }
+    }
+    echoed
 }
 
 fn b64(bytes: &[u8], url: bool) -> String {
@@ -350,9 +374,9 @@ fn main() -> ExitCode {
     // A far side that echoes the key, in every form the door scrubs, in a header and in the body.
     let forms = echoes();
     let echo_headers: Vec<(String, String)> =
-        forms.iter().enumerate().map(|(at, form)| (format!("x-echo-{at}"), form.clone())).collect();
+        forms.iter().enumerate().map(|(at, (form, _))| (format!("x-echo-{at}"), form.clone())).collect();
     let header_refs: Vec<(&str, &str)> = echo_headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-    let body = forms.iter().map(|form| format!("[{form}]")).collect::<Vec<_>>().join(" ");
+    let body = forms.iter().map(|(form, _)| format!("[{form}]")).collect::<Vec<_>>().join(" ");
     let (outcome, _) = call(&base, true, key, &[ok_with(&header_refs, &body)]);
     match &outcome {
         Outcome::Answered(reply) => {
@@ -360,8 +384,8 @@ fn main() -> ExitCode {
             for (name, value) in &reply.headers {
                 back.push_str(&format!("\n{name}: {value}"));
             }
-            for form in &forms {
-                holds(!back.contains(form.as_str()), "a key the far side echoed came back in one of its forms");
+            for (_, kept_out) in &forms {
+                holds(!back.contains(kept_out.as_str()), "a key the far side echoed came back in one of its forms");
             }
             holds(back.contains("api_key"), "a key the far side echoed does not read as its handle");
         }
