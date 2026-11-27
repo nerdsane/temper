@@ -3,26 +3,37 @@
 //! append, no stored decision, no dedup entry and no timer change. The answer, an [`ActorSnapshot`], is record data that
 //! does not pass the read door, as the operator's export is not a read surface (S-READ-01): a route carries its bytes
 //! as they are, to the simulation program and never to a caller, and only the program reads inside them.
+//!
+//! A simulation of moves as another person reads that person's view of records its caller may not see, so the policy
+//! must let the caller read every record the run reads, whole (S-READ-10). An ask that names a reader is answered the
+//! snapshot only when the door lets that reader read every record of the actor, every field; otherwise it is answered
+//! [`SnapshotReply::Withheld`], which carries no record, no id and no count, so the snapshot never holds a record its
+//! reader may not read.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use temper_ir::errors::InputError;
 use temper_ir::kinds::App;
+use temper_ir::kinds::principal::Principal;
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_step::ActorRecords;
 
 use crate::MachineError;
 use crate::log::{Reader, put_count, put_position, read_position, read_value, write, write_value};
 
-/// An ask for an actor's records whole, of its own machine.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SnapshotAsk;
+/// An ask for an actor's records whole, of its own machine: for the simulation program alone, or for this reader, who
+/// must be let read every one of them whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapshotAsk {
+    pub reader: Option<Principal>,
+}
 
 impl SnapshotAsk {
-    #[must_use]
-    pub fn to_bytes(&self) -> Vec<u8> {
-        alloc::vec![b's']
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        let mut out = alloc::vec![b's'];
+        write(&self.reader, &mut out)?;
+        Ok(out)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
@@ -33,8 +44,49 @@ impl SnapshotAsk {
             }
             .into());
         };
+        let read_as = reader.read()?;
         reader.finished()?;
-        Ok(Self)
+        Ok(Self { reader: read_as })
+    }
+}
+
+/// A machine's answer to a [`SnapshotAsk`]: the actor's snapshot, or that its reader may not read all of it whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SnapshotReply {
+    Whole(ActorSnapshot),
+    /// The door kept some field of some record of this actor from the ask's reader.
+    Withheld,
+}
+
+impl SnapshotReply {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        match self {
+            Self::Whole(snapshot) => {
+                let mut out = alloc::vec![b'S'];
+                out.extend(snapshot.to_bytes()?);
+                Ok(out)
+            }
+            Self::Withheld => Ok(alloc::vec![b'w']),
+        }
+    }
+
+    /// The reply, with the snapshot's own bytes as the program reads them, which nothing here decodes.
+    pub fn snapshot_bytes(bytes: &[u8]) -> Result<Option<&[u8]>, MachineError> {
+        match bytes.split_first() {
+            Some((b'S', snapshot)) => Ok(Some(snapshot)),
+            Some((b'w', [])) => Ok(None),
+            _ => Err(InputError::Malformed {
+                reading: "a snapshot reply's kind",
+            }
+            .into()),
+        }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        Ok(match Self::snapshot_bytes(bytes)? {
+            Some(snapshot) => Self::Whole(ActorSnapshot::from_bytes(snapshot)?),
+            None => Self::Withheld,
+        })
     }
 }
 
