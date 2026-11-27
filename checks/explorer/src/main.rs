@@ -73,9 +73,18 @@ fn main() -> ExitCode {
         ),
     };
     match outcome {
-        Err(why) => {
+        // A part that stopped this run is no finding, but one that failed before it still is: findings first.
+        Err(why) if log.failures.is_empty() => {
             eprintln!("explorer-check: {why}");
             ExitCode::from(2)
+        }
+        Err(why) => {
+            eprintln!("explorer-check: {why}");
+            println!("{} failed before this run stopped:", log.failures.len());
+            for failure in &log.failures {
+                println!("FAILED: {failure}");
+            }
+            ExitCode::from(1)
         }
         Ok(()) if log.failures.is_empty() && log.unrun.is_empty() => ExitCode::SUCCESS,
         Ok(()) if log.failures.is_empty() => {
