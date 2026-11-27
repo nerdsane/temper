@@ -1222,7 +1222,7 @@ fn tell_the_collector(io: &ServeIo, commit: &Confirmed) {
     };
     let mut writer = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line));
     let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-    temper_host::told::tell_moves(&commit.actor, &commit.notes, now_ms, |view| {
+    temper_host::told::tell_moves(&commit.actor, &commit.notes, (commit.times, now_ms), |view| {
         let Ok(()) = writer.write(view);
     });
 }

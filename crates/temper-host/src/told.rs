@@ -15,6 +15,7 @@
 use temper_ir::values::OpaqueId;
 use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::moved::MoveTold;
+use temperd_execution::core::CommitTimes;
 
 use crate::node_task::named_app;
 
@@ -24,6 +25,9 @@ pub const MOVED: &str = "move";
 pub const MODULE_RAN: &str = "wasm";
 /// What a call through the node's door is called, as a view.
 pub const DOOR_CALLED: &str = "door";
+/// The stages of a move's commit, each a span inside the move's, in the order they run: its handler, a timer entry the
+/// bucket had to hold first, the commit to the node's own database, and the ownership check with its files in the bucket.
+pub const COMMIT_STAGES: [&str; 4] = ["handler", "timer.entry", "wal.commit", "bucket.confirm"];
 
 /// The id of this actor's app as a route names it: its handle's name, past the `a` that marks it as an app's. It is hex,
 /// which may start with a digit, so it shows as an id, not a name.
@@ -102,8 +106,14 @@ impl StepSpan {
     }
 }
 
-/// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`.
-pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl FnMut(&View<'_>)) {
+/// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`, with a span
+/// inside it for each stage of its commit that took time (`times`, from the engine; none when it has none).
+pub fn tell_moves(
+    actor: &str,
+    notes: &[Vec<u8>],
+    (times, now_ms): (CommitTimes, u64),
+    mut tell: impl FnMut(&View<'_>),
+) {
     let Some(app) = app_id_of(actor) else {
         return;
     };
@@ -114,12 +124,16 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
             Some((trace, parent)) => (trace, Some(parent)),
             None => (TraceId::drawn(&named), None),
         };
-        let start = told.commit_ms.saturating_mul(1_000_000);
+        let staged = times.started_ms > 0;
+        let begun_ms = if staged {
+            told.commit_ms.min(times.started_ms)
+        } else {
+            told.commit_ms
+        };
+        let start = begun_ms.saturating_mul(1_000_000);
         let end = now_ms.saturating_mul(1_000_000).max(start);
-        let mut fields = vec![
-            ("trace_id", Shown::Trace(trace)),
-            ("span_id", Shown::SpanId(SpanId::drawn(&named))),
-        ];
+        let own = SpanId::drawn(&named);
+        let mut fields = vec![("trace_id", Shown::Trace(trace)), ("span_id", Shown::SpanId(own))];
         fields.extend(parent.map(|parent| ("parent_span_id", Shown::SpanId(parent))));
         fields.extend([
             ("start_unix_nano", Shown::Number(start)),
@@ -147,5 +161,33 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
             what: MOVED,
             fields: &fields,
         });
+        if !staged {
+            continue;
+        }
+        let edges = [
+            times.started_ms,
+            times.returned_ms,
+            times.asked_ms,
+            times.committed_ms,
+            times.confirmed_ms,
+        ];
+        for (at, what) in COMMIT_STAGES.into_iter().enumerate() {
+            let (from_ms, to_ms) = (edges[at], edges[at + 1]);
+            // A stage that never ran (a commit with no timer entry) or that has no end is not told.
+            if from_ms == 0 || to_ms <= from_ms {
+                continue;
+            }
+            let mut stage = named.clone();
+            stage.extend_from_slice(what.as_bytes());
+            let fields = [
+                ("trace_id", Shown::Trace(trace)),
+                ("span_id", Shown::SpanId(SpanId::drawn(&stage))),
+                ("parent_span_id", Shown::SpanId(own)),
+                ("start_unix_nano", Shown::Number(from_ms.saturating_mul(1_000_000))),
+                ("end_unix_nano", Shown::Number(to_ms.saturating_mul(1_000_000))),
+                ("app_id", Shown::Id(&app)),
+            ];
+            tell(&View { what, fields: &fields });
+        }
     }
 }
