@@ -1,5 +1,5 @@
-//! Door: a route with its verifier, a key handle with its place, a destination, or a mark on what crosses
-//! one (S-IR-04).
+//! Door: a route with the middleware that verifies it, a key handle, a destination with the middleware that signs its
+//! calls and the keys that middleware may use, or a mark on what crosses one (S-IR-04).
 //!
 //! A destination is a name the bundle declares, and no address reaches the door any other way
 //! (S-DOOR-07), so nothing here is built from a request or a record.
@@ -77,17 +77,12 @@ impl Door {
             Door::Mark(_) => None,
         }
     }
-}
 
-impl KeyPlace {
-    /// The one destination a key in this place goes to. A place that names none takes it to no call at all.
-    pub fn destination(&self) -> Option<&Name> {
+    /// The destination this door is, if it is one.
+    pub fn destination(&self) -> Option<&Destination> {
         match self {
-            Self::Header(_) | Self::QueryParameter(_) => None,
-            Self::HeaderOf { destination, .. }
-            | Self::BasicPasswordOf { destination, .. }
-            | Self::JsonFieldOf { destination, .. }
-            | Self::FormFieldOf { destination, .. } => Some(destination),
+            Door::Destination(destination) => Some(destination),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
         }
     }
 }
@@ -140,12 +135,13 @@ pub enum Part {
     Body(Text),
 }
 
-/// What checks a route's caller: a verifier the kernel ships, and the key handle it checks with, whose place is the
-/// header it reads.
+/// What checks a route's caller: a verifier the kernel ships, the key handle it checks with, and the header of the
+/// delivery it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Verifier {
     pub kind: VerifierKind,
     pub key: Name,
+    pub header: Text,
 }
 
 /// The closed set of verifiers the kernel ships. No app declares one, and a route can say no other, since it would be
@@ -170,41 +166,10 @@ pub enum Digest {
     Sha1,
 }
 
-/// A secret by its handle, and where it goes.
+/// A secret by its handle. Where its value goes is the calling module's to say, piece by piece (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyHandle {
     pub name: Name,
-    pub place: KeyPlace,
-}
-
-/// Where a key sits. The four places that name a destination are the closed set a key leaves the kernel by, and none
-/// of them is in an address (S-DOOR-10). The two that name none are what an inbound route's verifier reads, and the
-/// door attaches a key held in either to no call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeyPlace {
-    Header(Text),
-    QueryParameter(Text),
-    /// A header of a call to this destination, behind this fixed prefix.
-    HeaderOf {
-        destination: Name,
-        header: Text,
-        prefix: Text,
-    },
-    /// The password of basic auth on a call to this destination, under this fixed user.
-    BasicPasswordOf {
-        destination: Name,
-        user: Text,
-    },
-    /// One named field of the JSON body of a call to this destination.
-    JsonFieldOf {
-        destination: Name,
-        field: Text,
-    },
-    /// One named field of the form body of a call to this destination.
-    FormFieldOf {
-        destination: Name,
-        field: Text,
-    },
 }
 
 /// A declared way out, with what the app declares of its target. Every destination states these marks,
@@ -225,6 +190,16 @@ pub struct Destination {
     /// Never resend after an unknown outcome. This wins over a status query (S-DOOR-12).
     pub at_most_once: bool,
     pub reach: Reach,
+    /// The signing module every call here goes through at send time, if any: it alone is handed the keys, and what it
+    /// makes goes only to this destination's own host (S-DOOR-10). A call to a destination with none goes as its module
+    /// made it.
+    pub middleware: Option<Name>,
+    /// What the middleware is handed besides, as plain text no one need keep secret, such as the header a key goes in
+    /// and its prefix: shown on the sheet and journaled like any other part of the bundle. A destination with no
+    /// middleware has none.
+    pub params: SortedMap<Name, Text>,
+    /// The key handles the middleware is handed, and no other. A destination with no middleware lists none.
+    pub keys: Vec<Name>,
 }
 
 /*~ } ~*/

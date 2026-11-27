@@ -9,11 +9,11 @@
 //! A call is a [`DoorCall`], which owns all it says, because the OS network holds its thread while a step is under
 //! way: a node runs one where its deadline can still end the wait for it.
 //!
-//! A call goes with a key only when it asks for one, by its handle (decision 173): an `OutsideCall`'s request by a
-//! `key_handle` field, of text, beside the other three, and a calling module's door call by its request's `key`. Its node
-//! reads that key's value from the app's vault and hands it to the call, and the door attaches it only where the bundle
-//! binds that handle to the call's destination (S-DOOR-10). A call that asks for a key and is handed none sends nothing:
-//! the door's `no_key`. One that asks for none goes out with none, even to a destination a key is bound to.
+//! A call to a destination that names a signing module goes signed by it at send time, with that destination's keys
+//! (S-DOOR-10): its node hands the call the module, reads each key's value from the app's vault and hands it on, and
+//! takes the time and fresh random bytes just before it sends, none of which is journaled, so each attempt is signed
+//! anew under the same stored key. A call missing any of its destination's keys sends nothing: the door's `no_key`. A
+//! call to a destination that names none goes as it was made.
 
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
@@ -24,9 +24,10 @@ use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
 use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorHeard, DoorRequest};
+use temper_wasm::Signer;
 
 use crate::client::{ClientError, Method};
-use crate::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, refused};
+use crate::door::{EffectDescriptor, EgressDoor, Outcome, SignedBy};
 use crate::secret::Secret;
 
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
@@ -64,24 +65,11 @@ fn field<'a>(request: &'a Value, name: &str) -> Option<&'a str> {
     }
 }
 
-/// How the far side's answer reads: a 2xx is its body undecoded, a 429 or a 503 means nothing was performed, another
-/// 5xx is not known, and any other is a typed failure.
-fn heard_of_status(status: u16, body: Vec<u8>) -> AttemptHeard {
-    match status {
-        429 | 503 => AttemptHeard::Transient,
-        _ => match status / 100 {
-            2 => AttemptHeard::Answered(body),
-            5 => AttemptHeard::Unknown,
-            _ => AttemptHeard::Failed,
-        },
-    }
-}
-
 /// How a call through the door reads. Nothing left the kernel when no connection could be made, which is what a
 /// transient failure means. A reply over its bound is refused before any of it is kept, as a typed failure.
 fn heard_of_door(outcome: Outcome, refused_path: Option<&Name>) -> AttemptHeard {
     match outcome {
-        Outcome::Answered(reply) => heard_of_status(reply.status, reply.body),
+        Outcome::Answered(reply) => AttemptHeard::of_status(reply.status, reply.body),
         Outcome::Refused(refused) => {
             let paths = OutcomePaths {
                 refused: refused_path.cloned(),
@@ -104,10 +92,19 @@ pub struct DoorCall {
     key: String,
     /// What a calling module's call adds to the key's header. An effect's attempt and a status query add nothing.
     headers: Vec<(String, String)>,
-    body: String,
-    /// The keys this call asks to go with, by their handles, none if it asks for none (decision 173), each with its
-    /// value once its node has read it from the app's vault.
-    keys_asked: Vec<(Name, Option<Secret>)>,
+    body: Vec<u8>,
+    /// What signs it, if its destination names a signing module.
+    signing: Option<SigningAsked>,
+}
+
+/// What a call's node hands it to be signed with: its destination's signing module, that destination's keys by their
+/// handles, each with its value once the node has read it from the app's vault, and the time and random bytes of the
+/// send, taken just before it goes.
+struct SigningAsked {
+    signer: Signer,
+    keys: Vec<(Name, Option<Secret>)>,
+    now: i128,
+    random: Vec<u8>,
 }
 
 /// A call of the door still under way.
@@ -115,19 +112,24 @@ pub type DoorCalling<'a> = Pin<Box<dyn Future<Output = Outcome> + Send + 'a>>;
 
 impl DoorCall {
     /// One attempt of an effect its node has the go-ahead for, under its stored key. A request a commit stored in a form
-    /// no door can send has no call, and is a typed failure that leaves nothing.
+    /// no door can send has no call, and is a typed failure that leaves nothing. So is one an app of IR 18 stored with a
+    /// `key_handle`: a key now goes only through its destination's signing module, and sending the call without it would
+    /// spend an attempt on what the far side refuses.
     pub fn of_attempt((destination, request): (&Name, &Value), key: &str) -> Option<Self> {
-        // The key it goes with, by the handle its `key_handle` field names: a handle that is no handle's name is no request
-        // a door can send, and a field of no text names none.
-        let handle = field(request, "key_handle").map(Name::parse).transpose().ok()?;
+        let Value::Record(fields) = request else {
+            return None;
+        };
+        if fields.iter().any(|(name, _)| name.as_str() == "key_handle") {
+            return None;
+        }
         Some(Self {
             destination: destination.clone(),
             method: field(request, "method").and_then(method_of)?,
             path: field(request, "path")?.to_owned(),
             key: key.to_owned(),
             headers: Vec::new(),
-            body: field(request, "body")?.to_owned(),
-            keys_asked: handle.into_iter().map(|handle| (handle, None)).collect(),
+            body: field(request, "body")?.as_bytes().to_vec(),
+            signing: None,
         })
     }
 
@@ -149,26 +151,20 @@ impl DoorCall {
             key: key.to_owned(),
             headers: request.headers.clone(),
             body: request.body.clone(),
-            keys_asked: request.keys.iter().map(|handle| (handle.clone(), None)).collect(),
+            signing: None,
         })
     }
 
-    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: a 2xx with its
-    /// body, undecoded, and any other answer as a failure under its status, but a 5xx that is not a 503, which says
-    /// nothing of what was done there, and so is unknown, as an attempt's is. A refusal sent nothing on the hop it names,
-    /// and a call that made no connection sent nothing at all, a failure with no status. A reply past the door's bound is
-    /// a failure too, and what may still be on the way when the deadline comes is unknown.
+    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: any answer,
+    /// whatever its status, with its headers and body undecoded, as the door scrubbed them. A refusal sent nothing on the
+    /// hop it names, and a call that made no connection sent nothing at all, a failure with no status. A reply past the
+    /// door's bound is a failure too, and what may still be on the way when the deadline comes is unknown.
     pub async fn heard_by_a_module(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> DoorHeard {
         match within(call, deadline).await {
-            Some(Outcome::Answered(reply)) => match heard_of_status(reply.status, reply.body) {
-                AttemptHeard::Answered(body) => DoorHeard::Answered {
-                    status: reply.status,
-                    body,
-                },
-                AttemptHeard::Unknown => DoorHeard::Unknown,
-                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => {
-                    DoorHeard::Failed { status: reply.status }
-                }
+            Some(Outcome::Answered(reply)) => DoorHeard::Answered {
+                status: reply.status,
+                headers: reply.headers,
+                body: reply.body,
             },
             Some(Outcome::Refused(_)) => DoorHeard::Refused,
             Some(Outcome::Failed(_) | Outcome::Unknown(ClientError::Reply(InputError::Limit(_)))) => {
@@ -186,8 +182,8 @@ impl DoorCall {
             path: path.to_owned(),
             key: key.to_owned(),
             headers: Vec::new(),
-            body: String::new(),
-            keys_asked: Vec::new(),
+            body: Vec::new(),
+            signing: None,
         }
     }
 
@@ -201,23 +197,57 @@ impl DoorCall {
         self
     }
 
-    /// The keys this call asks to go with, by their handles, in the order it asks for them.
+    /// The destination this call goes to.
+    pub fn destination(&self) -> &Name {
+        &self.destination
+    }
+
+    /// This call, to be signed by its destination's signing module with that destination's keys, by their handles.
+    #[must_use]
+    pub fn signed_by(mut self, signer: Signer, keys: &[Name]) -> Self {
+        self.signing = Some(SigningAsked {
+            signer,
+            keys: keys.iter().map(|handle| (handle.clone(), None)).collect(),
+            now: 0,
+            random: Vec::new(),
+        });
+        self
+    }
+
+    /// This call, at the time and with the random bytes of its send, which nothing journals. A call nothing signs takes
+    /// neither.
+    #[must_use]
+    pub fn sent_at(mut self, now_ms: u64, random: &[u8]) -> Self {
+        if let Some(signing) = self.signing.as_mut() {
+            signing.now = i128::from(now_ms);
+            signing.random = random.to_vec();
+        }
+        self
+    }
+
+    /// The keys this call is signed with, by their handles, in the order its destination lists them.
     pub fn handles(&self) -> impl Iterator<Item = &Name> {
-        self.keys_asked.iter().map(|(handle, _)| handle)
+        self.signing
+            .iter()
+            .flat_map(|signing| signing.keys.iter().map(|(handle, _)| handle))
     }
 
     /// This call, handed the value of one key it asks for. A value under a handle it does not ask for is not this
     /// call's, and it goes as it was.
     #[must_use]
     pub fn with_key(mut self, secret: Secret) -> Self {
-        if let Some(asked) = self.keys_asked.iter_mut().find(|(handle, _)| handle == secret.handle()) {
+        let asked = self
+            .signing
+            .as_mut()
+            .and_then(|signing| signing.keys.iter_mut().find(|(handle, _)| handle == secret.handle()));
+        if let Some(asked) = asked {
             asked.1 = Some(secret);
         }
         self
     }
 
-    /// This call, through this door: with the keys it asks for, where the door attaches each, or with none if it asks
-    /// for none. A call that asks for a key it was not handed sends nothing (decision 173).
+    /// This call, through this door, signed if it is to be. A call missing a value of any key it is signed with sends
+    /// nothing.
     pub async fn through(&self, door: &EgressDoor) -> Outcome {
         let added = self.headers.iter().map(|(name, value)| (name.as_str(), value.as_str()));
         let headers: Vec<(&str, &str)> = core::iter::once((KEY_HEADER, self.key.as_str())).chain(added).collect();
@@ -226,25 +256,19 @@ impl DoorCall {
             method: self.method,
             path_and_query: &self.path,
             headers: &headers,
-            body: self.body.as_bytes(),
+            body: &self.body,
         };
-        if self.keys_asked.is_empty() {
+        let Some(signing) = &self.signing else {
             return door.call(&descriptor).await;
-        }
-        // One key twice is two keys in one place, refused as the door refuses any two, before any is missed.
-        let twice = self
-            .keys_asked
-            .iter()
-            .enumerate()
-            .any(|(at, (handle, _))| self.keys_asked.iter().take(at).any(|(earlier, _)| earlier == handle));
-        if twice {
-            return refused(0, RefusedFor::KeysSharePlace);
-        }
-        let handed: Option<Vec<&Secret>> = self.keys_asked.iter().map(|(_, secret)| secret.as_ref()).collect();
-        match handed {
-            Some(keys) => door.call_with_keys(&descriptor, &keys).await,
-            None => refused(0, RefusedFor::NoKey),
-        }
+        };
+        let handed: Vec<&Secret> = signing.keys.iter().filter_map(|(_, secret)| secret.as_ref()).collect();
+        let signed_by = SignedBy {
+            signer: &signing.signer,
+            keys: &handed,
+            now: signing.now,
+            random: &signing.random,
+        };
+        door.call_signed(&descriptor, Some(&signed_by)).await
     }
 }
 
@@ -266,7 +290,7 @@ pub async fn status_heard(call: DoorCalling<'_>, deadline: impl Future<Output = 
     let Some(Outcome::Answered(reply)) = within(call, deadline).await else {
         return None;
     };
-    match heard_of_status(reply.status, reply.body) {
+    match AttemptHeard::of_status(reply.status, reply.body) {
         AttemptHeard::Answered(body) => Some(body),
         AttemptHeard::Transient | AttemptHeard::Unknown | AttemptHeard::Failed | AttemptHeard::Refused(_) => None,
     }

@@ -317,7 +317,8 @@ impl Jitter {
     pub const fn from_seed(seed: KeyBytes) -> Self {
         Self(seed, AtomicU64::new(0))
     }
-    fn drawn(&self) -> KeyBytes {
+    /// The next draw, whole.
+    pub fn drawn(&self) -> KeyBytes {
         let count = self.1.fetch_add(1, Ordering::Relaxed).to_be_bytes();
         sha256(&[self.0.as_slice(), count.as_slice()].concat()).0
     }

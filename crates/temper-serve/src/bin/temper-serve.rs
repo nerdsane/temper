@@ -48,13 +48,14 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
-use temper_io::{ExitCode, IoFailure, Lines, arguments, files_in, read_text, say};
+use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -513,6 +514,42 @@ struct Shell {
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
     claims: Latest<NodeClaims>,
+    /// The simulation program (S-READ-10), found beside this one as it booted, and how many of its runs may be under
+    /// way at once, with how many are.
+    simulations: Simulations,
+}
+
+/// Where a node runs its simulations: `temper-sim-app simulate`, a program apart from this one (C-15), one run a child
+/// process holding one CPU, so at most as many at once as the host has CPUs, where more would only wait in the OS's
+/// queue past their time.
+struct Simulations {
+    program: Option<SimulationProgram>,
+    slots: u64,
+    running: AtomicU64,
+}
+
+impl Simulations {
+    fn found() -> Self {
+        Self {
+            program: SimulationProgram::beside_this_one(),
+            slots: cpus_here(),
+            running: AtomicU64::new(0),
+        }
+    }
+
+    /// What the program answered this request, or the answer `busy` when every slot is taken; none if it did not end.
+    fn run(&self, request: &[u8]) -> Option<Vec<u8>> {
+        let program = self.program.as_ref()?;
+        let taken = self.running.fetch_add(1, Ordering::AcqRel);
+        let answered = if taken < self.slots {
+            let Milliseconds(within) = SIMULATION_RUNS_WITHIN.value();
+            program.run(request.to_vec(), Duration::from_millis(within))
+        } else {
+            Some(br#"{"status":503,"body":{"code":"busy"}}"#.to_vec())
+        };
+        self.running.fetch_sub(1, Ordering::AcqRel);
+        answered
+    }
 }
 
 impl Shell {
@@ -630,6 +667,10 @@ impl ShellsNode for Shell {
             .as_ref()
             .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
         core::future::ready(read)
+    }
+    /// As its vault's changes run, to its end on this connection's thread, in a child process of its own.
+    fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>> {
+        core::future::ready(self.simulations.run(request))
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
@@ -1074,6 +1115,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         requests: AtomicU64::new(0),
         traces: AtomicU64::new(0),
         claims: Latest::<NodeClaims>::default(),
+        simulations: Simulations::found(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
@@ -1291,8 +1333,8 @@ impl OutsideIo for ServeIo {
         mint_running(actor)
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
-    fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), doors, refused);
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
+        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), bundle, refused);
         Box::pin(async move { call.through(&door).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node

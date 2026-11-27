@@ -135,7 +135,7 @@ module chain {
     DestinationDoor({
       name: "out", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "out.example.com", port: 443, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "out.example.com", port: 443, path_prefix: "/", streamed: None }),
     }),
   ]
 }

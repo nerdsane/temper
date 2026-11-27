@@ -22,9 +22,10 @@
 //! production crate (each under crates/ but admission's own two, temper-admission and temper-check, which write records,
 //! and the harness, temper-sim and temper-scenarios), its comments left out: a file that names `pinned_tools` anywhere,
 //! or `basis.bounds`, or that names `VerdictRecord`, `Basis` or a `.basis` and also names `bounds` at all, or that reads
-//! a record's `.sheet`, fails this, but where `VerdictRecord` is declared, read and written, and the one place a node
-//! hands the sheet over whole (`temper_kernel::policy`'s `sheet_for`), since then a line left free here could change
-//! what production does. What this cannot see is a read by no name: the whole record or its basis compared by its derived
+//! a record's `.sheet`, fails this, but where `VerdictRecord` is declared, read and written, where its compared-with
+//! lines alone are read (`compared_with_lines`, which keeps only lines that open with `COMPARED_WITH`), and the one
+//! place a node hands the sheet over whole (`temper_kernel::policy`'s `sheet_for`), since then a line left free here
+//! could change what production does. What this cannot see is a read by no name: the whole record or its basis compared by its derived
 //! `PartialEq` or printed by its derived `Debug`, or a field reached by a macro. Exit 1 is a difference or such a read,
 //! and exit 2 that this could not read what it reads.
 
@@ -40,9 +41,14 @@ const SEED_TOOL: &str = "seeds";
 const SEED_BOUND: &str = "seeds: ";
 /// The crates that are no node's: admission's two, which write records, and the harness.
 const NOT_READERS: [&str; 4] = ["temper-admission", "temper-check", "temper-sim", "temper-scenarios"];
-/// The one file that may name the two fields, and the functions in it that may: the record's reader and its writer.
+/// The one file that may name the two fields, and the functions in it that may: the record's reader and its writer, and
+/// the reader of its compared-with lines, which keeps only lines that open with `COMPARED_WITH`, never one of a seed.
 const RECORD_FILE: &str = "crates/temper-ir/src/verdict_record.rs";
-const RECORD_FNS: [&str; 2] = ["pub fn read(text: &str)", "pub fn text(&self)"];
+const RECORD_FNS: [&str; 3] = [
+    "pub fn read(text: &str)",
+    "pub fn text(&self)",
+    "pub fn compared_with_lines<'a>(",
+];
 /// The one place outside the record's own file that may read its sheet, which hands it over whole, as text.
 const SHEET_READER: (&str, &str) = ("crates/temper-kernel/src/policy.rs", "pub fn sheet_for<'a>(");
 

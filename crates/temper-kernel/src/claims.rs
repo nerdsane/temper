@@ -125,7 +125,7 @@ pub fn created_id(parent: Option<&OpaqueId>, given: Option<&OpaqueId>, principal
 
 /// The record at the top of this record's group, and its id, taken from the right by as many parts as the type's
 /// declared parents say, so a root's id may hold dots and an own part may not.
-fn root_of<'a>(app: &'a App, record: &'a Name, id: &OpaqueId) -> (&'a Name, OpaqueId) {
+pub fn root_of<'a>(app: &'a App, record: &'a Name, id: &OpaqueId) -> (&'a Name, OpaqueId) {
     let (mut set, mut root) = (record, id.clone());
     let mut parent = app.record(record).and_then(|declared| declared.parent.as_ref());
     while let (Some(above), Some(up)) = (parent, root.parent_of_child()) {

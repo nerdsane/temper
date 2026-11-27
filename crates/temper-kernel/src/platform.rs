@@ -714,6 +714,14 @@ impl Facts {
                 .position
                 .checked_add(1)
                 .ok_or_else(|| MachineError(format!("the log is full at {}", commit.position)))?;
+            // p1 recovery, 27 Nov 2026: a deploy-only release with outside-world's IR 20 wrote one
+            // `record_node_issuer` commit on a production node before it was rolled back. That move records a node's app
+            // issuer, a fact this release does not have; its position is kept and nothing of it is read.
+            if commit.action.as_str() == "record_node_issuer" {
+                facts.last_time = Some(commit.commit_time.clone());
+                facts.rows.insert(commit.position, row);
+                continue;
+            }
             let action = PlatformAction::from_word(commit.action.as_str())
                 .ok_or_else(|| MachineError(format!("the commit at {} is no platform move", commit.position)))?;
             facts.gone |= action == PlatformAction::DeleteTenant;

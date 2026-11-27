@@ -773,8 +773,7 @@ fn head_of(request: &Request<'_>) -> Result<Vec<u8>, ClientError> {
     head.extend_from_slice(b" HTTP/1.1\r\n");
     push_header(&mut head, "host", &request.target.authority());
     for (name, value) in request.headers {
-        let written_here = WRITTEN_HERE.iter().any(|own| name.eq_ignore_ascii_case(own));
-        if written_here || !is_header_name(name) || !is_header_value(value) {
+        if !may_carry(name, value) {
             return Err(ClientError::Header);
         }
         push_header(&mut head, name, value);
@@ -786,6 +785,12 @@ fn head_of(request: &Request<'_>) -> Result<Vec<u8>, ClientError> {
     push_header(&mut head, "connection", "close");
     head.extend_from_slice(b"\r\n");
     Ok(head)
+}
+
+/// May a request carry this header: one the client doesn't write itself, whose name and value read as one header?
+pub(crate) fn may_carry(name: &str, value: &str) -> bool {
+    let written_here = WRITTEN_HERE.iter().any(|own| name.eq_ignore_ascii_case(own));
+    !written_here && is_header_name(name) && is_header_value(value)
 }
 
 fn push_header(head: &mut Vec<u8>, name: &str, value: &str) {

@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use temper_ir::bundle::bundle_of_files;
-use temper_ir::encoding::{IrVersion, READS, value_to_ir_bytes};
+use temper_ir::encoding::{IR_VERSION, IrVersion, READS, value_to_ir_bytes};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
@@ -109,10 +109,15 @@ enum NotLoaded {
     Refused(LoadRefusal),
 }
 
+const UNREAD_PARENT: &str = "the version it replaces was written under the release before and does not parse with this release's library, so nothing of it was compared; this version is admitted over it on its own";
+
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
+fn the_version_replaced(
+    named: Option<&str>,
+    replaced: Option<&[u8]>,
+) -> Result<Option<(Option<App>, Vec<u8>)>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
@@ -136,14 +141,20 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
         )));
     }
+    let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
     let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
     let Some(Ok((admitted, ..))) = loaded else {
+        // A version written under the release before (S-EVOLVE-04) is Quint against that release's library, which
+        // today's loader may not parse (door-pieces changed DestinationDoor and KeyDoor). Rita, 27 Nov 2026 ("edit
+        // freely like v1"): the new version is admitted over it, valid on its own, with nothing compared.
+        if hashed(&IR_VERSION) != named {
+            return Ok(Some((None, hash)));
+        }
         return Err(NotOverStored(format!(
             "the version it replaces, {named}, does not load through the one loader"
         )));
     };
-    let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
-    Ok(Some((admitted.ir, hash)))
+    Ok(Some((Some(admitted.ir), hash)))
 }
 
 pub struct Judged {
@@ -272,9 +283,7 @@ pub struct Parent<'a> {
     pub hash: &'a [u8],
 }
 
-const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to Quarantine yet, so a version whose stored records would strand is refused";
-
-const RULES_CHANGED: &str = "a rule that is new or changed in this version would have to hold of every state the old version allows, which takes the prover over both versions, and that has not landed";
+const STRANDS_REFUSED: &str = "no pass after a deploy sends a stranded record to Quarantine yet, so a stored record that strands under this version is read as it is";
 
 pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, NotOverStored> {
     let compared = compare(parent.app, app, parent.hash);
@@ -283,27 +292,24 @@ pub fn compared_with(app: &App, parent: &Parent<'_>) -> Result<Vec<String>, NotO
         said.push(STRANDS_REFUSED.to_string());
         said.extend(compared.strands.iter().map(|strand| strand.says()));
     }
-    if app.rules != parent.app.rules {
-        said.push(RULES_CHANGED.to_string());
-    }
     if !said.is_empty() {
         return Err(NotOverStored(format!("{STORED_RECORDS}: {}", said.join("; "))));
     }
     let parent_hash = hex_of(parent.hash);
     Ok(alloc::vec![format!(
-        "{COMPARED_WITH}{parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key, and its rules are the old version's, which every stored state already met; not checked: {NOT_CHECKED}"
+        "{COMPARED_WITH}{parent_hash}: every status, field, timer and action its records, timers and intents can hold is this version's, no type changes its group or gains a unique key; its rules are proved of this version on its own, and whether a new or changed rule holds of every state the old version allowed is not checked; not checked: {NOT_CHECKED}"
     )])
 }
 
-const OVER_CONVERTERS: &str = "the version this replaces declares converters, and the kernel converts a record only by the served version's converter from the version that last wrote it, so a record those converters had not yet taken would reach this version unconverted: converters chained across versions have not landed, so no version goes over one that declares a converter";
+const OVER_CONVERTERS: &str = "the version this replaces declares converters, and the kernel converts a record only by the served version's converter from the version that last wrote it, so a record those converters had not yet taken reaches this version unconverted";
 
-const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet: the loader writes its from_version as the hash's bytes and the kernel compares it with the hash's text (DST-FINDINGS 196), so the records it would take strand: leave it out until the two agree";
+const CONVERTERS_DO_NOT_RUN: &str = "this version declares a converter, and no converter a spec declares runs yet (DST-FINDINGS 196), so the records it would take are read unconverted";
 
-const HELD_FOR_THE_APPROVER: &str = "held for the app's approver (S-EVOLVE-06): it goes over the stored records as an additive version would, and the evolution step refused nothing else of it, so its proposal is admitted once the app's approver answers it by its id and its bundle's hash (S-POLICY-10); a version that keeps what the old one has and adds beside it goes over a deployed one with no approval";
+const ADMITTED_AS_CHANGED: &str = "admitted as it changes the version it replaces (Rita, 27 Nov 2026: agents edit apps freely, approval comes later), with what changed";
 
 const KEPT_AND_REACHED: &str = "every status, field, timer and action its records, timers and intents can hold is this version's, and no type changes its group or gains a unique key; this version keeps each type's fields, with their marks and initial values, its status field and its unique keys, every action and timer of that one as it was, and its rules, its policy only widens, and no move of its own leaves a status that one left final, so every state that one reaches, as each stored record is, this one reaches, where the rule step admitted those rules, and a stored record that could move under that one still can; not checked: whether a stored record that could not move under that one, though its status has an outgoing move, ever can, which is that version's own and needs the prover over it; no stored record was counted or read, so none is listed; read at no log position";
 
-const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed: start the move from a status the old version already leaves, or from one this version adds";
+const OFF_A_FINAL_STATUS: &str = "the old version left it final, so a stored record there now has an outgoing move, and whether it can ever take it needs the prover over both versions, which has not landed, so it is not checked";
 
 fn statuses_it_leaves(action: &Action) -> &[Name] {
     match &action.sources {
@@ -339,8 +345,6 @@ fn moves_off_a_final_status(old: &App, new: &App) -> Vec<String> {
     }
     said
 }
-
-const ONE_CONCERN: &str = "a proposal carries one concern, and these groups of what this version adds are linked by no reference among them (S-EVOLVE-07): propose each as a version of its own";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Added {
@@ -556,48 +560,43 @@ fn concerns(old: &App, new: &App) -> Vec<Vec<String>> {
 
 fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let Judged { rules, mut bounds, .. } = judged;
-    let compared = compared_with(app, parent);
-    let mut said = Vec::new();
-    if let Err(NotOverStored(why)) = &compared {
+    // Rita, 27 Nov 2026 ("edit freely like v1"): a version valid on its own goes live over the version it replaces,
+    // refused for nothing it changes and held for no one. What the evolution step finds is written in the verdict.
+    // That includes a change whose stored records this version can't read soundly (a field's type changed with no
+    // converter, a status or type dropped, a type regrouped or given a unique key, a converter that does not run yet):
+    // it is admitted, and those records may read wrongly or go to Quarantine until approval or migration lands.
+    let mut changed = not_additive(parent.app, app);
+    if let Err(NotOverStored(why)) = compared_with(app, parent) {
         let opening = format!("{STORED_RECORDS}: ");
-        said.push(why.strip_prefix(&opening).unwrap_or(why).to_string());
+        changed.push(why.strip_prefix(&opening).unwrap_or(&why).to_string());
     }
     if !parent.app.converters.is_empty() {
-        said.push(OVER_CONVERTERS.to_string());
+        changed.push(OVER_CONVERTERS.to_string());
     }
     for converter in &app.converters {
-        said.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
+        changed.push(format!("{}: {CONVERTERS_DO_NOT_RUN}", converter.record.as_str()));
     }
-    said.extend(moves_off_a_final_status(parent.app, app));
+    changed.extend(moves_off_a_final_status(parent.app, app));
+    if app.rules != parent.app.rules {
+        changed.push("a rule is new or changed, and is proved of this version alone".to_string());
+    }
     let concerns = concerns(parent.app, app);
     if concerns.len() > 1 {
         let groups: Vec<String> = concerns.iter().map(|group| format!("[{}]", group.join(", "))).collect();
-        said.push(format!("split it: {}; {ONE_CONCERN}", groups.join(" ")));
+        changed.push(format!(
+            "it adds groups linked by no reference among them: {}",
+            groups.join(" ")
+        ));
     }
-    let taken = not_additive(parent.app, app);
-    match compared {
-        Ok(_) if said.is_empty() => {
-            let why = if taken.is_empty() {
-                KEPT_AND_REACHED.to_string()
-            } else {
-                format!(
-                    "this version is not additive: {}: {HELD_FOR_THE_APPROVER}",
-                    taken.join(", ")
-                )
-            };
-            bounds.push(format!("{COMPARED_WITH}{}: {why}", hex_of(parent.hash)));
-            Judged {
-                compared_with: Some(hex_of(parent.hash)),
-                held: !taken.is_empty(),
-                ..Judged::past_the_rules(rules, bounds)
-            }
-        }
-        Ok(_) | Err(_) => Judged {
-            refused_at: Some(format!("{COMPARED_WITH}{}: {}", hex_of(parent.hash), said.join("; "))),
-            compared_with: Some(hex_of(parent.hash)),
-            steps_not_run: [MODULES, REVIEW, VACUITY].map(ToString::to_string).to_vec(),
-            ..Judged::past_the_rules(rules, bounds)
-        },
+    let why = if changed.is_empty() {
+        KEPT_AND_REACHED.to_string()
+    } else {
+        format!("{ADMITTED_AS_CHANGED}: {}", changed.join("; "))
+    };
+    bounds.push(format!("{COMPARED_WITH}{}: {why}", hex_of(parent.hash)));
+    Judged {
+        compared_with: Some(hex_of(parent.hash)),
+        ..Judged::past_the_rules(rules, bounds)
     }
 }
 
@@ -927,8 +926,20 @@ pub fn judge_with_modules(
                     return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}"));
                 }
             };
-            let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
-            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            let parent = replaced
+                .as_ref()
+                .and_then(|(app, hash)| app.as_ref().map(|app| Parent { app, hash }));
+            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            if let Some((None, hash)) = &replaced
+                && judged.refused_at.is_none()
+            {
+                judged.bounds.retain(|bound| bound != FIRST_VERSION_COMPARED);
+                judged.bounds.push(format!(
+                    "{COMPARED_WITH}{}: {UNREAD_PARENT}",
+                    hex_of(hash)
+                ));
+                judged.compared_with = Some(hex_of(hash));
+            }
             Judged {
                 admitted: Some(admitted),
                 ..judged

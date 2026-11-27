@@ -19,6 +19,7 @@ use temper_ir::kinds::App;
 use temper_ir::kinds::action::Require;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::values::{Name, OpaqueId, Time, Value};
+use temper_step::ActorRecords;
 use temper_step::rule_checks::Reads;
 
 use crate::commit::CommitRecord;
@@ -55,6 +56,13 @@ impl UnderPolicy {
         }
     }
 
+    /// What a decision is made under that is no machine's: this door, under these grants. The simulation program
+    /// (S-READ-10) decides its moves and mints its answers under the door it makes of the bundle it runs.
+    #[must_use]
+    pub fn of(door: alloc::boxed::Box<dyn PolicyDoor>, authority: Authority) -> Self {
+        Self { door, authority }
+    }
+
     /// The same, deciding under these grants, as a machine decides once its node has adopted them (S-POLICY-04). It is
     /// public so that whatever asks the door again of a move (the DST suite's inv_door) asks it through this, the one
     /// [`temper_step::authorized::PolicySide`] a machine's writes pass through, and copies none of it.
@@ -87,9 +95,40 @@ pub(crate) struct StoredRecord {
 
 /// Why this read happens and when: the move's cause, or a request, and the time it is decided at.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct ReadAt<'a> {
-    pub(crate) cause: Cause,
-    pub(crate) now: &'a Time,
+pub struct ReadAt<'a> {
+    pub cause: Cause,
+    pub now: &'a Time,
+}
+
+/// One record of a simulation's run (S-READ-10), as the run's fold of its actor's snapshot and its simulated moves
+/// left it at this simulated position: the only other maker of a [`StoredRecord`], so what a simulation answers or a
+/// guard there reads is decided by the door as a node's read is. Its records start as an `ActorSnapshot`, which only an
+/// actor's machine makes, and change only by the step's moves the program decides. It stays in this module, so a
+/// simulation's record reaches nothing but the door.
+fn of_a_simulation(records: &ActorRecords, (record, id): (&Name, &OpaqueId), position: u64) -> Option<StoredRecord> {
+    Some(StoredRecord {
+        record: record.clone(),
+        id: id.clone(),
+        position,
+        fields: records.record(record, id)?,
+    })
+}
+
+/// What the door lets this caller read of a simulation's record, as the run's records left it at this position, or none
+/// when the run holds no such record, or the door lets nothing through or could not decide (S-AUTH-11).
+#[must_use]
+pub fn read_of_a_simulation(
+    (records, position): (&ActorRecords, u64),
+    record: (&Name, &OpaqueId),
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> Option<AuthorizedRead> {
+    let stored = of_a_simulation(records, record, position)?;
+    match AuthorizedRead::mint(stored, caller, at, Some(under)) {
+        Minted::Read(read) => Some(read),
+        Minted::Refused | Minted::Undecided { .. } => None,
+    }
 }
 
 /// Record data on its way out: what the door let one caller have of one record's stored value at one position of its
@@ -255,7 +294,7 @@ pub(crate) fn decided_read_of_nothing(
 
 /// What the door says of a guard's reads.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum GuardRead {
+pub enum GuardRead {
     Allowed,
     /// The caller may not read something the guard reads, and this says nothing of what.
     Refused,
@@ -293,4 +332,23 @@ pub(crate) fn guard_may_read(
         }
     }
     GuardRead::Allowed
+}
+
+/// `guard_may_read` in a simulation's run (S-READ-10): the rows are the records `others` names of each table, as the
+/// run's records left them at this position.
+pub fn guard_may_read_in_a_simulation(
+    guard: &[Require],
+    (records, position): (&ActorRecords, u64),
+    others: impl Fn(&Name) -> Vec<OpaqueId>,
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> GuardRead {
+    let stored = |table: &Name| {
+        others(table)
+            .iter()
+            .filter_map(|id| of_a_simulation(records, (table, id), position))
+            .collect()
+    };
+    guard_may_read(guard, stored, caller, at, Some(under))
 }

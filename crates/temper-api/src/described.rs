@@ -67,6 +67,7 @@ fn csdl_type(ty: &Type, depth: DepthLeft) -> Option<String> {
         Type::Int => "Edm.Decimal".to_owned(),
         Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => "Edm.String".to_owned(),
         Type::Time | Type::Milliseconds => "Edm.Int64".to_owned(),
+        Type::Bytes => "Edm.Binary".to_owned(),
         Type::List(item) | Type::Set(item) => format!("Collection({})", csdl_type(item, below.child())?),
         Type::Sum(variants) if variants.values().all(Option::is_none) => "Edm.String".to_owned(),
         Type::Blob | Type::Record(_) | Type::Map(..) | Type::Sum(_) | Type::Principal => "Edm.Untyped".to_owned(),
@@ -177,6 +178,7 @@ fn schema_of(ty: &Type, depth: DepthLeft) -> Option<Json> {
             ("minimum", Json::Number(Int::from_i128(0))),
         ]),
         Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => plain("string"),
+        Type::Bytes => object(vec![("type", text("string")), ("contentEncoding", text("base64"))]),
         Type::Blob => {
             let fields = [("hash", plain("string")), ("size", plain("integer"))];
             object(vec![

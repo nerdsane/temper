@@ -155,7 +155,7 @@ fn value_text(value: &Value, module: &str) -> Option<String> {
         Value::ForeignId { id, .. } => format!("ForeignIdOf({:?})", id.as_str()),
         Value::User(id) => format!("UserOf({:?})", id.as_str()),
         Value::Principal(_) => format!("Person(UserOf({WHO_SEARCHES:?}))"),
-        Value::Blob(_) => return None,
+        Value::Blob(_) | Value::Bytes(_) => return None,
     })
 }
 

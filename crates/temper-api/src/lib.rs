@@ -16,15 +16,16 @@ mod status;
 use std::collections::BTreeMap;
 
 use temper_ir::encoding::{read_stored, write_u64};
+use temper_ir::errors::NotSimulable;
 use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
-use temper_ir::kinds::principal::Principal;
+use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::Field;
 use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
-    Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS, PROPOSALS_OF_ONE_REQUEST, RECURSION,
-    REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
+    ACTORS_ONE_SIMULATION_READS, Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS,
+    PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
 };
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
 use temper_ir::scope::{ActorId, AppId, TenantId};
@@ -60,6 +61,7 @@ use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{LoadedBundle, share_app};
+use temper_kernel::snapshot::{SnapshotAsk, SnapshotReply};
 use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
@@ -72,7 +74,7 @@ use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEAD
 use crate::query::{CHECK_ONLY, EXPAND, IndexAsk, ListAsk, Options, PageAsked, SELECT};
 use crate::refusal::{
     Status, answer, by_policy, document, failed, file as file_answer, of_caller, of_control, of_move, of_platform,
-    refused, refused_for, refused_naming, refused_past, telling, unavailable,
+    refused, refused_for, refused_naming, refused_past, telling, unavailable, written_answer,
 };
 use crate::route::{Describing, actor_of};
 pub use crate::route::{Route, route_of};
@@ -168,6 +170,9 @@ impl Asking {
         }
         if self.hook_check().is_some() {
             return Some(NodeAsk::Verify);
+        }
+        if matches!(self.at.as_ref(), At::Simulating { .. }) {
+            return Some(NodeAsk::Simulate);
         }
         matches!(self.at.as_ref(), At::Held { .. }).then_some(NodeAsk::Change)
     }
@@ -296,6 +301,11 @@ enum Job {
         asked: Asked,
         record: OpaqueId,
     },
+    /// Moves to simulate (S-READ-10): the caller's body, which only the simulation program reads.
+    Simulate {
+        app: AppId,
+        asked: Vec<u8>,
+    },
     AnswerHold {
         app: AppId,
         proposal: u64,
@@ -354,6 +364,9 @@ enum Job {
     ReadProposal {
         app: AppId,
         proposal: u64,
+    },
+    ReadHolds {
+        app: AppId,
     },
     Named {
         owner: String,
@@ -600,6 +613,28 @@ enum At {
         authorizing: Box<Authorizing>,
         actors: String,
     },
+    AppToSimulate {
+        simulating: Box<Simulating>,
+    },
+    GrantsToSimulate {
+        simulating: Box<Simulating>,
+    },
+    MayReadToSimulate {
+        simulating: Box<Simulating>,
+    },
+    PointerToSimulate {
+        simulating: Box<Simulating>,
+    },
+    /// The simulation program asked of the node, with all the route has read so far (`NodeAsk::Simulate`).
+    Simulating {
+        simulating: Box<Simulating>,
+    },
+    /// This actor's snapshot asked, and these still to ask, before the program runs again.
+    SnapshotToSimulate {
+        simulating: Box<Simulating>,
+        actor: String,
+        wanted: Vec<String>,
+    },
     AppToReadStatus {
         asked: Box<StatusAsked>,
         principal: Principal,
@@ -612,6 +647,12 @@ enum At {
         principal: Principal,
     },
     Proposal,
+    HoldsToRead {
+        principal: Principal,
+    },
+    Holds {
+        actors: String,
+    },
     AppNamed {
         rest: String,
     },
@@ -679,6 +720,153 @@ struct Authorizing {
     next: usize,
     answers: Vec<String>,
     bundle: String,
+}
+
+/// A simulation the route gathers for the program (S-READ-10, docs/design/sim-anywhere.md section 8): what its caller
+/// asked, and what the route has read of the app for it so far. The snapshots are the kernel's bytes, which only the
+/// program reads (S-READ-01).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Simulating {
+    app: AppId,
+    principal: Principal,
+    asked: Vec<u8>,
+    /// The first asked move whose `as` names a person other than the caller: a run that reads as someone else, which
+    /// needs the policy to let the caller read the app's grants and every record the run reads, whole.
+    as_another: Option<usize>,
+    actors: String,
+    grants: Vec<u8>,
+    now_ms: u64,
+    bundle: String,
+    verdict: String,
+    snapshots: BTreeMap<String, Vec<u8>>,
+}
+
+impl Simulating {
+    /// The program's request: section 8's JSON, with the caller's body as it sent it, which `read_of` found an object.
+    fn request(&self) -> Option<Vec<u8>> {
+        let principal = to_json(&Value::Principal(self.principal.clone()), DepthLeft::of(RECURSION)).ok()?;
+        let principal = written(&principal, DepthLeft::of(RECURSION))?;
+        let snapshots: Vec<(&str, String)> = self
+            .snapshots
+            .iter()
+            .map(|(actor, bytes)| (actor.as_str(), quoted(&hex_of(bytes))))
+            .collect();
+        let fields = [
+            ("asked", String::from_utf8(self.asked.clone()).ok()?),
+            ("bundle", quoted(&self.bundle)),
+            ("verdict", quoted(&self.verdict)),
+            ("artefacts", written_object(&[])),
+            ("principal", principal),
+            ("grants", quoted(&hex_of(&self.grants))),
+            ("now_ms", self.now_ms.to_string()),
+            ("actors", written_object(&snapshots)),
+        ];
+        Some(written_object(&fields).into_bytes())
+    }
+
+    fn control(&self) -> String {
+        format!("{}{CONTROL_ACTOR}", self.actors)
+    }
+
+    /// The refusal of a run as another person this caller may not see as: which move, and why.
+    fn not_your_move(&self, why: &str) -> ApiAnswer {
+        let at = self.as_another.unwrap_or_default();
+        answer(
+            Status::NotAllowed,
+            &[
+                ("code", quoted("not_your_move")),
+                ("move", at.to_string()),
+                ("why", quoted(why)),
+            ],
+        )
+    }
+}
+
+/// The first move of a simulation's body that runs as someone other than this caller (S-READ-10), by `runs_as`: the
+/// route's one gate on simulating as another person. A body `read_of` did not find an object, or a move whose `as` is
+/// malformed, names none: the program refuses what is malformed.
+fn as_another(asked: &[u8], caller: &Principal) -> Option<usize> {
+    let Some(Json::Object(fields)) = parse(asked) else {
+        return None;
+    };
+    let moves = fields.iter().find(|(key, _)| key == "moves").map(|(_, moves)| moves);
+    let Some(Json::Array(moves)) = moves else {
+        return None;
+    };
+    moves.iter().position(|one| {
+        let Json::Object(one) = one else { return false };
+        let said_as = one.iter().find(|(key, _)| key == "as").map(|(_, said_as)| said_as);
+        matches!(runs_as(caller, said_as), Ok(Some(Runs::Other(_))))
+    })
+}
+
+/// Who a simulated move runs as (S-READ-10).
+pub enum Runs {
+    /// The caller, or, for a person, one of its own agents.
+    Own(Principal),
+    /// Anyone else: allowed only to a caller who may read the app's grants and every record the run reads.
+    Other(Principal),
+}
+
+impl Runs {
+    #[must_use]
+    pub fn principal(&self) -> &Principal {
+        match self {
+            Self::Own(principal) | Self::Other(principal) => principal,
+        }
+    }
+}
+
+/// Who a simulated move's `as` names, by the ids the app's grants name people and agents by; none when it names nothing
+/// this caller may run as. A person runs as itself and its own agents, and an agent only as itself, so its own person
+/// and the person's other agents are others to it.
+///
+/// # Errors
+///
+/// Why `as` is no caller: not an object, a field it can't hold, or an agent kind that is no name.
+pub fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs>, NotSimulable> {
+    let Some(said_as) = said_as else {
+        return Ok(Some(Runs::Own(caller.clone())));
+    };
+    let Json::Object(fields) = said_as else {
+        return Err("as is an object".into());
+    };
+    if let Some((unknown, _)) = fields
+        .iter()
+        .find(|(name, _)| !["person", "client_id", "agent_kind"].contains(&name.as_str()))
+    {
+        return Err(format!("as holds no field {unknown}").into());
+    }
+    let text = |key: &str| {
+        fields
+            .iter()
+            .find(|(name, _)| name == key)
+            .and_then(|(_, value)| match value {
+                Json::Text(value) => Some(value.as_str()),
+                Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => None,
+            })
+    };
+    let person = text("person").map(|person| OpaqueId::new(person.to_owned()));
+    let client = text("client_id").map(|client| OpaqueId::new(client.to_owned()));
+    let kind = text("agent_kind")
+        .map(|kind| Name::parse(kind).map_err(|_| format!("{kind} is no agent kind")))
+        .transpose()?;
+    let own = caller.person();
+    let Some(person) = person.or_else(|| own.cloned()) else {
+        return Ok(None);
+    };
+    let is_own_person = own == Some(&person);
+    let runs = match client {
+        None => Principal::verified(CallerKind::Person, person, None),
+        Some(client) => Principal::verified_agent(client, person, kind),
+    };
+    let own_run = is_own_person
+        && match caller.kind() {
+            CallerKind::Person => true,
+            CallerKind::AgentForPerson => runs == *caller,
+            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => false,
+        };
+    Ok(Some(if own_run { Runs::Own(runs) } else { Runs::Other(runs) }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1478,6 +1666,53 @@ impl Api {
     }
 
     /// What the node said of a delivery's signature ([`Asking::hook_check`]): `None` is that it could not read the key.
+    /// What the simulation program answered the ask's body, or none if it did not end (S-READ-10): asked again with the
+    /// snapshots of the actors it says it needs, or answered as it answered.
+    pub fn simulated(&self, asked: Asking, answered: Option<Vec<u8>>) -> Turn {
+        let At::Simulating { simulating } = *asked.at else {
+            return done(unavailable());
+        };
+        let Some(Json::Object(fields)) = answered.as_deref().and_then(parse) else {
+            return done(unavailable());
+        };
+        let said = |key: &str| fields.iter().find(|(name, _)| name == key).map(|(_, value)| value);
+        if let Some(Json::Array(needs)) = said("needs") {
+            let wanted: Vec<String> = needs
+                .iter()
+                .filter_map(|actor| match actor {
+                    Json::Text(actor) => (!simulating.snapshots.contains_key(actor)).then(|| actor.clone()),
+                    Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => None,
+                })
+                .collect();
+            // A program that needs only what it was sent would be asked the same again, for ever.
+            if wanted.is_empty() {
+                return done(unavailable());
+            }
+            let reads = simulating.snapshots.len().saturating_add(wanted.len());
+            if ACTORS_ONE_SIMULATION_READS
+                .within(Count(u64::try_from(reads).unwrap_or(u64::MAX)))
+                .is_err()
+            {
+                return done(refused_past(
+                    Status::BodyTooLong,
+                    "too_much",
+                    Some("actors"),
+                    ACTORS_ONE_SIMULATION_READS,
+                ));
+            }
+            return Self::ask_snapshot_to_simulate(simulating, wanted);
+        }
+        let status = match said("status") {
+            Some(Json::Number(status)) => status.to_decimal().parse::<u16>().ok(),
+            Some(Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_)) | None => None,
+        };
+        let body = said("body").and_then(|body| written(body, DepthLeft::of(RECURSION)));
+        let answer = status
+            .zip(body)
+            .and_then(|(status, body)| written_answer(status, body.into_bytes()));
+        done(answer.unwrap_or_else(unavailable))
+    }
+
     pub fn hook_checked(&self, asked: Asking, said: Option<bool>) -> Turn {
         let At::Hook(at) = *asked.at else {
             return done(unavailable());
@@ -1617,6 +1852,11 @@ impl Api {
                 body_empty()?;
                 Ok(Read::Job(Job::ReadProposal { app, proposal }))
             }
+            Route::Holds { app } => {
+                options.none()?;
+                body_empty()?;
+                Ok(Read::Job(Job::ReadHolds { app }))
+            }
             Route::Authorize => {
                 options.none()?;
                 let Some((app, moves)) = authorize_ask(&request.body) else {
@@ -1632,6 +1872,16 @@ impl Api {
                     ));
                 }
                 Ok(Read::Job(Job::Authorize { app, moves }))
+            }
+            Route::Simulate { app } => {
+                options.none()?;
+                if !matches!(parse(&request.body), Some(Json::Object(_))) {
+                    return Err(refused(Status::Malformed, "malformed_body"));
+                }
+                Ok(Read::Job(Job::Simulate {
+                    app,
+                    asked: request.body.clone(),
+                }))
             }
             Route::Status { app, after } => {
                 body_empty()?;
@@ -1834,6 +2084,7 @@ impl Api {
                 conditions,
             },
             Route::ProposalOf { .. }
+            | Route::Holds { .. }
             | Route::Described { .. }
             | Route::List { .. }
             | Route::Events { .. }
@@ -1843,6 +2094,7 @@ impl Api {
             | Route::Commits { .. }
             | Route::NotServedYet { .. }
             | Route::Authorize
+            | Route::Simulate { .. }
             | Route::KernelRoutes
             | Route::KernelOpenApi
             | Route::KernelClient
@@ -1949,6 +2201,24 @@ impl Api {
                 };
                 Self::ask_its_log(&caller, app, at)
             }
+            Job::Simulate { app, asked } => {
+                let simulating = Simulating {
+                    app,
+                    principal: caller.principal.clone(),
+                    as_another: as_another(&asked, &caller.principal),
+                    asked,
+                    actors: String::new(),
+                    grants: Vec::new(),
+                    now_ms: 0,
+                    bundle: String::new(),
+                    verdict: String::new(),
+                    snapshots: BTreeMap::new(),
+                };
+                let at = At::AppToSimulate {
+                    simulating: Box::new(simulating),
+                };
+                Self::ask_its_log(&caller, app, at)
+            }
             Job::ReadProposal { app, proposal } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
                     return not_allowed();
@@ -1962,6 +2232,10 @@ impl Api {
                 };
                 let principal = asked.principal.clone();
                 Self::ask_log(&log, &asked, At::ProposalToRead { proposal, principal })
+            }
+            Job::ReadHolds { app } => {
+                let principal = caller.principal.clone();
+                Self::ask_its_log(&caller, app, At::HoldsToRead { principal })
             }
             Job::Named { owner, readable, rest } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
@@ -2420,6 +2694,17 @@ impl Api {
                 self.heard_pointer_to_authorize(control_reply(reply), authorizing, actors)
             }
             At::Authorizing { authorizing, actors } => self.heard_authorizing(reply, authorizing, actors),
+            At::AppToSimulate { simulating } => Self::heard_app_to_simulate(platform_reply(reply), simulating),
+            At::GrantsToSimulate { simulating } => Self::heard_grants_to_simulate(reply, simulating, now_ms),
+            At::MayReadToSimulate { simulating } => Self::heard_may_read_to_simulate(control_reply(reply), simulating),
+            At::PointerToSimulate { simulating } => self.heard_pointer_to_simulate(control_reply(reply), simulating),
+            // The program is asked by `simulated`, never as an actor.
+            At::Simulating { .. } => done(unavailable()),
+            At::SnapshotToSimulate {
+                simulating,
+                actor,
+                wanted,
+            } => Self::heard_snapshot_to_simulate(reply, simulating, actor, wanted),
             At::AppToReadStatus { asked, principal } => {
                 let actors = match actors_named(platform_reply(reply)) {
                     Ok((actors, _)) => actors,
@@ -2439,6 +2724,8 @@ impl Api {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }
             At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
+            At::HoldsToRead { principal } => Self::heard_holds_to_read(platform_reply(reply), principal),
+            At::Holds { actors } => self.heard_holds(control_reply(reply), &actors),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
         }
@@ -3951,6 +4238,116 @@ impl Api {
         self.authorize_next(authorizing, actors)
     }
 
+    fn heard_app_to_simulate(reply: Option<PlatformReply>, mut simulating: Box<Simulating>) -> Turn {
+        match actors_named(reply) {
+            Ok((actors, _)) => simulating.actors = actors,
+            Err(turn) => return turn,
+        }
+        let control = simulating.control();
+        Self::ask_control(&control, &ControlRequest::Grants, At::GrantsToSimulate { simulating })
+    }
+
+    /// The grants as the control actor answered them, which go to the program as they are (section 8).
+    fn heard_grants_to_simulate(reply: Option<&[u8]>, mut simulating: Box<Simulating>, now_ms: u64) -> Turn {
+        let Some(grants) =
+            reply.filter(|reply| matches!(control_reply(Some(reply)), Some(ControlReply::Grants { .. })))
+        else {
+            return done(unavailable());
+        };
+        simulating.grants = grants.to_vec();
+        simulating.now_ms = now_ms;
+        let may = ControlRequest::MayRead {
+            part: AppPart::Grants,
+            principal: simulating.principal.clone(),
+        };
+        let control = simulating.control();
+        Self::ask_control(&control, &may, At::MayReadToSimulate { simulating })
+    }
+
+    /// Whether the policy lets the caller read the app's grants, which a move simulated as another person needs.
+    fn heard_may_read_to_simulate(reply: Option<ControlReply>, simulating: Box<Simulating>) -> Turn {
+        let reads_grants = match reply {
+            Some(ControlReply::Permitted) => true,
+            Some(ControlReply::Refused { .. }) => false,
+            Some(_) | None => return done(unavailable()),
+        };
+        if simulating.as_another.is_some() && !reads_grants {
+            return done(simulating.not_your_move(
+                "a move as another person needs the app's policy to let you read its grants, and it does not",
+            ));
+        }
+        let control = simulating.control();
+        Self::ask_control(&control, &ControlRequest::Pointer, At::PointerToSimulate { simulating })
+    }
+
+    fn heard_pointer_to_simulate(&self, reply: Option<ControlReply>, mut simulating: Box<Simulating>) -> Turn {
+        let (bundle, _) = match deployed_pointer(reply) {
+            Ok(pointer) => pointer,
+            Err(turn) => return turn,
+        };
+        let held = self.held_of(&simulating.actors, &bundle);
+        let verdict = held.as_ref().and_then(LoadedBundle::verdict).cloned().or_else(|| {
+            let finds = self.finds.as_ref()?;
+            serving_verdict(&bundle, &THIS_RELEASE, finds.verdicts(&simulating.actors, &bundle))
+        });
+        let Some(Ok(verdict)) = verdict.map(|verdict| verdict.text()) else {
+            return done(unavailable());
+        };
+        simulating.bundle = bundle;
+        simulating.verdict = verdict;
+        Self::ask_the_program(simulating)
+    }
+
+    fn ask_the_program(simulating: Box<Simulating>) -> Turn {
+        match simulating.request() {
+            Some(body) => asking(String::new(), body, At::Simulating { simulating }),
+            None => done(unavailable()),
+        }
+    }
+
+    fn ask_snapshot_to_simulate(simulating: Box<Simulating>, mut wanted: Vec<String>) -> Turn {
+        let Some(actor) = wanted.pop() else {
+            return Self::ask_the_program(simulating);
+        };
+        let named = format!("{}{actor}", simulating.actors);
+        // Who each snapshot is read for: the caller, when a move is simulated as another person, so the actor's machine
+        // answers it only if the caller may read every record of it whole; otherwise the program alone, whose answer
+        // passes the door (S-READ-10).
+        let reader = simulating.as_another.map(|_| simulating.principal.clone());
+        let Ok(ask) = SnapshotAsk { reader }.to_bytes() else {
+            return done(unavailable());
+        };
+        asking(
+            named,
+            ask,
+            At::SnapshotToSimulate {
+                simulating,
+                actor,
+                wanted,
+            },
+        )
+    }
+
+    fn heard_snapshot_to_simulate(
+        reply: Option<&[u8]>,
+        mut simulating: Box<Simulating>,
+        actor: String,
+        wanted: Vec<String>,
+    ) -> Turn {
+        let snapshot = match reply.map(SnapshotReply::snapshot_bytes) {
+            Some(Ok(Some(snapshot))) => snapshot,
+            Some(Ok(None)) => {
+                return done(simulating.not_your_move(
+                    "a move as another person needs the app's policy to let you read every record the run reads, \
+                     whole, and it does not",
+                ));
+            }
+            Some(Err(_)) | None => return done(unavailable()),
+        };
+        simulating.snapshots.insert(actor, snapshot.to_vec());
+        Self::ask_snapshot_to_simulate(simulating, wanted)
+    }
+
     fn heard_proposal_to_read(reply: Option<PlatformReply>, proposal: u64, principal: Principal) -> Turn {
         let actors = match actors_named(reply) {
             Ok((actors, _)) => actors,
@@ -3962,6 +4359,70 @@ impl Api {
             &ControlRequest::ProposalOf { proposal, principal },
             At::Proposal,
         )
+    }
+
+    fn heard_holds_to_read(reply: Option<PlatformReply>, principal: Principal) -> Turn {
+        let actors = match actors_named(reply) {
+            Ok((actors, _)) => actors,
+            Err(turn) => return turn,
+        };
+        let control = format!("{actors}{CONTROL_ACTOR}");
+        Self::ask_control(&control, &ControlRequest::Holds { principal }, At::Holds { actors })
+    }
+
+    /// The proposals held for the app's approver, each with what the judge said of it: the lines of its stored verdict
+    /// that name the version it was compared with, the evolution check's reason it is held (S-EVOLVE-06). Anyone but the
+    /// approver hears what a caller hears of an app that does not exist, so the route says nothing of the app to them.
+    fn heard_holds(&self, reply: Option<ControlReply>, actors: &str) -> Turn {
+        done(match reply {
+            Some(ControlReply::Holds { holds }) => {
+                let mut each = Vec::new();
+                for held in &holds {
+                    let Some(proposer) = to_json(&Value::Principal(held.proposer.clone()), DepthLeft::of(RECURSION))
+                        .ok()
+                        .and_then(|json| written(&json, DepthLeft::of(RECURSION)))
+                    else {
+                        return done(unavailable());
+                    };
+                    let Time(at) = &held.at;
+                    let why = self.held_why(actors, &held.bundle, &held.parent);
+                    each.push(written_object(&[
+                        ("proposal", held.proposal.to_string()),
+                        ("bundle", quoted(&held.bundle)),
+                        ("parent", quoted(&held.parent)),
+                        ("proposer", proposer),
+                        ("proposed_at", at.to_decimal()),
+                        ("why", json_array(why.iter().map(|line| quoted(line)))),
+                    ]));
+                }
+                answer(Status::Done, &[("holds", json_array(each.into_iter()))])
+            }
+            Some(ControlReply::Refused {
+                reason: ControlRefusal::NotItsAnswerer,
+            }) => of_platform(&PlatformRefusal::NoSuch),
+            Some(ControlReply::Refused { reason }) => of_control(&reason),
+            Some(_) | None => unavailable(),
+        })
+    }
+
+    /// What the judge said of a held bundle: of its stored verdicts that hold it for the approver, the lines the
+    /// evolution step wrote of the version it was compared with.
+    fn held_why(&self, actors: &str, bundle: &str, parent: &str) -> Vec<String> {
+        let Some(finds) = self.finds.as_ref() else {
+            return Vec::new();
+        };
+        let mut why = Vec::new();
+        for verdict in finds.verdicts(actors, bundle) {
+            if !verdict.held || verdict.compared_with.as_deref() != Some(parent) {
+                continue;
+            }
+            for line in verdict.compared_with_lines(parent) {
+                if !why.iter().any(|said| said == line) {
+                    why.push(line.to_string());
+                }
+            }
+        }
+        why
     }
 
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {

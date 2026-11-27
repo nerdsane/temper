@@ -38,6 +38,8 @@ mod lists;
 mod migrate;
 #[path = "../../../scenarios/one_trace/mod.rs"]
 mod one_trace;
+#[path = "../../../scenarios/simulate/mod.rs"]
+mod simulate;
 #[path = "../../../scenarios/status/mod.rs"]
 mod status;
 #[path = "../../../scenarios/suite/mod.rs"]
@@ -114,6 +116,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(telemetry::SCENARIOS)
         .chain(app_scope::SCENARIOS)
         .chain(one_trace::SCENARIOS)
+        .chain(simulate::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

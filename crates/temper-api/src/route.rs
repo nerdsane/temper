@@ -16,8 +16,12 @@ const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
+/// Where a caller asks the node to simulate moves (S-READ-10): `/apps/{app}/simulations`.
+const SIMULATIONS: &str = "simulations";
 /// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
 const ANSWERS: &str = "answers";
+/// Where an app's approver reads which of its proposals wait for an answer (S-EVOLVE-06): `/apps/{app}/holds`.
+const HOLDS: &str = "holds";
 const VAULT: &str = "vault";
 const HOOKS: &str = "hooks";
 const GRANTS: &str = "grants";
@@ -92,6 +96,9 @@ pub enum Route {
         app: AppId,
         proposal: u64,
     },
+    Holds {
+        app: AppId,
+    },
     Move {
         app: AppId,
         set: Name,
@@ -139,6 +146,11 @@ pub enum Route {
         what: &'static str,
     },
     Authorize,
+    /// Moves run on a snapshot of the app, off the serving path, answering what the door lets the caller read
+    /// (S-READ-10).
+    Simulate {
+        app: AppId,
+    },
     KernelRoutes,
     KernelOpenApi,
     KernelClient,
@@ -178,6 +190,7 @@ impl Route {
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
+            | Self::Holds { app }
             | Self::Move { app, .. }
             | Self::Hook { app, .. }
             | Self::Create { app, .. }
@@ -190,6 +203,7 @@ impl Route {
             | Self::List { app, .. }
             | Self::Events { app }
             | Self::NotServedYet { app, .. }
+            | Self::Simulate { app }
             | Self::AppStatus { app, .. } => Some(*app),
             Self::Status { app, .. } => *app,
             Self::MakeTenant
@@ -308,6 +322,7 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     app,
                     proposal: proposal.parse().ok()?,
                 }),
+                [HOLDS] => Some(Route::Holds { app }),
                 [RECORDS, EVENTS] => Some(Route::Events { app }),
                 [RECORDS, one] => {
                     let one = decoded(one)?;
@@ -390,6 +405,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
+        [APPS, id, SIMULATIONS] => Some(Route::Simulate { app: app_named(id)? }),
         [APPS, id, BUNDLES, proposal, ANSWERS] => Some(Route::AnswerHold {
             app: app_named(id)?,
             proposal: proposal.parse().ok()?,

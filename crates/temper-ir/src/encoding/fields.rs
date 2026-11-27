@@ -78,6 +78,48 @@ pub(crate) fn read2<A: Canonical, B: Canonical>(input: &[u8], at: usize, depth: 
     Ok(((got_a, got_b), n2))
 }
 
+/// A kind that is 1 part, whose writing and reading are said once for every such kind.
+pub(crate) trait Parts1: Sized {
+    type A: Canonical;
+    //@ spec fn a(&self) -> Self::A;
+
+    /// Its part.
+    fn part(&self) -> &Self::A
+//@ ensures *result == self.a(),
+    ;
+
+    /// The kind this part makes.
+    fn of(a: Self::A) -> Self
+//@ ensures result.a() == a,
+    ;
+}
+
+/// Writes a kind of 1 part.
+pub(crate) fn write_parts1<K: Parts1>(kind: &K, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote
+//@ ensures
+//@     depth.left() > 0 && kind.a().is_value((depth.left() - 1) as nat) ==> result is Ok,
+//@     result is Ok ==> final(out)@ == old(out)@ + fields1(kind.a()),
+{
+    let below = spent(depth.deeper())?;
+    kind.part().encode(out, below.child())
+}
+
+/// Reads a kind of 1 part.
+pub(crate) fn read_parts1<K: Parts1>(input: &[u8], at: usize, depth: DepthLeft) -> Reads<K>
+//@ requires at <= input@.len() <= usize::MAX,
+//@ ensures
+//@     result matches Ok((found, next)) ==> at < next <= input@.len() && depth.left() > 0
+//@         && found.a().is_value((depth.left() - 1) as nat)
+//@         && input@.subrange(at as int, next as int) == fields1(found.a()),
+//@     forall|a: K::A| depth.left() > 0 && a.is_value((depth.left() - 1) as nat)
+//@         && #[trigger] holds_at(input@, at as int, fields1(a))
+//@         ==> (result matches Ok((found, next)) && found.a().same_as(&a) && next == at + fields1(a).len()),
+{
+    let below = spent(depth.deeper())?;
+    let (got_a, next) = K::A::decode(input, at, below.child())?;
+    Ok((K::of(got_a), next))
+}
+
 /// A kind that is 2 parts in a row, whose writing and reading are said once for every such kind.
 pub(crate) trait Parts2: Sized {
     type A: Canonical;

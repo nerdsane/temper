@@ -1,55 +1,36 @@
-# temper-sim-app: one app's moves, run in memory
+# temper-sim-app: one simulation request, run apart from serving
 
-A what-if run of one Temper V2 app, for Axia's world simulation: from a snapshot of records, a list of moves on a
-virtual clock goes through the one step (`temper_step::one_move::step`), the app's Cedar policy and the request's
-grants, and every follow-on it leaves (intents, messages and how they ended, timers) runs as a node would run it. It
-is a program outside the node, as admission is (C-15): it runs on no serving node and commits nothing.
+A what-if run of one Temper V2 app's moves (S-READ-10, docs/design/sim-anywhere.md): the node's route
+`POST /apps/{app}/simulations` reads the bundle, the grants and each actor the run reaches itself, and hands them with
+the caller's moves to `temper-sim-app simulate`, which its shell runs as a process of its own, never on a serving thread
+(C-15). The program is `crates/temper-simulate`'s `answer`, which the simulator's front runs in process, so DST runs
+the same program.
 
-A module call runs as a node runs it, by temper-wasm's own module runner on what admission compiled (the same engine,
-fuel and inputs), and its answer comes to the move its spec names for that outcome, the first whose guard holds.
+Each move goes through what a node's actor machine runs for it: the kernel's `move_of`, the policy's `asked_first`, the
+read door's check of what its guard reads (`guard_may_read`), the one step and `through_the_door`. What a commit leaves
+runs as the node runs it: intents, messages and how they ended, makes, timers on a virtual clock, and module calls by
+temper-wasm's own runner on what admission compiled. Nothing leaves: a module's door call or an outside call hears the
+request's stated reply for its destination, in order, or `refused`. A grant, a move to another app, a give-up and a
+minted make are named in `pending`, never guessed. The answer holds only what the read door mints for the route's
+caller over each run's end.
 
-Nothing leaves but a calling module's door call to a destination the request names in `oracles`: the runner makes that
-call itself, at the oracle's `url` (by default where the app declares the destination) with the key in its `key_file`
-where the app's key handle places it, never a vault's, at most `budget` times, and hears it as a node's door tells a
-module. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
-`trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
-call, is refused. `checks/44-app-sim-replay` holds this.
+## Standard input and output
 
-`checks/44-app-sim` holds it to a real node: the same verdict and the same moves must reach the same records and
-the same refusals.
+`temper-sim-app simulate < request.json` prints the answer. Both are JSON, in the forms section 8 of the design gives:
+the request holds the caller's body (`asked`, section 7), the serving verdict's text and its modules' artefacts, the
+caller as the route resolved it, the control actor's grants reply, whether the caller may read the app's grants, the
+route's clock and each actor's snapshot (`SnapshotAsk`'s answer, as hex). The answer is `{"needs": [...]}`, the actors a
+run reached that the request did not carry, or `{"status": ..., "body": ...}`, which the route answers as it is.
 
-## Request
+`temper-sim-app run <request.json>` and `replay <request.json> <journal.jsonl>` run on the same world, every actor
+starting with no records under the request's grants: a module's door call to a destination the request names an oracle
+is made at the oracle's `url` (by default where the app declares the destination), at most `budget` times, heard as a
+node's door tells a module, and journaled, and `replay` answers it from the journal and calls nothing
+(`checks/44-app-sim-replay`). To a destination that names no signing module the program sends the call itself, as the
+module made it. To one that names a signing module the call goes as a node's does: signed at send time by the app's own
+signer, at the virtual clock's time, through the node's egress door over the bundle's own destinations, whose checks and
+reply scrub are the node's: it goes only to the declared endpoint and reaches no private address, so an oracle whose
+`url` is elsewhere is refused it, with nothing sent. The program reads no vault and holds no key, so a signed destination
+that lists a key is refused `no_key`, with nothing sent. `checks/44-app-sim` holds `run` to a real node.
 
-```json
-{
-  "bundle_hash": "<hex>", "bundle": "<the verdict directory admission wrote for that hash>",
-  "snapshot": {"<Type>('<id>')": {"<field>": "<JSON as the read door gives it>"}},
-  "grants": [{"subject": "subject-ann", "role": "owner"}],
-  "clock_start_ms": 1764000000000, "seed": 1,
-  "moves": [{"action": "write", "record": "Note('first')", "input": {"says": "hi"},
-             "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}],
-  "run_until_ms": 1764000030000,
-  "oracles": {"<destination>": {"budget": 2, "url": "https://...", "key_file": "<a file holding the key>"}},
-  "limits": {"steps": 1000, "oracle_cost": 0}
-}
-```
-
-A principal is the person its `subject` names, or with a `client_id` that program as an agent acting for them, of the
-`agent_kind` it names, as a node's door makes a caller: the agent holds its person's grants. A principal's `issuer`, if
-it names one, is the issuer it signs in under; a node keys a person by issuer and subject, so the same subject under
-an issuer of its own is another person, whom the request's grants (the site's people) don't name.
-
-`limits.steps` bounds how many steps the run takes; without it the run goes on until nothing is left to do.
-
-## Response
-
-`outcomes[]`, one per move a caller asked (`"asked": true`) and per follow-on, each `applied` or `refused` with the
-status and code a node's caller would hear; `final_records` by record, as the read door gives a record's `fields`;
-`pending`, the messages and timers still due at `run_until_ms`; `trace_hash`, sha256 over the request (its
-`bundle_hash`, `snapshot`, `grants`, `clock_start_ms`, `seed` and `moves`), the journal and `final_records`, so two runs
-that differ in any of them hash apart; `journal`.
-
-## CLI
-
-- `temper-sim-app run <request.json>` prints the response.
-- `temper-sim-app replay <request.json> <journal.jsonl>` prints the same `trace_hash`.
+The request files here (`*.request.json`) are moves `tools/first-run/app-sim.sh` makes on a real node.

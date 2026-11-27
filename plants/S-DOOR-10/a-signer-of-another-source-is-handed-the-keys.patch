@@ -1,0 +1,19 @@
+check: 44-signed-calls
+line: a signer at another source hash was handed the key
+by: door-mw-simapp
+why: S-DOOR-10: a destination's keys are handed only to the signing module it names, at the hash of its source the deployed bundle names. The patch drops the hash comparison from the door's grant, so a signer of the right name whose source differs from the one the bundle's contract names is handed the keys, and its call is sent.
+
+diff --git a/crates/temper-egress/src/door.rs b/crates/temper-egress/src/door.rs
+index 3f78924bd5..9940ccfeed 100644
+--- a/crates/temper-egress/src/door.rs
++++ b/crates/temper-egress/src/door.rs
+@@ -220,8 +220,7 @@ impl EgressDoor {
+     /// the hash of its source the bundle names, and it is handed each key the destination lists and no other (S-DOOR-10).
+     fn granted(&self, destination: &Destination, module: &Name, signed_by: &SignedBy<'_>) -> Result<(), RefusedFor> {
+         let named = self.contracts.iter().find(|contract| contract.name == *module);
+-        let its_own = signed_by.signer.module() == module
+-            && named.is_some_and(|contract| contract.source_hash.as_slice() == signed_by.signer.source_hash());
++        let its_own = signed_by.signer.module() == module && named.is_some();
+         if !its_own {
+             return Err(RefusedFor::NotItsSigner);
+         }

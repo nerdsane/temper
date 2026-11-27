@@ -1,0 +1,19 @@
+check: 44-signed-calls
+line: a key the destination does not list was handed on
+by: door-mw-plant6
+why: S-DOOR-10: a destination's keys are handed only to the signing module it names, and only the keys it lists. The patch drops the door's check that every key handed to the signer is one the destination lists, so a key the destination does not list is handed to the signer.
+
+diff --git a/crates/temper-egress/src/door.rs b/crates/temper-egress/src/door.rs
+index 97b15b6793..617f855342 100644
+--- a/crates/temper-egress/src/door.rs
++++ b/crates/temper-egress/src/door.rs
+@@ -231,9 +231,6 @@ impl EgressDoor {
+         if !its_own {
+             return Err(RefusedFor::NotItsSigner);
+         }
+-        if !signed_by.keys.iter().all(|key| destination.keys.contains(key.handle())) {
+-            return Err(RefusedFor::KeyNotBound);
+-        }
+         if !destination
+             .keys
+             .iter()

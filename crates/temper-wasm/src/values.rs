@@ -109,6 +109,11 @@ pub fn to_val(value: &Value, depth: DepthLeft) -> Result<Val, DidNotCross> {
             Val::U64(count.ok_or(DidNotCross::NotItsType)?)
         }
         Value::Text(text) => Val::String(text.as_str().to_owned()),
+        Value::Bytes(bytes) => {
+            let mut crossing = room_for(bytes.len())?;
+            crossing.extend(bytes.iter().copied().map(Val::U8));
+            Val::List(crossing)
+        }
         Value::Blob(blob) => Val::Record(vec![
             (
                 "hash".to_owned(),
@@ -205,6 +210,19 @@ pub fn from_val(val: &Val, expected: &Type, depth: DepthLeft) -> Result<Value, D
         }
         Type::Text => Value::Text(text_of(val)?.into()),
         Type::Blob | Type::Principal => return Err(DidNotCross::NotItsType),
+        Type::Bytes => {
+            let Val::List(crossing) = val else {
+                return Err(DidNotCross::NotItsType);
+            };
+            let mut bytes = room_for(crossing.len())?;
+            for held in crossing {
+                let Val::U8(byte) = held else {
+                    return Err(DidNotCross::NotItsType);
+                };
+                bytes.push(*byte);
+            }
+            Value::Bytes(bytes)
+        }
         Type::Record(fields) => {
             let Val::Record(crossing) = val else {
                 return Err(DidNotCross::NotItsType);

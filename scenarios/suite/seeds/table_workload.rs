@@ -256,6 +256,7 @@ impl TableAsks {
                 hash: vec![7; 32],
                 size: Bytes(1),
             }),
+            Type::Bytes => Value::Bytes(TEXTS[rng.choose(TEXTS.len())].as_bytes().to_vec()),
             Type::Record(fields) => Value::Record(
                 fields
                     .iter()

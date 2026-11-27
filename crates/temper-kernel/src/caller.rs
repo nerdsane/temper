@@ -143,8 +143,6 @@ pub enum CallerRefusal {
     BoundToAnotherApp,
     /// It carries no credential and called under no declared route or link grant.
     NoDeclaredRoute,
-    /// The served policy holds no permit for this caller's kind on this action.
-    NoPermitForKind,
 }
 
 /// What verification answers: a store outage is neither a good credential nor a bad one (S-AUTH-02).
