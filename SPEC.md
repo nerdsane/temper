@@ -1705,7 +1705,7 @@ A change is an ordinary journaled action on the bundle under policy (D41). The a
 
 ## 14. Observability (OBSERVE)
 
-Observability is generated, never written by hand. One telemetry module turns the typed values the kernel already keeps (commit records, decision records, typed outcomes, typed kernel events) into OTLP, the only export, so any collector is configuration (D54). Field values go into telemetry (D54 overrides R15's "record contents never leave"), except personal ones, which leave only as their user's pseudonym (G-04), and secrets never do (S-DOOR-02). Request work is one trace; runtime-started work is its own trace linked to its cause, in arni's pattern. A refused request writes nothing, so its denial lives in telemetry and its count by cause in the app's control actor's log (G-27).
+Observability is generated, never written by hand. One telemetry module turns the typed values the kernel already keeps (commit records, decision records, typed outcomes, typed kernel events) into OTLP, the only export, so any collector is configuration (D54). Field values go into telemetry (D54 overrides R15's "record contents never leave"), except personal ones, which leave only as their user's pseudonym (G-04), and secrets never do (S-DOOR-02). A triggered chain is one trace: the request, its moves and all the work the runtime starts after them, each step a span that closes with its own step, so none stays open across moves (L2-084); Rita chose this over arni's linked traces on 26 November 2026 (S-OBSERVE-04). A refused request writes nothing, so its denial lives in telemetry and its count by cause in the app's control actor's log (G-27).
 
 ### S-OBSERVE-01 One telemetry path from typed records
 
