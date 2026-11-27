@@ -561,12 +561,15 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
             println!("  (crates not fetched: {unfetched})");
         }
     }
+    let mut last: &[PathBuf] = &[];
     for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
-        if tree_hash(tree)? != at_start {
-            println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+        let now = tree_hash(tree)?;
+        if now != at_start {
+            tree_changed(tree, &at_start, &now, last);
             runs.push(stopped(TREE_UNCHANGED));
             return Ok(runs);
         }
+        last = batch;
         let done = run_batch(tree, batch, boxed, commit.as_deref(), stop_at_red)?;
         let stop = stop_at_red && done.iter().any(|run| !run.ok);
         runs.extend(done);
@@ -574,11 +577,44 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
             return Ok(runs);
         }
     }
-    if tree_hash(tree)? != at_start {
-        println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+    let now = tree_hash(tree)?;
+    if now != at_start {
+        tree_changed(tree, &at_start, &now, last);
         runs.push(stopped(TREE_UNCHANGED));
     }
     Ok(runs)
+}
+
+/// tree-unchanged's red, with what changed: the checks that ran last, the files that differ between the tree the run
+/// began with and this one (both tree objects tree_hash wrote, ignored files included, the top target left out), and
+/// `git status --short` and the diff's stat, so the red names the file a check wrote (0006fd7850's gate, 27 Nov).
+fn tree_changed(tree: &Path, at_start: &str, now: &str, last: &[PathBuf]) {
+    let names: Vec<String> = last
+        .iter()
+        .filter_map(|script| script.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    println!(
+        "  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree (after {})",
+        if names.is_empty() {
+            "no check".to_string()
+        } else {
+            names.join(", ")
+        }
+    );
+    let said = |title: &str, args: &[&str]| {
+        let text = git_raw(tree, args).unwrap_or_else(|why| why);
+        let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+        println!("    {title}: {} line(s)", lines.len());
+        for line in lines.iter().take(40) {
+            println!("      {line}");
+        }
+    };
+    said(
+        "changed since the run began",
+        &["diff", "--name-status", "--no-renames", at_start, now],
+    );
+    said("git status --short", &["status", "--short", "--untracked-files=all"]);
+    said("git diff --stat", &["diff", "--stat", at_start, now]);
 }
 
 fn crates_fetched(tree: &Path) -> Vec<String> {
