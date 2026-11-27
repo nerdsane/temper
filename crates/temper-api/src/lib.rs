@@ -732,7 +732,6 @@ struct Simulating {
     as_another: Option<usize>,
     actors: String,
     grants: Vec<u8>,
-    reads_grants: bool,
     now_ms: u64,
     bundle: String,
     verdict: String,
@@ -764,15 +763,6 @@ impl Simulating {
 
     fn control(&self) -> String {
         format!("{}{CONTROL_ACTOR}", self.actors)
-    }
-
-    /// Who each snapshot is read for: the caller, when a move is simulated as another person, so the actor's machine
-    /// answers it only if the caller may read every record of it whole; otherwise the program alone, whose answer
-    /// passes the door (S-READ-10).
-    fn snapshot_ask(&self) -> SnapshotAsk {
-        SnapshotAsk {
-            reader: self.as_another.map(|_| self.principal.clone()),
-        }
     }
 
     /// The refusal of a run as another person this caller may not see as: which move, and why.
@@ -855,10 +845,9 @@ pub fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs
     };
     let person = text("person").map(|person| OpaqueId::new(person.to_owned()));
     let client = text("client_id").map(|client| OpaqueId::new(client.to_owned()));
-    let kind = match text("agent_kind") {
-        Some(kind) => Some(Name::parse(kind).map_err(|_| format!("{kind} is no agent kind"))?),
-        None => None,
-    };
+    let kind = text("agent_kind")
+        .map(|kind| Name::parse(kind).map_err(|_| format!("{kind} is no agent kind")))
+        .transpose()?;
     let own = caller.person();
     let Some(person) = person.or_else(|| own.cloned()) else {
         return Ok(None);
@@ -1698,13 +1687,10 @@ impl Api {
             Some(Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_)) | None => None,
         };
         let body = said("body").and_then(|body| written(body, DepthLeft::of(RECURSION)));
-        match status
+        let answer = status
             .zip(body)
-            .and_then(|(status, body)| written_answer(status, body.into_bytes()))
-        {
-            Some(answer) => done(answer),
-            None => done(unavailable()),
-        }
+            .and_then(|(status, body)| written_answer(status, body.into_bytes()));
+        done(answer.unwrap_or_else(unavailable))
     }
 
     pub fn hook_checked(&self, asked: Asking, said: Option<bool>) -> Turn {
@@ -2203,7 +2189,6 @@ impl Api {
                     asked,
                     actors: String::new(),
                     grants: Vec::new(),
-                    reads_grants: false,
                     now_ms: 0,
                     bundle: String::new(),
                     verdict: String::new(),
@@ -4260,13 +4245,13 @@ impl Api {
     }
 
     /// Whether the policy lets the caller read the app's grants, which a move simulated as another person needs.
-    fn heard_may_read_to_simulate(reply: Option<ControlReply>, mut simulating: Box<Simulating>) -> Turn {
-        simulating.reads_grants = match reply {
+    fn heard_may_read_to_simulate(reply: Option<ControlReply>, simulating: Box<Simulating>) -> Turn {
+        let reads_grants = match reply {
             Some(ControlReply::Permitted) => true,
             Some(ControlReply::Refused { .. }) => false,
             Some(_) | None => return done(unavailable()),
         };
-        if simulating.as_another.is_some() && !simulating.reads_grants {
+        if simulating.as_another.is_some() && !reads_grants {
             return done(simulating.not_your_move(
                 "a move as another person needs the app's policy to let you read its grants, and it does not",
             ));
@@ -4305,7 +4290,11 @@ impl Api {
             return Self::ask_the_program(simulating);
         };
         let named = format!("{}{actor}", simulating.actors);
-        let Ok(ask) = simulating.snapshot_ask().to_bytes() else {
+        // Who each snapshot is read for: the caller, when a move is simulated as another person, so the actor's machine
+        // answers it only if the caller may read every record of it whole; otherwise the program alone, whose answer
+        // passes the door (S-READ-10).
+        let reader = simulating.as_another.map(|_| simulating.principal.clone());
+        let Ok(ask) = SnapshotAsk { reader }.to_bytes() else {
             return done(unavailable());
         };
         asking(

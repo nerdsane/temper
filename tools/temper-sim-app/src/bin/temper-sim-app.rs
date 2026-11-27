@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::future::{pending, ready};
 
-use temper_api::json::{as_value, parse, written};
+use temper_api::json::{parse, written};
 use temper_egress::authorities::Authorities;
 use temper_egress::client::{Addresses, Bounds, Client, ClientError, OutsideConnections, Request, Target};
 use temper_egress::door::Outcome;
@@ -40,8 +40,8 @@ use temper_kernel::read::UnderPolicy;
 use temper_policy::CedarDoor;
 use temper_simulate::reply_of;
 use temper_simulate::world::{
-    Actors, DoorReplies, Event, Grants, Shared, World, heard, label, member, number, record_name, request_of, said,
-    texts,
+    Actors, DoorReplies, Event, Grants, Shared, World, heard, input_values, label, member, number, record_name,
+    record_named, request_of, said, texts,
 };
 use temper_step::one_move::TransitionTable;
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
@@ -56,10 +56,7 @@ fn will_not(why: impl Into<String>) -> WillNotRun {
 // ---- reading the request ----
 
 fn text<'a>(json: &'a Json, key: &str) -> Result<&'a str, WillNotRun> {
-    match member(json, key) {
-        Some(Json::Text(value)) => Ok(value),
-        Some(_) | None => Err(will_not(format!("the request has no text {key}"))),
-    }
+    temper_simulate::world::text(json, key).ok_or_else(|| will_not(format!("the request has no text {key}")))
 }
 
 fn whole(json: &Json, key: &str) -> Result<Option<u64>, WillNotRun> {
@@ -81,15 +78,6 @@ fn list<'a>(json: &'a Json, key: &str) -> &'a [Json] {
     }
 }
 
-/// `<Type>('<id>')`, as a route names a record.
-fn record_named(named: &str) -> Result<(Name, OpaqueId), WillNotRun> {
-    let refused = || will_not(format!("{named} names no record as <Type>('<id>')"));
-    let (set, rest) = named.split_once("('").ok_or_else(refused)?;
-    let id = rest.strip_suffix("')").ok_or_else(refused)?;
-    let set = Name::parse(set).map_err(|_| refused())?;
-    Ok((set, OpaqueId::new(id.to_owned())))
-}
-
 /// A caller as a node's door makes one (caller.rs `found`): the person its issuer's subject is, and with a `client_id`
 /// that program as an agent acting for them, of the `agent_kind` named. A node keys both by a digest of the issuer, which
 /// this program holds no key for, so the subject and the client id stand for those ids here, in the grants too: the
@@ -103,10 +91,9 @@ fn principal_of(principal: &Json) -> Result<Principal, WillNotRun> {
     let Some(Json::Text(client)) = member(principal, "client_id") else {
         return Ok(Principal::verified(CallerKind::Person, person, None));
     };
-    let kind = match member(principal, "agent_kind") {
-        Some(Json::Text(kind)) => Some(Name::parse(kind).map_err(|_| will_not(format!("{kind} is no agent kind")))?),
-        Some(_) | None => None,
-    };
+    let kind = temper_simulate::world::text(principal, "agent_kind")
+        .map(|kind| Name::parse(kind).map_err(|_| will_not(format!("{kind} is no agent kind"))))
+        .transpose()?;
     Ok(Principal::verified_agent(under(client), person, kind))
 }
 
@@ -511,21 +498,14 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
     let mut world = World::new(&shared, door, steps.unwrap_or(u64::MAX), oracles);
     let mut moves = Vec::new();
     for (place, one) in list(&request, "moves").iter().enumerate() {
-        let (set, record) = record_named(text(one, "record")?)?;
+        let (set, record) = record_named(text(one, "record")?).map_err(will_not)?;
         let action = Name::parse(text(one, "action")?).map_err(|_| will_not("a move names no action"))?;
         let principal = principal_of(member(one, "principal").unwrap_or(&Json::Null))?;
         let at_ms = whole(one, "at_ms")?.unwrap_or(start_ms);
         // The body as a route reads it, which the action's schema then reads (`input_of`, `move_of`).
         let given = member(one, "input").cloned().unwrap_or(Json::Null);
         let input = match &given {
-            Json::Object(fields) => fields
-                .iter()
-                .map(|(key, value)| {
-                    as_value(value.clone())
-                        .map(|value| (key.clone(), value))
-                        .ok_or_else(|| will_not(format!("the input {key} is no value")))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
+            Json::Object(fields) => input_values(fields).map_err(will_not)?,
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => Vec::new(),
         };
         moves.push((
@@ -538,13 +518,11 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
     moves.sort_by_key(|(at_ms, ..)| *at_ms);
     let mut last_ms = start_ms;
     for (at_ms, place, asked, given) in moves {
-        world
-            .ask(at_ms.saturating_sub(start_ms), asked, (given, place))
-            .map_err(will_not)?;
+        world.ask(at_ms.saturating_sub(start_ms), asked, (given, place));
         last_ms = last_ms.max(at_ms);
     }
     let until_ms = whole(&request, "run_until_ms")?.unwrap_or(last_ms);
-    world.finish(until_ms.saturating_sub(start_ms)).map_err(will_not)?;
+    world.finish(until_ms.saturating_sub(start_ms));
     if let Some(lost) = world.replies.lost.take() {
         return Err(will_not(lost));
     }

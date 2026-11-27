@@ -81,13 +81,6 @@ impl SnapshotReply {
             .into()),
         }
     }
-
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        Ok(match Self::snapshot_bytes(bytes)? {
-            Some(snapshot) => Self::Whole(ActorSnapshot::from_bytes(snapshot)?),
-            None => Self::Withheld,
-        })
-    }
 }
 
 /// One actor's records whole at a position of its log, none for an actor with no log yet. Only its machine makes one

@@ -17,7 +17,7 @@ use std::pin::pin;
 use std::sync::mpsc;
 use std::task::{Context, Poll, Waker};
 
-use temper_api::json::parse;
+use temper_api::json::{as_value, parse};
 use temper_api::refusal::of_move;
 use temper_ir::hash::hex_of;
 use temper_ir::json::{Json, fields_to_json};
@@ -41,13 +41,6 @@ use temper_wasm::{AppModules, ModuleDoor};
 pub struct Held {
     pub records: ActorRecords,
     pub position: Option<u64>,
-}
-
-impl Held {
-    /// The position the next commit of this actor fills.
-    fn next_position(&self) -> u64 {
-        self.position.map_or(0, |position| position.saturating_add(1))
-    }
 }
 
 /// What every run of one request shares: the app, its policy and modules, and the actors it starts from.
@@ -81,19 +74,9 @@ pub trait DoorReplies {
 }
 
 /// The replies a request states, by destination, in order: a call past them, or to a destination with none, is refused.
-pub struct Stated(BTreeMap<Name, VecDeque<DoorReply>>);
+pub struct Stated(pub BTreeMap<Name, VecDeque<DoorReply>>);
 
 impl Stated {
-    #[must_use]
-    pub fn of(replies: &BTreeMap<Name, Vec<DoorReply>>) -> Self {
-        Self(
-            replies
-                .iter()
-                .map(|(to, said)| (to.clone(), said.iter().cloned().collect()))
-                .collect(),
-        )
-    }
-
     fn next(&mut self, destination: &Name) -> DoorReply {
         self.0
             .get_mut(destination)
@@ -167,6 +150,7 @@ pub enum Event {
 }
 
 /// What was left at the end, and the record it names if it names one.
+#[derive(Clone)]
 pub struct Left {
     pub line: Json,
     pub record: Option<(Name, OpaqueId)>,
@@ -194,8 +178,8 @@ pub struct World<'a, R> {
     /// Each record a move of the run wrote or was asked of, which the answer shows if its caller may read it.
     pub touched: BTreeSet<(Name, OpaqueId)>,
     /// Each actor the run read, with its root record as a route names it, which the answer names with the position it
-    /// was read at.
-    pub read: BTreeMap<String, String>,
+    /// was read at, none for a fresh actor or one with no log yet.
+    pub read: BTreeMap<String, (String, Option<u64>)>,
     /// Each actor a move reached that the request did not carry.
     pub unreached: BTreeSet<String>,
 }
@@ -261,6 +245,22 @@ pub fn request_of(
     }
 }
 
+/// An asked move's input as a route reads its body, which the action's schema then reads (`input_of`, `move_of`).
+///
+/// # Errors
+///
+/// Which input is no value.
+pub fn input_values(fields: &[(String, Json)]) -> Result<Vec<(String, Value)>, String> {
+    let mut values = Vec::new();
+    for (key, value) in fields {
+        values.push((
+            key.clone(),
+            as_value(value.clone()).ok_or_else(|| format!("the input {key} is no value"))?,
+        ));
+    }
+    Ok(values)
+}
+
 fn typed(input: &BTreeMap<Name, Value>) -> Vec<(String, Value)> {
     input
         .iter()
@@ -320,9 +320,10 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 self.unreached.insert(actor.to_owned());
                 return None;
             };
-            self.actors.insert(actor.to_owned(), held);
             let (root, root_id) = root_of(shared.app, set, id);
-            self.read.insert(actor.to_owned(), record_name(root, &root_id));
+            self.read
+                .insert(actor.to_owned(), (record_name(root, &root_id), held.position));
+            self.actors.insert(actor.to_owned(), held);
         }
         self.actors.get(actor)
     }
@@ -339,49 +340,44 @@ impl<'a, R: DoorReplies> World<'a, R> {
     }
 
     /// One asked move at its time, with everything it leaves that runs then.
-    pub fn ask(&mut self, at_ms: u64, request: MoveRequest, (input, place): (Json, usize)) -> Result<(), String> {
-        self.advance_to(self.shared.now_ms.saturating_add(at_ms))?;
+    pub fn ask(&mut self, at_ms: u64, request: MoveRequest, (input, place): (Json, usize)) {
+        self.advance_to(self.shared.now_ms.saturating_add(at_ms));
         if !self.within_steps() {
-            return Ok(());
+            return;
         }
-        self.run(&work_of(request, Cause::Request), Some((input, place)))?;
-        self.settle()
+        self.run(&work_of(request, Cause::Request), Some((input, place)));
+        self.settle();
     }
 
     /// The rest of the run: each timer due by this offset fires.
-    pub fn finish(&mut self, until_ms: u64) -> Result<(), String> {
-        self.advance_to(self.shared.now_ms.saturating_add(until_ms))
+    pub fn finish(&mut self, until_ms: u64) {
+        self.advance_to(self.shared.now_ms.saturating_add(until_ms));
     }
 
     /// One move, decided as a node's actor machine decides it (`MoveMachine::decide`), and on a commit what it left.
-    fn run(&mut self, work: &Work, asked: Option<(Json, usize)>) -> Result<(), String> {
+    fn run(&mut self, work: &Work, asked: Option<(Json, usize)>) {
         let request = &work.request;
-        let decided = match self.decide(work) {
-            Err(Stopped::Unreached) => return Ok(()),
-            Ok(moved) => Ok(moved),
+        let ended = match self.decide(work) {
+            Err(Stopped::Unreached) => return,
             Err(Stopped::Refused(refused)) => Err(refused),
-        };
-        self.steps = self.steps.saturating_add(1);
-        let step = self.steps;
-        if asked.is_some() {
-            self.touched.insert((request.set.clone(), request.record.clone()));
-        }
-        let ended = match decided {
             Ok(moved) => {
                 for (record, id) in moved.written() {
                     if let Value::Id { id, .. } = id {
                         self.touched.insert((record.clone(), id.clone()));
                     }
                 }
-                self.leave(work, &moved)?;
+                self.leave(work, &moved);
                 Ok(())
             }
-            Err(refused) => Err(refused),
         };
+        self.steps = self.steps.saturating_add(1);
+        if asked.is_some() {
+            self.touched.insert((request.set.clone(), request.record.clone()));
+        }
         let applied = ended.is_ok();
         let found_there = matches!(ended, Err(RefusedFor::RecordExists));
         self.events.push(Event::Moved {
-            step,
+            step: self.steps,
             now_ms: self.now_ms,
             cause: work.cause,
             record: (request.set.clone(), request.record.clone()),
@@ -389,13 +385,19 @@ impl<'a, R: DoorReplies> World<'a, R> {
             asked,
             ended,
         });
+        // How a delivered message ended goes back on its sender by the path it names, as one more move there. A make if
+        // missing that finds its record is told it is there and goes back by its applied path (decision 146).
         if let Some(reply) = &work.reply {
-            // A make if missing that finds its record is told it is there and goes back by its applied path
-            // (decision 146).
-            let goes_back_applied = applied || (reply.if_missing && found_there);
-            self.answer(work, goes_back_applied);
+            let path = if applied || (reply.if_missing && found_there) {
+                &reply.paths.applied
+            } else {
+                &reply.paths.refused
+            };
+            if let Some(action) = path {
+                let back = request_of(&reply.set, action, &reply.record, Vec::new(), &request.principal);
+                self.work.push_back(work_of(back, Cause::Message));
+            }
         }
-        Ok(())
     }
 
     fn decide(&mut self, work: &Work) -> Result<Moved, Stopped> {
@@ -464,7 +466,8 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 }
             }
         }
-        let position = held.next_position();
+        // The position the next commit of this actor fills.
+        let position = held.position.map_or(0, |position| position.saturating_add(1));
         let authorized =
             through_the_door(moved, &held.records, &one, position, under).map_err(|stopped| match stopped {
                 NotAuthorized::Refused => refused(RefusedFor::PolicyRefused),
@@ -479,49 +482,25 @@ impl<'a, R: DoorReplies> World<'a, R> {
         Ok(moved)
     }
 
-    /// How a delivered message ended, back on its sender by the path it names, as one more move there.
-    fn answer(&mut self, work: &Work, applied: bool) {
-        let Some(reply) = &work.reply else {
-            return;
-        };
-        let path = if applied {
-            &reply.paths.applied
-        } else {
-            &reply.paths.refused
-        };
-        if let Some(action) = path {
-            let back = request_of(&reply.set, action, &reply.record, Vec::new(), &work.request.principal);
-            self.work.push_back(work_of(back, Cause::Message));
-        }
-    }
-
-    fn left_over(&mut self, line: Vec<(&str, Json)>, record: Option<(Name, OpaqueId)>) {
+    /// What a commit left that this does not run, named by the record whose move left it.
+    fn left_over(&mut self, mut line: Vec<(&str, Json)>, (own, id): (&Name, &OpaqueId)) {
+        line.push(("record", said(&record_name(own, id))));
         self.left.push(Left {
             line: texts(line),
-            record,
+            record: Some((own.clone(), id.clone())),
         });
     }
 
     /// What a commit left: intents and messages to run next, in its order, and its timers armed or cancelled.
-    fn leave(&mut self, work: &Work, moved: &Moved) -> Result<(), String> {
+    fn leave(&mut self, work: &Work, moved: &Moved) {
         let request = &work.request;
         let Some(declared) = self.shared.app.action(&request.set, &request.action) else {
-            return Ok(());
+            return;
         };
         let own = declared.record.clone();
-        let here = Some((own.clone(), request.record.clone()));
+        let here = (&own, &request.record);
         let actor = actor_at_the_door(self.shared.app, &own, &request.record);
         let principal = &request.principal;
-        let sender = Value::Id {
-            record: own.clone(),
-            id: request.record.clone(),
-        };
-        let back = |paths: &OutcomePaths, if_missing: bool| Reply {
-            set: own.clone(),
-            record: request.record.clone(),
-            paths: paths.clone(),
-            if_missing,
-        };
         let mut intents = Vec::new();
         let mut messages = Vec::new();
         let mut answers = Vec::new();
@@ -548,19 +527,26 @@ impl<'a, R: DoorReplies> World<'a, R> {
                     paths,
                     ..
                 } => {
-                    let if_missing = matches!(follow_on, Planned::Make { if_missing: true, .. });
                     let Value::Id { record: set, id } = to else {
-                        self.left_over(
-                            vec![("message", said(action.as_str())), ("to", said("no record"))],
-                            here.clone(),
-                        );
+                        self.left.push(Left {
+                            line: texts(vec![("message", said(action.as_str())), ("to", said("no record"))]),
+                            record: Some((own.clone(), request.record.clone())),
+                        });
                         continue;
                     };
                     messages.push(Work {
                         request: request_of(set, action, id, typed(input), principal),
                         cause: Cause::Message,
-                        sender: Some(sender.clone()),
-                        reply: Some(back(paths, if_missing)),
+                        sender: Some(Value::Id {
+                            record: own.clone(),
+                            id: request.record.clone(),
+                        }),
+                        reply: Some(Reply {
+                            set: own.clone(),
+                            record: request.record.clone(),
+                            paths: paths.clone(),
+                            if_missing: matches!(follow_on, Planned::Make { if_missing: true, .. }),
+                        }),
                         candidates: Vec::new(),
                     });
                 }
@@ -597,13 +583,9 @@ impl<'a, R: DoorReplies> World<'a, R> {
                         DoorReply::Answered { .. }
                         | DoorReply::Failed { .. }
                         | DoorReply::Unknown
-                        | DoorReply::TooLarge { .. } => self.left_over(
-                            vec![
-                                ("outside_call", said(destination.as_str())),
-                                ("record", said(&record_name(&own, &request.record))),
-                            ],
-                            here.clone(),
-                        ),
+                        | DoorReply::TooLarge { .. } => {
+                            self.left_over(vec![("outside_call", said(destination.as_str()))], here);
+                        }
                     }
                 }
                 Planned::ModuleCall { module, input, paths } => {
@@ -638,35 +620,21 @@ impl<'a, R: DoorReplies> World<'a, R> {
                         });
                     }
                 }
-                Planned::Grant { .. } => self.left_over(
-                    vec![
-                        ("grant", said("not run here")),
-                        ("record", said(&record_name(&own, &request.record))),
-                    ],
-                    here.clone(),
-                ),
+                Planned::Grant { .. } => self.left_over(vec![("grant", said("not run here"))], here),
                 Planned::ToOtherApp { alias, action, .. } => self.left_over(
                     vec![
                         ("to_other_app", said(alias.as_str())),
                         ("action", said(action.as_str())),
-                        ("record", said(&record_name(&own, &request.record))),
                     ],
-                    here.clone(),
+                    here,
                 ),
-                Planned::GiveUp { .. } => self.left_over(
-                    vec![
-                        ("give_up", said("not run here")),
-                        ("record", said(&record_name(&own, &request.record))),
-                    ],
-                    here.clone(),
-                ),
+                Planned::GiveUp { .. } => self.left_over(vec![("give_up", said("not run here"))], here),
                 Planned::MakeMinted { record, action, .. } => self.left_over(
                     vec![
                         ("make_minted", said(record.as_str())),
                         ("action", said(action.as_str())),
-                        ("record", said(&record_name(&own, &request.record))),
                     ],
-                    here.clone(),
+                    here,
                 ),
             }
         }
@@ -674,7 +642,6 @@ impl<'a, R: DoorReplies> World<'a, R> {
         self.work.extend(intents);
         self.work.extend(messages);
         self.work.extend(answers);
-        Ok(())
     }
 
     /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]). As a
@@ -753,19 +720,18 @@ impl<'a, R: DoorReplies> World<'a, R> {
     }
 
     /// Everything a commit left that runs now, until none is left or the steps run out.
-    fn settle(&mut self) -> Result<(), String> {
+    fn settle(&mut self) {
         while self.within_steps() {
             let Some(work) = self.work.pop_front() else {
-                return Ok(());
+                return;
             };
             let work = self.taken(work);
-            self.run(&work, None)?;
+            self.run(&work, None);
         }
-        Ok(())
     }
 
     /// Each timer due by then fires, earliest first, with what it leaves run after it.
-    fn advance_to(&mut self, until_ms: u64) -> Result<(), String> {
+    fn advance_to(&mut self, until_ms: u64) {
         loop {
             let due = self
                 .timers
@@ -783,11 +749,10 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 break;
             };
             self.now_ms = self.now_ms.max(armed.due_ms);
-            self.run(&work_of(armed.request, Cause::TimerFire), None)?;
-            self.settle()?;
+            self.run(&work_of(armed.request, Cause::TimerFire), None);
+            self.settle();
         }
         self.now_ms = self.now_ms.max(until_ms);
-        Ok(())
     }
 
     /// What the read door lets this caller read of this record as the run left it, decided at the run's end.
@@ -829,25 +794,8 @@ impl<'a, R: DoorReplies> World<'a, R> {
             ]),
             record: Some((work.request.set.clone(), work.request.record.clone())),
         }));
-        pending.extend(self.left.iter().map(|left| Left {
-            line: left.line.clone(),
-            record: left.record.clone(),
-        }));
+        pending.extend(self.left.iter().cloned());
         pending
-    }
-
-    /// Each actor the run read, with the position its snapshot stood at.
-    pub fn positions(&self) -> Vec<(String, Option<u64>)> {
-        self.read
-            .iter()
-            .map(|(actor, root)| {
-                let position = match self.shared.actors {
-                    Actors::Read(read) => read.get(actor).and_then(|held| held.position),
-                    Actors::Fresh => None,
-                };
-                (root.clone(), position)
-            })
-            .collect()
     }
 
     /// The records of each actor the run reached, as it left them.
@@ -866,4 +814,24 @@ pub fn member<'j>(json: &'j Json, key: &str) -> Option<&'j Json> {
         return None;
     };
     fields.iter().find(|(name, _)| name == key).map(|(_, value)| value)
+}
+
+pub fn text<'j>(json: &'j Json, key: &str) -> Option<&'j str> {
+    match member(json, key) {
+        Some(Json::Text(value)) => Some(value),
+        Some(_) | None => None,
+    }
+}
+
+/// `<Type>('<id>')`, as a route names a record.
+///
+/// # Errors
+///
+/// Why the text names no record so.
+pub fn record_named(named: &str) -> Result<(Name, OpaqueId), String> {
+    let refused = || format!("{named} names no record as <Type>('<id>')");
+    let (set, rest) = named.split_once("('").ok_or_else(refused)?;
+    let id = rest.strip_suffix("')").ok_or_else(refused)?;
+    let set = Name::parse(set).map_err(|_| refused())?;
+    Ok((set, OpaqueId::new(id.to_owned())))
 }

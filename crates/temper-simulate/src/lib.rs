@@ -11,9 +11,9 @@
 mod draws;
 pub mod world;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use temper_api::json::{as_value, parse, written};
+use temper_api::json::{parse, written};
 use temper_api::refusal::Status;
 use temper_api::{Runs, runs_as};
 use temper_ir::encoding::read_stored;
@@ -38,8 +38,8 @@ use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 
 use crate::draws::{Draws, GENERATOR};
 use crate::world::{
-    Actors, Event, Grants, Held, Shared, Stated, World, heard, label, member, number, record_name, request_of, said,
-    texts,
+    Actors, Event, Grants, Held, Shared, Stated, World, heard, input_values, label, member, number, record_name,
+    record_named, request_of, said, text, texts,
 };
 
 /// The fields a caller's body may hold.
@@ -59,7 +59,7 @@ const MOVE_FIELDS: [&str; 5] = ["record", "action", "input", "at_ms", "as"];
 /// What the program answers.
 enum Said {
     /// The run reached these actors, which the request did not carry.
-    Needs(Vec<String>),
+    Needs(BTreeSet<String>),
     /// The route answers this status and body as they are.
     Answer(Status, Json),
 }
@@ -89,13 +89,6 @@ fn whole(json: &Json) -> Option<u64> {
     match json {
         Json::Number(number) => number.to_decimal().parse().ok(),
         Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_) => None,
-    }
-}
-
-fn text<'j>(json: &'j Json, key: &str) -> Option<&'j str> {
-    match member(json, key) {
-        Some(Json::Text(value)) => Some(value),
-        Some(_) | None => None,
     }
 }
 
@@ -187,10 +180,7 @@ fn principal_of(json: &Json) -> Option<Principal> {
         "person" => Some(Principal::verified(CallerKind::Person, id, None)),
         "agent_for_person" => {
             let person = OpaqueId::new(text(json, "acting_for")?.to_owned());
-            let kind = match text(json, "agent_kind") {
-                Some(kind) => Some(Name::parse(kind).ok()?),
-                None => None,
-            };
+            let kind = text(json, "agent_kind").map(Name::parse).transpose().ok()?;
             Some(Principal::verified_agent(id, person, kind))
         }
         _ => None,
@@ -247,7 +237,7 @@ struct Body {
     seeds: Vec<u64>,
     steps: Option<u64>,
     run_for_ms: u64,
-    replies: BTreeMap<Name, Vec<DoorReply>>,
+    replies: BTreeMap<Name, VecDeque<DoorReply>>,
 }
 
 fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
@@ -315,7 +305,7 @@ fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
                 let said = said
                     .iter()
                     .map(reply_of)
-                    .collect::<Option<Vec<_>>>()
+                    .collect::<Option<VecDeque<_>>>()
                     .ok_or_else(|| bad(&format!("a reply of {destination} is no reply"), None))?;
                 replies.insert(name, said);
             }
@@ -348,11 +338,7 @@ fn move_of_body(one: &Json, app: &App, caller: &Principal) -> Result<Asked, Stri
     if let Some((unknown, _)) = fields.iter().find(|(name, _)| !MOVE_FIELDS.contains(&name.as_str())) {
         return Err(format!("a move holds no field {unknown}"));
     }
-    let named = text(one, "record").ok_or("a move names its record")?;
-    let refused = || format!("{named} names no record as <Type>('<id>')");
-    let (set, rest) = named.split_once("('").ok_or_else(refused)?;
-    let id = rest.strip_suffix("')").ok_or_else(refused)?;
-    let set = Name::parse(set).map_err(|_| refused())?;
+    let (set, id) = record_named(text(one, "record").ok_or("a move names its record")?)?;
     if app.record(&set).is_none() {
         return Err(format!("the bundle declares no record {}", set.as_str()));
     }
@@ -377,7 +363,7 @@ fn move_of_body(one: &Json, app: &App, caller: &Principal) -> Result<Asked, Stri
     let runs = runs_as(caller, member(one, "as"))?.ok_or("as names no one this caller may run as")?;
     Ok(Asked {
         set,
-        id: OpaqueId::new(id.to_owned()),
+        id,
         action,
         input,
         at_ms,
@@ -411,14 +397,12 @@ fn answered(request: &[u8]) -> Said {
         );
     };
     // The actors the moves name are read before any run; the rest as the runs reach them.
-    let mut needs: Vec<String> = body
+    let needs: BTreeSet<String> = body
         .moves
         .iter()
         .map(|one| actor_at_the_door(&read.app, &one.set, &one.id))
         .filter(|actor| !read.actors.contains_key(actor))
         .collect();
-    needs.sort();
-    needs.dedup();
     if !needs.is_empty() {
         return Said::Needs(needs);
     }
@@ -454,27 +438,25 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
         Authority::default(),
     ));
     let mut runs = Vec::new();
-    let mut needs = Vec::new();
+    let mut needs = BTreeSet::new();
     let mut as_of = BTreeMap::new();
     for seed in &body.seeds {
         let Some(this_door) = door.take() else {
             return unavailable();
         };
-        let mut world = World::new(&shared, this_door, per_run, Stated::of(&body.replies));
+        let mut world = World::new(&shared, this_door, per_run, Stated(body.replies.clone()));
         let ran = match one_run(&mut world, body, *seed) {
             Ok(ran) => ran,
             Err(said) => return said,
         };
         needs.extend(world.unreached.iter().cloned());
-        for (root, position) in world.positions() {
-            as_of.insert(root, position.map_or(Json::Null, number));
+        for (root, position) in world.read.values() {
+            as_of.insert(root.clone(), position.map_or(Json::Null, number));
         }
         runs.push((*seed, ran, world_answer(&mut world, &read.principal, read.now_ms)));
         door = world.into_door();
     }
     if !needs.is_empty() {
-        needs.sort();
-        needs.dedup();
         return Said::Needs(needs);
     }
     let as_of = Json::Object(as_of.into_iter().collect());
@@ -532,12 +514,7 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
         let Json::Object(fields) = &input else {
             return Err(bad("a move's input is an object", Some(at)));
         };
-        let mut values = Vec::new();
-        for (key, value) in fields {
-            let value =
-                as_value(value.clone()).ok_or_else(|| bad(&format!("the input {key} is no value"), Some(at)))?;
-            values.push((key.clone(), value));
-        }
+        let values = input_values(fields).map_err(|why| bad(&why, Some(at)))?;
         let request = request_of(&one.set, &one.action, &one.id, values, one.runs.principal());
         drawn.push((at_ms, at, request, input));
     }
@@ -545,12 +522,10 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
     drawn.sort_by_key(|(at_ms, at, _, _)| (*at_ms, *at));
     let mut last_ms = 0;
     for (at_ms, at, request, input) in drawn {
-        world.ask(at_ms, request, (input, at)).map_err(|_| unavailable())?;
+        world.ask(at_ms, request, (input, at));
         last_ms = last_ms.max(at_ms);
     }
-    world
-        .finish(last_ms.saturating_add(body.run_for_ms))
-        .map_err(|_| unavailable())?;
+    world.finish(last_ms.saturating_add(body.run_for_ms));
     Ok(inputs)
 }
 
@@ -589,11 +564,7 @@ fn world_answer(world: &mut World<'_, Stated>, caller: &Principal, start_ms: u64
     }
     let mut pending = Vec::new();
     for left in world.pending() {
-        let shown = match &left.record {
-            Some(record) => sees(world, record).is_some(),
-            None => true,
-        };
-        if shown {
+        if left.record.as_ref().is_none_or(|record| sees(world, record).is_some()) {
             pending.push(left.line);
         }
     }
@@ -671,14 +642,10 @@ fn summary(moves: usize, runs: &[Json]) -> Option<Json> {
                 else {
                     continue;
                 };
-                let at = match ends.iter().position(|(held, _)| held == name) {
-                    Some(at) => at,
-                    None => {
-                        ends.push((name.clone(), Vec::new()));
-                        ends.len().saturating_sub(1)
-                    }
-                };
-                let Some((_, distinct)) = ends.get_mut(at) else {
+                if !ends.iter().any(|(held, _)| held == name) {
+                    ends.push((name.clone(), Vec::new()));
+                }
+                let Some((_, distinct)) = ends.iter_mut().find(|(held, _)| held == name) else {
                     continue;
                 };
                 match distinct.iter_mut().find(|(held, _)| held == fields) {
