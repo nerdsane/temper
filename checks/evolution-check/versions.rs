@@ -1,10 +1,10 @@
 //! `checks/49-evolution-check` (S-EVOLVE-02): the install checks' evolution step, `temper_check::gate::compared_with`,
 //! the one admission runs over a version's parent, against every single change of a fixture version, each told what
 //! the strand definition says of it. Every status of every type dropped, every field's type changed, every action and
-//! timer that work its moves leave names taken away, every type's group changed, every type given a unique key, every
-//! type dropped and every rule changed: each must be refused naming the type and the part of the definition it fails,
+//! timer that work its moves leave names taken away, every type's group changed, every type given a unique key and every
+//! type dropped: each must be refused naming the type and the part of the definition it fails,
 //! and the converter that would fix a status or a field must take that refusal away. Additive changes, and the version
-//! itself, must pass. So a step that checks the new version alone, or skips a kind of change, is caught.
+//! itself, and a changed rule, must pass naming what was not checked. So a step that checks the new version alone, or skips a kind of change, is caught.
 //!
 //! Exit 1 means a change was judged otherwise than the strand definition says, and exit 2 that this could not run.
 
@@ -360,7 +360,9 @@ fn changes() -> Vec<Change> {
     all.push(Change {
         what: "a rule changes".to_owned(),
         new,
-        says: refused(&["rule", "new or changed"]),
+        // A changed rule strands nothing it can name: it is proved of the new version, and whether it holds of every
+        // state the old one allowed is said as not checked (Rita, 27 Nov 2026, "edit freely like v1").
+        says: Says::Passes,
     });
     let mut new = base.clone();
     new.actions.push(action("Reopen", "Order", Some(&["Done"]), "Open", vec![]));
