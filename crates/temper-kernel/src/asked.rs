@@ -5,6 +5,7 @@
 
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
 use temper_ir::errors::InputError;
 
 use crate::MachineError;
@@ -17,16 +18,35 @@ pub struct AskedMove {
     pub request: MoveRequest,
     /// It asks only whether this repeats a committed key.
     pub repeat_only: bool,
+    /// The position of its app's control log its front read the pointer at (`crate::commit::Conditional::under`): zero
+    /// for none.
+    pub under: u64,
 }
 
 impl AskedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'a', u8::from(self.repeat_only)];
+        write_u64(self.under, &mut out);
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
+    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let (mut reader, repeat_only, under) = Self::head_of(bytes)?;
+        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        reader.finished()?;
+        Ok(Self {
+            request,
+            repeat_only,
+            under,
+        })
+    }
+
+    /// What comes before its move, with the reader at its move.
+    pub(crate) fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, bool, u64), MachineError> {
         let mut reader = Reader::over(bytes);
         let b'a' = reader.byte()? else {
             return Err(InputError::Malformed {
@@ -35,9 +55,8 @@ impl AskedMove {
             .into());
         };
         let repeat_only = reader.present()?;
-        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
-        reader.finished()?;
-        Ok(Self { request, repeat_only })
+        let under = reader.number()?;
+        Ok((reader, repeat_only, under))
     }
 }
 

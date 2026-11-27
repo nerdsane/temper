@@ -720,6 +720,8 @@ struct Authorizing {
     next: usize,
     answers: Vec<String>,
     bundle: String,
+    /// The position of its app's control log the pointer was read at, which each move it asks about is built under.
+    under: u64,
 }
 
 /// A simulation the route gathers for the program (S-READ-10, docs/design/sim-anywhere.md section 8): what its caller
@@ -2223,6 +2225,7 @@ impl Api {
                     next: 0,
                     answers: Vec::new(),
                     bundle: String::new(),
+                    under: 0,
                 };
                 let at = At::AppToAuthorize {
                     authorizing: Box::new(authorizing),
@@ -3459,9 +3462,11 @@ impl Api {
             made,
         };
         if let Some(code) = by_version {
+            // It reads only its key, which no deploy changes, so it is built under none.
             let unless = AskedMove {
                 request: asked,
                 repeat_only: true,
+                under: 0,
             };
             return asking_of(
                 actor.clone(),
@@ -3516,6 +3521,7 @@ impl Api {
         let asked = AskedMove {
             request: writing.asked.request.clone(),
             repeat_only: false,
+            under: writing.asked.under,
         };
         let object = file_object(&writing.actors, UNNAMED, &writing.bare, blob);
         let Ok(body) = asked.to_bytes() else {
@@ -4191,7 +4197,7 @@ impl Api {
         actors: String,
     ) -> Turn {
         match deployed_pointer(reply) {
-            Ok((bundle, _)) => authorizing.bundle = bundle,
+            Ok((bundle, under)) => (authorizing.bundle, authorizing.under) = (bundle, under),
             Err(turn) => return turn,
         }
         self.authorize_next(authorizing, actors)
@@ -4228,6 +4234,7 @@ impl Api {
         let asked = AskedMove {
             request,
             repeat_only: false,
+            under: authorizing.under,
         };
         match asked.to_bytes() {
             Ok(body) => {

@@ -47,6 +47,7 @@
 
 use temper_api::ApiAnswer;
 use temper_host::status::served_on_board;
+use temper_kernel::commit::MoveReply;
 use temper_sim::{Event, Failure, Step};
 
 use super::{failure_of as failed, value_after};
@@ -341,7 +342,7 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
     let first = once(run, via, &person, ("POST", &ask, "behind-ask"), &asking, 0)?;
     let ran = run.judge.heard.as_slice()[from..]
         .iter()
-        .any(|heard| heard.actor == page && matches!(heard.ended, Some(Event::Answered { .. })));
+        .any(|heard| heard.actor == page && ran_its_move(heard.ended.as_ref()));
     if ran
         || first
             .as_ref()
@@ -392,7 +393,7 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
     // Its first move ran nowhere while the cut held: no ask of it was answered, a refusal included.
     let ran = run.judge.heard.as_slice()[from..]
         .iter()
-        .any(|heard| heard.actor == page && matches!(heard.ended, Some(Event::Answered { .. })));
+        .any(|heard| heard.actor == page && ran_its_move(heard.ended.as_ref()));
     if ran {
         return Err(failed(
             run,
@@ -433,6 +434,13 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     Ok(())
+}
+
+/// Whether an ask that ended so ran its move: it was answered with anything but a stop before its key, which runs
+/// nothing and is how a holder behind the deploy a write was built under answers it.
+fn ran_its_move(ended: Option<&Event>) -> bool {
+    matches!(ended, Some(Event::Answered { reply, .. })
+        if !matches!(MoveReply::from_bytes(reply), Ok(MoveReply::BeforeItsKey { .. })))
 }
 
 /// A page of this name: its actor's runtime name, the path of its ask and the ask's body.

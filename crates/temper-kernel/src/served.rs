@@ -457,8 +457,13 @@ impl ServedMachine {
 
     /// The position a caller's write was built under (`Conditional::under`), if the deploy this serves is older: its node
     /// adopted the pointer before a later deploy, and nothing made it read the pointer again, as a deploy commits only
-    /// its app's control actor (DST findings 296). No move of that write runs here until the node has read it.
+    /// its app's control actor (DST findings 296). No move of that write runs here until the node has read it. A machine
+    /// that follows no pointer serves its one bundle for good, so it is behind nothing, as its start waits for nothing
+    /// (`can_serve`).
     fn behind(&self, request: &[u8]) -> Option<u64> {
+        if !self.follows {
+            return None;
+        }
         let under = built_under(request);
         let serving = self.moves.as_ref()?.serving().control_position;
         (under > serving).then_some(under)
@@ -615,8 +620,8 @@ impl ActorMachine for ServedMachine {
         }
         // A write built under a later deploy than this serves is stopped before its key, and its node told to read the
         // pointer, as a start waits for it (`can_serve`): the caller's ask again finds it read. Nothing waits here, so a
-        // node that can't reach the control actor holds no run for it.
-        if let Some(under) = self.behind(request) {
+        // node that can't reach the control actor holds no run for it. A control actor's own requests carry no deploy.
+        if let Some(under) = self.behind(request).filter(|_| !is_control_actor(txn.running())) {
             txn.tell_node(NodeRow::Wants, &under.to_be_bytes());
             let why = MachineError(String::from(BEHIND_ITS_REQUEST));
             return Some(MoveMachine::before_its_key(request, why));

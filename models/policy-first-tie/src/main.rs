@@ -427,7 +427,7 @@ impl Real {
     }
 
     fn asked(&mut self, r: &Request) -> Result<AskedAnswer, String> {
-        let body = AskedMove { request: sent(r), repeat_only: false }.to_bytes().map_err(|why| format!("{why:?}"))?;
+        let body = AskedMove { request: sent(r), repeat_only: false, under: 0 }.to_bytes().map_err(|why| format!("{why:?}"))?;
         let mut rows = self.rows.clone();
         let reply = self.machine.ask(&body, &mut rows).map_err(|why| format!("the machine could not ask {r:?}: {why:?}"))?;
         if rows != self.rows {

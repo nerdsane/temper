@@ -336,9 +336,9 @@ impl Conditional {
 
     /// Its form has one version, and nothing reads another: it is asked, never journaled, stored or put in a delivery
     /// (a front's write task, `crate::claims::ClaimedMove`, which dies with its node, builds it, and its actor reads it).
-    /// Its form gained `under` on 27 November 2026 with no reader for the form before it, since every V2 deployment
-    /// runs one node per sandbox and restarts as a whole, so no node on an older kernel hears it. A rollout that
-    /// restarts a cluster's nodes one at a time needs that reader first.
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
+    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let (mut reader, if_match, pinned, under) = Self::head_of(bytes)?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
@@ -367,13 +367,20 @@ impl Conditional {
     }
 }
 
-/// The position of its app's control log a caller's write was built under (`Conditional::under`), asked of its record's
-/// set or not, read with no more of it than that: zero, which names no deploy, for every other request.
+/// The position of its app's control log a caller's write was built under (`Conditional::under`): of a conditional
+/// write, asked of its record's set or not, a move asked about (`AskedMove`) or one with its claims (`GrantedMove`), read
+/// with no more of it than that. Zero, which names no deploy, for every other request.
 #[must_use]
 pub fn built_under(request: &[u8]) -> u64 {
     let of_a_set = AskedOfASet::from_bytes(request).ok();
     let asked = of_a_set.as_ref().map_or(request, |of_a_set| of_a_set.asked.as_slice());
-    Conditional::head_of(asked).map_or(0, |(_, _, _, under)| under)
+    let under = match asked.first() {
+        Some(b'c') => Conditional::head_of(asked).map(|(_, _, _, under)| under),
+        Some(b'a') => AskedMove::head_of(asked).map(|(_, _, under)| under),
+        Some(b'g') => GrantedMove::head_of(asked).map(|(_, under)| under),
+        _ => return 0,
+    };
+    under.unwrap_or(0)
 }
 
 /*@ data { @*/
@@ -4287,6 +4294,10 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 /// Does this request, a move's or a read's, name an id no record can have? Both say after their kind and a name
 /// the text of the id they act on. Bytes that are no request at all are for the decoders to refuse.
 fn names_an_invalid_id(request: &[u8]) -> bool {
+    if request.first() == Some(&b'c') {
+        return Conditional::from_bytes(request)
+            .is_ok_and(|asked| OpaqueId::parse(asked.request.record.as_str()).is_err());
+    }
     let mut reader = Reader::over(request);
     let text = reader
         .byte()

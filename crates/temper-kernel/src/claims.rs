@@ -790,17 +790,36 @@ impl ClaimAnswer {
 pub struct GrantedMove {
     pub request: MoveRequest,
     pub grants: Vec<ClaimId>,
+    /// The position of its app's control log its front read the pointer at (`Conditional::under`): zero for none.
+    pub under: u64,
 }
 
 impl GrantedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'g'];
+        write_u64(self.under, &mut out);
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         put_list(&self.grants, &mut out, |grant, out| put_text(grant.as_str(), out))?;
         Ok(out)
     }
 
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
+    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let (mut reader, under) = Self::head_of(bytes)?;
+        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        let grants = reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)))?;
+        reader.finished()?;
+        Ok(Self {
+            request,
+            grants,
+            under,
+        })
+    }
+
+    /// What comes before its move, with the reader at its move.
+    pub(crate) fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, u64), MachineError> {
         let mut reader = Reader::over(bytes);
         let b'g' = reader.byte()? else {
             return Err(InputError::Malformed {
@@ -808,10 +827,8 @@ impl GrantedMove {
             }
             .into());
         };
-        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
-        let grants = reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)))?;
-        reader.finished()?;
-        Ok(Self { request, grants })
+        let under = reader.number()?;
+        Ok((reader, under))
     }
 }
 
@@ -1511,6 +1528,7 @@ impl ClaimedMove {
             let granted = GrantedMove {
                 request: self.request.clone(),
                 grants: self.named.iter().map(|one| one.claim.clone()).collect(),
+                under: self.under,
             };
             return Ok(TaskStep::Ask {
                 actor: self.actor.clone(),
