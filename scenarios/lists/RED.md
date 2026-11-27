@@ -221,19 +221,9 @@ its adopted pointer names, the board's Pointer row) all 16 pages answer on seeds
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=5 commit=d7d0a3f0cba9ff739ee522ae386d796d633d724e assertion=the module the second version added did not answer on a node that took the app up under the first: page 0 reads "Failed"
 
-With the fix, the scenario is red on two of checks/dst-seeds' 200 at 7e7f9530b3 (the plant's clean-tree run, then each
-seed alone on the warm pool), each in a class of its own, not the evolved module's. Seed 30 fails `door_holds` at the
-run's end on a page's log a disk I/O error left unread on node 3, the class scenarios/suite/RED.md holds for Sesh, which
-`lists_match_single_reads` meets on seeds 38 and 154 above. Seed 35 asks page 4 after the status said the app adopted
-through the second version's deploy, and is refused 404 `undeclared_action` naming `ask`, "No decision would change
-this": node 2 ran the new Page actor's first move under held-first. Traced by replay at 43f810e56f (a scratch print,
-never to land): node 1, the control actor's, adopted the second version at position 6; node 2 held counters 4 and 11
-and kept held-first at position 3 adopted to the run's end; the status that said adopted through 6 named node 1 alone,
-since a node's status reports only itself; and page 4's ask ended at node 2, refused by the kernel's commit path
-(`RefusedFor::UndeclaredAction`). A starting actor waits for its node to adopt a later deploy only when its log was
-written under one (`can_serve`, finding 170), and a brand-new actor has none, so it serves under whatever its node last
-adopted; nothing tells a node that adopted earlier that a later deploy exists (pointers.rs: beyond one node, S-CLUSTER-01).
-Posted to focus (Forum a Forum post); v2-evolve-free owns it.
+With the fix, the scenario is red on seed 30 of checks/dst-seeds' 200 at 7e7f9530b3 (the plant's clean-tree run, then
+the seed alone on the warm pool), in a class of its own, not the evolved module's: it fails `door_holds` at the run's
+end on a page's log a disk I/O error left unread on node 3, the class scenarios/suite/RED.md holds for Sesh, which
+`lists_match_single_reads` meets on seeds 38 and 154 above. (Seed 35 was red there too: DST findings 296, fixed.)
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=7e7f9530b31c0604daef75cca8fe8418c6ede15e owner=v2-evolve-free assertion=door_holds () broke at the run's end
-scenario=an_evolved_apps_module_answers_on_a_running_node seed=35 commit=7e7f9530b31c0604daef75cca8fe8418c6ede15e owner=v2-evolve-free assertion=page 4 was not asked under the second version: 404 {"code":"undeclared_action","names":"ask"

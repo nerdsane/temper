@@ -1,0 +1,18 @@
+check: a_new_record_goes_under_the_deploy_its_node_has_not_read
+line: was not told to ask again with its first move run nowhere
+by: v2-evolve-free
+why: S-EVOLVE-03: a holder serves only under the deploy the control actor names or a later one. This patch has a door answer a caller's write to a record with no files under the deploy its node adopted, though the write was built under a later one, so a page asked through a node left on held-first is answered there under held-first, which declares no ask (404 undeclared_action), with no run to stop it.
+
+diff --git a/crates/temper-kernel/src/served.rs b/crates/temper-kernel/src/served.rs
+index 822731ec9d..8b5e26c868 100644
+--- a/crates/temper-kernel/src/served.rs
++++ b/crates/temper-kernel/src/served.rs
+@@ -709,7 +709,7 @@ impl ActorMachine for ServedMachine {
+         }
+         if matches!(self.grants, Some(None))
+             || self.past_its_window(request).is_some()
+-            || self.behind(request).is_some()
++            || self.behind(request).is_some_and(|_| false)
+         {
+             return Ok(None);
+         }
