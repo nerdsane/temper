@@ -321,7 +321,7 @@ pub struct StoreBundles {
 }
 
 impl StoreBundles {
-    pub const fn new(
+    pub fn new(
         found: FoundBundles,
         (store, modules): (BundleStore, ModulesStore),
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
