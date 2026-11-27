@@ -1145,9 +1145,8 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     let started = seam.now_ms();
     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
     let ran = seam.run_module(actor, &module, &input, door).await;
-    if let Ok((ended, instructions)) = &ran {
-        tell_module(&seam, step.as_ref(), (&module, started), (ended, *instructions));
-    }
+    let told = ran.as_ref().ok().map(|(ended, instructions)| (ended, *instructions));
+    tell_module(&seam, step.as_ref(), (&module, started), told);
     let Ok((ended, instructions)) = ran else {
         return Ok(Vec::new());
     };
@@ -1163,13 +1162,32 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
 /// How a module's run ended, as its span shows it, a child of its step's: `wasm <module> <how>`, where `how` is
 /// `answered` or the kind of its failure or refusal, with how it ended, that kind and the instructions it ran as
 /// attributes, and any ending but an answer marked an error (S-OBSERVE-04). One that did not answer is also a line of the
-/// node's log, in a trace or not. A run told to stop is neither: what it came to is its journal's.
+/// node's log, in a trace or not. A run told to stop (`None`) closes its span as `wasm <module> stopped` and writes no
+/// line: what it came to is its journal's.
 fn tell_module(
     seam: &dyn NodeSeam,
     step: Option<&StepSpan>,
     (module, started): (&Name, u64),
-    (ended, Count(instructions)): (&ModuleEnded, Count),
+    told: Option<(&ModuleEnded, Count)>,
 ) {
+    let Some((ended, Count(instructions))) = told else {
+        // A run told to stop still closes its span, which its door calls' spans name as their parent, but it is no
+        // failure: what it came to is its journal's.
+        if let Some(step) = step {
+            let stopped = Name::parse("stopped").ok();
+            let mut fields = vec![("name", Shown::Name(module))];
+            fields.extend(stopped.as_ref().map(|stopped| ("name", Shown::Name(stopped))));
+            fields.push(("temper.module", Shown::Name(module)));
+            fields.extend(
+                stopped
+                    .as_ref()
+                    .map(|stopped| ("temper.module.ended", Shown::Name(stopped))),
+            );
+            fields.push(("success", Shown::Flag(false)));
+            step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+        }
+        return;
+    };
     let (how, kind) = match ended {
         ModuleEnded::Answered(_) => ("answered", None),
         ModuleEnded::Failed(failed) => (
