@@ -43,8 +43,13 @@ pub fn lookup(tree: &Path, commit: &str, name: &str, script: &Path) -> Option<Ke
     }
     let text = fs::read_to_string(script).ok()?;
     let reads = reads_of(&text)?;
-    if !own_build(tree) {
-        return None;
+    match own_build(tree) {
+        Ok(true) => {}
+        Ok(false) => return None,
+        Err(why) => {
+            println!("  ({name}: not kept, the tool's own path could not be read: {why})");
+            return None;
+        }
     }
     let key = match key(tree, commit, name, &text, &reads) {
         Ok(key) => key,
@@ -65,12 +70,27 @@ fn store() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("HOME")?).join(".temper-v2").join("kept"))
 }
 
-fn own_build(tree: &Path) -> bool {
-    let Ok(exe) = env::current_exe().and_then(|exe| exe.canonicalize()) else {
-        return false;
-    };
+/// The running tool's own path, read once when it starts. A check that builds the tool in the same target replaces the
+/// file under it, and a read after that finds it deleted: on 27 Nov 44 of a gate's 56 lookups kept nothing that way.
+static EXE: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+
+fn exe() -> &'static Result<PathBuf, String> {
+    EXE.get_or_init(|| {
+        env::current_exe()
+            .and_then(|exe| exe.canonicalize())
+            .map_err(|e| format!("the tool's path when it started ({e})"))
+    })
+}
+
+/// Reads the tool's own path before any check runs (see `EXE`).
+pub fn remember_exe() {
+    exe();
+}
+
+fn own_build(tree: &Path) -> Result<bool, String> {
+    let exe = exe().as_ref().map_err(Clone::clone)?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| tree.join("target"), PathBuf::from);
-    target.canonicalize().is_ok_and(|target| exe.starts_with(target))
+    Ok(target.canonicalize().is_ok_and(|target| exe.starts_with(target)))
 }
 
 struct Held {

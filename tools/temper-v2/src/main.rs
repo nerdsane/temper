@@ -137,6 +137,7 @@ pub(crate) const INHERITED: [&str; 27] = [
 ];
 
 fn main() -> ExitCode {
+    kept::remember_exe();
     let args: Vec<String> = env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let outcome = match args.first().map(String::as_str) {
