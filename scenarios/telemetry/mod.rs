@@ -31,7 +31,8 @@
 //! - at least one was said;
 //! - each is `move` and then `label=value` words, each label once, the labels exactly the view's: `trace_id`, `span_id`,
 //!   `start_unix_nano`, `end_unix_nano`, `app_id`, `entity_type`, `entity_id`, `temper.action`, `resource.name` (the
-//!   action again), `temper.position`, `success`, `temper.outcome`, `factory.transition_ms`, and only these beside them:
+//!   action again), `temper.position`, `temper.principal`, `success`, `temper.outcome`, `factory.transition_ms`, and only
+//!   these beside them:
 //!   `parent_span_id`, `temper.from_status`, `temper.to_status`;
 //! - none tells a move of `kernel_commit`, the kernel's own record type, which no app declares;
 //! - none holds `PLANTED` anywhere, the one text value the workload writes into records, and some line tells a move
@@ -103,7 +104,7 @@ const STRETCH: usize = 200;
 const STRETCHES: usize = 40;
 
 /// The labels every `move` line holds, and those it may hold beside them.
-const ALWAYS: [&str; 13] = [
+const ALWAYS: [&str; 14] = [
     "trace_id",
     "span_id",
     "start_unix_nano",
@@ -114,6 +115,7 @@ const ALWAYS: [&str; 13] = [
     "temper.action",
     "resource.name",
     "temper.position",
+    "temper.principal",
     "success",
     "temper.outcome",
     "factory.transition_ms",

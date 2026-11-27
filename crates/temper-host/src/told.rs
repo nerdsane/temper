@@ -2,8 +2,8 @@
 //! S-DOOR-09): one typed view a move, from what the move's own transaction noted (`temper_kernel::moved::MoveTold`).
 //! A move whose append failed, or whose holder was fenced before its check, noted nothing that is ever told.
 //!
-//! The view's words are the ones the operator's monitors read: the app, the record's type and id, the action, the
-//! statuses it left and entered, whether it applied or what refused it, and its trace. Its trace is the request's when
+//! The view's words are the ones the operator's monitors read: the app, the record's type and id, the action, who it
+//! ran as, the statuses it left and entered, whether it applied or what refused it, and its trace. Its trace is the request's when
 //! the commit kept a traceparent, and else one of its own, drawn from the actor and the position, as its own id always
 //! is, so a commit told twice is the same. It starts at the move's now and ends when the confirmation was heard.
 //!
@@ -131,6 +131,7 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
             // What the upstream team groups a service's spans by: the action, as the proxy's spans say `move <action>`.
             ("resource.name", Shown::Name(&told.action)),
             ("temper.position", Shown::Number(told.position)),
+            ("temper.principal", Shown::Id(&told.principal)),
         ]);
         fields.extend(told.from.as_ref().map(|from| ("temper.from_status", Shown::Name(from))));
         fields.extend(told.to.as_ref().map(|to| ("temper.to_status", Shown::Name(to))));
