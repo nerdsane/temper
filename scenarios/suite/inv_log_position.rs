@@ -84,10 +84,14 @@
 //! - **The moves of each app's control actor and each tenant's platform log**: the control and platform machines decide
 //!   those, not an app's step, so none is run again. Their rows are held in place and at their positions as any log's
 //!   are.
-//! - **A move whose rows before it no walk of that node folded**: a node's walk that first reads a record actor's log
-//!   past 0, at its checkpoint, or reads it starting past the rows it folded, has not the records the rows taken out
-//!   leave, so it holds the rows in place and at their positions but runs no move again; each such move is counted, by
-//!   name, unless another node's walk that folded the rows before it judged it.
+//! - **What a checkpoint took out before a look read it** (a record actor's, S-LOG-10; t-v2-actor-db-cap): a node's walk
+//!   that reads a record actor's log starting past the rows it folded (first past 0, at its checkpoint, or again after
+//!   its rows were not those it walked, as after a restore) has not the records the rows taken out leave, so it holds
+//!   the rows in place and at their positions and runs none of that log's moves again on that node from then on; each
+//!   is counted by name, unless another node's walk that folded the rows before it judged it. A fire whose arming is
+//!   before its log's first row, and a refusal whose position only such a log shows, are counted by name too. A row
+//!   committed and taken out between two looks, which no look shows, is neither judged nor counted, as the known gap
+//!   below says.
 //! - **Rows across a change of holder**: a node that does not hold an actor at some look, or whose disk a fault
 //!   changed, is not held to the rows it showed before, since a restore may leave out a tail no one was answered for
 //!   (S-COMMIT-03): rows that are not those it walked are walked again from the first. Two looks with one node holding
@@ -174,6 +178,11 @@ struct Told {
 
 /// How a refusal judged at its position is counted.
 const REFUSAL_JUDGED: &str = "judged";
+/// How a refusal is counted, not judged, when the only logs that show its position start past 0, at a checkpoint that
+/// took out rows its records need (S-LOG-10, t-v2-actor-db-cap).
+const REFUSED_PAST_START: &str = "a refusal at a position whose log a checkpoint took out the rows before";
+/// A fire counted, not run again, as its arming is before its log's first row, taken out behind a checkpoint.
+const ARMED_BEFORE: &str = "a fire whose arming a checkpoint took out";
 
 /// One node's log of one actor, as a look walked it.
 #[derive(Debug, Default)]
@@ -266,10 +275,14 @@ impl Invariant for CheckedAtItsPosition {
                 other.insert(format!("{why}: refused"), *count);
             }
         }
-        if !state.told.is_empty() {
+        let past = state.told.iter().filter(|told| state.past_its_start(told)).count();
+        if past > 0 {
+            other.insert(REFUSED_PAST_START.to_owned(), len_of(past));
+        }
+        if state.told.len() > past {
             other.insert(
                 "a refusal at a position no look showed".to_owned(),
-                len_of(state.told.len()),
+                len_of(state.told.len().saturating_sub(past)),
             );
         }
         let other: Vec<String> = other.iter().map(|(what, count)| format!("{what}: {count}")).collect();
@@ -488,6 +501,7 @@ impl Walks {
                 }
                 self.requests_of(seen, actor, commit)?
             }
+            Cause::TimerFire if armed_before(&walk.commits, commit) => return Ok(not_run(ARMED_BEFORE)),
             Cause::TimerFire => match self.fire_of(seen, actor, &walk.commits, commit)? {
                 Some(fire) => vec![fire],
                 None => return Ok(not_run("a fire whose arming move's record this can't name")),
@@ -614,10 +628,14 @@ impl Walks {
         let mut left = Vec::new();
         for told in core::mem::take(&mut self.told) {
             // The log of the node that holds the actor now, if it shows the position, else any node's that shows it.
+            // Only a walk whose rows start at position 0 has every row before it to rebuild its records from: a
+            // refusal only a log past 0, at a checkpoint (S-LOG-10), shows is kept, and counted by name at the report
+            // if no such walk shows it by then (`past_its_start`, t-v2-actor-db-cap).
             let upto = usize::try_from(told.at).ok().and_then(|at| at.checked_add(1));
+            let from_0 = |walk: &Walk| walk.commits.first().is_some_and(|first| first.position == 0) && !walk.unfolded;
             let showing = |held: bool| {
                 self.walked.iter().find_map(|((node, actor), walk)| {
-                    let rows = walk.commits.get(..upto?)?;
+                    let rows = walk.commits.get(..upto?).filter(|_| from_0(walk))?;
                     (*actor == told.actor && walk.held == held).then_some((*node, rows))
                 })
             };
@@ -660,6 +678,16 @@ impl Walks {
         Ok(())
     }
 
+    /// Whether a log a look walked shows this refusal's position only past its start, at a checkpoint that took out
+    /// the rows its records need (S-LOG-10): counted by name, not as one no look showed. Added for t-v2-actor-db-cap.
+    fn past_its_start(&self, told: &Told) -> bool {
+        self.walked.iter().any(|((_, actor), walk)| {
+            *actor == told.actor
+                && walk.commits.first().is_some_and(|first| first.position > 0)
+                && walk.commits.last().is_some_and(|last| last.position >= told.at)
+        })
+    }
+
     /// The move this fire's arming stored for it, as the machine's `fire_of` builds it, or `None` if the record of the
     /// move that armed it can't be named.
     fn fire_of(
@@ -672,7 +700,7 @@ impl Walks {
         let (Some(timer), Some(armed_at)) = (&commit.fired, commit.caused_by) else {
             return Err("its commit names no arming it fired".to_owned());
         };
-        let Some(arming) = usize::try_from(armed_at).ok().and_then(|at| before.get(at)) else {
+        let Some(arming) = at_position(before, armed_at) else {
             return Err(format!(
                 "the arming it names, at position {armed_at}, is not among the rows before it"
             ));
@@ -730,7 +758,7 @@ impl Walks {
     fn record_of(&mut self, seen: &dyn Sees, actor: &str, log: &[CommitRecord], position: u64) -> Option<OpaqueId> {
         let mut at = position;
         loop {
-            let commit = log.get(usize::try_from(at).ok()?)?;
+            let commit = at_position(log, at)?;
             match commit.cause.of_move()? {
                 Cause::Request => {
                     let found = self.requests_of(seen, actor, commit).ok()?;
@@ -1064,6 +1092,23 @@ fn checkpoints_beside(seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row])
         return Ok(vec![]);
     }
     Ok(seen.checkpoints(node, actor)?.unwrap_or_default())
+}
+
+/// The commit at this position of these rows, which run on one after another from the first's position: a log that
+/// starts past 0, at a checkpoint (S-LOG-10), holds row `i` at the first's position plus `i`. Added for
+/// t-v2-actor-db-cap.
+fn at_position(rows: &[CommitRecord], position: u64) -> Option<&CommitRecord> {
+    let first = rows.first()?.position;
+    let at = rows.get(usize::try_from(position.checked_sub(first)?).ok()?)?;
+    (at.position == position).then_some(at)
+}
+
+/// Whether this fire's arming is before these rows' first, taken out behind a checkpoint: the move it armed can't be
+/// read, so the fire is counted ([`ARMED_BEFORE`]). Rows that start at 0 have none before them. Added for
+/// t-v2-actor-db-cap.
+fn armed_before(rows: &[CommitRecord], fire: &CommitRecord) -> bool {
+    let first = rows.first().map_or(fire.position, |first| first.position);
+    fire.caused_by.is_some_and(|armed| armed < first)
 }
 
 /// Whether this runtime name is an app's actor, not its control actor nor a tenant's platform log: the actors an app's
