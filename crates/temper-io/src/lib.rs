@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use temper_ir::limits::PROGRAM_EXIT_LOOKED_AT_EVERY;
+use temper_ir::limits::{Milliseconds, PROGRAM_EXIT_LOOKED_AT_EVERY};
 
 pub use std::process::ExitCode;
 
@@ -242,13 +242,12 @@ pub fn run_bytes_within(program: &str, args: &[String], input: Vec<u8>, within: 
         }
         output
     });
-    let deadline = Instant::now() + within;
+    let deadline = Instant::now().checked_add(within)?;
+    let Milliseconds(every) = PROGRAM_EXIT_LOOKED_AT_EVERY.value();
     let exited = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(PROGRAM_EXIT_LOOKED_AT_EVERY.value().0))
-            }
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(every)),
             Ok(None) | Err(_) => break None,
         }
     };
