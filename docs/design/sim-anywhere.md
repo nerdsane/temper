@@ -48,7 +48,7 @@ as a child process. The caller sends moves; the node reads everything else itsel
              "as": {"client_id": "broom", "agent_kind": "helper"}}],
   "run_for_ms": 30000,
   "bundle": "<hash>",
-  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<base64>"}}]}
+  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<text>"}}]}
 }
 ```
 
@@ -277,7 +277,7 @@ Caller: any signed-in caller of the app's tenant (person, or agent for a person)
   "seeds": [1, 2, 3],
   "seed_start": 1, "count": 100,
   "bundle": "<hex hash>",
-  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<base64>"}}, {"failed": {"status": 503}}, "refused"]}
+  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<text>"}}, {"failed": {"status": 503}}, "refused"]}
 }
 ```
 
@@ -297,7 +297,7 @@ Caller: any signed-in caller of the app's tenant (person, or agent for a person)
 - `steps` (integer ≥ 1, optional): most steps per run. Defaults to, and is capped at, the node's measured per-run budget.
 - Seeds, mutually exclusive: `seeds` (array of integers ≥ 0, distinct) or `seed_start` + `count`. Neither means one run with seed 0.
 - `bundle` (string, optional): another admitted bundle of this app. Needs the policy to let the caller read the app's proposals (AppReadProposals).
-- `replies` (object, optional): per destination, the replies a door or outside call hears, in order. A call past the list, or to an unlisted destination, hears `refused`. Nothing ever leaves the node.
+- `replies` (object, optional): per destination, the replies a door or outside call hears, in order. A call past the list, or to an unlisted destination, hears `refused`. Nothing ever leaves the node. An `answered` reply's `headers` may be left out, and its body is `body`, the text as it is, or `body_base64`, bytes in base64: one of the two.
 
 Scope: there is no scope field because none is needed. A run reads only the actors its moves name and its follow-ons reach, each whole at its position, so a World's run reads that World's actors and nothing else of the app.
 
@@ -356,6 +356,7 @@ All have the shape `{"code": "<code>", ...}`, the API's usual refusal.
 | 413 | `too_much` | `what`: `steps` (count x steps over the per-request budget, with `most`), `actors` (the run reaches more actors than one run's memory holds, with `most`), `answer` (over the reply cap) |
 | 503 | `busy` | every simulation slot on the node is taken; ask again |
 | 503 | `unavailable` | a fault kept it from its end; ask again (it changes nothing) |
+| 503 | `modules_not_loaded` | `module`, `why`: a module the app declares did not load from what admission compiled of it, as serving would refuse that app's actors; asking again gives the same answer until the app is admitted again |
 | 404/410 | `no_such`, `gone`, `no_bundle` | as every app route |
 
 Determinism: a request's answer is a function of the snapshot (`as_of`), the bundle, the request and the seeds. Runs fan out over the node's simulation slots in parallel, and their order in `runs` is the request's.

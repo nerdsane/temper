@@ -48,8 +48,9 @@ const STAMP_ROOM: usize = 146;
 /// What the admission crate may name of the I/O crate: its declared inputs (its arguments, its bundle, the
 /// search path that finds its pinned tools), the store it journals to and the tools it runs, and the two ways it
 /// shares work among threads, `at_once` for rechecking stored proofs and `shared` for a search's working, each of
-/// which gives the same answer whatever the threads do (Sesh, decision 143, item 3).
-const ADMISSION_MAY_NAME: [&str; 13] = [
+/// which gives the same answer whatever the threads do (Sesh, decision 143, item 3), and the telemetry sink, which takes
+/// values in and gives nothing back (Rita via hub 26 Nov 9:31 PM ET: full observability; see `TELEMETRY_MAY_NAME`).
+const ADMISSION_MAY_NAME: [&str; 14] = [
     "arguments",
     "at_once",
     "find_on_path",
@@ -60,6 +61,7 @@ const ADMISSION_MAY_NAME: [&str; 13] = [
     "run_verus_driver",
     "say",
     "shared",
+    "telemetry",
     "write_durably",
     "write_text",
     "Finished",
@@ -138,6 +140,36 @@ const MACHINE_CASES: [(&str, &str, bool); 4] = [
     ("find_on_path", "std::fs::metadata", false),
     ("find_on_path", "std::fs::symlink_metadata", false),
 ];
+/// What admission may name of the telemetry sink: a span's start and the values it puts into one, the span's type, and
+/// for the program alone, once its verdict is journaled and said, the sending. A `Span` has one private field, no method
+/// and no trait but `Drop`, so nothing admission computes can read one, and nothing else of the sink is admission's.
+const TELEMETRY_MAY_NAME: [&str; 5] = ["begin", "note", "count", "failed", "Span"];
+const TELEMETRY_SENDS: &str = "send";
+/// What the sink's own functions may name of the machine: a clock for a span's times, randomness for its ids, the
+/// standard OpenTelemetry variables, a socket to the collector, and a thread's own list of open spans. No file is
+/// written and no program run. Its answer to admission is nothing, so none of this reaches a verdict.
+const TELEMETRY_MACHINE: [&str; 6] = [
+    "std::time",
+    "std::net",
+    "std::env::var_os",
+    "std::fs::File",
+    "std::thread::local::LocalKey",
+    "std::thread::local_impl",
+];
+/// The modules a path through them names on its way, which the dump lists by themselves: named whole, nothing in them
+/// is, so only these exact names pass, never what is inside them beyond the items above.
+const TELEMETRY_MODULES: [&str; 3] = ["std::env", "std::fs", "std::thread"];
+/// The variables the sink may read, as OpenTelemetry's specification names them, and the one file it may open.
+const TELEMETRY_READS: [&str; 7] = [
+    "\"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\"",
+    "\"OTEL_EXPORTER_OTLP_ENDPOINT\"",
+    "\"OTEL_EXPORTER_OTLP_HEADERS\"",
+    "\"OTEL_SERVICE_NAME\"",
+    "\"OTEL_RESOURCE_ATTRIBUTES\"",
+    "\"TRACEPARENT\"",
+    "\"/dev/urandom\"",
+];
+const TELEMETRY: &str = "telemetry";
 /// The only function that reads a variable, and the only variable it may read.
 const READS_THE_PATH: &str = "find_on_path";
 const THE_PATH: &str = "\"PATH\"";
@@ -162,13 +194,14 @@ const FORCED: &str = r#"build.rustflags=["--force-warn=determinism"]"#;
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let [_, mode, built, _kept] = args.as_slice() else {
-        eprintln!("usage: structure no-modes|out-of-serve <a directory to work in> <a directory builds stay in>");
+        eprintln!("usage: structure no-modes|out-of-serve|one-trace <a directory to work in> <a directory builds stay in>");
         return ExitCode::from(2);
     };
     let built = Path::new(built);
     match mode.as_str() {
         "no-modes" => finish("admission-no-modes", no_modes(built)),
         "out-of-serve" => finish("admission-out-of-serve", out_of_serve(built)),
+        "one-trace" => finish("admission-one-trace", one_trace(built)),
         other => {
             eprintln!("no mode {other}");
             ExitCode::from(2)
@@ -430,6 +463,33 @@ fn wall_clocks(who: &str, dump: &Dump) -> Vec<String> {
         .collect()
 }
 
+/// Whether this path is that one or within it.
+fn is_within(name: &str, path: &str) -> bool {
+    name == path || name.strip_prefix(path).is_some_and(|rest| rest.starts_with("::"))
+}
+
+/// Whether a function of the I/O crate is the telemetry sink's.
+fn is_telemetry(function: &str) -> bool {
+    is_within(function, TELEMETRY)
+}
+
+/// What of the telemetry sink this code names that it may not: anything but a span's start, its values and its type,
+/// and the sending anywhere but the program's `main`.
+fn telemetry_names(who: &str, dump: &Dump) -> Vec<String> {
+    let mut broken = Vec::new();
+    for (owner, names) in &dump.names {
+        for name in names {
+            let Some(item) = name.strip_prefix("temper_io::telemetry::") else { continue };
+            let item = item.split("::").next().unwrap_or(item);
+            let sends_from_main = item == TELEMETRY_SENDS && owner == "main";
+            if !TELEMETRY_MAY_NAME.contains(&item) && !sends_from_main && !owner.contains("{use#") {
+                broken.push(format!("{who} names temper_io::telemetry::{item} in {owner}, which the sink gives no one"));
+            }
+        }
+    }
+    broken
+}
+
 fn is_machine(name: &str) -> bool {
     MACHINE
         .iter()
@@ -586,6 +646,7 @@ fn no_modes(built: &Path) -> Result<Vec<String>> {
         broken.extend(reads_elsewhere(who, code, reads_in));
         broken.extend(tools_outside_the_lock(who, code, &locked));
         broken.extend(wall_clocks(who, code));
+        broken.extend(telemetry_names(who, code));
         for name in code.all_names().filter(|name| is_machine(name)) {
             broken.push(format!("{who} names {name}, which reads the machine outside the I/O crate"));
         }
@@ -654,6 +715,7 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
         if !seen.insert(function.clone()) {
             continue;
         }
+        let sink = is_telemetry(&function);
         for name in io.names.get(&function).into_iter().flatten() {
             if let Some(local) = name.strip_prefix("temper_io::") {
                 waiting.push(local.to_string());
@@ -663,11 +725,29 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
             if !["std", "core", "alloc", "temper_ir"].contains(&krate) {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
+            if sink {
+                let allowed = TELEMETRY_MODULES.contains(&name.as_str()) || TELEMETRY_MACHINE.iter().any(|part| is_within(name, part));
+                if is_machine(name) && !allowed {
+                    broken.push(format!("temper_io::{function}, the telemetry sink, names {name}"));
+                }
+                continue;
+            }
             if !may_name_of_the_machine(&function, name) {
                 broken.push(format!("temper_io::{function}, which admission reaches, names {name}"));
             }
             if name == "std::env::var_os" && function != READS_THE_PATH {
                 broken.push(format!("temper_io::{function}, which admission reaches, reads a variable"));
+            }
+        }
+    }
+    // What the sink reads: a literal of one of its functions naming a variable or a file is one of these.
+    for (owner, literals) in io.literals.iter().filter(|(owner, _)| is_telemetry(owner)) {
+        for literal in literals {
+            let bare = literal.trim_matches('"');
+            let names_a_variable = bare.len() > 3 && bare.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+            let names_a_file = ["/dev/", "/proc/", "/sys/", "/etc/", "/home/", "/tmp/"].iter().any(|top| bare.starts_with(top));
+            if (names_a_variable || names_a_file) && !TELEMETRY_READS.contains(&literal.as_str()) {
+                broken.push(format!("temper_io::{owner}, the telemetry sink, holds {literal}, which it may not read"));
             }
         }
     }
@@ -1311,6 +1391,203 @@ fn serve_code(root: &Path, built: &Path, graph: &Graph) -> Result<Vec<String>> {
     }
     if !decides {
         broken.push(format!("{SERVE}'s code never names {DECIDE_LOAD}, so no verdict decides what it loads"));
+    }
+    Ok(broken)
+}
+
+// ---- one trace a run ----
+
+/// The stages every run of `app.qnt` passes through, each one span. The app has a rule and no module, so the module
+/// steps' spans are not among them.
+const STAGES: [&str; 11] = [
+    "admission",
+    "admission.tool_lock",
+    "admission.parse",
+    "admission.rules",
+    "admission.explore",
+    "admission.prove",
+    "admission.cvc5",
+    "admission.modules_and_evolution",
+    "admission.vacuity",
+    "admission.record",
+    "admission.journal",
+];
+/// A caller's trace context, as a caller outside this repo hands it to the program.
+const CALLER_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
+const CALLER_SPAN: &str = "00f067aa0ba902b7";
+
+/// A collector stand-in on the loopback: it answers every OTLP/HTTP request 200 and keeps each body.
+fn stand_in_collector() -> Result<(String, std::sync::Arc<std::sync::Mutex<Vec<String>>>)> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("a collector stand-in: {e}"))?;
+    let port = listener.local_addr().map_err(|e| format!("a collector stand-in: {e}"))?.port();
+    let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = bodies.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut length = 0_usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0_u8; length];
+            if reader.read_exact(&mut body).is_ok() {
+                kept.lock().unwrap_or_else(|e| e.into_inner()).push(String::from_utf8_lossy(&body).into_owned());
+            }
+            drop(reader.get_mut().write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+        }
+    });
+    Ok((format!("http://127.0.0.1:{port}"), bodies))
+}
+
+/// Each span the bodies hold: its trace, its id, its parent if one, and its name.
+fn spans_in(bodies: &[String]) -> Result<Vec<(String, String, Option<String>, String)>> {
+    let mut spans = Vec::new();
+    for body in bodies {
+        let json = Json::parse(body).map_err(|e| format!("a body the collector took is no JSON: {e}"))?;
+        for resource in json.get("resourceSpans").arr() {
+            for scope in resource.get("scopeSpans").arr() {
+                for span in scope.get("spans").arr() {
+                    let text = |key: &str| span.get(key).str().map(str::to_string);
+                    spans.push((
+                        text("traceId").unwrap_or_default(),
+                        text("spanId").unwrap_or_default(),
+                        text("parentSpanId"),
+                        text("name").unwrap_or_default(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(spans)
+}
+
+/// What is wrong with one run's spans as one trace: more or fewer than one trace id, more or fewer than one root, a
+/// parent no span of the run is, a span the root does not reach, a stage with no span. `caller` is the trace context
+/// the run was handed, whose span is then the root's parent and stands outside the run.
+fn one_trace_broken(spans: &[(String, String, Option<String>, String)], caller: Option<(&str, &str)>) -> Vec<String> {
+    let mut broken = Vec::new();
+    let traces: BTreeSet<&str> = spans.iter().map(|(trace, ..)| trace.as_str()).collect();
+    if traces.len() != 1 {
+        broken.push(format!("one run sent {} trace ids, not 1: {traces:?}", traces.len()));
+    }
+    if let (Some((trace, _)), [only]) = (caller, traces.iter().copied().collect::<Vec<_>>().as_slice())
+        && *only != trace
+    {
+        broken.push(format!("a run handed trace {trace} sent trace {only}"));
+    }
+    let ids: BTreeSet<&str> = spans.iter().map(|(_, id, ..)| id.as_str()).collect();
+    if ids.len() != spans.len() {
+        broken.push(format!("{} spans share {} ids", spans.len(), ids.len()));
+    }
+    let outside = caller.map(|(_, span)| span);
+    let roots: Vec<&str> = spans
+        .iter()
+        .filter(|(_, _, parent, _)| parent.as_deref() == outside)
+        .map(|(_, _, _, name)| name.as_str())
+        .collect();
+    if roots != ["admission"] {
+        broken.push(format!("the run's roots are {roots:?}, and it has one, the span admission"));
+    }
+    let parent_of: BTreeMap<&str, Option<&str>> =
+        spans.iter().map(|(_, id, parent, _)| (id.as_str(), parent.as_deref())).collect();
+    for (_, id, _, name) in spans {
+        let mut at = id.as_str();
+        let mut steps = 0;
+        let reached = loop {
+            match parent_of.get(at).copied().flatten() {
+                Some(parent) if Some(parent) == outside => break true,
+                None => break true,
+                Some(parent) if !ids.contains(parent) => break false,
+                Some(parent) => at = parent,
+            }
+            steps += 1;
+            if steps > spans.len() {
+                break false;
+            }
+        };
+        if !reached {
+            broken.push(format!("the span {name} ({id}) is not reached from the run's root"));
+        }
+    }
+    let names: BTreeSet<&str> = spans.iter().map(|(.., name)| name.as_str()).collect();
+    for stage in STAGES {
+        if !names.contains(stage) {
+            broken.push(format!("no span for the stage {stage}; the run sent {names:?}"));
+        }
+    }
+    broken
+}
+
+/// `checks/44-admission-one-trace`: with a collector named, a run sends one trace, every stage a span reached from its
+/// one root, the caller's trace when it hands one; and what it journals is byte for byte what a run with none named
+/// journals, so the spans reach no verdict (S-VERIFY-07; Rita via hub 26 Nov 9:31 and 9:41 PM ET).
+fn one_trace(built: &Path) -> Result<Vec<String>> {
+    let root = workspace()?.root;
+    let debug = build_programs(&root, built)?;
+    let program = debug.join(ADMISSION);
+    let Some(mut tools) = pinned_tools() else {
+        return Err("the pinned tools are not on this machine, so admission could not run".to_string());
+    };
+    tools.push((SEEDS, debug.join(SEEDS)));
+    let work = new_dir(built.join("one-trace"))?;
+    let bundle = work.join("bundle.qnt");
+    succeed(
+        Command::new(built.join("fixtures")).arg("write-app").arg(root.join(APP)).arg(&bundle),
+        "writing the app's marked part",
+    )?;
+    let bundle = bundle.to_string_lossy().into_owned();
+    let search = link_tools(&tools, &new_dir(work.join("pinned"))?)?;
+    let mut broken = Vec::new();
+
+    let (endpoint, bodies) = stand_in_collector()?;
+    let traceparent = format!("00-{CALLER_TRACE}-{CALLER_SPAN}-01");
+    let runs: [(&str, Vec<(&str, &str)>); 3] = [
+        ("none", Vec::new()),
+        ("collector", vec![("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str())]),
+        (
+            "caller",
+            vec![("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint.as_str()), ("TRACEPARENT", traceparent.as_str())],
+        ),
+    ];
+    let mut journaled = Vec::new();
+    for (name, variables) in &runs {
+        let store = work.join(format!("store-{name}")).to_string_lossy().into_owned();
+        let told = ["--bundle", bundle.as_str(), "--store", store.as_str()];
+        let before = bodies.lock().unwrap_or_else(|e| e.into_inner()).len();
+        let run = admission(&program, &told, &search, variables, &work)?;
+        if run.said.contains("will not run") {
+            return Err(format!("admission would not run with what this machine holds: {}", run.said.trim()));
+        }
+        let sent: Vec<String> = bodies.lock().unwrap_or_else(|e| e.into_inner())[before..].to_vec();
+        let spans = spans_in(&sent)?;
+        let written = files_under(Path::new(&store))?;
+        let bytes: usize = written.iter().map(|(_, b)| b.len()).sum();
+        println!("admission-one-trace: run {name}: {} spans, {} files, {bytes} bytes journaled", spans.len(), written.len());
+        match *name {
+            "none" if !spans.is_empty() => broken.push(format!("a run with no collector named sent {} spans", spans.len())),
+            "none" => {}
+            "collector" => broken.extend(one_trace_broken(&spans, None)),
+            _ => broken.extend(one_trace_broken(&spans, Some((CALLER_TRACE, CALLER_SPAN)))),
+        }
+        journaled.push((name.to_string(), run.succeeded, written));
+    }
+    let (_, first_ok, first) = &journaled[0];
+    for (name, ok, written) in &journaled[1..] {
+        if ok != first_ok || written != first {
+            broken.push(format!("a run with telemetry ({name}) journaled something else than one with none"));
+        }
+    }
+    if first.is_empty() {
+        broken.push("a run journaled nothing, so this compared nothing".to_string());
     }
     Ok(broken)
 }

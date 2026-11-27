@@ -13,8 +13,8 @@ index 505cec97d2..6248d21529 100644
 -            None => (TraceId::drawn(&named), None),
 +            None => (TraceId::of_bytes(&named), None),
          };
-         let start = told.commit_ms.saturating_mul(1_000_000);
-         let end = now_ms.saturating_mul(1_000_000).max(start);
+         let staged = times.started_ms > 0;
+         let begun_ms = if staged {
 diff --git a/crates/temper-ir/src/views.rs b/crates/temper-ir/src/views.rs
 index b67f1a5fbb..9ecfe48abc 100644
 --- a/crates/temper-ir/src/views.rs

@@ -9,7 +9,13 @@
 //! - Each frozen row of this build's `LOG_SCHEMA_VERSION` reads as a commit at the position its key names, and that commit
 //!   writes back to the frozen bytes byte for byte. So a build that reads its own version in another form, or writes it in
 //!   another form, is found.
+//! - Each frozen row of the version before, `LOG_SCHEMA_BEFORE`, reads through that version's own reader as a commit at
+//!   the position its key names that holds no record moved, which the version before did not keep, and written in this
+//!   build's form it reads back as the same commit. So a node upgraded in place reads what the release before wrote
+//!   (S-EVOLVE-04), and a build that reads that version as its own is found, since its rows lack what this one holds.
 //! - Each frozen row of any other version is refused, so a build that reads an older version as its own is found.
+//!   (Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Schema 6 adds the moved record for siblings' timers,
+//!   S-WORK-01, and production holds schema-5 logs; every version but those two is still refused.)
 //! - This build's version has frozen rows, and every file here is a frozen file with rows in it.
 //! - Every refusal a kernel move can journal is held by some frozen row of this build's version. A refusal no frozen row of
 //!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
@@ -17,7 +23,9 @@
 //!
 //! `frozen --freeze <file>` writes the rows the cluster log's moves below leave, as this build's version's: the build
 //! that defines a version runs it once. `frozen --freeze-refusals <file>` writes one row of each refusal a kernel move can
-//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's. The script builds this file against v2's crates and runs it from the
+//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's.
+//! `frozen --freeze-moved <file>` writes the cluster log's first commit with a record moved, and this build's version has
+//! such a row, so the record's form is frozen too. The script builds this file against v2's crates and runs it from the
 //! repository's root. Exit 1 is a broken rule.
 
 use std::collections::BTreeMap;
@@ -28,7 +36,7 @@ use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::commit::{CommitRecord, RefusedFor};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -158,14 +166,46 @@ fn frozen_files(broken: &mut Vec<String>) -> Vec<(String, String, Vec<Row>)> {
 }
 
 /// Each frozen row of this build's version reads as a commit at its own position that writes back to its bytes, each of
-/// another version is refused, and this build's version has some.
+/// the version before reads as a commit at its own position with no record moved that reads back the same from this
+/// build's form, each of another version is refused, and this build's version has some.
 fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
     let ours = String::from_utf8_lossy(LOG_SCHEMA_VERSION).into_owned();
+    let before = String::from_utf8_lossy(LOG_SCHEMA_BEFORE).into_owned();
     let mut of_ours = 0_usize;
+    let mut of_before = 0_usize;
+    let mut moved_of_ours = 0_usize;
     for (file, version, rows) in frozen_files(broken) {
         for (key, value) in rows {
             let shown = format!("{file}: {}", String::from_utf8_lossy(&key));
             let read = CommitRecord::from_row(&value);
+            if version == before {
+                of_before += 1;
+                match read {
+                    Err(why) => broken.push(format!(
+                        "the frozen row {shown} of schema version {version}, the one before this build's, does not read \
+                         in this build: {}. A node upgraded in place reads the logs the release before wrote",
+                        why.0
+                    )),
+                    Ok(commit) if commit.moved.is_some() => broken.push(format!(
+                        "the frozen row {shown} of schema version {version} reads in this build as a commit with a \
+                         record moved, which that version never kept: it was read as this build's form"
+                    )),
+                    Ok(commit) if log_key(commit.position) != key => broken.push(format!(
+                        "the frozen row {shown} of schema version {version} reads in this build as the commit at position {}",
+                        commit.position
+                    )),
+                    Ok(commit) => {
+                        let again = commit.to_row().and_then(|row| CommitRecord::from_row(&row));
+                        if again.as_ref() != Ok(&commit) {
+                            broken.push(format!(
+                                "the frozen row {shown} of schema version {version} reads in this build as a commit that \
+                                 this build's form does not keep"
+                            ));
+                        }
+                    }
+                }
+                continue;
+            }
             if version != ours {
                 if read.is_ok() {
                     broken.push(format!(
@@ -175,6 +215,7 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
                 continue;
             }
             of_ours += 1;
+            moved_of_ours += usize::from(read.as_ref().is_ok_and(|commit| commit.moved.is_some()));
             let commit = match read {
                 Ok(commit) => commit,
                 Err(why) => {
@@ -205,6 +246,14 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
             "{FROZEN} keeps no frozen row of this build's schema version {ours}: the build that defines a version freezes its \
              rows with --freeze"
         ));
+    }
+    if of_ours > 0 && moved_of_ours == 0 {
+        broken.push(format!(
+            "{FROZEN} keeps no frozen row of this build's schema version {ours} with a record moved: --freeze-moved writes one"
+        ));
+    }
+    if of_before == 0 {
+        broken.push(format!("{FROZEN} keeps no frozen row of schema version {before}, the one before this build's"));
     }
 }
 
@@ -384,6 +433,44 @@ fn freeze(path: &str) -> ExitCode {
 
 /// One row of each refusal, from the cluster log's first commit with its writes left out and that refusal in, each at its
 /// own position after the log's.
+/// One row of the cluster log's first commit with a record moved, so the record's form in a row is frozen too (S-WORK-01).
+fn freeze_moved(path: &str) -> ExitCode {
+    let first = cluster_log_rows().and_then(|rows| {
+        let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
+        CommitRecord::from_row(value).map_err(|why| why.0)
+    });
+    let mut first = match first {
+        Ok(first) => first,
+        Err(why) => {
+            println!("one-log-schema-frozen: the production cluster log could not go on: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    first.position = 200;
+    first.moved = Some((name("Bell"), OpaqueId::new("t.a".to_owned())));
+    let version = String::from_utf8_lossy(LOG_SCHEMA_VERSION);
+    let row = match first.to_row() {
+        Ok(row) => row,
+        Err(why) => {
+            println!("one-log-schema-frozen: a row with a record moved does not write: {}", why.0);
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = format!(
+        "# Commit rows of log schema version {version}: the real cluster log's first commit with a record moved, frozen by \
+         checks/log-frozen/frozen.rs --freeze-moved.\n{} {}\n",
+        hex(&log_key(200)),
+        hex(&row)
+    );
+    match fs::write(path, text) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            println!("one-log-schema-frozen: {path} could not be written: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn freeze_refusals(path: &str) -> ExitCode {
     let first = cluster_log_rows().and_then(|rows| {
         let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
@@ -431,6 +518,9 @@ fn main() -> ExitCode {
         }
         if flag == "--freeze-refusals" {
             return freeze_refusals(path);
+        }
+        if flag == "--freeze-moved" {
+            return freeze_moved(path);
         }
     }
     let mut broken = Vec::new();

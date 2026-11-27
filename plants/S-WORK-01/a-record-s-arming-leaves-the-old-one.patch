@@ -1,0 +1,19 @@
+check: 49-one-log-schema
+line: that a record's arming of its name replaced fired
+why: S-WORK-01, a record's arming of a timer no longer ends the record-less arming of the same name a log-schema-5 row left, so after an upgrade the old arming stays live and fires beside its replacement, where under schema 5 arming the name again replaced it
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index a3b7979..9bbca05 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1683,10 +1683,6 @@ impl LogSoFar {
+                         )));
+                     };
+                     let due = (*due).clone();
+-                    // A record's arming ends one of its name that names no record, as it replaced it under schema 5.
+-                    if record.is_some() && self.timers.remove(&(None, (*timer).clone())).is_some() {
+-                        unnamed_ended.push((*timer).clone());
+-                    }
+                     self.timers
+                         .insert((record.cloned(), (*timer).clone()), ArmedTimer { due, armed_at, key });
+                 }

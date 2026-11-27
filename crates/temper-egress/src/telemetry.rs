@@ -3,8 +3,11 @@
 //!
 //! A view's words name the span: `what` is its name, a `Trace` field labelled `trace_id` its trace, `Span` fields
 //! labelled `span_id` and `parent_span_id` its own id and its parent's, and `Number` fields labelled `start_unix_nano`
-//! and `end_unix_nano` its times. Every other field is one of its attributes, by its label. Nothing here is a field's
-//! value but what the view's typed forms show.
+//! and `end_unix_nano` its times. Its name is `what`, then each field labelled `name` after a space; one labelled `title`
+//! takes `what`'s place and one labelled `name.` follows after a dot, so a move reads `<Record>.<action>` and a door call
+//! `door <destination> <method> <status>`. `what` is also its `temper.span` attribute, the kind a reduced span keeps. A
+//! `Flag` labelled `error` that is true marks the span's status an error. Every other field is one of its attributes, by
+//! its label. Nothing here is a field's value but what the view's typed forms show.
 
 use core::convert::Infallible;
 use core::fmt::Write;
@@ -41,10 +44,33 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
             }
             out.push('"');
         };
+        let mut name = String::from(view.what);
+        for (label, shown) in view.fields {
+            let words = match shown {
+                Shown::Name(name) => name.as_str().to_owned(),
+                Shown::Id(id) => id.as_str().to_owned(),
+                Shown::Number(number) => number.to_string(),
+                Shown::SecretHandle(_) | Shown::Flag(_) | Shown::Trace(_) | Shown::SpanId(_) => continue,
+            };
+            match *label {
+                "title" => name = words,
+                "name" => {
+                    name.push(' ');
+                    name.push_str(&words);
+                }
+                "name." => {
+                    name.push('.');
+                    name.push_str(&words);
+                }
+                _ => {}
+            }
+        }
         let mut span = String::from("{\"name\":");
-        quoted(view.what, &mut span);
+        quoted(&name, &mut span);
         span.push_str(",\"kind\":1");
-        let mut attributes = String::new();
+        let mut attributes = String::from("{\"key\":\"temper.span\",\"value\":{\"stringValue\":");
+        quoted(view.what, &mut attributes);
+        attributes.push_str("}}");
         for (label, shown) in view.fields {
             let own = match (*label, shown) {
                 ("trace_id", Shown::Trace(id)) => Some(("traceId", id.to_string())),
@@ -58,9 +84,16 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
                 let _written = write!(span, ",\"{key}\":\"{value}\"");
                 continue;
             }
-            if !attributes.is_empty() {
-                attributes.push(',');
+            if let ("error", Shown::Flag(error)) = (*label, shown) {
+                if *error {
+                    span.push_str(",\"status\":{\"code\":2}");
+                }
+                continue;
             }
+            if matches!(*label, "title" | "name" | "name.") {
+                continue;
+            }
+            attributes.push(',');
             attributes.push_str("{\"key\":");
             quoted(label, &mut attributes);
             attributes.push_str(",\"value\":{");

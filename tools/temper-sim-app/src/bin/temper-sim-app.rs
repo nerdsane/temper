@@ -17,7 +17,6 @@
 //! the node read itself, and what it answers is `temper_simulate::answer`'s.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::future::{pending, ready};
 
 use temper_api::json::{parse, written};
 use temper_egress::authorities::Authorities;
@@ -226,7 +225,11 @@ fn reply_json(reply: &DoorReply) -> Json {
                 texts(vec![
                     ("status", number(u64::from(*status))),
                     ("headers", Json::Array(headers)),
-                    ("body", said(&base64_of(body))),
+                    // Its body as the text it is when it is text, so the journal reads as the request writes it.
+                    match std::str::from_utf8(body) {
+                        Ok(text) => ("body", said(text)),
+                        Err(_) => ("body_base64", said(&base64_of(body))),
+                    },
                 ]),
             )])
         }
@@ -268,9 +271,9 @@ fn declared_url(doors: &[Door], destination: &Name) -> Option<String> {
     }
 }
 
-/// How a call through a door ended, as the node's door tells a module ([`DoorCall::heard_by_a_module`]).
+/// How a call through a door ended, as the node's door tells a module ([`DoorCall::module_hears`]).
 fn as_a_module_hears(outcome: Outcome) -> DoorReply {
-    let heard: DoorHeard = on_this_thread(DoorCall::heard_by_a_module(Box::pin(ready(outcome)), pending::<()>()));
+    let heard: DoorHeard = DoorCall::module_hears(Some(outcome));
     heard.as_the_module_reads_it()
 }
 

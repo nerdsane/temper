@@ -1,0 +1,37 @@
+check: a_chain_is_one_trace
+line: left open across a move
+why: S-OBSERVE-04: a module's run is told as its step only after the move that takes its answer has committed, so its span stays open across that move and ends after the move began: a step span not closed with its own step, which Rita ruled out with the scattered pieces (hub, 26 Nov 9:41 PM ET). Seed 0 catches it (the module span ends at 169265 ms, the took move started at 168602 ms); on seed 1 the answer's reply lands in the same simulated millisecond the took move starts, so the late end equals that start and nothing told differs.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index 3601409a32..26e04b7966 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -1153,18 +1153,24 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
+     let started = seam.now_ms();
+     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+     let ran = seam.run_module(actor, &module, &input, door).await;
+-    let told = ran.as_ref().ok().map(|(ended, instructions)| (ended, *instructions));
+-    tell_module(&seam, step.as_ref(), (&module, started), told);
++    let told = ran
++        .as_ref()
++        .ok()
++        .map(|(ended, instructions)| (ended.clone(), *instructions));
+     let Ok((ended, instructions)) = ran else {
++        tell_module(&seam, step.as_ref(), (&module, started), None);
+         return Ok(Vec::new());
+     };
+     let asked = EffectAsk::ModuleEnded {
+         key,
+-        module,
++        module: module.clone(),
+         ended,
+         instructions,
+     };
+-    ask_again(&seam, actor, &asked).await
++    let said = ask_again(&seam, actor, &asked).await;
++    let told = told.as_ref().map(|(ended, instructions)| (ended, *instructions));
++    tell_module(&seam, step.as_ref(), (&module, started), told);
++    said
+ }
+ 
+ /// How a module's run ended, as its span shows it, a child of its step's: `wasm <module> <how>`, where `how` is

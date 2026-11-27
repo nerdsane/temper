@@ -221,6 +221,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # Each committed move told once as a typed view (S-DOOR-09, task
                                                 # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
                                                 ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
+                                                # One chain of work told as one trace, every span reachable from its
+                                                # root (S-OBSERVE-04; Rita via hub 26 Nov 9:41 PM ET).
+                                                ("scenarios/one_trace/mod.rs", "a_chain_is_one_trace"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),

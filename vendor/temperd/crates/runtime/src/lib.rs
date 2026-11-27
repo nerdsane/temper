@@ -143,6 +143,8 @@ pub enum Event {
         epoch: u64,
         /// What the run behind it noted (`Actor::told`).
         notes: Vec<Vec<u8>>,
+        /// Where its time went, for telemetry.
+        times: temperd_execution::core::CommitTimes,
     },
     /// A call this node's code made through Messaging has ended.
     Finished {
@@ -947,12 +949,16 @@ impl<A: Actor> Executor<A> {
                 });
             }
             Output::Confirmed {
-                activation, notes, ..
+                activation,
+                notes,
+                times,
+                ..
             } => {
                 let _ = self.to_owner.send(Event::Confirmed {
                     actor: activation.actor,
                     epoch: activation.epoch,
                     notes,
+                    times,
                 });
             }
             Output::Owner(_)
