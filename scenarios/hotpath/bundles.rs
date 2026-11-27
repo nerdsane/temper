@@ -493,7 +493,8 @@ fn check_api_and_door_caches(
     let mut api = Api::new(KeyMaterial::from_bytes([7; 32]));
     api.find_others_in(Box::new(StoreBundles::new(
         found.clone(),
-        (store.clone(), apps::beside),
+        store.clone(),
+        apps::beside,
         app_of_actors,
     )));
     let issuer = Issuer::drawn(seed, "https://tenant.example/", 1);
@@ -687,7 +688,7 @@ fn check_api_and_door_caches(
             aba.last_of(&app).map(|(b, _)| b)
         ));
     }
-    let api_store = StoreBundles::new(aba.clone(), (store.clone(), apps::beside), app_of_actors);
+    let api_store = StoreBundles::new(aba.clone(), store.clone(), apps::beside, app_of_actors);
     if api_store.loaded(prefix, bundle_b).is_none() {
         return Err("nothing tested: API lookup of bundle B returned None".to_owned());
     }

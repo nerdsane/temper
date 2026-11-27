@@ -324,10 +324,8 @@ pub struct StoreBundles {
 impl StoreBundles {
     pub fn new(
         found: FoundBundles,
-        (store, read_artefact): (
-            BundleStore,
-            fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
-        ),
+        store: BundleStore,
+        read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     ) -> Self {
         Self {
