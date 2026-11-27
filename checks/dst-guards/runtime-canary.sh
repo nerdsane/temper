@@ -37,16 +37,17 @@ mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" 
 # runtime-canary.record beside the lock names the last main commit whose full run caught every canary; deploy/gate.sh
 # writes it from the releases bucket (canaries/runtime-last-full-catch) for its own run and removes it after. With it,
 # and a diff from that commit touching none of what the canaries read, they are held: nothing builds, and the line
-# saying so goes to runtime-canary.said, which the gate puts in its verdict. Any other run, every run with no record
+# saying so goes to runtime-canary.said.<commit>, which the gate puts in its verdict. Any other run, every run with no record
 # (pushes, plants, the background checks, the nightly), runs them all; one that catches all names its commit in
 # runtime-canary.caught, which the gate takes to the bucket as the new record.
-record="$common/temper-v2/runtime-canary.record" said_file="$common/temper-v2/runtime-canary.said"
+record="$common/temper-v2/runtime-canary.record" said_file="$common/temper-v2/runtime-canary.said.$head"
 reads=(guard-canaries/runtime checks/dst-guards checks/60-no-phase-without-faults Cargo.toml rust-toolchain.toml .cargo
   scenarios/suite/front.rs crates/temper-sim vendor/temperd/crates/dst vendor/temperd/getrandom)
 reads+=($(sed -n 's#^+++ b/##p' guard-canaries/runtime/*.patch 2>/dev/null | sort -u))
 if read -r was <"$record" 2>/dev/null && [[ $was =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$was^{commit}" 2>/dev/null &&
   changed=$(git diff --name-only "$was" "$head" -- "${reads[@]}") && [ -z "$changed" ]; then
-  echo "canaries held: last full catch $was, diff touches none of ${reads[*]}" | tee "$said_file"
+  echo "canaries held: last full catch $was, diff touches none of ${reads[*]}"
+  echo "canaries held: last full catch $was, diff touches none of the ${#reads[@]} paths they read" >"$said_file"
   exit 0
 fi
 seed0() { # seed0 <tree> <target>: storm seed 0's exit, its failure line in `said` and its stderr in `err`
