@@ -19,6 +19,9 @@
 //!   of another of these lines, so every span is reachable from the root and none is an orphan;
 //! - the keeper heard every call in that trace, each naming a door line's span as its parent, and the relay's first
 //!   move's parent is the span of the door call whose traceparent the far side's request carried;
+//! - a step's span closes with its step: no module run's or door call's span of an app ends after a move of that app
+//!   that started after the span began (the move that asked for the step starts with it, at the same instant), so none
+//!   is left open across the move that takes what it came to;
 //! - at least one line of each: the page's move, the module's run, a door call, the runner's move and the desk's move.
 //!
 //! The chain is asked once the seed's faults have stopped (`Sim::quiet`): a line is told after its commit is confirmed,
@@ -33,7 +36,7 @@ use crate::{Ending, Entry};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
-use temper_sim::{Failure, NodeView};
+use temper_sim::{Failure, NodeView, Step};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
     name: "a_chain_is_one_trace",
@@ -81,6 +84,16 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     };
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
+    // Each node's first life began its outside work as it booted, before the storm said where a found app's modules
+    // are read (`Sim::reading_modules_in`), so that life finds no app installed after it booted, and the pager's module
+    // would never run on it. Each node is stopped and booted again, as a deploy restarts them, so the life that takes
+    // the page's ask finds the pager as serve's does, its stores configured from its start.
+    let nodes: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+    for node in nodes {
+        run.apply(Step::Crash(node))?;
+        run.apply(Step::Boot(node))?;
+    }
+    run.drain()?;
     let id = format!("ot-{seed}");
     // The desk is opened first, in no trace, and its line said: the chain starts after it.
     let before = run.sim.node_said().len();
@@ -116,7 +129,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
         return Err(failed(run, format!("the keeper heard no call of the page {path}")));
     };
     let desk =
-        apps::id(DESK, &relay.record(DESK, &id)).ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
+        apps::id(DESK, &id).ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
     asked(
         run,
         relay,
@@ -173,17 +186,13 @@ fn asked(
     Ok(())
 }
 
-/// Steps the run until this holds, within its looks, a lease passing on every node at each, as the quiet phase's waits
-/// do, so the clock moves on and outside work that waits for its wake runs.
+/// Steps the run until this holds, within its looks.
 fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, (what, since): (&str, usize)) -> Result<(), Failure> {
     for _ in 0..STRETCHES {
         if holds(run) {
             return Ok(());
         }
         run.steps(STRETCH)?;
-        let up: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
-        let lease_ms = run.sim.lease_ms();
-        run.sim.pass(lease_ms, &up, &mut run.judge)?;
     }
     if holds(run) {
         return Ok(());
@@ -276,6 +285,24 @@ fn judged(
                 ));
             }
             Some(_) => {}
+        }
+    }
+    let nanos = |line: &Line<'_>, label: &str| line.fields.get(label).and_then(|at| at.parse::<u64>().ok());
+    for step in lines.iter().filter(|line| line.what == "module" || line.what == "door") {
+        let (Some(began), Some(ended)) = (nanos(step, "start_unix_nano"), nanos(step, "end_unix_nano")) else {
+            return Err(format!("a step's span names no start or end: {}", step.whole));
+        };
+        let app = step.fields.get("app_id");
+        let crossed = lines.iter().find(|line| {
+            line.what == "move"
+                && line.fields.get("app_id") == app
+                && nanos(line, "start_unix_nano").is_some_and(|at| at > began && at < ended)
+        });
+        if let Some(moved) = crossed {
+            return Err(format!(
+                "a step's span is left open across a move of its app that started after it began: {} ends after {}",
+                step.whole, moved.whole
+            ));
         }
     }
     let doors: BTreeSet<&str> = lines
