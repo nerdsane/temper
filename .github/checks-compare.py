@@ -81,11 +81,11 @@ def script(check):
 def fast():
     globs = [words[0] for words in lines("tools/temper-v2/src/background-only.txt")]
     took = seconds()
-    # A container check background-only.txt lists stays here whatever it costs (the boxes once had no docker, and its
-    # seconds are a GitHub runner's); every other check stays only under FAST_S, so a slow one, container or not, runs
-    # after the deploy (`after`; Rita's P0, 27 Nov).
-    return [c for c in checks() if c not in ELSEWHERE and (
-            DOCKER.search(script(c)) if any(fnmatch.fnmatchcase(c, g) for g in globs) else took.get(c, 0) < FAST_S)]
+    # Every container check stays here, as on main: the line's slow checks stay in the gate until the after-deploy run
+    # can run (focus, 27 Nov: the Factory suspends the line box at the verdict, so a check moved after the deploy would
+    # neither gate nor run; it moves once the box is kept awake for it).
+    return [c for c in checks() if c not in ELSEWHERE and (DOCKER.search(script(c)) or (
+            not any(fnmatch.fnmatchcase(c, g) for g in globs) and took.get(c, 0) < FAST_S))]
 
 
 def docker():
