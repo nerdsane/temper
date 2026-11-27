@@ -90,7 +90,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
             .iter()
             .any(|line| line.fields.get("temper.action").copied() == Some("open_desk"))
     };
-    until(run, opened, "the desk's opening was said")?;
+    until(run, opened, ("the desk's opening was said", before))?;
     let (trace, root) = sent_trace(seed);
     let traceparent = format!("00-{trace}-{root}-01");
     let path = format!("one-trace-{seed}");
@@ -103,7 +103,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
             .iter()
             .any(|line| line.what == "move" && line.fields.get("temper.action").copied() == Some("took"))
     };
-    until(run, page_ended, "the page's move took the module's answer")?;
+    until(run, page_ended, ("the page's move took the module's answer", from))?;
     let heard: Vec<String> = run
         .sim
         .world()
@@ -138,7 +138,11 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 )
             })
     };
-    until(run, run_ended, "the runner's message ended and the runner moved on how")?;
+    until(
+        run,
+        run_ended,
+        ("the runner's message ended and the runner moved on how", from),
+    )?;
     let mut lines = said_of(run, from, pager);
     let onward_at = lines.len();
     lines.extend(said_of(run, from, relay));
@@ -170,7 +174,7 @@ fn asked(
 }
 
 /// Steps the run until this holds, within its looks.
-fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, what: &str) -> Result<(), Failure> {
+fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, (what, since): (&str, usize)) -> Result<(), Failure> {
     for _ in 0..STRETCHES {
         if holds(run) {
             return Ok(());
@@ -180,9 +184,27 @@ fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, what: &str) -> Result<(), 
     if holds(run) {
         return Ok(());
     }
+    // What the nodes said since, each line's view and action, and how many requests the outside world heard: what a
+    // reader of the failure needs to tell a part of the chain that never ran from one that ran untold.
+    let said: Vec<String> = run
+        .sim
+        .node_said()
+        .get(since..)
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, line)| {
+            let what = line.split(' ').next().unwrap_or_default();
+            let action = line.split(' ').find_map(|word| word.strip_prefix("temper.action="));
+            format!("{what}{}", action.map(|one| format!(" {one}")).unwrap_or_default())
+        })
+        .collect();
     Err(failed(
         run,
-        format!("not live: once quiet, within {STRETCHES} looks, not so: {what}"),
+        format!(
+            "not live: once quiet, within {STRETCHES} looks, not so: {what}; said since: {said:?}; the outside world \
+             heard {} requests",
+            run.sim.world().outside_heard().len()
+        ),
     ))
 }
 
