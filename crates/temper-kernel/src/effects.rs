@@ -30,7 +30,8 @@ use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
 use crate::log::{
-    Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_position, read_value, write_value,
+    Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_follow_on, read_position,
+    read_value, write, write_follow_on, write_value,
 };
 use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
@@ -864,6 +865,90 @@ impl WaitingEffect {
                 .saturating_add(after);
         }
         self.retry_at.unwrap_or_else(|| self.moved_at.saturating_add(after))
+    }
+}
+
+impl EffectsSoFar {
+    /// What a checkpoint holds of these (S-LOG-10): every effect with no outcome yet, whole, in log order, so a log
+    /// folded from the checkpoint goes on with each as a log folded from its first commit does.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_list(&self.waiting, out, |one, out| {
+            put_text(one.asked.destination.as_str(), out)?;
+            put_text(&one.asked.key, out)?;
+            out.push(u8::from(one.asked.may_repeat));
+            write(&one.asked.record, out)?;
+            put_text(one.set.as_str(), out)?;
+            let call = Planned::OutsideCall {
+                destination: one.asked.destination.clone(),
+                request: one.request.clone(),
+                paths: one.paths.clone(),
+            };
+            write_follow_on(&call, out)?;
+            write(&one.principal, out)?;
+            put_bytes(&one.trace_context, out)?;
+            for number in [one.position, one.asked_at, one.moved_at, u64::from(one.started)] {
+                put_number(number, out);
+            }
+            put_position(one.open, out);
+            put_option(one.last_end, out, |end, out| {
+                out.push(end.tag());
+                Ok::<(), InputError>(())
+            })?;
+            put_position(one.queried.map(u64::from), out);
+            put_position(one.retry_at, out);
+            Ok(())
+        })
+    }
+
+    /// Reads the form [`Self::put`] writes.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let waiting = reader.many(|reader| {
+            let asked = AskedEffect {
+                destination: reader.name()?,
+                key: reader.text()?,
+                may_repeat: reader.present()?,
+                record: reader.id()?,
+            };
+            let set = reader.name()?;
+            let Planned::OutsideCall { request, paths, .. } = read_follow_on(reader)? else {
+                return Err(InputError::Malformed {
+                    reading: "a checkpoint's waiting effect",
+                });
+            };
+            let principal = reader.read()?;
+            let trace_context = reader.bytes()?;
+            let position = reader.number()?;
+            let asked_at = reader.number()?;
+            let moved_at = reader.number()?;
+            let started = read_attempt(reader)?;
+            let open = read_position(reader)?;
+            let last_end = reader.optional(|reader| AttemptEnd::from_tag(reader.byte()?))?;
+            let queried = read_position(reader)?
+                .map(|attempt| {
+                    u32::try_from(attempt).map_err(|_| InputError::Malformed {
+                        reading: "an attempt's number",
+                    })
+                })
+                .transpose()?;
+            let retry_at = read_position(reader)?;
+            Ok(WaitingEffect {
+                asked,
+                set,
+                request,
+                paths,
+                principal,
+                trace_context,
+                position,
+                asked_at,
+                moved_at,
+                started,
+                open,
+                last_end,
+                queried,
+                retry_at,
+            })
+        })?;
+        Ok(Self { waiting })
     }
 }
 

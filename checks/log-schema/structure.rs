@@ -65,11 +65,12 @@ const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
 const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
 /// The one line that may store a read model's rows, wherever in that file it stands: what `rows_of` gives this
-/// commit. It takes key and value from that fold, so it can write nothing else.
-const READ_MODELS_LINE: &str = "rows_of(at).iter().try_for_each(|(key, value)| txn.put(key, value))";
+/// commit, with the checkpoint its commit folded, if it is due one (S-LOG-10). It takes key and value from that fold, so
+/// it can write nothing else.
+const READ_MODELS_LINE: &str = "rows_of(at, kept).iter().try_for_each(|(key, row)| txn.put(key, row))";
 /// What comes next after the commit line, so a commit's read-model rows go in its own transaction and no commit
 /// goes without them.
-const READ_MODELS_CALL: &str = "store_rows_of(position, txn)?;";
+const READ_MODELS_CALL: &str = "store_rows_of(position, checkpoint.as_deref(), txn)?;";
 const JOURNAL_FILE: &str = "crates/temper-kernel/src/journal.rs";
 const JOURNAL_LINE: &str = "self.txn.put(self.row, &view.encoded())";
 const HOST_FILE: &str = "crates/temper-host/src/lib.rs";

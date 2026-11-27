@@ -1527,6 +1527,14 @@ fn page_answer(page: &HistoryPage, bundle: &str, app: Option<&App>, record: &Nam
             ("next", or_null(page.next.map(|next| next.after))),
             ("reach", reach),
             ("end_of_window", page.end_of_window.is_some().to_string()),
+            (
+                "from_position",
+                page.taken_out.map_or(0, |taken| taken.from_position).to_string(),
+            ),
+            (
+                "earlier",
+                page.taken_out.map_or_else(|| "null".to_owned(), |_| quoted("trimmed")),
+            ),
         ],
     ))
 }

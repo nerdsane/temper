@@ -43,7 +43,7 @@ use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
-    Serving, fire_key,
+    Serving, checkpoint_of, checkpoint_position, fire_key,
 };
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
@@ -319,10 +319,16 @@ fn version_bytes(version: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Every row is a commit in the one schema or what folding the log says it is, and the commits are the log.
+/// Every row is a commit in the one schema or what folding the log says it is, and the commits are the log, from its
+/// first position on. A log starts at 0, or at its checkpoint once the commits before were taken out behind it
+/// (S-LOG-10). The checkpoint is a row of its own, at the log's first position: of a log that starts at 0 it is what
+/// folding its first commit gives; of one taken out behind it, which this can't fold again, it reads as a checkpoint
+/// at that position and no other row.
 fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) -> Vec<CommitRecord> {
+    let app = orders();
     let mut commits = Vec::new();
     let mut folded = BTreeMap::new();
+    let mut starts = None;
     for (key, row) in rows.rows.iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)) {
         let shown = String::from_utf8_lossy(key).into_owned();
         if !row.starts_with(&version_bytes(LOG_SCHEMA_VERSION)) {
@@ -338,11 +344,27 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
         if commit.to_row().as_ref() != Ok(row) {
             broken.push(format!("the row {shown} has more than one form"));
         }
-        if log_key(commit.position) != *key || commit.position != u64::try_from(commits.len()).expect("few commits") {
+        let first = *starts.get_or_insert(commit.position);
+        let at = first.saturating_add(u64::try_from(commits.len()).expect("few commits"));
+        if log_key(commit.position) != *key || commit.position != at {
             broken.push(format!("the row {shown} holds the commit at position {}", commit.position));
         }
-        folded.extend(read_models::rows_of(commit.position));
+        folded.extend(read_models::rows_of(commit.position, None));
         commits.push(commit);
+    }
+    if let Some(first) = starts {
+        let key = read_models::checkpoint_key(first);
+        let checkpoint = match (first, rows.rows.get(&key)) {
+            (0, _) => checkpoint_of(&app, &commits[..1]).ok(),
+            (_, Some(row)) => (checkpoint_position(&app, row).ok() == Some(first)).then(|| row.clone()),
+            (_, None) => None,
+        };
+        match checkpoint {
+            Some(row) => {
+                folded.insert(key, row);
+            }
+            None => broken.push(format!("the log starts at {first} with no checkpoint there that folding it gives")),
+        }
     }
     let beyond: BTreeMap<_, _> = rows.rows.iter().filter(|(key, _)| !key.starts_with(LOG_PREFIX)).collect();
     for (key, row) in &beyond {
@@ -703,9 +725,11 @@ fn a_vault_change_names_its_key(rows: &mut Rows, broken: &mut Vec<String>) -> Re
     Ok(())
 }
 
-/// How many commits the log holds. Any other row is `every_row_is_the_log_or_folds_from_it`'s to judge.
-fn commit_rows(rows: &Rows) -> usize {
-    rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()
+/// The position the log's next commit takes: past its last commit, which is where a log that was taken out behind a
+/// checkpoint still ends. Any other row is `every_row_is_the_log_or_folds_from_it`'s to judge.
+fn next_position(rows: &Rows) -> u64 {
+    let last = rows.rows.iter().rev().find(|(key, _)| key.starts_with(LOG_PREFIX));
+    last.and_then(|(_, row)| CommitRecord::from_row(row).ok()).map_or(0, |commit| commit.position.saturating_add(1))
 }
 
 fn holds_a_run_of(row: &[u8], secret: &[u8]) -> bool {
@@ -717,9 +741,9 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
     let mut asks: Vec<Vec<OutsideChange>> = every_change().into_iter().map(|change| vec![change]).collect();
     asks.push(every_change());
     for changes in asks {
-        let (commits_before, left_before) = (commit_rows(&rows), rows.left);
+        let (next_before, left_before) = (next_position(&rows), rows.left);
         let commit = journaled(&mut rows, &changes, broken)?;
-        if commit_rows(&rows) != commits_before + 1 || rows.left != left_before {
+        if next_position(&rows) != next_before + 1 || rows.left != left_before {
             broken.push(format!("journaling {changes:?} did more than append one commit"));
         }
         // What `outside_changes` reads filters by record type, so a record of another type shows only here.
@@ -758,7 +782,7 @@ fn a_change_is_one_commit_that_names_it(mut rows: Rows, broken: &mut Vec<String>
 
     // A later move decides as it would have, and lands after them.
     let mut machine = under_the_door(TransitionTable::new(orders()), serving());
-    let next = u64::try_from(commit_rows(&rows)).unwrap_or(u64::MAX);
+    let next = next_position(&rows);
     let said = asked(&mut machine, &request("Open", "third"), &mut rows)?;
     if said != (MoveReply::Applied { position: next }) {
         broken.push(format!("a move after a journaled change answered {said:?}"));

@@ -183,7 +183,7 @@ pub proof fn keys_sort_as_positions(prefix: Seq<u8>, digits: nat, one: u64, othe
 @*/
 
 /// The key of the row at this position, under this prefix.
-fn key_under(prefix: &[u8], position: u64, digits: u64) -> Vec<u8> /*@ named key @*/
+pub(crate) fn key_under(prefix: &[u8], position: u64, digits: u64) -> Vec<u8> /*@ named key @*/
 /*@ ensures key@ == key_at(prefix@, digits as nat, position), @*/
 {
     let mut from_the_end = Vec::new();
