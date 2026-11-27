@@ -1228,14 +1228,18 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
     Reason::Resource("the ask is one message to the index, which a message's cap bounds"),
 );
 
-/// How many times what an app's index holds, a copy for each record and a place for each actor, its commits since its
-/// latest checkpoint write before the next is one (S-READ-04). A checkpoint writes the whole index again, so a move costs
-/// 1 + 1/10 rows, within the index's target of at most 1.1 rows a move (t-v2-index), and since every commit takes out
-/// the log before the latest checkpoint, the log holds at most about 11 times the index (DST-FINDINGS 255).
+/// How many times a checkpoint an actor's commits since its latest write before the next is one, counted both in entries
+/// (what the checkpoint holds: for an app's index a copy for each record and a place for each actor) and in bytes (the
+/// checkpoint's own row) (S-READ-04, S-LOG-10). A checkpoint writes the whole state again, so a move costs 1 + 1/10 rows,
+/// within the index's target of at most 1.1 rows a move (t-v2-index), and since every commit takes out the log before
+/// the latest checkpoint, the log holds at most about 11 checkpoints and its last commit (DST-FINDINGS 255, 295). Bytes
+/// are counted since entries alone let the log run past `ACTOR_DATABASE` when the records that move are the largest
+/// (an index on 27 November: a 13.4 MB checkpoint and 240 MB after it). A checkpoint larger than about
+/// `ACTOR_DATABASE` / 11, 24.4 MB, can still fill the database; past that the answer is incremental checkpoints.
 pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
-    "times what an index holds that its commits write before its next checkpoint",
+    "times a checkpoint, in entries and in bytes, that an actor's commits write before its next checkpoint",
     Count(10),
-    Reason::Resource("an index's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
+    Reason::Resource("an actor's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
 );
 
 /// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a

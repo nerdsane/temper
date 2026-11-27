@@ -2782,3 +2782,11 @@ Each entry's row is in audit G.
 - **Wrong:** the door. A provider reads the outcome of what it delivered, and that answer could not be parsed.
 - **Fixed:** both values are quoted.
 - **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.
+
+## 295. An index's checkpoint counted entries while the cap on its database counts bytes
+
+- **Scenario:** `an_index_checkpoints_by_bytes_too` (S-READ-09), seeds 0 to 2 at 66dce5445b (scenarios/lists/RED.md): after 24 jots of about 16 KiB, the 24 commits after the index's checkpoint at 0 held 400,358 bytes against a 17,264-byte checkpoint, past the 172,640 its next checkpoint is due at by bytes.
+- **Cause:** `IndexView::checkpoint_due` counted entries only, against `INDEX_CHECKPOINT_AFTER` times what the index holds, and an index's commits are copies of whole records, so the records that move most and are largest filled the log before ten times the entries were written. On Rita's node (a production node, 27 November) three indexes reached `ACTOR_DATABASE`, 256 MiB: ae184af6's 13.4 MB checkpoint was followed by 240 MB in 1 h 39 min, 810 of its commits copies of one World record of 120-300 KiB, and every feed to them failed "database or disk is full" with the disk 39% used.
+- **Wrong:** the kernel. A limit counted in one unit guarded a resource counted in another.
+- **Fixed:** one rule for every actor's checkpoint, `log::checkpoint_due`: due when none is written, when the commits since hold `INDEX_CHECKPOINT_AFTER` times the checkpoint's entries or its row's bytes, or when the checkpoint and the commits since reach half of `ACTOR_DATABASE`, the room a commit is written into. The trim behind it runs first in the checkpoint's own transaction, so a full index takes its first checkpoint on its next feed.
+- **Gate:** the touched-by gate at the landing head.

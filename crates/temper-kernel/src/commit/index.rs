@@ -45,7 +45,7 @@ use core::cmp::Ordering;
 use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
-use temper_ir::limits::{Amount, DepthLeft, INDEX_CHECKPOINT_AFTER, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
+use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 
 use super::{
@@ -54,8 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    LOG_PREFIX, Reader, commit_row_at, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
-    put_position, put_text, read_position, read_value, write, write_value,
+    LOG_PREFIX, Reader, SinceCheckpoint, checkpoint_due, commit_row_at, commit_rows_from, log_key, put_bytes,
+    put_count, put_list, put_option, put_position, put_text, read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
@@ -1041,8 +1041,10 @@ pub(crate) struct IndexView {
     stored_at: BTreeMap<String, StoredAt>,
     /// The position of the latest checkpoint, if the log holds one.
     checkpoint: Option<u64>,
-    /// How many entries, copies and actors' places, the commits after that checkpoint wrote.
-    since_checkpoint: u64,
+    /// That checkpoint's row, in bytes.
+    checkpoint_bytes: u64,
+    /// What the commits after that checkpoint wrote: their entries, copies and actors' places, and their rows' bytes.
+    since_checkpoint: SinceCheckpoint,
 }
 
 impl IndexView {
@@ -1054,13 +1056,14 @@ impl IndexView {
         let named = tail.last().and_then(|last| entries_of(last).1);
         let mut view = Self::default();
         for (_, row) in commit_rows_from(named.unwrap_or(0), txn)? {
-            view.fold_on(app, &CommitRecord::from_row(&row)?)?;
+            view.fold_on(app, &CommitRecord::from_row(&row)?, row_bytes(&row))?;
         }
         Ok(view)
     }
 
-    /// This commit of the index's log folded on, and its copies and its actors' places into what the view keeps.
-    fn fold_on(&mut self, app: &temper_ir::kinds::App, commit: &CommitRecord) -> Result<(), MachineError> {
+    /// This commit of the index's log, whose row is `bytes` long, folded on, and its copies and its actors' places into
+    /// what the view keeps.
+    fn fold_on(&mut self, app: &temper_ir::kinds::App, commit: &CommitRecord, bytes: u64) -> Result<(), MachineError> {
         self.log.fold_commit(app, commit)?;
         let is_a_checkpoint = commit
             .written
@@ -1107,23 +1110,26 @@ impl IndexView {
         }
         if is_a_checkpoint {
             self.checkpoint = Some(commit.position);
-            self.since_checkpoint = 0;
+            self.checkpoint_bytes = bytes;
+            self.since_checkpoint = SinceCheckpoint::default();
         } else {
-            self.since_checkpoint = self.since_checkpoint.saturating_add(entries_written);
+            self.since_checkpoint = SinceCheckpoint {
+                entries: self.since_checkpoint.entries.saturating_add(entries_written),
+                bytes: self.since_checkpoint.bytes.saturating_add(bytes),
+            };
         }
         Ok(())
     }
 
-    /// Whether the next commit is to be a checkpoint: none has been written, or the entries written since the last, copies
-    /// and places alike, are `INDEX_CHECKPOINT_AFTER` times what it would hold, a copy for each record and a place for
-    /// each actor, so a start folds at most about 1 + 10 times what the index holds. A place costs a fold as a copy does,
-    /// so a rule that counted copies alone would let places that no move came with pile up past every checkpoint
-    /// (DST-FINDINGS 249).
+    /// Whether the next commit is to be a checkpoint, by every actor's one rule (`checkpoint_due`): what the index would
+    /// hold is a copy for each record and a place for each actor, so a start folds at most about 1 + 10 times that. A
+    /// place costs a fold as a copy does, so a rule that counted copies alone would let places that no move came with pile
+    /// up past every checkpoint (DST-FINDINGS 249); and the bytes since are counted too, since the copies that move most
+    /// can be the largest (DST-FINDINGS 295).
     fn checkpoint_due(&self) -> bool {
         let copies: usize = self.copies.values().map(BTreeMap::len).sum();
         let holds = u64::try_from(copies.saturating_add(self.stored_at.len())).unwrap_or(u64::MAX);
-        let due_at = holds.saturating_mul(INDEX_CHECKPOINT_AFTER.value().get());
-        self.checkpoint.is_none() || self.since_checkpoint >= due_at
+        checkpoint_due(self.checkpoint, holds, self.checkpoint_bytes, self.since_checkpoint)
     }
 
     /// One copy as the fold holds it, its source taken out of its fields, for the door.
@@ -1374,7 +1380,7 @@ impl MoveMachine {
         let commit = CommitRecord::from_row(&row)?;
         // The view was the log's end before this commit, so this commit folds onto it, and no fold of the log runs.
         if let Some(view) = self.index_view.as_mut() {
-            view.fold_on(&app, &commit)?;
+            view.fold_on(&app, &commit, row_bytes(&row))?;
         }
         Ok(vec![b'w'])
     }
@@ -1677,12 +1683,16 @@ fn copied_out(
     copy_of(record, id, fields)
 }
 
+/// A commit row's length, as the bytes a checkpoint is due by.
+fn row_bytes(row: &[u8]) -> u64 {
+    u64::try_from(row.len()).unwrap_or(u64::MAX)
+}
+
 /// Every commit of this log before this position taken out, one at a time from its first, so no more than one row is read
 /// at once however long the log has grown. With nothing before the position, as at most commits, it costs one ask of
 /// the store for the log's first row, never a scan. What it leaves is the log from this position on: with the index's latest
-/// checkpoint there and the commits after it at most `INDEX_CHECKPOINT_AFTER` times the entries it holds
-/// (`checkpoint_due`), the log holds at most about 1 + 10 times what the index does, a copy for each record and a place
-/// for each actor.
+/// checkpoint there and the commits after it under `INDEX_CHECKPOINT_AFTER` times that checkpoint, in entries and in
+/// bytes (`checkpoint_due`), the log holds at most about 1 + 10 checkpoints and its last commit.
 fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
     let end = log_key(position);
     loop {

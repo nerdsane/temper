@@ -12,7 +12,7 @@ use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{DepthLeft, FORM_DEPTH, POSITION_DIGITS};
+use temper_ir::limits::{ACTOR_DATABASE, Amount, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 
@@ -263,6 +263,37 @@ spec fn reversed(bytes: Seq<u8>) -> Seq<u8> {
 @*/
 
 /*@ } @*/
+
+/// What an actor's log holds since its latest checkpoint, the two measures its next checkpoint is due by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SinceCheckpoint {
+    /// The entries the commits after the checkpoint wrote, each costing a start's fold as one of the checkpoint's does.
+    pub(crate) entries: u64,
+    /// Those commits' rows, in bytes, which is what the runtime's cap on an actor's database counts.
+    pub(crate) bytes: u64,
+}
+
+/// Whether an actor's next commit is to be a checkpoint (S-LOG-10, S-READ-04): none has been written, or the commits
+/// since the latest wrote `INDEX_CHECKPOINT_AFTER` times what a checkpoint holds, counted either way: its entries
+/// (`holds`), which bounds what a start folds, or the latest checkpoint row's bytes (`checkpoint_bytes`), which bounds
+/// the database. Entries alone let the bytes run away when the records that move are the largest: on 27 November an
+/// index's 13.4 MB checkpoint was followed by 240 MB of copies of 120-300 KiB records before 10 times its entries were
+/// written, and its database reached the cap (`ACTOR_DATABASE`). Each commit takes out the log before the latest
+/// checkpoint, so the log holds at most about 1 + 10 checkpoints and its last commit, by both measures.
+///
+/// It is due as well once the latest checkpoint and the commits after it reach half of `ACTOR_DATABASE`, whatever the
+/// checkpoint's size: a checkpoint larger than a 1 + 10th of the cap would otherwise let its log fill the database
+/// before ten times it were written. The half is the room a commit is written into: a commit that is not due one is
+/// appended to less than half the cap, so one as large as the other half still fits, and a commit that is due one
+/// takes every row before it out first, in its own transaction, whose pages it and its checkpoint reuse.
+pub(crate) fn checkpoint_due(latest: Option<u64>, holds: u64, checkpoint_bytes: u64, since: SinceCheckpoint) -> bool {
+    let after = INDEX_CHECKPOINT_AFTER.value().get();
+    let half_the_cap = ACTOR_DATABASE.value().0 / 2;
+    latest.is_none()
+        || since.entries >= holds.saturating_mul(after)
+        || since.bytes >= checkpoint_bytes.saturating_mul(after)
+        || checkpoint_bytes.saturating_add(since.bytes) >= half_the_cap
+}
 
 /// The key of the commit row at this position of the actor's log.
 pub fn log_key(position: u64) -> Vec<u8> {
