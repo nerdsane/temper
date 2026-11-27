@@ -9,16 +9,17 @@
 //! of their own and deploys its first version, held-first.qnt's counter, with no door and no module, and starts
 //! `COUNTERS` counters under it: each node that runs one of their moves takes the app up under that version, as a node
 //! takes up an app it finds in its store as it runs. (A deploy alone takes no node's app up: its commit is of the app's
-//! control actor, which runs no move of a record.) Then the person deploys the second version over the first, the suite's pager with the keeper's door and the calling module pager.rs
-//! (pager.qnt, which admission admitted given the first's files, as pager-over-held.verdict says), and asks `PAGES`
-//! pages under it, each running the module, so some land on the node that took the app up under the first.
+//! control actor, which runs no move of a record.) Then the person deploys the second version over the first, the
+//! suite's pager with the keeper's door and the calling module pager.rs (pager.qnt, which admission admitted given the
+//! first's files, as pager-over-held.verdict says), and asks `PAGES` pages under it, each running the module, so some
+//! land on the node that took the app up under the first.
 //!
 //! It holds the run to: each version deploys and is adopted through its deploy, as the app's status says, before the
 //! person uses it, as the storm's install path waits (`Install::Adopted`); and every page ends `Answered`, the module's
-//! own answer, never `Failed`, which is where a module call that found no module loaded (`CouldNotCall`) ends. Each request is asked under its one
-//! key, a lease apart while no try was told an end, `ASKS` times under the faults and `ASKS` more once quiet; the
-//! pages are read a lease apart until none is `Asked`, `READS` rounds under the faults and `READS` more once quiet,
-//! since a module's answer under the faults may wait for liveness (t-v2-dst-liveness).
+//! own answer, never `Failed`, which is where a module call that found no module loaded (`CouldNotCall`) ends. Each
+//! request is asked under its one key, a lease apart while no try was told an end, `ASKS` times under the faults and
+//! `ASKS` more once quiet; the pages are read a lease apart until none is `Asked`, `READS` rounds under the faults and
+//! `READS` more once quiet, since a module's answer under the faults may wait for liveness (t-v2-dst-liveness).
 //!
 //! check = "an_evolved_apps_module_answers_on_a_running_node"
 //! covers = ["S-EVOLVE-10"]
@@ -188,7 +189,11 @@ fn deployed(
 ) -> Result<u64, Failure> {
     let answer = to_an_end(run, person, ("POST", bundles, key), written)?;
     let its = |answer: &&ApiAnswer| front::done(answer) && front::said(answer, "bundle").as_deref() == Some(hash);
-    match answer.as_ref().filter(its).map(|answer| front::number(answer, "position")) {
+    match answer
+        .as_ref()
+        .filter(its)
+        .map(|answer| front::number(answer, "position"))
+    {
         Some(Some(position)) => Ok(position),
         Some(None) => Err(failed(run, format!("the version {key}'s deploy names no position"))),
         None => Err(failed(
@@ -201,14 +206,20 @@ fn deployed(
 /// The app's status, read by the platform a lease apart, says it is adopted through this deploy's position
 /// (`adopted_through`, S-CLUSTER-07), as the storm's install path waits for a deploy to be served before its people use
 /// it (`Install::Adopted`): a deploy answers as its control log holds it, whether or not a node has adopted it
-/// (S-WORK-04). Read `READS` times under the faults and `READS` more once quiet.
+/// (S-WORK-04). The first read is of the status as it is; each after it waits on the status's change from the version
+/// last read (`?after=`, S-WORK-04), and a node a status wait is held on adopts for it (decision 221), as a node
+/// holding only the counters, which nothing asks after they start, adopts the second version no other way. Read `READS`
+/// times under the faults and `READS` more once quiet.
 fn adopted(run: &mut Run, platform: &Signer, (id, key): (&str, &str), position: u64) -> Result<(), Failure> {
-    let status = format!("/status/{id}");
-    let mut last = None;
+    let (mut last, mut version): (Option<ApiAnswer>, Option<String>) = (None, None);
     for round in 0..2 * READS {
         if round == READS {
             run.sim.quiet(&mut run.judge)?;
         }
+        let status = match &version {
+            Some(version) => format!("/status/{id}?after={version}"),
+            None => format!("/status/{id}"),
+        };
         let answer = once(run, platform, ("GET", &status, ""), "", round)?;
         if answer
             .as_ref()
@@ -218,13 +229,16 @@ fn adopted(run: &mut Run, platform: &Signer, (id, key): (&str, &str), position: 
         {
             return Ok(());
         }
+        if let Some(read) = answer.as_ref().filter(|answer| front::done(answer)) {
+            version = front::said(read, "version").or(version);
+        }
         last = answer.or(last);
     }
     Err(failed(
         run,
         format!(
-            "no node adopted the version {key} through its deploy's position {position}, read {READS} times under the \
-             faults and {READS} once quiet: {}",
+            "the app's status never said the version {key} adopted through its deploy's position {position}, read \
+             {READS} times under the faults and {READS} once quiet: {}",
             told(last.as_ref())
         ),
     ))
