@@ -12,7 +12,8 @@
 # checked in under models/kernel/quint/tla, with the two modules they extend, Apalache and Variants, from that Apalache's jar, and
 # compiled.txt there names the sha256 of each Quint file and each module: a Quint file changed with no compile after it fails here.
 # Where the pinned Quint and that Apalache are both on the machine, each model is compiled again here, with no network but a
-# loopback of its own, and must come out as what is checked in. Where they aren't, this says so and goes on with the hashes.
+# loopback of its own, and must come out as what is checked in. Where they aren't, every row still runs and the hashes are
+# checked, and then this exits 2: the compile didn't run, so it tested nothing, and a part that tested nothing can't pass.
 # `checks/85-quint-models-on-tlc --compile` writes the modules and compiled.txt from the text, where the compiler runs.
 #
 # Beside them, models/kernel/quint-held holds the same two models with what the second plant round found they don't read (its
@@ -418,9 +419,12 @@ def main():
         f" {used.ru_utime + used.ru_stime:.0f} s of CPU, {tlc_cpu:.0f} s of it TLC's, largest process {used.ru_maxrss // 1024} MB")
     # The held models, by their own runner, which compiles them again where a compiler is, but for the larger sizes.
     held = subprocess.run([sys.executable, "-I", str(HELD_DIR / "check.py"), "--rows", str(HELD[results].resolve())],
-                          env=dict(os.environ, QUINT_HELD_COMPILE="0" if results == LARGER else "1"))
+                          env=dict(os.environ, QUINT_HELD_COMPILE="0" if results == LARGER or not tool else "1"))
     if held.returncode != 0:
         stop(held.returncode if held.returncode in (1, 2) else 2, f"{HELD_DIR}'s rows in {HELD[results]} are not as it says")
+    if results == RESULTS and not tool:
+        stop(2, f"every row ran as {results} and {HELD[results]} say, but nothing was compiled here, since {why}: "
+                "the compile tested nothing, so this does not pass")
     if kept is not None:
         kept.touch()
 

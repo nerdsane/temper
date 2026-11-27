@@ -8,7 +8,9 @@
 # TLC reads the compiled TLA+ modules under tla/, not the Quint text: Quint 0.33's `quint compile --target tlaplus` runs Apalache
 # 0.62.1, which few machines have. tla/compiled.txt names the sha256 of each Quint file here and each module, so a Quint file
 # changed with no compile after it fails. Where the pinned Quint and that Apalache are both on the machine, each model is compiled
-# again, offline in a network namespace with a loopback of its own, and must come out as what is checked in. `--compile` writes
+# again, offline in a network namespace with a loopback of its own, and must come out as what is checked in; where they aren't,
+# every row runs and then this exits 2, as the compile tested nothing (QUINT_HELD_COMPILE=0, and --larger, leave the compile
+# to the run that does it: 85's run of results.txt, which exits 2 itself with no compiler). `--compile` writes
 # the modules and compiled.txt from the text, where the compiler runs.
 #
 # None of the checks runs this yet (README.md, "In the checks"): it keeps no pass, and runs every row each time.
@@ -358,6 +360,8 @@ def main():
         stop(2, "a count moved with every result in place, or a run said nothing:\n" + "\n".join(counts + unsettled))
     if differ:
         stop(2, f"what is checked in isn't the compile of the text: {', '.join(differ)} differ from what Quint and Apalache make here")
+    if not tool and results != LARGER and os.environ.get("QUINT_HELD_COMPILE") != "0":
+        stop(2, f"every row ran as {results} says, but nothing was compiled here, since {why}: the compile tested nothing")
     compiled = (f"each module compiled again here, offline, and the same as what is checked in" if tool
                 else f"no compile here, since {why}: the text's hashes are what {COMPILED} names")
     say(f"{len(rows)} runs as {results} says; {compiled}; {time.monotonic() - started:.0f} s of wall clock,"
