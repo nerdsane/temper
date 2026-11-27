@@ -1305,6 +1305,8 @@ impl DoorIo for ServeIo {
 /// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
 /// is a verdict, not a bundle's bytes for the install checks (decision 190).
 mod startup {
+    use std::collections::BTreeMap;
+
     use temper_api::Api;
     use temper_host::grants::NodeGrants;
     use temper_io::{read_text, say};
@@ -1431,7 +1433,7 @@ mod startup {
                         bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
                     }
                 }
-                let beside = Self::artefact_files(app, &verdict);
+                let beside = artefact_files(app, &verdict);
                 api.hold(&app.bundle, decoded, Some(verdict), beside);
                 say(&format!(
                     "serve: {} serves {}, as a verdict holds it",
