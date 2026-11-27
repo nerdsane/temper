@@ -28,22 +28,25 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
 base="${CARGO_TARGET_DIR:-$PWD/target}"
 head=$(git rev-parse HEAD) || exit 2
 mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" && flock 5 || exit 2
-# When they run (Rita, 26 Nov 11:20 PM ET: a canary loop runs when what it reads changes, and nightly; t-v2-gate-speed).
-# A runtime canary reads its patch, each file a patch here patches, the code that refuses it (the header above: the
-# fronts in scenarios/suite/front.rs, the simulator in crates/temper-sim, temperd_dst's clock and entropy guard and the
-# patched getrandom under vendor/temperd), what runs it (checks/dst-guards/ and its runner,
-# checks/60-no-phase-without-faults) and the build settings. Storm seed 0 on the clean tree, which this also runs, is
-# run at every gate by dst's seed 0 of a_storm_holds_every_invariant. The last run here that caught every canary keeps its
-# commit and time in runtime-canary.passed. A run within 24 hours of it, at a commit whose diff from that one touches
-# none of those, says so and builds nothing: the answer is that run's. Any other run, so at least one a day, runs them
-# all. Removing the file runs them at once. A kept pass of 60 (decision 116) is kept as before, with no 24 hours.
-passed="$common/temper-v2/runtime-canary.passed" now=$(date +%s)
+# When they run (Rita, 26 Nov 11:20 PM ET: a canary loop runs when what it reads changes, and nightly; focus, 27 Nov:
+# held only against a shared record, and said on a line of its own). A runtime canary reads its patch, each file a patch
+# here patches, the code that refuses it (the header above: the fronts in scenarios/suite/front.rs, the simulator in
+# crates/temper-sim, temperd_dst's clock and entropy guard and the patched getrandom under vendor/temperd), what runs it
+# (checks/dst-guards/ and its runner, checks/60-no-phase-without-faults) and the build settings. Storm seed 0 on the
+# clean tree, which this also runs, is run at every gate by dst's seed 0 of a_storm_holds_every_invariant.
+# runtime-canary.record beside the lock names the last main commit whose full run caught every canary; deploy/gate.sh
+# writes it from the releases bucket (canaries/runtime-last-full-catch) for its own run and removes it after. With it,
+# and a diff from that commit touching none of what the canaries read, they are held: nothing builds, and the line
+# saying so goes to runtime-canary.said, which the gate puts in its verdict. Any other run, every run with no record
+# (pushes, plants, the background checks, the nightly), runs them all; one that catches all names its commit in
+# runtime-canary.caught, which the gate takes to the bucket as the new record.
+record="$common/temper-v2/runtime-canary.record" said_file="$common/temper-v2/runtime-canary.said"
 reads=(guard-canaries/runtime checks/dst-guards checks/60-no-phase-without-faults Cargo.toml rust-toolchain.toml .cargo
   scenarios/suite/front.rs crates/temper-sim vendor/temperd/crates/dst vendor/temperd/getrandom)
 reads+=($(sed -n 's#^+++ b/##p' guard-canaries/runtime/*.patch 2>/dev/null | sort -u))
-if read -r was when <"$passed" 2>/dev/null && [[ $when =~ ^[0-9]+$ ]] && [ "$((now - when))" -lt 86400 ] && git cat-file -e "$was^{commit}" 2>/dev/null &&
+if read -r was <"$record" 2>/dev/null && [[ $was =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$was^{commit}" 2>/dev/null &&
   changed=$(git diff --name-only "$was" "$head" -- "${reads[@]}") && [ -z "$changed" ]; then
-  echo "runtime canaries: held: all caught at ${was:0:12} $(((now - when) / 60)) min ago, and nothing they read has changed since"
+  echo "canaries held: last full catch $was, diff touches none of ${reads[*]}" | tee "$said_file"
   exit 0
 fi
 seed0() { # seed0 <tree> <target>: storm seed 0's exit, its failure line in `said` and its stderr in `err`
@@ -90,5 +93,10 @@ for patch in guard-canaries/runtime/*.patch; do
     missed=1
   fi
 done
-if [ "$missed" = 0 ]; then echo "$head $now" >"$passed.new" && mv "$passed.new" "$passed"; else rm -f "$passed"; fi
+if [ "$missed" = 0 ]; then
+  echo "$head" >"$common/temper-v2/runtime-canary.caught"
+  echo "canaries run: all caught at $head" >"$said_file"
+else
+  echo "canaries run: MISSED at $head" >"$said_file"
+fi
 exit $missed
