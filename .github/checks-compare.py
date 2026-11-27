@@ -155,7 +155,7 @@ def answers(path):
 def compare(directory, n):
     new_reds, still_red, unanswered, slow, passed = [], [], [], [], 0
     base = {}  # a check's share can differ between the trees, so the base's answers are taken from every share
-    # Why the gate gave a check no run (deploy/gate.sh writes it: no docker for its user), as {name: why}.
+    # Why the gate gave a check no run (deploy/gate.sh writes it: docker unreachable for the gate user), as {name: why}.
     here = {}
     try:
         for line in open(os.path.join(directory, "unanswered-here.txt"), encoding="utf-8"):
