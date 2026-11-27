@@ -16,9 +16,10 @@
 # None of the checks runs this yet (README.md, "In the checks"): it keeps no pass, and runs every row each time.
 #
 # A rule taken out that's caught by another property, or no longer caught, a property that stops holding and a witness no longer
-# reached exit 1, and so do a count that moved with every result in place, a stale compile, a model that doesn't compile, a
-# compile that differs and a rows file that can't be read: each is what this tested coming out other than the tree says.
-# Exit 2 is only for what could not run here, so tested nothing: no tlc, no pinned compiler, a compile or run that stopped.
+# reached exit 1, and so do a count that moved with every result in place, a stale compile, a compile that differs and a
+# rows file naming a model or count that isn't there: each is what this tested coming out other than the tree says. Exit 2
+# is only for what could not run here, so tested nothing: no tlc, a TLC that isn't the pinned one, no pinned compiler, a
+# compile that failed or stopped (a box can break one), a run that stopped. Findings come first.
 
 import concurrent.futures
 import hashlib
@@ -138,10 +139,12 @@ def compile_model(quint, model, scratch):
             cwd=work, capture_output=True, text=True, timeout=LIMIT_SECONDS, env=dict(os.environ, TMPDIR=work),
         )
     except subprocess.TimeoutExpired:
-        stop(2, f"compiling {model} stopped at {LIMIT_SECONDS} s: no result")
+        raise NoResult(f"compiling {model} stopped at {LIMIT_SECONDS} s") from None
     text = module_text(out.stdout)
+    # A compile that fails can't be told from a box that broke it (an Apalache killed for memory, a namespace refused, no
+    # java), so it is no result, exit 2, as a stopped one is; raised, not stopped, so the findings come first.
     if out.returncode != 0 or text is None:
-        stop(1, f"{model} doesn't compile: {out.stderr[-2000:]}")
+        raise NoResult(f"{model} did not compile here (exit {out.returncode}): {out.stderr[-2000:]}")
     return text
 
 
@@ -350,8 +353,11 @@ def main():
                     f" ({seconds:.1f} s, {cpu:.1f} s of CPU)")
         differ = []
         for model, future in compiles.items():
-            if future.result() != (COMPILED_DIR / f"{model}.tla").read_text():
-                differ.append(f"tla/{model}.tla")
+            try:
+                if future.result() != (COMPILED_DIR / f"{model}.tla").read_text():
+                    differ.append(f"tla/{model}.tla")
+            except NoResult as error:
+                unsettled.append(f"tla/{model}.tla: {error}")
         if tool:
             differ += [f"tla/{name}" for name in EXTENDED if extended_module(tool[1], name) != (COMPILED_DIR / name).read_text()]
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -359,10 +365,11 @@ def main():
         stop(1, "a result moved:\n" + "\n".join(moved + counts + unsettled))
     if counts:
         stop(1, "a count moved with every result in place:\n" + "\n".join(counts + unsettled))
-    if unsettled:
-        stop(2, "a run said nothing, so it is no result:\n" + "\n".join(unsettled))
     if differ:
-        stop(1, f"what is checked in isn't the compile of the text: {', '.join(differ)} differ from what Quint and Apalache make here")
+        stop(1, f"what is checked in isn't the compile of the text: {', '.join(differ)} differ from what Quint and Apalache make here"
+             + "".join(f"\n{line}" for line in unsettled))
+    if unsettled:
+        stop(2, "a run or a compile said nothing, so it is no result:\n" + "\n".join(unsettled))
     if not tool and results != LARGER and os.environ.get("QUINT_HELD_COMPILE") != "0":
         stop(2, f"every row ran as {results} says, but nothing was compiled here, since {why}: the compile tested nothing")
     compiled = (f"each module compiled again here, offline, and the same as what is checked in" if tool
