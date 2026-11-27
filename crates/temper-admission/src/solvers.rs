@@ -197,7 +197,7 @@ pub fn second_opinion_counted(
     let args = ["-in".to_string(), "-smt2".to_string()];
     let limit = format!("(set-option :rlimit {})\n", most.0);
     let input = limit + &solver_input(question, "(get-info :rlimit)\n");
-    let mut span = telemetry::begin("admission.z3");
+    let span = telemetry::begin("admission.z3");
     let finished = run_with_input(&tools.z3, &args, &input)?;
     drop(span);
     let mut lines = finished.output.trim().lines();
