@@ -72,8 +72,9 @@ const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
 const PAGE: &str = "Page";
 /// What the pager's destination is stated to answer its module's two calls, in order, and the status the second gives,
-/// which is the module's answer.
-const PAGE_REPLIES: &str = r#"{"keeper":[{"answered":{"status":200,"headers":[],"body":"b2s="}},{"answered":{"status":207,"headers":[],"body":""}}]}"#;
+/// which is the module's answer. The first is the form a live app's file writes (Axia's pass 2, as it stands): no
+/// headers, and the body as the text it is.
+const PAGE_REPLIES: &str = r#"{"keeper":[{"answered":{"status":200,"body":"{\"answers\":{\"q0\":{\"choice\":\"Rally\",\"probabilities\":{\"Rally\":0.90,\"Flat\":0.10}}}}"}},{"answered":{"status":207,"headers":[],"body":""}}]}"#;
 const PAGE_ANSWER: &str = "207";
 /// Who a move is simulated as when its caller names a person other than itself.
 const AS_ANOTHER: &str = r#""as":{"person":"someone-else"}"#;
