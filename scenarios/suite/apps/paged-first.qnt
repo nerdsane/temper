@@ -1,6 +1,6 @@
 // The first version of a person's own pager in scenarios/lists/evolved_module.rs: the page of pager.qnt with no door and no
 // module, whose one move only records the ask, and whose people may also propose and deploy a version of it and read its
-// proposals, so a second can go live at all. Its second version is pager.qnt itself, over this one (evolved-pager), which
+// proposals, so a second can go live at all. Its second version is evolved-pager.qnt, pager.qnt's page over this one, which
 // adds the keeper's door and the calling module pager.rs, so a node that took this one up must load that one's module.
 module page_record {
   import temper.* from "./temper"
