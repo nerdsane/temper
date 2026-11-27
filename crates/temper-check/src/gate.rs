@@ -934,10 +934,9 @@ pub fn judge_with_modules(
                 && judged.refused_at.is_none()
             {
                 judged.bounds.retain(|bound| bound != FIRST_VERSION_COMPARED);
-                judged.bounds.push(format!(
-                    "{COMPARED_WITH}{}: {UNREAD_PARENT}",
-                    hex_of(hash)
-                ));
+                judged
+                    .bounds
+                    .push(format!("{COMPARED_WITH}{}: {UNREAD_PARENT}", hex_of(hash)));
                 judged.compared_with = Some(hex_of(hash));
             }
             Judged {
