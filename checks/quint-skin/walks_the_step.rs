@@ -265,6 +265,15 @@ fn value_of(json: &Json, ty: &Type, wires: &Wires) -> Result<Value, String> {
                 size: temper_ir::limits::Bytes(u64::try_from(size).map_err(|_| wrong())?),
             })
         }
+        // Quint holds bytes as `BytesOf(List[int])`, one int per byte.
+        Type::Bytes => Value::Bytes(
+            json.get("value")
+                .items()
+                .iter()
+                .map(|one| one.int().and_then(|byte| u8::try_from(byte).ok()))
+                .collect::<Option<_>>()
+                .ok_or_else(wrong)?,
+        ),
         Type::Record(fields) => {
             let mut held = BTreeMap::new();
             for (field, ty) in fields {

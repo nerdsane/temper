@@ -48,7 +48,7 @@ as a child process. The caller sends moves; the node reads everything else itsel
              "as": {"client_id": "broom", "agent_kind": "helper"}}],
   "run_for_ms": 30000,
   "bundle": "<hash>",
-  "replies": {"<destination>": [{"answered": {"status": 200, "body": "..."}}]}
+  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<base64>"}}]}
 }
 ```
 
@@ -277,7 +277,7 @@ Caller: any signed-in caller of the app's tenant (person, or agent for a person)
   "seeds": [1, 2, 3],
   "seed_start": 1, "count": 100,
   "bundle": "<hex hash>",
-  "replies": {"<destination>": [{"answered": {"status": 200, "body": "..."}}, {"failed": {"status": 503}}, "refused"]}
+  "replies": {"<destination>": [{"answered": {"status": 200, "headers": [["<name>", "<value>"]], "body": "<base64>"}}, {"failed": {"status": 503}}, "refused"]}
 }
 ```
 

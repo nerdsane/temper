@@ -533,6 +533,8 @@ pub enum Type {
     User,
     /// Who a move runs as. Only the kernel builds one (`crate::kinds::principal`).
     Principal,
+    /// Bytes as they are, which need not be text: what an HTTP body or a key holds as it crosses into a module.
+    Bytes,
 }
 
 /*~ } ~*/
@@ -558,6 +560,7 @@ pub enum Value {
     ForeignId { alias: Name, id: OpaqueId },
     User(OpaqueId),
     Principal(Principal),
+    Bytes(Vec<u8>),
 }
 
 /*~ } ~*/
@@ -1353,6 +1356,7 @@ impl Type {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::Id(_)
             | Type::ForeignId(_)
             | Type::User
@@ -1392,6 +1396,7 @@ impl Type {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::Record(_)
             | Type::List(_)
             | Type::Set(_)
@@ -1438,6 +1443,7 @@ impl Value {
             | Value::Time(_)
             | Value::Milliseconds(_)
             | Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Id { .. }
             | Value::ForeignId { .. }
             | Value::User(_)
@@ -1506,6 +1512,7 @@ pub open spec fn has_type(value: Value, expected: Type, levels: nat) -> bool
             Type::Time => value is Time,
             Type::Milliseconds => value matches Value::Milliseconds(count) && !count.below_zero(),
             Type::Blob => value is Blob,
+            Type::Bytes => value is Bytes,
             Type::Id(record) => value matches Value::Id { record: named, .. } && named@ == record@,
             Type::ForeignId(alias) => value matches Value::ForeignId { alias: named, .. } && named@ == alias@,
             Type::User => value is User,
@@ -1703,6 +1710,7 @@ impl Value {
                 }
             }
             Type::Blob => Ok(matches!(self, Value::Blob(_))),
+            Type::Bytes => Ok(matches!(self, Value::Bytes(_))),
             Type::Id(record) => {
                 if let Value::Id { record: named, .. } = self {
                     Ok(named.same(record))

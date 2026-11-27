@@ -24,7 +24,13 @@ run reached that the request did not carry, or `{"status": ..., "body": ...}`, w
 
 `temper-sim-app run <request.json>` and `replay <request.json> <journal.jsonl>` run on the same world, every actor
 starting with no records under the request's grants: a module's door call to a destination the request names an oracle
-is made by the program itself and journaled, and `replay` answers it from the journal and calls nothing
-(`checks/44-app-sim-replay`). `checks/44-app-sim` holds `run` to a real node.
+is made at the oracle's `url` (by default where the app declares the destination), at most `budget` times, heard as a
+node's door tells a module, and journaled, and `replay` answers it from the journal and calls nothing
+(`checks/44-app-sim-replay`). To a destination that names no signing module the program sends the call itself, as the
+module made it. To one that names a signing module the call goes as a node's does: signed at send time by the app's own
+signer, at the virtual clock's time, through the node's egress door over the bundle's own destinations, whose checks and
+reply scrub are the node's: it goes only to the declared endpoint and reaches no private address, so an oracle whose
+`url` is elsewhere is refused it, with nothing sent. The program reads no vault and holds no key, so a signed destination
+that lists a key is refused `no_key`, with nothing sent. `checks/44-app-sim` holds `run` to a real node.
 
 The request files here (`*.request.json`) are moves `tools/first-run/app-sim.sh` makes on a real node.

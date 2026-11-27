@@ -279,6 +279,21 @@ pub enum AttemptHeard {
     Refused(Vec<(String, Value)>),
 }
 
+impl AttemptHeard {
+    /// How the far side's answer reads: a 2xx is its body undecoded, a 429 or a 503 means nothing was performed, another
+    /// 5xx is not known, and any other is a typed failure.
+    pub fn of_status(status: u16, body: Vec<u8>) -> Self {
+        match status {
+            429 | 503 => Self::Transient,
+            _ => match status / 100 {
+                2 => Self::Answered(body),
+                5 => Self::Unknown,
+                _ => Self::Failed,
+            },
+        }
+    }
+}
+
 /// All a node-local task can ask of an actor about its effects. Each may arrive more than once, and each answers
 /// from the log it folds, so a repeat finds its step already taken and changes nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -997,10 +1012,10 @@ impl EffectsSoFar {
 
 /// The destination this name is, among those the bundle declares.
 pub(crate) fn destination_named<'a>(app: &'a App, name: &Name) -> Option<&'a Destination> {
-    app.doors.iter().find_map(|door| match door {
-        Door::Destination(destination) if destination.name == *name => Some(destination),
-        Door::Destination(_) | Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
-    })
+    app.doors
+        .iter()
+        .filter_map(Door::destination)
+        .find(|destination| destination.name == *name)
 }
 
 /// The text of a follow-on's stored key, as a commit keeps it for an effect and every attempt sends it.

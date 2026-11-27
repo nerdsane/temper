@@ -285,6 +285,26 @@ const DOOR_SIGNING: [&str; 8] = [
     "signs",
 ];
 const DOOR_SIGNS_WITH: [&str; 3] = ["auth", "key", "keys"];
+/// The items that carry the door's sealed signing module, by file and name (Rita, decision 224; S-AUTH-09's reading). A
+/// destination may name a signing module, an app's admitted artefact that runs sealed, and the door signs what it sends
+/// by handing that module the request, the destination's keys and the random bytes the host drew for it, and sending what
+/// it answers. That is the one door out signing what it sends, through code the app brought, so the kernel issues no
+/// credential of its own. Only these names in these files may say so: a signer anywhere else, or any other name here,
+/// still breaks the rule.
+const DOOR_SIGNER_ITEMS: [(&str, &str); 12] = [
+    ("crates/temper-egress/src/secret/door.rs", "signed"),
+    ("crates/temper-host/src/node_task.rs", "Signer"),
+    ("crates/temper-host/src/node_task.rs", "signer"),
+    ("crates/temper-host/src/node_task.rs", "signing"),
+    ("crates/temper-host/src/outside.rs", "Signer"),
+    ("crates/temper-host/src/outside.rs", "signer"),
+    ("crates/temper-host/src/outside.rs", "signing"),
+    ("crates/temper-wasm/src/lib.rs", "Signer"),
+    ("crates/temper-wasm/src/lib.rs", "sign"),
+    ("crates/temper-wasm/src/lib.rs", "signer"),
+    ("tools/temper-sim-app/src/bin/temper-sim-app.rs", "modules.signer"),
+    ("tools/temper-sim-app/src/bin/temper-sim-app.rs", "signer"),
+];
 const WHO_SIGNS_IN: [&str; 10] = [
     "guest", "guests", "people", "person", "subject", "subjects", "user", "users", "visitor", "visitors",
 ];
@@ -450,6 +470,9 @@ fn broken_rules() -> Result<(Vec<String>, usize)> {
     broken.extend(walks.real_calls_that_issue(&graph));
     for (at, file) in code_files.iter().enumerate() {
         for (name, why) in names_that_issue(file, at, &walks) {
+            if DOOR_SIGNER_ITEMS.contains(&(file.shown.as_str(), name.as_str())) {
+                continue;
+            }
             broken.push(format!("{}: {name} {why}", file.shown));
         }
     }

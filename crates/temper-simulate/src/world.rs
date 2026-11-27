@@ -67,10 +67,18 @@ pub enum Actors<'a> {
     Fresh,
 }
 
+/// Where a calling module's door call is made: the app's modules, whose signer signs a call to a destination that names
+/// one, the virtual clock's time, and the run's own key, as its stored key names it on a node.
+pub struct CallAt<'a> {
+    pub modules: &'a AppModules,
+    pub now_ms: u64,
+    pub run: &'a str,
+}
+
 /// What a door call hears, since nothing leaves a run: a calling module's, at its place in the module's run, and an
 /// outside call's.
 pub trait DoorReplies {
-    fn module_call(&mut self, place: u32, request: &DoorRequest) -> DoorReply;
+    fn module_call(&mut self, place: u32, request: &DoorRequest, at: &CallAt<'_>) -> DoorReply;
     fn outside_call(&mut self, destination: &Name) -> DoorReply;
 }
 
@@ -87,7 +95,7 @@ impl Stated {
 }
 
 impl DoorReplies for Stated {
-    fn module_call(&mut self, _place: u32, request: &DoorRequest) -> DoorReply {
+    fn module_call(&mut self, _place: u32, request: &DoorRequest, _at: &CallAt<'_>) -> DoorReply {
         self.next(&request.destination)
     }
 
@@ -584,13 +592,15 @@ impl<'a, R: DoorReplies> World<'a, R> {
                         DoorReply::Answered { .. }
                         | DoorReply::Failed { .. }
                         | DoorReply::Unknown
-                        | DoorReply::TooLarge { .. } => {
+                        | DoorReply::TooLarge { .. }
+                        | DoorReply::KeyWithoutMiddleware => {
                             self.left_over(vec![("outside_call", said(destination.as_str()))], here);
                         }
                     }
                 }
                 Planned::ModuleCall { module, input, paths } => {
-                    let ended = self.run_module(module, input);
+                    let run = format!("{}/{}", record_name(&own, &request.record), module.as_str());
+                    let ended = self.run_module(&run, module, input);
                     self.events.push(Event::ModuleCall {
                         module: module.clone(),
                         record: (own.clone(), request.record.clone()),
@@ -647,8 +657,9 @@ impl<'a, R: DoorReplies> World<'a, R> {
 
     /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]). As a
     /// node's door asks its actor, the run asks this world: each door call goes over a channel with one of its own for the
-    /// reply, and the world answers it between polls of the run, from its replies. None is a run told not to go on.
-    fn run_module(&mut self, module: &Name, input: &Value) -> Option<ModuleEnded> {
+    /// reply, and the world answers it between polls of the run, from its replies. None is a run told not to go on. `run`
+    /// names the run, as its stored key does on a node.
+    fn run_module(&mut self, run: &str, module: &Name, input: &Value) -> Option<ModuleEnded> {
         let modules = self.shared.modules?;
         let (asking, asks) = mpsc::channel::<(u32, DoorRequest, mpsc::Sender<DoorReply>)>();
         let door: ModuleDoor = Box::new(move |place, request, _ran| {
@@ -667,7 +678,12 @@ impl<'a, R: DoorReplies> World<'a, R> {
                 break ran;
             }
             while let Ok((place, request, replying)) = asks.try_recv() {
-                let reply = self.replies.module_call(place, &request);
+                let at = CallAt {
+                    modules,
+                    now_ms: self.now_ms,
+                    run,
+                };
+                let reply = self.replies.module_call(place, &request, &at);
                 self.events.push(Event::Door {
                     place,
                     destination: request.destination.clone(),

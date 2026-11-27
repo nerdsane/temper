@@ -19,3 +19,5 @@ temper-io = { path = "../temper-io" }
 temper-ir = { path = "../temper-ir" }
 temper-step = { path = "../temper-step" }
 temper-kernel = { path = "../temper-kernel" }
+# A destination's signing module, which the crossing alone hands keys to (S-DOOR-10).
+temper-wasm = { path = "../temper-wasm" }

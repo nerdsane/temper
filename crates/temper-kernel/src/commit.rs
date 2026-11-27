@@ -3223,6 +3223,17 @@ impl MoveMachine {
             self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
             return Ok(DoorGoAhead::Reply(DoorReply::Refused));
         }
+        // A module admitted under IR 18 or before that asks for a key names no place for it, and no bundle says one now
+        // (S-DOOR-10), so nothing is sent, and the journal says why.
+        if !request.old_form_keys.is_empty() {
+            let refused = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::KeyWithoutMiddleware,
+            };
+            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::KeyWithoutMiddleware));
+        }
         let go = DoorGoAhead::Send {
             key: door_call_key(&run.asked.key, place)?,
             deadline: deadline_of(declared),

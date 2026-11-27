@@ -9,7 +9,7 @@ use temper_ir::kinds::action::{
 };
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
     StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, MatchArm as IrArm, UnaryOp};
@@ -27,7 +27,7 @@ use temper_ir::kinds::{App, BundleLimit, Sentence};
 use temper_ir::limits::{Below, Bytes, Count, DepthLeft, Milliseconds, RECURSION};
 use temper_ir::schema::{InputKey, InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
-use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Value};
 use temper_quint_parser::{
     BinaryOperator, Expr, ExprKind, OperatorDefinition, QualifiedName, Qualifier, RecordField, Span, Type, TypeKind,
 };
@@ -314,6 +314,23 @@ impl<'p, 'a> Reading<'p, 'a> {
             .collect()
     }
 
+    /// A door's plain parameters: a list of `{ name, value }`, each name once.
+    fn literal_params(&self, module: usize, payload: &'a Expr<'a>) -> Result<SortedMap<Name, Text>, Refusal> {
+        let listed = self.literal_field(module, payload, "params")?;
+        let Some(items) = list_items(listed) else {
+            return self.not_literal(module, listed.span, "params");
+        };
+        let mut params = SortedMap::default();
+        for item in items {
+            let name = self.literal_name(module, item, "name")?;
+            let value: Text = self.literal_text(module, item, "value")?.to_string().into();
+            if params.insert(name, value).is_some() {
+                return self.not_literal(module, item.span, "params");
+            }
+        }
+        Ok(params)
+    }
+
     fn index_records(&mut self) -> Result<(), Refusal> {
         for (index, module) in self.program().modules.iter().enumerate() {
             if !is_authored(module) {
@@ -594,6 +611,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 "Time" => return Ok(IrType::Time),
                 "Millis" => return Ok(IrType::Milliseconds),
                 "Blob" => return Ok(IrType::Blob),
+                "Bytes" => return Ok(IrType::Bytes),
                 "User" => return Ok(IrType::User),
                 "Principal" => return Ok(IrType::Principal),
                 "Id" | "ForeignId" => return self.refuse(at, span, Reason::BareId),
@@ -2826,6 +2844,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                     verifier: Verifier {
                         kind: self.read_verifier_kind(index, payload)?,
                         key: self.literal_name(index, payload, "key")?,
+                        header: (self.literal_text(index, payload, "header")?.to_string()).into(),
                     },
                     event_id: self
                         .literal_option(index, payload, "event_id")?
@@ -2835,7 +2854,6 @@ impl<'p, 'a> Reading<'p, 'a> {
                 }),
                 "KeyDoor" => Door::KeyHandle(KeyHandle {
                     name: self.literal_name(index, payload, "name")?,
-                    place: self.read_key_place(index, payload)?,
                 }),
                 "DestinationDoor" => Door::Destination(self.read_destination(index, payload)?),
                 _ => return self.not_literal(index, item.span, form),
@@ -2966,47 +2984,13 @@ impl<'p, 'a> Reading<'p, 'a> {
                 expires_after,
             };
             let of = self.literal_name(index, item, "of")?;
-            let is_destination = doors
-                .iter()
-                .any(|door| matches!(door, Door::Destination(destination) if destination.name == of));
+            let is_destination = doors.iter().filter_map(Door::destination).any(|door| door.name == of);
             if !is_destination && !contracts.iter().any(|contract| contract.name == of) {
                 return self.refuse_named(index, item.span, Reason::MissingDeclaration, of.as_str());
             }
             made.push(Door::Mark(DoorMark::ShortLivedReply { of, mark }));
         }
         Ok(made)
-    }
-
-    fn read_key_place(&self, index: usize, payload: &'a Expr<'a>) -> Result<KeyPlace, Refusal> {
-        let place = self.literal_field(index, payload, "place")?;
-        match constructor_of(place) {
-            Some(("InHeader", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::Header(text.to_string().into())),
-                None => self.not_literal(index, inner.span, "place"),
-            },
-            Some(("InQuery", Some(inner))) => match text_of(inner) {
-                Some(text) => Ok(KeyPlace::QueryParameter(text.to_string().into())),
-                None => self.not_literal(index, inner.span, "place"),
-            },
-            Some(("HeaderOf", Some(inner))) => Ok(KeyPlace::HeaderOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                header: self.literal_text(index, inner, "header")?.to_string().into(),
-                prefix: self.literal_text(index, inner, "prefix")?.to_string().into(),
-            }),
-            Some(("BasicPasswordOf", Some(inner))) => Ok(KeyPlace::BasicPasswordOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                user: self.literal_text(index, inner, "user")?.to_string().into(),
-            }),
-            Some(("JsonFieldOf", Some(inner))) => Ok(KeyPlace::JsonFieldOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                field: self.literal_text(index, inner, "field")?.to_string().into(),
-            }),
-            Some(("FormFieldOf", Some(inner))) => Ok(KeyPlace::FormFieldOf {
-                destination: self.literal_name(index, inner, "destination")?,
-                field: self.literal_text(index, inner, "field")?.to_string().into(),
-            }),
-            _ => self.not_literal(index, place.span, "place"),
-        }
     }
 
     fn read_destination(&self, index: usize, payload: &'a Expr<'a>) -> Result<Destination, Refusal> {
@@ -3032,6 +3016,15 @@ impl<'p, 'a> Reading<'p, 'a> {
             status_query,
             at_most_once: self.literal_bool(index, payload, "at_most_once")?,
             reach: self.read_reach(index, self.literal_field(index, payload, "reach")?)?,
+            middleware: self
+                .literal_option(index, payload, "middleware")?
+                .map(|inner| match text_of(inner).map(Name::parse) {
+                    Some(Ok(name)) => Ok(name),
+                    Some(Err(_)) | None => self.not_literal(index, inner.span, "middleware"),
+                })
+                .transpose()?,
+            params: self.literal_params(index, payload)?,
+            keys: self.literal_names(index, self.literal_field(index, payload, "keys")?)?,
         })
     }
 
@@ -3089,6 +3082,7 @@ impl<'p, 'a> Reading<'p, 'a> {
                 Some(("CallingModule", Some(destinations))) => ModuleForm::Calling {
                     destinations: self.literal_names(index, destinations)?,
                 },
+                Some(("SigningModule", None)) => ModuleForm::Signing,
                 _ => return self.not_literal(index, form.span, "form"),
             };
             let input = self.literal_text(index, item, "input")?;
@@ -3101,12 +3095,21 @@ impl<'p, 'a> Reading<'p, 'a> {
             for constraint in constraints {
                 kept.push(self.read_constraint(index, module, constraint)?);
             }
+            // A middleware module's types are the kernel's, which its form fixes, and it names none of its own.
+            let (input, answer) = match form.fixed_types() {
+                Some(fixed) if input.is_empty() && answer.is_empty() => fixed,
+                Some(_) => return self.not_literal(index, item.span, "input"),
+                None => (
+                    self.named_alias(index, module, input, item.span, DepthLeft::of(RECURSION))?,
+                    self.named_alias(index, module, answer, item.span, DepthLeft::of(RECURSION))?,
+                ),
+            };
             made.push(ModuleContract {
                 name: self.literal_name(index, item, "name")?,
                 source_hash,
                 form,
-                input: self.named_alias(index, module, input, item.span, DepthLeft::of(RECURSION))?,
-                answer: self.named_alias(index, module, answer, item.span, DepthLeft::of(RECURSION))?,
+                input,
+                answer,
                 constraints: kept,
             });
         }

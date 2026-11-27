@@ -1026,7 +1026,7 @@ pub const PROOF_CHECKER_ROWS: Limit<Count> = Limit::new(
 /// number past 1. It moves with what the encoding writes and with what that library says.
 pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
     "version of the IR encoding",
-    Count(18),
+    Count(19),
     Reason::Spec("S-IR-03: a bundle's hash holds the encoding's version, which also versions the Temper library"),
 );
 
@@ -1035,7 +1035,7 @@ pub const IR_ENCODING_VERSION: Limit<Count> = Limit::new(
 /// reader is rewritten; the encoding holds it one less than `IR_ENCODING_VERSION` at build.
 pub const IR_THE_RELEASE_BEFORE_WROTE: Limit<Count> = Limit::new(
     "IR version the release before wrote, which nodes still read",
-    Count(17),
+    Count(18),
     Reason::Spec("S-EVOLVE-04: a cluster upgraded in place reads what the release before stored"),
 );
 

@@ -10,13 +10,14 @@ use std::sync::Arc;
 use temper_api::shell::AskEnded;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::views::{Shown, View};
 use temper_kernel::keys::VaultKey;
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle, ScopedMap};
 use temper_kernel::seal::KeyBytes;
-use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact, run_in_its_app};
+use temper_wasm::{AppModules, DeadlineClock, ModuleHost, NamedArtefact, Signer, run_in_its_app};
 
 use crate::Jitter;
 use crate::grants::NodeGrants;
@@ -60,6 +61,8 @@ struct ModulesHere {
 pub struct OnANode<N: OutsideIo> {
     io: N,
     doors: Vec<Door>,
+    /// The module contracts of the bundle the doors are of, whose source hashes its destinations' keys are granted under.
+    contracts: Vec<ModuleContract>,
     modules: ModulesHere,
     /// What its jitter draws from: the root key's seed, this node and this life, or the seam it was copied from.
     jitter: Jitter,
@@ -68,10 +71,16 @@ pub struct OnANode<N: OutsideIo> {
 
 impl<N: OutsideIo> OnANode<N> {
     /// It takes what it is given whole and copies nothing, so `clone` calls this and this never calls back.
-    fn of(io: N, doors: &[Door], modules: ModulesHere, (jitter, held): (Jitter, Held)) -> Self {
+    fn of(
+        io: N,
+        (doors, contracts): (&[Door], &[ModuleContract]),
+        modules: ModulesHere,
+        (jitter, held): (Jitter, Held),
+    ) -> Self {
         Self {
             io,
             doors: doors.to_vec(),
+            contracts: contracts.to_vec(),
             modules,
             jitter,
             held,
@@ -82,7 +91,7 @@ impl<N: OutsideIo> OnANode<N> {
 impl<N: OutsideIo> OnANode<N> {
     /// A seam that reaches no destination.
     fn over_no_doors(io: N, modules: ModulesHere, made: (Jitter, Held)) -> Self {
-        Self::of(io, &[], modules, made)
+        Self::of(io, (&[], &[]), modules, made)
     }
 }
 
@@ -90,7 +99,7 @@ impl<N: OutsideIo> Clone for OnANode<N> {
     fn clone(&self) -> Self {
         Self::of(
             self.io.clone(),
-            &self.doors,
+            (&self.doors, &self.contracts),
             self.modules.clone(),
             (self.jitter.clone(), self.held.clone()),
         )
@@ -130,10 +139,31 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         self.jitter.random()
     }
 
+    /// The next draw of the same jitter, whole, digested with the actor it is for. Its seed is the root key's, so no one
+    /// off the node can work it out. Every app's seam on a node starts from the same seed, so the n-th draw is the same
+    /// in each: digesting it with the actor keeps what one app's signer is handed from telling anything of another's.
+    fn fresh_bytes(&self, actor: &str) -> temper_kernel::seal::KeyBytes {
+        temper_ir::hash::sha256(&[self.jitter.drawn().as_slice(), actor.as_bytes()].concat()).0
+    }
+
+    /// The destination's signing module, from the modules of the actor's own app, and the keys the destination lists.
+    fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)> {
+        let destination = self
+            .doors
+            .iter()
+            .find(|door| door.name() == Some(destination))?
+            .destination()?;
+        let module = destination.middleware.as_ref()?;
+        let app = self.app_of(actor)?;
+        let signer = self.modules.held.get(&app)?.signer(module)?;
+        Some((signer, destination.keys.clone()))
+    }
+
     /// Through a door of its own, over its app's destinations, refusing this cluster's own API names.
     fn send(&self, call: DoorCall) -> DoorCalling<'_> {
         let refused: Vec<&str> = self.held.api_names.iter().map(String::as_str).collect();
-        self.io.beside(self.io.send((&self.doors, &refused), call))
+        self.io
+            .beside(self.io.send((&self.doors, &self.contracts), &refused, call))
     }
 
     /// The node keeps the actor loaded while its outside work is pending (S-CLUSTER-06), by the engine's own pin.
@@ -181,7 +211,8 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
                     found: self.modules.found.clone(),
                 };
                 let made = (self.jitter.clone(), self.held.clone());
-                Some(Self::of(self.io.clone(), &found.ir.doors, modules, made))
+                let bundle = (found.ir.doors.as_slice(), found.ir.module_contracts.as_slice());
+                Some(Self::of(self.io.clone(), bundle, modules, made))
             }
             Err(Some(refused)) => {
                 no_work_here(
@@ -254,7 +285,10 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         held,
     } = begins;
     // What each app's bundle declares of its doors is copied whole, and nothing here writes one (S-EVOLVE-08).
-    let asking: Vec<(String, Vec<Door>)> = apps.iter().map(|app| (app.prefix.clone(), app.doors.clone())).collect();
+    let asking: Vec<(String, Vec<Door>, Vec<ModuleContract>)> = apps
+        .iter()
+        .map(|app| (app.prefix.clone(), app.doors.clone(), app.modules.contracts().to_vec()))
+        .collect();
     let mut modules = ScopedMap::new();
     for app in apps {
         modules.insert(&app.app, app.modules);
@@ -274,11 +308,10 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
     };
     // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
     // node serves, doors or not (`OutsideWork::serves`, DST findings 238).
-    let mut works = OutsideWork::new(
-        asking
-            .into_iter()
-            .map(|(prefix, doors)| (prefix, OnANode::of(io.clone(), &doors, here.clone(), made()))),
-    )
+    let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors, contracts)| {
+        let seam = OnANode::of(io.clone(), (&doors, &contracts), here.clone(), made());
+        (prefix, seam)
+    }))
     .passing_over(OnANode::over_no_doors(io.clone(), none.clone(), made()));
     if let Some(found_in) = found_in {
         works = works.finding_others_by(found_in, OnANode::over_no_doors(io.clone(), none, made()));

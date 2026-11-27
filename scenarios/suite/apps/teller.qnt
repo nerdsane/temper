@@ -69,27 +69,27 @@ module teller {
     DestinationDoor({
       name: "queried", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: Some("/status"), at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "queried.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "queried.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
       name: "once", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: Some("/status"), at_most_once: true,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "once.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "once.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
       name: "bare", deadline: seconds(5), honours_keys: false, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "bare.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "bare.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
       name: "brief", deadline: seconds(1), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(seconds(10)), status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "brief.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "brief.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
       name: "hop", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "hop.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "hop.teller.example", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
   ]
   pure val statements: List[Statement] = [

@@ -19,7 +19,7 @@ use temper_api::{Runs, runs_as};
 use temper_ir::encoding::read_stored;
 use temper_ir::errors::NotSimulable;
 use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
-use temper_ir::json::Json;
+use temper_ir::json::{Json, bytes_of_base64};
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{Count, DepthLeft, POLICY_WORK, RECURSION, STEPS_ONE_SIMULATION_RUNS};
@@ -208,14 +208,32 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
     match json {
         Json::Text(word) if word == "refused" => Some(DoorReply::Refused),
         Json::Text(word) if word == "unknown" => Some(DoorReply::Unknown),
+        Json::Text(word) if word == "key_without_middleware" => Some(DoorReply::KeyWithoutMiddleware),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
                 let Some(Json::Text(body)) = member(answered, "body") else {
                     return None;
                 };
+                let headers = match member(answered, "headers") {
+                    Some(Json::Array(pairs)) => pairs.as_slice(),
+                    Some(_) | None => &[],
+                };
+                let headers = headers
+                    .iter()
+                    .map(|pair| {
+                        let Json::Array(pair) = pair else {
+                            return None;
+                        };
+                        let [Json::Text(name), Json::Text(value)] = pair.as_slice() else {
+                            return None;
+                        };
+                        Some((name.clone(), value.clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
                 Some(DoorReply::Answered {
                     status: status(answered)?,
-                    body: body.clone(),
+                    headers,
+                    body: bytes_of_base64(body)?,
                 })
             } else if let Some(too_large) = member(json, "too_large") {
                 Some(DoorReply::TooLarge {
