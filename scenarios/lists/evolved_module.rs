@@ -13,8 +13,9 @@
 //! (pager.qnt, which admission admitted given the first's files, as pager-over-held.verdict says), and asks `PAGES`
 //! pages under it, each running the module, so some land on the node that took the app up under the first.
 //!
-//! It holds the run to: each version deploys; and every page ends `Answered`, the module's own answer, never `Failed`,
-//! which is where a module call that found no module loaded (`CouldNotCall`) ends. Each request is asked under its one
+//! It holds the run to: each version deploys and is adopted through its deploy, as the app's status says, before the
+//! person uses it, as the storm's install path waits (`Install::Adopted`); and every page ends `Answered`, the module's
+//! own answer, never `Failed`, which is where a module call that found no module loaded (`CouldNotCall`) ends. Each request is asked under its one
 //! key, a lease apart while no try was told an end, `ASKS` times under the faults and `ASKS` more once quiet; the
 //! pages are read a lease apart until none is `Asked`, `READS` rounds under the faults and `READS` more once quiet,
 //! since a module's answer under the faults may wait for liveness (t-v2-dst-liveness).
@@ -95,7 +96,9 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
     run.judge.apps.push((first.hash.clone(), first.app.clone()));
     run.judge.apps.push((second.hash.clone(), second.app.clone()));
     let bundles = format!("/apps/{id}/bundles");
-    deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
+    let platform: Signer = (run.platform.clone(), "platform".to_owned(), "operator".to_owned());
+    let at = deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
+    adopted(run, &platform, (&id, "held-first"), at)?;
     // The judge reads which app an actor's moves are of off the bundle its app's control actor serves: the counters'
     // are of the first version.
     run.judge.served.push((place.control(), first.hash.clone()));
@@ -113,12 +116,13 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
             ));
         }
     }
-    deployed(
+    let at = deployed(
         run,
         &person,
         (&bundles, "pager-over-held"),
         (&second.written, &second.hash),
     )?;
+    adopted(run, &platform, (&id, "pager-over-held"), at)?;
     // Every page is of the second version, which the app serves from here on.
     let control = place.control();
     run.judge.served.retain(|(served, _)| *served != control);
@@ -174,22 +178,56 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
     Ok(())
 }
 
-/// This version deployed, under this key, and answered with its bundle's hash.
+/// This version deployed, under this key, and answered with its bundle's hash: the position of its control log it went
+/// through at.
 fn deployed(
     run: &mut Run,
     person: &Signer,
     (bundles, key): (&str, &str),
     (written, hash): (&str, &str),
-) -> Result<(), Failure> {
+) -> Result<u64, Failure> {
     let answer = to_an_end(run, person, ("POST", bundles, key), written)?;
     let its = |answer: &&ApiAnswer| front::done(answer) && front::said(answer, "bundle").as_deref() == Some(hash);
-    if answer.as_ref().filter(its).is_none() {
-        return Err(failed(
+    match answer.as_ref().filter(its).map(|answer| front::number(answer, "position")) {
+        Some(Some(position)) => Ok(position),
+        Some(None) => Err(failed(run, format!("the version {key}'s deploy names no position"))),
+        None => Err(failed(
             run,
             format!("the version {key} was not deployed: {}", told(answer.as_ref())),
-        ));
+        )),
     }
-    Ok(())
+}
+
+/// The app's status, read by the platform a lease apart, says it is adopted through this deploy's position
+/// (`adopted_through`, S-CLUSTER-07), as the storm's install path waits for a deploy to be served before its people use
+/// it (`Install::Adopted`): a deploy answers as its control log holds it, whether or not a node has adopted it
+/// (S-WORK-04). Read `READS` times under the faults and `READS` more once quiet.
+fn adopted(run: &mut Run, platform: &Signer, (id, key): (&str, &str), position: u64) -> Result<(), Failure> {
+    let status = format!("/status/{id}");
+    let mut last = None;
+    for round in 0..2 * READS {
+        if round == READS {
+            run.sim.quiet(&mut run.judge)?;
+        }
+        let answer = once(run, platform, ("GET", &status, ""), "", round)?;
+        if answer
+            .as_ref()
+            .filter(|answer| front::done(answer))
+            .and_then(|answer| front::number(answer, "adopted_through"))
+            .is_some_and(|through| through >= position)
+        {
+            return Ok(());
+        }
+        last = answer.or(last);
+    }
+    Err(failed(
+        run,
+        format!(
+            "no node adopted the version {key} through its deploy's position {position}, read {READS} times under the \
+             faults and {READS} once quiet: {}",
+            told(last.as_ref())
+        ),
+    ))
 }
 
 fn told(answer: Option<&ApiAnswer>) -> String {
