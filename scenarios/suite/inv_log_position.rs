@@ -12,7 +12,11 @@
 //!   names (`Sees::holding`), from one look to the next, every row it showed is still there, the same bytes under the
 //!   same key, and its log is no shorter. A row that changed or went breaks it, "a row moved or vanished once written".
 //!   An app's index may take out its log before its latest checkpoint (S-LOG-10): the rows it showed before the one
-//!   its log starts at now went by that rule, and the rest must stay.
+//!   its log starts at now went by that rule, and the rest must stay. So may any other actor's log before its one
+//!   checkpoint row (a record actor's, S-LOG-10): when the log's first row is at P past 0 and the node's store holds
+//!   `checkpoint/P` and no other checkpoint row, read in the same look (`Sees::checkpoints`), the rows it showed before
+//!   P went by that rule; a row at or past P that moved or went, or a start past 0 with no such checkpoint, breaks it as
+//!   before. A checkpoint read that fails is deferred as a failed log read is (`Unread::keep`). (t-v2-actor-db-cap.)
 //! - **Each row is at its position.** The commit of row `i` is at position `i`, past the position an index's log starts
 //!   at.
 //! - **Each request and each fire was checked at its position.** For the commit at row `i` of a caller's request or of
@@ -80,6 +84,10 @@
 //! - **The moves of each app's control actor and each tenant's platform log**: the control and platform machines decide
 //!   those, not an app's step, so none is run again. Their rows are held in place and at their positions as any log's
 //!   are.
+//! - **A move whose rows before it no walk of that node folded**: a node's walk that first reads a record actor's log
+//!   past 0, at its checkpoint, or reads it starting past the rows it folded, has not the records the rows taken out
+//!   leave, so it holds the rows in place and at their positions but runs no move again; each such move is counted, by
+//!   name, unless another node's walk that folded the rows before it judged it.
 //! - **Rows across a change of holder**: a node that does not hold an actor at some look, or whose disk a fault
 //!   changed, is not held to the rows it showed before, since a restore may leave out a tail no one was answered for
 //!   (S-COMMIT-03): rows that are not those it walked are walked again from the first. Two looks with one node holding
@@ -104,7 +112,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_no_gap::view_starts_at;
-use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
+use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId, decoded_row};
 use super::unread::Unread;
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::Action;
@@ -180,7 +188,16 @@ struct Walk {
     held: bool,
     /// How many of its rows are counted as shown again in place.
     kept: usize,
+    /// The position past the last row its records fold, 0 before any: a log that now starts past it was taken out
+    /// behind rows this walk never folded. Added for t-v2-actor-db-cap.
+    next: u64,
+    /// Whether its records miss rows before its first, as a walk that first read a log past 0 at its checkpoint does:
+    /// its moves are counted, not run again ([`UNFOLDED`]). Added for t-v2-actor-db-cap.
+    unfolded: bool,
 }
+
+/// A move counted, not run again, as its walk's records miss rows before it that a checkpoint took out.
+const UNFOLDED: &str = "a move whose rows before it a checkpoint took out before this node's walk folded them";
 
 /// What became of one commit of a move. It holds owned text, as what the look after the quiet phase holds takes no
 /// reference (checks/60-no-phase-without-faults).
@@ -304,8 +321,18 @@ impl CheckedAtItsPosition {
         }
         for (node, actor, rows) in read {
             let held = holding.contains(&(node, actor.clone()));
+            let checkpoints = match checkpoints_beside(seen, (node, &actor), &rows) {
+                Ok(checkpoints) => checkpoints,
+                Err(LogUnread::Poisoned(why)) => return Err(self.broken(why)),
+                Err(LogUnread::Failed(why)) => {
+                    self.unread
+                        .keep((node, &actor), why)
+                        .map_err(|what| self.broken(what))?;
+                    continue;
+                }
+            };
             state
-                .walk(seen, (node, &actor), &rows, held)
+                .walk(seen, (node, &actor), (&rows, &checkpoints), held)
                 .map_err(|what| self.broken(what))?;
         }
         state.hear(seen);
@@ -345,12 +372,19 @@ impl Walks {
 
     /// This node's log of this actor as it reads now: what was walked of it still in place while one holder held it,
     /// and each row past that judged at its position.
-    fn walk(&mut self, seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row], held: bool) -> Result<(), String> {
+    fn walk(
+        &mut self,
+        seen: &dyn Sees,
+        (node, actor): (u64, &str),
+        (rows, checkpoints): (&[Row], &[Vec<u8>]),
+        held: bool,
+    ) -> Result<(), String> {
         let at = (node, actor.to_owned());
         let mut walk = self.walked.remove(&at).unwrap_or_default();
-        // An app's index may take out its log before its latest checkpoint (S-LOG-10): the rows the walk showed before
-        // the one its log starts at now went by that rule, not moved, and the rows left are judged from there.
-        let start = log_starts_at(node, actor, rows)?;
+        // An app's index may take out its log before its latest checkpoint, and any other actor before its one
+        // checkpoint row (S-LOG-10): the rows the walk showed before the one its log starts at now went by that rule,
+        // not moved, and the rows left are judged from there.
+        let start = log_starts_at(node, actor, rows, checkpoints)?;
         let taken_out = walk.commits.iter().take_while(|commit| commit.position < start).count();
         walk.rows.drain(..taken_out);
         walk.commits.drain(..taken_out);
@@ -368,6 +402,14 @@ impl Walks {
         if !unmoved {
             walk = Walk::default();
         }
+        // A record actor's log that now starts past the rows this walk folded was taken out behind rows it never
+        // folded: its records miss them, so from here it runs no move again (t-v2-actor-db-cap). An index's walk is
+        // as it was.
+        if start > walk.next && !is_index_actor(mint_running(actor).ok().as_ref()) {
+            walk.records = ActorRecords::default();
+            walk.next = start;
+            walk.unfolded = true;
+        }
         // What it walks now, it shows at this look: a holder's from here on, if this node holds it now.
         walk.held = held;
         for (index, row) in rows.iter().enumerate().skip(walk.rows.len()) {
@@ -380,7 +422,12 @@ impl Walks {
                 ));
             }
             if let Some(cause) = commit.cause.of_move().filter(|_| is_an_apps_actor(actor)) {
-                let verdict = self.judged_one(seen, actor, (&walk, &commit), cause).map_err(|why| {
+                let verdict = if walk.unfolded {
+                    Ok(not_run(UNFOLDED))
+                } else {
+                    self.judged_one(seen, actor, (&walk, &commit), cause)
+                };
+                let verdict = verdict.map_err(|why| {
                     let what = if cause == Cause::TimerFire {
                         "a fire"
                     } else {
@@ -392,14 +439,21 @@ impl Walks {
                         commit.position
                     )
                 })?;
-                self.judged
+                // The first verdict a walk found stands, but one counted for a walk's missing fold, which a walk that
+                // folded the rows before it replaces with its own (t-v2-actor-db-cap).
+                let judged = self
+                    .judged
                     .entry((actor.to_owned(), commit.position))
-                    .or_insert((cause, verdict));
+                    .or_insert((cause, verdict.clone()));
+                if judged.1 == not_run(UNFOLDED) {
+                    *judged = (cause, verdict);
+                }
             }
             for written in &commit.written {
                 let records = core::mem::take(&mut walk.records);
                 walk.records = records.with_stored(&written.record, &written.id, written.fields.clone());
             }
+            walk.next = commit.position.saturating_add(1);
             walk.commits.push(commit);
             walk.rows.push(row.clone());
         }
@@ -987,16 +1041,29 @@ fn moved_or_vanished((node, actor): (u64, &str), walk: &Walk, rows: &[Row]) -> S
 }
 
 /// Where this node's log of this actor starts: an app's index's at its latest checkpoint, if it starts there
-/// (`a_log_has_no_gap` judges it does), and every other log at 0.
-fn log_starts_at(node: u64, actor: &str, rows: &[Row]) -> Result<u64, String> {
+/// (`a_log_has_no_gap` judges it does); any other actor's at its first row's position P when `checkpoints`, the keys of
+/// the checkpoint rows its node holds beside it, are `checkpoint/P` alone (S-LOG-10, t-v2-actor-db-cap); and every other
+/// log at 0.
+fn log_starts_at(node: u64, actor: &str, rows: &[Row], checkpoints: &[Vec<u8>]) -> Result<u64, String> {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return Ok(0);
     };
-    if !is_index_actor(mint_running(actor).ok().as_ref()) {
-        return Ok(0);
-    }
     let ends = [decoded_row(node, actor, &first.1)?, decoded_row(node, actor, &last.1)?];
-    Ok(view_starts_at(actor, &ends, &[]).unwrap_or(0))
+    Ok(view_starts_at(actor, &ends, checkpoints).unwrap_or(0))
+}
+
+/// The keys of the checkpoint rows this node holds beside a log whose first row is past 0, of an actor that is no app's
+/// index (`Sees::checkpoints`), and none to read for any other log; how the read failed if it failed. A first row that
+/// does not decode reads none: the walk names it. Added for t-v2-actor-db-cap.
+fn checkpoints_beside(seen: &dyn Sees, (node, actor): (u64, &str), rows: &[Row]) -> Result<Vec<Vec<u8>>, LogUnread> {
+    let past_0 = rows
+        .first()
+        .and_then(|first| decoded_row(node, actor, &first.1).ok())
+        .is_some_and(|first| first.position != 0);
+    if !past_0 || is_index_actor(mint_running(actor).ok().as_ref()) {
+        return Ok(vec![]);
+    }
+    Ok(seen.checkpoints(node, actor)?.unwrap_or_default())
 }
 
 /// Whether this runtime name is an app's actor, not its control actor nor a tenant's platform log: the actors an app's
