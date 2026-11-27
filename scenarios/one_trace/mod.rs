@@ -128,8 +128,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let Some(onward) = heard.last().cloned() else {
         return Err(failed(run, format!("the keeper heard no call of the page {path}")));
     };
-    let desk =
-        apps::id(DESK, &id).ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
+    let desk = apps::id(DESK, &id).ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
     asked(
         run,
         relay,
