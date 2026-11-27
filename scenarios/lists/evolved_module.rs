@@ -342,7 +342,11 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
     let ran = run.judge.heard.as_slice()[from..]
         .iter()
         .any(|heard| heard.actor == page && matches!(heard.ended, Some(Event::Answered { .. })));
-    if ran || first.as_ref().is_some_and(|answer| !front::unavailable(answer) && !front::under_way(answer)) {
+    if ran
+        || first
+            .as_ref()
+            .is_some_and(|answer| !front::unavailable(answer) && !front::under_way(answer))
+    {
         return Err(failed(
             run,
             format!(

@@ -71,6 +71,8 @@ pub(crate) struct Checking {
     hooking: Box<Hooking>,
     actors: String,
     bundle: String,
+    /// The position of its app's control log the pointer was read at, which its move is built under.
+    under: u64,
     route: Route,
     check: HookCheck,
     version: u64,
@@ -210,8 +212,8 @@ impl Api {
         log: String,
         actors: String,
     ) -> Turn {
-        let bundle = match crate::deployed_pointer(reply) {
-            Ok((bundle, _)) => bundle,
+        let (bundle, under) = match crate::deployed_pointer(reply) {
+            Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
         let Some(held) = self.held_of(&actors, &bundle) else {
@@ -254,6 +256,7 @@ impl Api {
             hooking,
             actors,
             bundle,
+            under,
             route,
             check,
             version: 0,
@@ -326,7 +329,8 @@ impl Api {
             },
             made: false,
         });
-        self.move_under(&checking.actors, checking.bundle.clone(), moving, hooking.now_ms)
+        let pointer = (checking.bundle.clone(), checking.under);
+        self.move_under(&checking.actors, pointer, moving, hooking.now_ms)
     }
 }
 
