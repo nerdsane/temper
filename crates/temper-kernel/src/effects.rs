@@ -565,6 +565,25 @@ pub struct Working {
     pub slots: Vec<(OpaqueId, EffectWork)>,
 }
 
+/// A work's or a go-ahead's tag, upper-case when it carries a trace, so one with none is the bytes it was before
+/// traces were carried (a DST run's, which sends none, stays bit-identical).
+fn tagged(tag: u8, trace: &[u8]) -> u8 {
+    if trace.is_empty() {
+        tag
+    } else {
+        tag.to_ascii_uppercase()
+    }
+}
+
+/// The trace after a tag, if its tag says one follows.
+fn trace_after(tag: u8, reader: &mut Reader<'_>) -> Result<Vec<u8>, InputError> {
+    if tag.is_ascii_uppercase() {
+        reader.bytes()
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 impl EffectWork {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
         match self {
@@ -587,13 +606,15 @@ impl EffectWork {
                 deadline,
                 trace,
             } => {
-                out.push(b'q');
+                out.push(tagged(b'q', trace));
                 put_text(key, out)?;
                 put_number(u64::from(*attempt), out);
                 put_text(destination.as_str(), out)?;
                 put_text(path, out)?;
                 put_number(deadline.0, out);
-                put_bytes(trace, out)?;
+                if !trace.is_empty() {
+                    put_bytes(trace, out)?;
+                }
             }
             EffectWork::RunModule {
                 key,
@@ -601,18 +622,21 @@ impl EffectWork {
                 input,
                 trace,
             } => {
-                out.push(b'r');
+                out.push(tagged(b'r', trace));
                 put_text(key, out)?;
                 put_text(module.as_str(), out)?;
                 write_value(input, out)?;
-                put_bytes(trace, out)?;
+                if !trace.is_empty() {
+                    put_bytes(trace, out)?;
+                }
             }
         }
         Ok(())
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
-        Ok(match reader.byte()? {
+        let tag = reader.byte()?;
+        Ok(match tag {
             b'l' => EffectWork::Later,
             b'b' => EffectWork::Begin {
                 key: reader.text()?,
@@ -622,19 +646,19 @@ impl EffectWork {
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
             },
-            b'q' => EffectWork::Query {
+            b'q' | b'Q' => EffectWork::Query {
                 key: reader.text()?,
                 attempt: read_attempt(reader)?,
                 destination: reader.name()?,
                 path: reader.text()?,
                 deadline: Milliseconds(reader.number()?),
-                trace: reader.bytes()?,
+                trace: trace_after(tag, reader)?,
             },
-            b'r' => EffectWork::RunModule {
+            b'r' | b'R' => EffectWork::RunModule {
                 key: reader.text()?,
                 module: reader.name()?,
                 input: read_value(reader)?,
-                trace: reader.bytes()?,
+                trace: trace_after(tag, reader)?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -704,7 +728,7 @@ impl GoAhead {
                 window_left,
                 trace,
             } => {
-                out.push(b's');
+                out.push(tagged(b's', trace));
                 put_text(destination.as_str(), &mut out)?;
                 write_value(request, &mut out)?;
                 put_option(refused_path.as_ref().map(|path| path.as_str()), &mut out, put_text)?;
@@ -716,7 +740,9 @@ impl GoAhead {
                     }
                     None => out.push(0),
                 }
-                put_bytes(trace, &mut out)?;
+                if !trace.is_empty() {
+                    put_bytes(trace, &mut out)?;
+                }
             }
             Self::No => out.push(b'n'),
         }
@@ -725,14 +751,15 @@ impl GoAhead {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let go = match reader.byte()? {
-            b's' => Self::Send {
+        let tag = reader.byte()?;
+        let go = match tag {
+            b's' | b'S' => Self::Send {
                 destination: reader.name()?,
                 request: read_value(&mut reader)?,
                 refused_path: reader.optional(Reader::name)?,
                 deadline: Milliseconds(reader.number()?),
                 window_left: reader.optional(|reader| Ok(Milliseconds(reader.number()?)))?,
-                trace: reader.bytes()?,
+                trace: trace_after(tag, &mut reader)?,
             },
             b'n' => Self::No,
             _ => {
