@@ -22,6 +22,7 @@ use temper_egress::effects::DoorCall;
 use temper_host::modules::artefacts_named;
 use temper_io::listen::on_this_thread;
 use temper_io::{ExitCode, arguments, files_in, read_bytes, read_text, say};
+use temper_ir::built_from;
 use temper_ir::encoding::read_stored;
 use temper_ir::hash::{hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json};
@@ -587,6 +588,7 @@ fn main() -> ExitCode {
         [command, request] if command == "run" => run(request, None),
         [command, request, journal] if command == "replay" => run(request, Some(journal)),
         [command] if command == "simulate" => simulate(),
+        [command] if command == "--built-from" => Ok(format!("temper-sim-app: {}", built_from::said())),
         _ => Err(will_not(
             "usage: temper-sim-app run <request.json> | temper-sim-app replay <request.json> <journal.jsonl> | \
              temper-sim-app simulate < request.json",
