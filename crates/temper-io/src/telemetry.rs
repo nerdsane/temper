@@ -18,7 +18,6 @@
 
 use std::cell::RefCell;
 use std::env;
-use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -355,7 +354,7 @@ fn post(target: &Target, headers: &[(String, String)], body: &str) -> Result<(),
         body.len()
     );
     for (name, value) in headers {
-        drop(write!(request, "{name}: {value}\r\n"));
+        request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str("\r\n");
     request.push_str(body);
@@ -375,7 +374,7 @@ fn post(target: &Target, headers: &[(String, String)], body: &str) -> Result<(),
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
-        drop(write!(text, "{byte:02x}"));
+        text.push_str(&format!("{byte:02x}"));
         text
     })
 }
@@ -389,7 +388,7 @@ fn escaped(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            control if control.is_control() => drop(write!(out, "\\u{:04x}", u32::from(control))),
+            control if control.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(control))),
             other => out.push(other),
         }
     }
