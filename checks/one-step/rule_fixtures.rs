@@ -47,7 +47,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, WrittenRecord,
-    fire_key,
+    checkpoint_of, fire_key,
 };
 use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome, WAKE_TIMER};
 use temper_kernel::journal::JournalWriter;
@@ -1142,12 +1142,18 @@ fn refused_on_the_machine(
             // A receiver answers the message's sender, and an effect's attempt keeps the actor's one wake-up.
             let answered: Vec<String> = (cause == Cause::Message).then(|| SENDER.to_string()).into_iter().collect();
             let only_kernel_timers = rows.timers.iter().all(|timer| timer == WAKE_TIMER);
-            // Its rows are the log's commits through its own and the checkpoint the log starts at, if past 0: an
-            // applied move before it may have taken the log out behind one, and a refused move takes none (S-LOG-10).
+            // Its rows are the log's commits through its own and the checkpoint the log starts at, which a log past 0
+            // has, its own move's included when one fell due: the fold of the log through it and nothing else (S-LOG-10).
             let first = rows.first_position();
-            let kept = (first..=at).map(log_key).chain((first > 0).then(|| checkpoint_key(first)));
-            let only_its_journal = rows.rows.keys().cloned().eq(kept.collect::<BTreeSet<_>>())
-                && !rows.rows.contains_key(&checkpoint_key(at));
+            let checkpoint = checkpoint_key(first);
+            let history = rows.history()?;
+            let through: Vec<CommitRecord> = history.into_iter().filter(|commit| commit.position <= first).collect();
+            let folded = match rows.rows.get(&checkpoint) {
+                Some(row) => *row == checkpoint_of(table.app(), &through)?,
+                None => first == 0,
+            };
+            let kept = (first..=at).map(log_key).chain(rows.rows.contains_key(&checkpoint).then_some(checkpoint));
+            let only_its_journal = folded && rows.rows.keys().cloned().eq(kept.collect::<BTreeSet<_>>());
             if rows.next_position() != at + 1 || !only_its_journal || rows.sent != answered || !only_kernel_timers {
                 broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
             }

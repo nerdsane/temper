@@ -4010,11 +4010,9 @@ impl MoveMachine {
         reply.to_bytes()
     }
 
-    /// The bundle this actor's commits keep their checkpoint under (S-LOG-10): every actor this machine runs but its
-    /// app's index, which keeps its own (`index`).
-    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's applied commit
-    /// keeps its checkpoint (S-LOG-10), and an app's index keeps its own. A refused move only journals its outcome, so it
-    /// takes no checkpoint and takes nothing out; the next applied commit counts its bytes.
+    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's commit keeps its
+    /// checkpoint (S-LOG-10), a refused move's too, so an actor that only refuses stays bounded; an app's index keeps its
+    /// own.
     fn append_own(
         &self,
         request: &MoveRequest,
@@ -4023,7 +4021,7 @@ impl MoveMachine {
         stored: Stored,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
-        let checkpoints = (!self.runs_the_index() && stored.refused.is_none()).then(|| self.table.app());
+        let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
         Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
     }
 
