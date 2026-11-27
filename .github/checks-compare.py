@@ -22,9 +22,10 @@ the slowest first, each to the share with the fewest seconds so far, so the shar
 The base runs only the checks red at the commit (`reds`), dealt the same way, since a check that passes at the commit
 needs no base to pass the compare. Each output is what `temper-v2 check --only <share>` printed, then `exit <code>`. A check's answer is its line
 `  <name> ... ok` or `  <name> ... FAIL`. Exit 1 when a check that passed at the base fails at the commit, when a
-check new at the commit fails, or when a share of the commit's run said no answer for a check it was given (it timed
-out or stopped); 0 otherwise. A check red at both is main's known red, said and not refused: a red check is fixed
-forward, by its owner.
+check new at the commit fails, when a share of the commit's run said no answer for a check it was given (it timed
+out or stopped), or when a check could not run at the commit (`UNRUN`), whatever the base said; 0 otherwise. A check
+red at both is main's known red, said and not refused: a red check is fixed forward, by its owner. A check that could
+not run at the base is no known red: red at the commit, it is a new red.
 """
 
 import fnmatch
@@ -50,6 +51,8 @@ DOCKER = re.compile(r"\bdocker\b")
 # A check that runs TLC: neither this runner nor a box has the pinned jar (decision 218 (e) keeps it off GitHub).
 TLC = re.compile(r"\btlc\b")
 TOOK = re.compile(r"\((\d+(?:\.\d+)?)s\)")
+# What `temper-v2 check` adds to the line of a check that exited UNRUN_EXIT (2), 126 or 127 (main.rs `run_one_check`).
+UNRUN = re.compile(r"\) could not run: it exited \d+, so it tested nothing")
 
 
 def checks():
@@ -170,8 +173,13 @@ def compare(directory, n):
             before = base.get(name)
             if ok:
                 passed += 1
-            elif before is None or before[0]:
-                new_reds.append((name, why, "new at the commit" if before is None else "green at the base"))
+            elif UNRUN.search(why):
+                # It tested nothing at the commit, so whatever the base said it has no answer (an unrun check never counts).
+                unanswered.append((name, f"could not run at the commit: {why[:300]}"))
+            elif before is None or before[0] or UNRUN.search(before[1]):
+                # A red is main's known red only where main's run of it tested something.
+                was = "new at the commit" if before is None else "green at the base" if before[0] else "could not run at the base"
+                new_reds.append((name, why, was))
             else:
                 still_red.append(name)
     for name, why in ELSEWHERE.items():
