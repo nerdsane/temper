@@ -1264,16 +1264,16 @@ impl Parts1 for KeyHandle {
 impl Canonical for KeyHandle {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.name) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 0 && self.name.is_value((levels - 1) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat)
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts1(self, out, depth)
+        write_parts1(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts1(input, at, depth)
+        read_parts1(input, at, spent(depth.deeper())?.child())
     }
 }
 
@@ -1293,16 +1293,16 @@ impl Parts1 for StatusQuery {
 impl Canonical for StatusQuery {
     //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.path) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 0 && self.path.is_value((levels - 1) as nat)
+    //@     levels > 1 && self.path.is_value((levels - 2) as nat)
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.path.same_as(&other.path) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts1(self, out, depth)
+        write_parts1(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts1(input, at, depth)
+        read_parts1(input, at, spent(depth.deeper())?.child())
     }
 }
 
