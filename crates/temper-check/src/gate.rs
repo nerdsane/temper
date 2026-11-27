@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use temper_ir::bundle::bundle_of_files;
-use temper_ir::encoding::{IrVersion, READS, value_to_ir_bytes};
+use temper_ir::encoding::{IR_VERSION, IrVersion, READS, value_to_ir_bytes};
 use temper_ir::errors::LimitReached;
 use temper_ir::hash::{Hash, hex_of, sha256};
 use temper_ir::kinds::App;
@@ -109,10 +109,15 @@ enum NotLoaded {
     Refused(LoadRefusal),
 }
 
+const UNREAD_PARENT: &str = "the version it replaces was written under the release before and does not parse with this release's library, so nothing of it was compared; this version is admitted over it on its own";
+
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<(App, Vec<u8>)>, NotOverStored> {
+fn the_version_replaced(
+    named: Option<&str>,
+    replaced: Option<&[u8]>,
+) -> Result<Option<(Option<App>, Vec<u8>)>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
@@ -136,14 +141,20 @@ fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<
             "the files given under {REPLACED} as the version it replaces hash to {given}, and this version names {named}: give that version's files as it was proposed"
         )));
     }
+    let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
     let loaded = core::str::from_utf8(replaced).ok().map(load_bundle);
     let Some(Ok((admitted, ..))) = loaded else {
+        // A version written under the release before (S-EVOLVE-04) is Quint against that release's library, which
+        // today's loader may not parse (door-pieces changed DestinationDoor and KeyDoor). Rita, 27 Nov 2026 ("edit
+        // freely like v1"): the new version is admitted over it, valid on its own, with nothing compared.
+        if hashed(&IR_VERSION) != named {
+            return Ok(Some((None, hash)));
+        }
         return Err(NotOverStored(format!(
             "the version it replaces, {named}, does not load through the one loader"
         )));
     };
-    let hash = Hash::of_hex(named).map(|hash| hash.0.to_vec()).unwrap_or_default();
-    Ok(Some((admitted.ir, hash)))
+    Ok(Some((Some(admitted.ir), hash)))
 }
 
 pub struct Judged {
@@ -915,8 +926,20 @@ pub fn judge_with_modules(
                     return Judged::stopped_at(RULE_VERDICTS, format!("{STORED_RECORDS}: {why}"));
                 }
             };
-            let parent = replaced.as_ref().map(|(app, hash)| Parent { app, hash });
-            let judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            let parent = replaced
+                .as_ref()
+                .and_then(|(app, hash)| app.as_ref().map(|app| Parent { app, hash }));
+            let mut judged = judge_loaded((&admitted.ir, parent.as_ref()), &sources, rule_step, (steps, last_step));
+            if let Some((None, hash)) = &replaced
+                && judged.refused_at.is_none()
+            {
+                judged.bounds.retain(|bound| bound != FIRST_VERSION_COMPARED);
+                judged.bounds.push(format!(
+                    "{COMPARED_WITH}{}: {UNREAD_PARENT}",
+                    hex_of(hash)
+                ));
+                judged.compared_with = Some(hex_of(hash));
+            }
             Judged {
                 admitted: Some(admitted),
                 ..judged
