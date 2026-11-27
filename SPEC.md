@@ -994,6 +994,7 @@ Every move carries who made it, for whom and why. Every caller but an anonymous 
 - Planted defect: add a boot-time function to a kernel crate that issues an operator credential (L2-095); the crate-graph and forbidden-API check must flag it.
 - Keeps: a plain cluster that works with nothing else, through the default issuer plugin.
 - Avoids: L2-093, L2-095, L2-102.
+- Reading (Rita, decision 224, sealed signing modules): the door signing what it sends includes the sealed signing module a destination names (S-DOOR-10). The module is the app's admitted artefact, and the kernel hands it the request, that destination's keys and random bytes the host drew, then sends what it answers, so it issues no credential of its own. The items that carry that module are named one by one in the check, by file and name, and a signer anywhere else still breaks this.
 - Sources: prep/ANSWERS.md:185, prep/ANSWERS.md:63, prep/ANSWERS.md:269, prep/SETTLED.md:12, prep/SETTLED.md:75, sources/TEMPER-META.md:189, prep/SETTLED.md:420
 
 ### S-AUTH-11 Engine errors never permit
