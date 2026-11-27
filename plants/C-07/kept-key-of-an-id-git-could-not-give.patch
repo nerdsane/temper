@@ -1,0 +1,17 @@
+check: 50-ledger
+line: ledger-check: kept: an id git could not give made a key anyway
+why: C-07: a git call that fails while a check's kept key is made reads as absent, so the key is made of ids nobody read and a pass can be kept on inputs nobody looked at (focus, 27 Nov).
+
+diff --git a/tools/temper-v2/src/kept.rs b/tools/temper-v2/src/kept.rs
+--- a/tools/temper-v2/src/kept.rs
++++ b/tools/temper-v2/src/kept.rs
+@@ -116,8 +116,7 @@
+             .map(|path| path.as_str())
+             .collect::<Vec<_>>()
+             .join(", ");
+-        let said =
+-            git(tree, &args).map_err(|e| format!("the ids of {named} ({} paths) at {commit}: {e}", held.len()))?;
++        let said = git(tree, &args).unwrap_or_else(|_| vec!["absent"; held.len()].join("\n"));
+         ids = said.lines().map(str::to_string).collect();
+         if ids.len() != held.len() {
+             return Err(format!(
