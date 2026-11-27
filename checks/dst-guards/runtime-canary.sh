@@ -29,15 +29,19 @@ base="${CARGO_TARGET_DIR:-$PWD/target}"
 head=$(git rev-parse HEAD) || exit 2
 mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" && flock 5 || exit 2
 # When they run (Rita, 26 Nov 11:20 PM ET: a canary loop runs when what it reads changes, and nightly; t-v2-gate-speed).
-# A runtime canary reads its patch, each file a patch here patches, what runs it (checks/dst-guards/ and its runner,
-# checks/60-no-phase-without-faults) and the build settings. The last run here that caught every canary keeps its
+# A runtime canary reads its patch, each file a patch here patches, the code that refuses it (the header above: the
+# fronts in scenarios/suite/front.rs, the simulator in crates/temper-sim, temperd_dst's clock and entropy guard and the
+# patched getrandom under vendor/temperd), what runs it (checks/dst-guards/ and its runner,
+# checks/60-no-phase-without-faults) and the build settings. Storm seed 0 on the clean tree, which this also runs, is
+# run at every gate by dst's seed 0 of a_storm_holds_every_invariant. The last run here that caught every canary keeps its
 # commit and time in runtime-canary.passed. A run within 24 hours of it, at a commit whose diff from that one touches
 # none of those, says so and builds nothing: the answer is that run's. Any other run, so at least one a day, runs them
-# all. Removing the file runs them at once.
+# all. Removing the file runs them at once. A kept pass of 60 (decision 116) is kept as before, with no 24 hours.
 passed="$common/temper-v2/runtime-canary.passed" now=$(date +%s)
-reads=(guard-canaries/runtime checks/dst-guards checks/60-no-phase-without-faults Cargo.toml rust-toolchain.toml .cargo)
+reads=(guard-canaries/runtime checks/dst-guards checks/60-no-phase-without-faults Cargo.toml rust-toolchain.toml .cargo
+  scenarios/suite/front.rs crates/temper-sim vendor/temperd/crates/dst vendor/temperd/getrandom)
 reads+=($(sed -n 's#^+++ b/##p' guard-canaries/runtime/*.patch 2>/dev/null | sort -u))
-if read -r was when <"$passed" 2>/dev/null && [ "$((now - when))" -lt 86400 ] && git cat-file -e "$was^{commit}" 2>/dev/null &&
+if read -r was when <"$passed" 2>/dev/null && [[ $when =~ ^[0-9]+$ ]] && [ "$((now - when))" -lt 86400 ] && git cat-file -e "$was^{commit}" 2>/dev/null &&
   changed=$(git diff --name-only "$was" "$head" -- "${reads[@]}") && [ -z "$changed" ]; then
   echo "runtime canaries: held: all caught at ${was:0:12} $(((now - when) / 60)) min ago, and nothing they read has changed since"
   exit 0
