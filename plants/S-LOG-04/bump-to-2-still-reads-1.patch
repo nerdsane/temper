@@ -1,19 +1,17 @@
 check: 49-one-log-schema
-line: one-log-schema: a commit row of schema version [49] was read as this one
-why: S-LOG-04: the schema goes to version 2 and its reader still takes version 1, so two formats are live under one schema.
+line: one-log-schema: a commit row of schema version [53] was read as this one
+why: S-LOG-04: the schema goes to version 6 and its reader still takes version 5's rows as its own, with no reader of 5's form, so two formats are live under one schema.
 
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
-index ea933e5b4..bb000fee7 100644
+index 952dea7..9ccc891 100644
 --- a/crates/temper-kernel/src/log.rs
 +++ b/crates/temper-kernel/src/log.rs
-@@ -372,7 +372,9 @@ impl<'a> Reader<'a> {
-     pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
-         let mut ours = Vec::new();
-         put_schema_version(&mut ours)?;
--        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
-+        let mut last = Vec::new();
-+        put_bytes(b"1", &mut last)?;
-+        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours) || rest.starts_with(&last)) {
-             self.at = self.at.saturating_add(ours.len());
-             Ok(())
+@@ -400,7 +400,7 @@ impl<'a> Reader<'a> {
+         let (read, len) = if rest.starts_with(&ours) {
+             (SchemaRead::Ours, ours.len())
+         } else if rest.starts_with(&before) {
+-            (SchemaRead::Before, before.len())
++            (SchemaRead::Ours, before.len())
          } else {
+             return Err(malformed("a commit row's schema version"));
+         };

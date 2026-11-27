@@ -1,0 +1,30 @@
+check: each_record_s_timer_fires_beside_its_siblings
+line: S-WORK-01, a timer fires on the record that armed it, beside a sibling's of the same name
+why: S-WORK-01: the log keeps an actor's armings by the timer's name alone, never by the record that armed it, so a sibling record arming a timer of the same name replaces the first one's arming, and only the last sibling's timer fires.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 68839b0..39a4633 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1664,7 +1664,7 @@ impl LogSoFar {
+         &mut self,
+         changes: &[TimerChange<'_>],
+         follow_ons: &[Planned<Value>],
+-        (armed_at, record): (u64, Option<&(Name, OpaqueId)>),
++        (armed_at, _record): (u64, Option<&(Name, OpaqueId)>),
+         keys: &[CommitKey],
+     ) -> Result<Vec<Name>, MachineError> {
+         let mut unnamed_ended = Vec::new();
+@@ -1682,10 +1682,10 @@ impl LogSoFar {
+                     };
+                     let due = (*due).clone();
+                     self.timers
+-                        .insert((record.cloned(), (*timer).clone()), ArmedTimer { due, armed_at, key });
++                        .insert((None, (*timer).clone()), ArmedTimer { due, armed_at, key });
+                 }
+                 TimerChange::Cancel { timer } => {
+-                    self.timers.remove(&(record.cloned(), (*timer).clone()));
++                    self.timers.remove(&(None, (*timer).clone()));
+                     if self.timers.remove(&(None, (*timer).clone())).is_some() {
+                         unnamed_ended.push((*timer).clone());
+                     }
