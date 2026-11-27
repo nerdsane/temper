@@ -33,7 +33,7 @@ use crate::{Ending, Entry};
 use temper_ir::hash::sha256;
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Value;
-use temper_sim::Failure;
+use temper_sim::{Failure, NodeView};
 
 pub const SCENARIOS: &[Entry] = &[Entry {
     name: "a_chain_is_one_trace",
@@ -173,13 +173,17 @@ fn asked(
     Ok(())
 }
 
-/// Steps the run until this holds, within its looks.
+/// Steps the run until this holds, within its looks, a lease passing on every node at each, as the quiet phase's waits
+/// do, so the clock moves on and outside work that waits for its wake runs.
 fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, (what, since): (&str, usize)) -> Result<(), Failure> {
     for _ in 0..STRETCHES {
         if holds(run) {
             return Ok(());
         }
         run.steps(STRETCH)?;
+        let up: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+        let lease_ms = run.sim.lease_ms();
+        run.sim.pass(lease_ms, &up, &mut run.judge)?;
     }
     if holds(run) {
         return Ok(());
