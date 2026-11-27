@@ -2,6 +2,7 @@
 base must pass at the commit (the rule dst-compare.py holds for DST seeds, here for checks/).
 
 usage: python3 -I .github/checks-compare.py share <i> <n>          names of share i of n, comma-separated
+       python3 -I .github/checks-compare.py docker                 names of the fast checks that run a container
        python3 -I .github/checks-compare.py heavy                  names of the checks this job leaves to the boxes
        python3 -I .github/checks-compare.py causes                 the same, one a line with why each is left
        python3 -I .github/checks-compare.py reds <dir> <i> <n>     names of share i of n of the checks red in the
@@ -74,6 +75,12 @@ def fast():
     took = seconds()
     return [c for c in checks() if c not in ELSEWHERE and (DOCKER.search(script(c)) or (
             not any(fnmatch.fnmatchcase(c, g) for g in globs) and took.get(c, 0) < FAST_S))]
+
+
+def docker():
+    """The fast checks that run a container: a gate on a box where its user can reach no docker leaves these out, and
+    compare says NO ANSWER for each (an unrun check never counts), rather than running them to fail and again at the base."""
+    return [c for c in fast() if DOCKER.search(script(c))]
 
 
 def heavy():
@@ -188,6 +195,9 @@ def compare(directory, n):
 if __name__ == "__main__":
     if sys.argv[1] == "share":
         print(",".join(share(int(sys.argv[2]), int(sys.argv[3]))))
+        sys.exit(0)
+    if sys.argv[1] == "docker":
+        print(",".join(docker()))
         sys.exit(0)
     if sys.argv[1] == "heavy":
         print(",".join(heavy()))
