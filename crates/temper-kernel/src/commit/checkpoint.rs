@@ -2,7 +2,7 @@
 //! (`read_models::checkpoint_key`), from which a fold of the log starts instead of its first commit. Every commit of the
 //! actor's that is due one (`checkpoint_due`, the rule an app's index keeps too) stores it in its own transaction and,
 //! before its own row goes in, takes out every commit before it, so the log holds at most about 1 + 10 checkpoints and
-//! its last commit, and a move folds that and no more. On 27 November a World actor on Rita's node wrote 4,023 commits in
+//! its last commit, and a move folds that and no more. On 26 November a World actor on Rita's node wrote 4,023 commits in
 //! 18 hours, each with its whole 120-180 KiB record, until its database reached `ACTOR_DATABASE` and every move on it
 //! failed; and each move folded all of it (DST-FINDINGS 296).
 //!
@@ -78,7 +78,11 @@ impl LogSoFar {
                     .map_or("", String::as_str),
                 out,
             )?;
-            let fields = self.records.record(record, id).unwrap_or_default();
+            // The fields its last commit wrote, and no start a bundle gave the rest: a fold from here fills those under
+            // the bundle it is read under, as one from the first commit does.
+            let named = self.wrote_fields.get(&(record.clone(), id.clone()));
+            let mut fields = self.records.record(record, id).unwrap_or_default();
+            fields.retain(|name, _| named.is_some_and(|named| named.contains(name)));
             write_value(&Value::Record(fields.into()), out)
         })?;
         put_list(self.timers.values(), &mut out, |armed, out| {
@@ -139,6 +143,8 @@ impl LogSoFar {
                 .into());
             };
             let fields: BTreeMap<Name, Value> = fields.into_entries().into_iter().collect();
+            log.wrote_fields
+                .insert((record.clone(), id.clone()), fields.keys().cloned().collect());
             let fields = under_this_bundle_fields(app, &record, fields);
             let records = core::mem::take(&mut log.records);
             log.records = records.with_stored(&record, &id, fields);

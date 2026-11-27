@@ -53,7 +53,7 @@ mod delivery;
 pub mod index;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -1511,6 +1511,9 @@ struct LogSoFar {
     converts: BTreeMap<(Name, OpaqueId), usize>,
     /// The bundle each record was last written under, which a checkpoint keeps so a fold from it sets `converts` again.
     wrote_under: BTreeMap<(Name, OpaqueId), String>,
+    /// The fields each record's last commit wrote, which a checkpoint keeps alone, so a later bundle gives each field
+    /// it never held as a fold from the first commit would: its own declared start (S-LOG-10).
+    wrote_fields: BTreeMap<(Name, OpaqueId), BTreeSet<Name>>,
     /// The position of the checkpoint this fold started from, if it started from one (S-LOG-10).
     checkpoint: Option<u64>,
     /// That checkpoint's row, in bytes.
@@ -1606,6 +1609,7 @@ impl LogSoFar {
         self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
         let copies = matches!(commit.cause, CommitCause::Kernel(KernelCause::Index { .. }));
         for written in &commit.written {
+            let named: BTreeSet<Name> = written.fields.keys().cloned().collect();
             // An index's commit holds copies of other actors' records, each a record of the kernel's own, which the
             // fold holds as the record it copies (S-READ-04).
             let (record, id, fields) = match copies.then(|| index::copied(written)).flatten() {
@@ -1626,6 +1630,7 @@ impl LogSoFar {
             }
             self.wrote_under
                 .insert((record.clone(), id.clone()), commit.bundle.clone());
+            self.wrote_fields.insert((record.clone(), id.clone()), named);
             self.wrote.insert((record, id), commit.position);
         }
         self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
