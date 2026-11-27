@@ -92,6 +92,14 @@ const CARRIED_VERDICT: &str = include_str!("carried.verdict");
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
 const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
+/// The first version of a person's own pager (scenarios/lists/evolved_module.rs): no door and no module.
+const PAGED_FIRST: &str = include_str!("paged-first.qnt");
+/// What the production admission program journals on that first version's bundle.
+const PAGED_FIRST_VERDICT: &str = include_str!("paged-first.verdict");
+/// Its second version, over the first, which adds the keeper's door and the calling module pager.rs.
+const EVOLVED_PAGER: &str = include_str!("evolved-pager.qnt");
+/// What the production admission program journals on the second version's bundle, given the first's files.
+const EVOLVED_PAGER_VERDICT: &str = include_str!("evolved-pager.verdict");
 /// The filer's text, whose docs and notes are filed by an upload (scenarios/files/upload.rs), and what admission journals
 /// on it.
 const FILER: &str = include_str!("filer.qnt");
@@ -223,6 +231,20 @@ pub fn held_versions() -> Result<(Loaded, Loaded), String> {
         ("held-second.qnt", HELD_SECOND),
         &[],
         (HELD_SECOND_VERDICT, &[]),
+    )?;
+    Ok((first, second))
+}
+
+/// A person's own pager's two versions, each through the one generator and the one loader: the first, with no module,
+/// and the second, whose bundle names the first as the version it replaces and adds the calling module pager.rs, with
+/// what admission compiled of it (S-EVOLVE-10).
+pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
+    let first = loaded(("paged-first.qnt", PAGED_FIRST), &[], (PAGED_FIRST_VERDICT, &[]))?;
+    let second = loaded_over(
+        Some(&first.hash),
+        ("evolved-pager.qnt", EVOLVED_PAGER),
+        &[("pager.rs", PAGER_SOURCE)],
+        (EVOLVED_PAGER_VERDICT, &[("pager", PAGER_ARTEFACT)]),
     )?;
     Ok((first, second))
 }

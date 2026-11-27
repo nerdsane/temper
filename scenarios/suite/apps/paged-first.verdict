@@ -1,0 +1,234 @@
+temper-verdict
+bundle d594c74bfb53f94d9507dd694af980c0ce12950c7a6194b6274143186973f353
+kernel 1
+verifier 2
+proof-checker 7
+reviewer 0
+budget 4
+tool cvc5 1.4.2 6aecddf466552b83bb5883756c7955e0c9d5ddcc6d7f45b48c2f6e06a741b102
+tool z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5
+tool verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14
+tool module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f
+tool rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853
+tool seeds development-build 7b5f1a90e9e8b4c85a5841a4099a22540bcfa8cec1046fc5c85ab7f1ce8c8110
+tool rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6
+tool verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765
+trusted-base every kernel crate outside the core, checked by simulation and QA
+trusted-base the crates on C-02's list
+trusted-base the pinned runtime, held by S-LOG-06's kit, C-13 and B-13
+trusted-base Verus with its bundled solver
+trusted-base rustc
+trusted-base cedar-policy
+trusted-base wasmtime
+trusted-base Lean with its kernel
+trusted-base the rule table's Lean statement
+trusted-base the Lean definition of the IR's meaning
+trusted-base the small checker's Rust, until C-12's Verus proof of it lands
+not-yet-proven that the checker's Rust applies exactly the rule table: checks/49-core-proofs proves one way, that a proof it accepts Lean's checker accepts; left: that lean.rs says what Lean says, compared only by reading, that the reader takes all its grammar and reads it as cvc5 and Z3 do, and the calls around run_proof that name SHA-256 and the table
+not-yet-proven the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples
+not-yet-proven the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs
+not-yet-proven the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are
+bound the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position
+bound vacuity: each of 0 rules reads what some move writes, and each of 1 actions is enabled
+bound vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: path of ask
+bound vacuity: the actions of Page: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 113 bytes per state; bounds: 2 records of Page; path of ask in [Text(fresh)]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Page; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 3 of 3 states it expanded); branches never taken: none (only over the 3 of 3 states it expanded)
+bound seeds: seeds bundle d594c74bfb53f94d9507dd694af980c0ce12950c7a6194b6274143186973f353
+bound seeds: seed 1 passed trace 6359fde542fc8026 commits 79 module calls 0 takeovers 5
+bound seeds: seed 2 passed trace fcf32ae8da70e665 commits 74 module calls 0 takeovers 0
+bound seeds: seed 3 passed trace 58a4e27c0b7e56fb commits 50 module calls 0 takeovers 1
+bound seeds: seed 4 passed trace 0072191ada931ff9 commits 30 module calls 0 takeovers 0
+bound seeds: seed 5 passed trace f30bb69bc881662c commits 114 module calls 0 takeovers 0
+bound seeds: seed 6 passed trace e8472f3af3c0da52 commits 44 module calls 0 takeovers 5
+bound seeds: seed 7 passed trace 986c75a0dac194a9 commits 51 module calls 0 takeovers 0
+bound seeds: seed 8 passed trace 8dff74697eed940f commits 71 module calls 0 takeovers 0
+bound seeds: landed CrashRestart 11
+bound seeds: landed CrashInCommit 10
+bound seeds: landed CrashBetweenWrites 17
+bound seeds: landed NodeLost 4
+bound seeds: landed StalledHolder 9
+bound seeds: landed Takeover 11
+bound seeds: landed Partition 770
+bound seeds: landed MessageLost 1
+bound seeds: landed MessageDelayed 30
+bound seeds: landed MessageDuplicated 31
+bound seeds: landed MessageReordered 17
+bound seeds: landed StoreReplyLost 20
+bound seeds: landed UploadCorrupted 84
+bound seeds: landed TornWrite 29
+bound seeds: landed LostFsync 8
+bound seeds: landed DiskError 9
+bound seeds: landed DiskFull 310
+bound seeds: landed DiskCorrupted 0
+bound seeds: landed ClockSkew 11
+bound seeds: landed AskAnswerLost 2
+bound seeds: landed RollingUpgrade 0
+bound seeds: landed StoreRequestTimedOut 47
+bound seeds: landed DiskReadsFail 8
+bound seeds: landed StoreConflict 0
+bound seeds: landed HandlerStalled 14
+bound seeds: landed SlowStore 2
+bound seeds: landed SlowNetwork 2
+bound seeds: landed ListingsFail 0
+bound seeds: landed DestinationsSlow 0
+bound seeds: seeds end
+bound seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet
+sheet # Policy sheet of bundle d594c74bfb53f94d9507dd694af980c0ce12950c7a6194b6274143186973f353
+sheet Rendered from this bundle's IR by admission. Nothing here is written by hand.
+sheet Admission admitted this bundle.
+sheet 
+sheet ## Templates
+sheet None.
+sheet 
+sheet ## State diagram of Page, by its status field phase
+sheet ```mermaid
+sheet stateDiagram-v2
+sheet     [*] --> Asked: ask
+sheet     Asked --> [*]
+sheet ```
+sheet | status | final | what it says |
+sheet | --- | --- | --- |
+sheet | Asked | yes |  |
+sheet 
+sheet ## Imports, each with its pinned contract
+sheet None.
+sheet 
+sheet ## Actions this app publishes
+sheet None.
+sheet 
+sheet ## Who may make each move
+sheet A move no permit here covers is refused, and a forbid wins over a permit.
+sheet | action | principal | from | decision |
+sheet | --- | --- | --- | --- |
+sheet | ask | any person, guests included | absent | permit |
+sheet 
+sheet ## Who may read which records and fields
+sheet A read no permit here covers is withheld, and a forbid wins over a permit.
+sheet | record | field | personal | principal | decision |
+sheet | --- | --- | --- | --- | --- |
+sheet | Page | phase | no | any person, guests included | permit |
+sheet | Page | path | no | any person, guests included | permit |
+sheet | Page | status | no | any person, guests included | permit |
+sheet | Page | asked | no | any person, guests included | permit |
+sheet 
+sheet ## Guards, each by its sentence
+sheet | action | what it says | guard |
+sheet | --- | --- | --- |
+sheet | ask |  | no guard |
+sheet 
+sheet ## Rules, each by its sentence and with its verdict
+sheet None.
+sheet 
+sheet ## Steps not run
+sheet None.
+sheet 
+sheet ## Pinned tools
+sheet | Pinned tools |
+sheet | --- |
+sheet | cvc5 1.4.2 6aecddf466552b83bb5883756c7955e0c9d5ddcc6d7f45b48c2f6e06a741b102 |
+sheet | z3 4.15.4 1bfaf5bbe81fd0b7800500ee08eef426aaabe18f8b9c4c4c32adffcd72f86cd5 |
+sheet | verus 0.2026.10.26 1208c995c8e5244577693eba311d34bc2050c4acf984e10c4c7baf2003abff14 |
+sheet | module_compile 0.1.0 29a14d76ad6bcec106881a75a0a1fd8b438a4f0cad3f2a045654c6a41993ab4f |
+sheet | rustc 1.99.1 b53b780f77f952062f8ca8a3b70aef2390b1e45ad91939be94afdc9543026853 |
+sheet | seeds development-build 7b5f1a90e9e8b4c85a5841a4099a22540bcfa8cec1046fc5c85ab7f1ce8c8110 |
+sheet | rust_verify 0.2026.10.26 7dc66fc35b1ef434d7db3d17f4a7bc9fe1f40b896cbe18a1193820270fa462f6 |
+sheet | verus_z3 4.16.0 e583c4186a45e72411fa2cb2048401eed03f0f8e5f24694676a8f6271a50b765 |
+sheet 
+sheet ## Trusted base
+sheet | Trusted base |
+sheet | --- |
+sheet | every kernel crate outside the core, checked by simulation and QA |
+sheet | the crates on C-02's list |
+sheet | the pinned runtime, held by S-LOG-06's kit, C-13 and B-13 |
+sheet | Verus with its bundled solver |
+sheet | rustc |
+sheet | cedar-policy |
+sheet | wasmtime |
+sheet | Lean with its kernel |
+sheet | the rule table's Lean statement |
+sheet | the Lean definition of the IR's meaning |
+sheet | the small checker's Rust, until C-12's Verus proof of it lands |
+sheet 
+sheet ## Not yet proven
+sheet | Not yet proven |
+sheet | --- |
+sheet | that the checker's Rust applies exactly the rule table: checks/49-core-proofs proves one way, that a proof it accepts Lean's checker accepts; left: that lean.rs says what Lean says, compared only by reading, that the reader takes all its grammar and reads it as cvc5 and Z3 do, and the calls around run_proof that name SHA-256 and the table |
+sheet | the translation from an app to its logic questions: checks/49-lean-translation proves valid questions mean the rule holds in Lean's model of the IR, checks/49-lean-link that an accepted proof makes a question valid, and checks/49-core-proofs which moves each question asks about and what it asks; left: that sorted_terms.rs writes each operation's meaning as its text, and that Lean's model is the Rust step, which checks/49-lean-meaning only samples |
+sheet | the step function: checks/49-core-proofs proves what one action decides and what each check reads, in terms of its operations, and integers.rs's arithmetic; left: what each other operation gives, in on_values.rs, on_terms.rs and sorted_terms.rs |
+sheet | the explorer's search: checks/49-lean-explorer proves the search and its shortcuts for any step function, and checks/49-core-proofs that the Rust does it as far as its reported runs, what it covers, what its reports hold, what a liveness search that finds no run has missed, what one search runs over, what each is left of the app's budget and that it renames only by renamings; left: how a report prints what it holds, Setting::of and OnThisApp, and explore_app, which tells the search what an app's moves, states and rules are |
+sheet 
+sheet ## Kernel facts assumed
+sheet None.
+sheet 
+sheet ## Bounds
+sheet | Bounds |
+sheet | --- |
+sheet | the evolution check against stored records: a first version, its proposal's parent none: compared with no earlier version, since a move commits only under a deployed pointer, so no record, timer or intent is stored; read at no log position |
+sheet | vacuity: each of 0 rules reads what some move writes, and each of 1 actions is enabled |
+sheet | vacuity: one value tried of each input nothing reads but to copy it where nothing reads it: path of ask |
+sheet | vacuity: the actions of Page: nothing new was left; explored to depth 3: 3 states, 6 moves tried, 3 generated, 113 bytes per state; bounds: 2 records of Page; path of ask in [Text(fresh)]; every commit's time in [0]; every move's principal in [Principal(Principal { kind: Person, id: OpaqueId(the_explorer, 12), acting_for: None, agent_kind: None })]; renamed: Page; not renamed: none; depth at most 18446744073709551615, explored states at most 15000, bytes per state under 12700; actions never enabled: none (only over the 3 of 3 states it expanded); branches never taken: none (only over the 3 of 3 states it expanded) |
+sheet | seeds: seeds bundle d594c74bfb53f94d9507dd694af980c0ce12950c7a6194b6274143186973f353 |
+sheet | seeds: seed 1 passed trace 6359fde542fc8026 commits 79 module calls 0 takeovers 5 |
+sheet | seeds: seed 2 passed trace fcf32ae8da70e665 commits 74 module calls 0 takeovers 0 |
+sheet | seeds: seed 3 passed trace 58a4e27c0b7e56fb commits 50 module calls 0 takeovers 1 |
+sheet | seeds: seed 4 passed trace 0072191ada931ff9 commits 30 module calls 0 takeovers 0 |
+sheet | seeds: seed 5 passed trace f30bb69bc881662c commits 114 module calls 0 takeovers 0 |
+sheet | seeds: seed 6 passed trace e8472f3af3c0da52 commits 44 module calls 0 takeovers 5 |
+sheet | seeds: seed 7 passed trace 986c75a0dac194a9 commits 51 module calls 0 takeovers 0 |
+sheet | seeds: seed 8 passed trace 8dff74697eed940f commits 71 module calls 0 takeovers 0 |
+sheet | seeds: landed CrashRestart 11 |
+sheet | seeds: landed CrashInCommit 10 |
+sheet | seeds: landed CrashBetweenWrites 17 |
+sheet | seeds: landed NodeLost 4 |
+sheet | seeds: landed StalledHolder 9 |
+sheet | seeds: landed Takeover 11 |
+sheet | seeds: landed Partition 770 |
+sheet | seeds: landed MessageLost 1 |
+sheet | seeds: landed MessageDelayed 30 |
+sheet | seeds: landed MessageDuplicated 31 |
+sheet | seeds: landed MessageReordered 17 |
+sheet | seeds: landed StoreReplyLost 20 |
+sheet | seeds: landed UploadCorrupted 84 |
+sheet | seeds: landed TornWrite 29 |
+sheet | seeds: landed LostFsync 8 |
+sheet | seeds: landed DiskError 9 |
+sheet | seeds: landed DiskFull 310 |
+sheet | seeds: landed DiskCorrupted 0 |
+sheet | seeds: landed ClockSkew 11 |
+sheet | seeds: landed AskAnswerLost 2 |
+sheet | seeds: landed RollingUpgrade 0 |
+sheet | seeds: landed StoreRequestTimedOut 47 |
+sheet | seeds: landed DiskReadsFail 8 |
+sheet | seeds: landed StoreConflict 0 |
+sheet | seeds: landed HandlerStalled 14 |
+sheet | seeds: landed SlowStore 2 |
+sheet | seeds: landed SlowNetwork 2 |
+sheet | seeds: landed ListingsFail 0 |
+sheet | seeds: landed DestinationsSlow 0 |
+sheet | seeds: seeds end |
+sheet | seeds: a fault not run: nodes adopting a deploy at different moments: no seed's workload deploys a second version yet |
+sheet 
+sheet ## Module contracts: what each proves and what it leaves unchecked
+sheet None.
+sheet 
+sheet ## Outside doors
+sheet None.
+sheet 
+sheet ## Personal values flowing into a door
+sheet None.
+sheet 
+sheet ## Secret handles
+sheet None.
+sheet 
+sheet ## Inbound routes
+sheet None.
+sheet 
+sheet ## Powers the app holds as the app principal
+sheet Nothing else: a follow-on with no person behind it acts as the app with only these.
+sheet None.
+sheet 
+sheet ## What checks off the admission path found
+sheet Guided search (S-VERIFY-04): has not run.
+sheet Surviving mutants (S-VERIFY-10): has not run.
+published None.
+stored 000000000000001300000000000000010000000000000004506167650000000000000004000000000000000570686173650a0000000000000001000000000000000541736b65640000000000000000000000000000000004706174680200000000000000000000000000000006737461747573010000000000000000000000000000000561736b656401000000000000000000000000000000057068617365000000000000000000000000000000000000000000000000000000000000000001000000000000000361736b0000000000000004506167650000000000000000010000000000000004706174680200000000000000000000000000000000040000000000000000000561736b656400010000000000000000010100000000000000000004706174680500000000000000047061746800000000000000000005706861736513000000000000000541736b65640000000000000000000006737461747573000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005000000000000000000000004506167650000000000000001000000000000000361736b000000000100000000000000045061676500000000000300000000000301000000000304000000000000000000
+end
