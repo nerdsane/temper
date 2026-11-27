@@ -220,3 +220,16 @@ no module loaded on the node's held-first work); seed 7 reads the same. With the
 its adopted pointer names, the board's Pointer row) all 16 pages answer on seeds 0 to 15.
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=5 commit=d7d0a3f0cba9ff739ee522ae386d796d633d724e assertion=the module the second version added did not answer on a node that took the app up under the first: page 0 reads "Failed"
+
+With the fix, the scenario is red on two of checks/dst-seeds' 200 at 7e7f9530b3 (the plant's clean-tree run, then each
+seed alone on the warm pool), each in a class of its own, not the evolved module's. Seed 30 fails `door_holds` at the
+run's end on a page's log a disk I/O error left unread on node 3, the class scenarios/suite/RED.md holds for Sesh, which
+`lists_match_single_reads` meets on seeds 38 and 154 above. Seed 35 asks page 4 after the status said the app adopted
+through the second version's deploy, and is refused 404 `undeclared_action` naming `ask`, "No decision would change
+this": a node ran the page's first move under held-first. The status's `adopted_through` is the least position of the
+nodes holding any of the app's actors (`reading_of`), and a node holding none of them does not turn toward the app's
+pointer (DST finding 282), so a node that takes a page up later may first run it under the pointer its board adopted
+before. That reading is from the answer and the code, not a trace; it is posted to focus as its own finding.
+
+scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=7e7f9530b31c0604daef75cca8fe8418c6ede15e owner=v2-evolve-free assertion=door_holds () broke at the run's end
+scenario=an_evolved_apps_module_answers_on_a_running_node seed=35 commit=7e7f9530b31c0604daef75cca8fe8418c6ede15e owner=v2-evolve-free assertion=page 4 was not asked under the second version: 404 {"code":"undeclared_action","names":"ask"

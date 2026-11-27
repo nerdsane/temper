@@ -152,9 +152,7 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
                 continue;
             }
             let read = format!("/apps/{id}/tdata/Page('evolved-{page}')");
-            if let Some(answer) =
-                once(run, &person, ("GET", &read, ""), "", round)?.filter(|answer| front::done(answer))
-            {
+            if let Some(answer) = once(run, &person, ("GET", &read, ""), "", round)?.filter(front::done) {
                 let text = String::from_utf8_lossy(&answer.body).into_owned();
                 *phase = value_after(&text, "fields")
                     .and_then(|fields| value_after(&fields, "phase"))
