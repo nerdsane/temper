@@ -742,7 +742,6 @@ impl Simulating {
             .collect();
         let fields = [
             ("asked", String::from_utf8(self.asked.clone()).ok()?),
-            ("app", quoted(&format!("{:x}", self.app.bits()))),
             ("bundle", quoted(&self.bundle)),
             ("verdict", quoted(&self.verdict)),
             ("artefacts", written_object(&[])),

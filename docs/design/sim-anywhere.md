@@ -366,7 +366,6 @@ Three pieces, joined by two byte formats. Nothing else crosses between them.
 ```json
 {
   "asked": {"moves": [...], "seeds": [...], "...": "the caller's body, verbatim"},
-  "app": "<app id hex>",
   "bundle": "<bundle hash>",
   "verdict": "<the serving VerdictRecord, as its text>",
   "artefacts": {"<file name the verdict's module lines name>": "<hex bytes>"},

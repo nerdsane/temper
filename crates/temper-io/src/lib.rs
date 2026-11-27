@@ -36,6 +36,12 @@ pub(crate) fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
     }
 }
 
+/// How many CPUs this host gives the program, at least one.
+#[must_use]
+pub fn cpus_here() -> u64 {
+    u64::try_from(thread::available_parallelism().map_or(1, NonZero::get)).unwrap_or(u64::MAX)
+}
+
 pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Vec<A> {
     let threads = thread::available_parallelism().map_or(1, NonZero::get).min(items.len());
     if threads <= 1 {
@@ -234,11 +240,11 @@ pub fn run_bytes_within(program: &str, args: &[String], input: Vec<u8>, within: 
             drop(stdin.write_all(&input));
         }
     });
-    let stdout = child.stdout.take();
+    let answer_pipe = child.stdout.take();
     let reader = thread::spawn(move || {
         let mut output = Vec::new();
-        if let Some(mut stdout) = stdout {
-            drop(io::Read::read_to_end(&mut stdout, &mut output));
+        if let Some(mut answer_pipe) = answer_pipe {
+            drop(io::Read::read_to_end(&mut answer_pipe, &mut output));
         }
         output
     });

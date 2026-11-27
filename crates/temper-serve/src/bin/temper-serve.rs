@@ -49,7 +49,8 @@ use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{
-    ExitCode, IoFailure, Lines, arguments, files_in, program_beside_this_one, read_text, run_bytes_within, say,
+    ExitCode, IoFailure, Lines, arguments, cpus_here, files_in, program_beside_this_one, read_text, run_bytes_within,
+    say,
 };
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
@@ -529,10 +530,9 @@ struct Simulations {
 
 impl Simulations {
     fn found() -> Self {
-        let cpus = std::thread::available_parallelism().map_or(1, core::num::NonZero::get);
         Self {
             program: program_beside_this_one(SIMULATION_PROGRAM),
-            slots: u64::try_from(cpus).unwrap_or(u64::MAX),
+            slots: cpus_here(),
             running: AtomicU64::new(0),
         }
     }

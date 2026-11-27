@@ -89,14 +89,14 @@ impl Draws {
             let (Some(lo), Some(hi)) = (integer(lo), integer(hi)) else {
                 return Err("an int draw's ends are whole numbers".to_owned());
             };
-            let span = hi
+            let choices = hi
                 .checked_sub(lo)
                 .and_then(|less| less.checked_add(1))
-                .and_then(|span| u128::try_from(span).ok())
-                .filter(|span| *span > 0)
+                .and_then(|choices| u128::try_from(choices).ok())
+                .filter(|choices| *choices > 0)
                 .ok_or_else(|| "an int draw's lo is at most its hi".to_owned())?;
             let picked = u128::from(self.next())
-                .checked_rem(span)
+                .checked_rem(choices)
                 .and_then(|picked| i128::try_from(picked).ok())
                 .and_then(|picked| lo.checked_add(picked))
                 .ok_or_else(|| "an int draw's ends are too far apart".to_owned())?;

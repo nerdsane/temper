@@ -85,8 +85,20 @@ const EXIT_CODE: &str = "std::process::ExitCode";
 /// that rests on one of these depends on the machine's speed and load.
 const WALL_CLOCK_OPTIONS: [&str; 4] = ["tlimit", "timeout", "try-for", "-t:"];
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
-/// program.
-const SERVE_MAY_NAME: [&str; 6] = ["arguments", "files_in", "read_text", "say", "IoFailure", "listen"];
+/// program but one: the simulation program beside it (`temper-sim-app simulate`, S-READ-10, C-15), found by
+/// `program_beside_this_one`, run by `run_bytes_within` within its time, at most `cpus_here` at once (Rita via hub
+/// 26 Nov 3:34 PM ET: sim-anywhere in full).
+const SERVE_MAY_NAME: [&str; 9] = [
+    "arguments",
+    "files_in",
+    "read_text",
+    "say",
+    "IoFailure",
+    "listen",
+    "program_beside_this_one",
+    "run_bytes_within",
+    "cpus_here",
+];
 /// What the serving crate must name, once it exists: the one rule for what a serving node loads.
 const DECIDE_LOAD: &str = "temper_kernel::admitted::decide_load";
 /// The parts of `std` that read the machine. The admission crate names none of them itself.
