@@ -16,6 +16,7 @@ mod status;
 use std::collections::BTreeMap;
 
 use temper_ir::encoding::{read_stored, write_u64};
+use temper_ir::errors::NotSimulable;
 use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
@@ -821,18 +822,18 @@ impl Runs {
 /// # Errors
 ///
 /// Why `as` is no caller: not an object, a field it can't hold, or an agent kind that is no name.
-pub fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs>, String> {
+pub fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs>, NotSimulable> {
     let Some(said_as) = said_as else {
         return Ok(Some(Runs::Own(caller.clone())));
     };
     let Json::Object(fields) = said_as else {
-        return Err("as is an object".to_owned());
+        return Err("as is an object".into());
     };
     if let Some((unknown, _)) = fields
         .iter()
         .find(|(name, _)| !["person", "client_id", "agent_kind"].contains(&name.as_str()))
     {
-        return Err(format!("as holds no field {unknown}"));
+        return Err(format!("as holds no field {unknown}").into());
     }
     let text = |key: &str| {
         fields

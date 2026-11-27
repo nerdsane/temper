@@ -1128,7 +1128,6 @@ pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
 );
 
-
 /// The one window dedup and history reads share.
 pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(
     "the window a dedup entry and a history read last",

@@ -19,6 +19,7 @@ use std::task::{Context, Poll, Waker};
 
 use temper_api::json::{as_value, parse};
 use temper_api::refusal::of_move;
+use temper_ir::errors::NotSimulable;
 use temper_ir::hash::hex_of;
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
@@ -250,7 +251,7 @@ pub fn request_of(
 /// # Errors
 ///
 /// Which input is no value.
-pub fn input_values(fields: &[(String, Json)]) -> Result<Vec<(String, Value)>, String> {
+pub fn input_values(fields: &[(String, Json)]) -> Result<Vec<(String, Value)>, NotSimulable> {
     let mut values = Vec::new();
     for (key, value) in fields {
         values.push((
@@ -828,8 +829,8 @@ pub fn text<'j>(json: &'j Json, key: &str) -> Option<&'j str> {
 /// # Errors
 ///
 /// Why the text names no record so.
-pub fn record_named(named: &str) -> Result<(Name, OpaqueId), String> {
-    let refused = || format!("{named} names no record as <Type>('<id>')");
+pub fn record_named(named: &str) -> Result<(Name, OpaqueId), NotSimulable> {
+    let refused = || NotSimulable(format!("{named} names no record as <Type>('<id>')"));
     let (set, rest) = named.split_once("('").ok_or_else(refused)?;
     let id = rest.strip_suffix("')").ok_or_else(refused)?;
     let set = Name::parse(set).map_err(|_| refused())?;

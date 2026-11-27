@@ -4,6 +4,7 @@
 //! seed and n, each as eight bytes big-endian, read as a number. A run draws its moves in the order the request names
 //! them, each move's `at_ms` before its input, and an input's values in the order they are written.
 
+use temper_ir::errors::NotSimulable;
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
 use temper_ir::limits::DepthLeft;
@@ -52,7 +53,7 @@ impl Draws {
 
     /// This value with each draw in it filled, and each `{"literal": ...}` taken as what it holds; or why a draw in it
     /// is no draw.
-    pub fn fill(&mut self, json: &Json, depth: DepthLeft) -> Result<Json, String> {
+    pub fn fill(&mut self, json: &Json, depth: DepthLeft) -> Result<Json, NotSimulable> {
         let below = depth.deeper().map_err(|_| "a value nests too deep".to_owned())?;
         if let Some(held) = only(json, "literal") {
             return Ok(held.clone());
@@ -77,19 +78,19 @@ impl Draws {
         }
     }
 
-    fn draw(&mut self, draw: &Json) -> Result<Json, String> {
+    fn draw(&mut self, draw: &Json) -> Result<Json, NotSimulable> {
         if *draw == Json::Text("seed".to_owned()) {
             return Ok(Json::Number(Int::from_i128(i128::from(self.seed))));
         }
         if let Some(ends) = only(draw, "int") {
             let Json::Array(ends) = ends else {
-                return Err("an int draw names its ends as [lo, hi]".to_owned());
+                return Err("an int draw names its ends as [lo, hi]".into());
             };
             let [lo, hi] = ends.as_slice() else {
-                return Err("an int draw names its ends as [lo, hi]".to_owned());
+                return Err("an int draw names its ends as [lo, hi]".into());
             };
             let (Some(lo), Some(hi)) = (integer(lo), integer(hi)) else {
-                return Err("an int draw's ends are whole numbers".to_owned());
+                return Err("an int draw's ends are whole numbers".into());
             };
             let choices = hi
                 .checked_sub(lo)
@@ -106,7 +107,7 @@ impl Draws {
         }
         if let Some(values) = only(draw, "one_of") {
             let Json::Array(values) = values else {
-                return Err("a one_of draw lists its values".to_owned());
+                return Err("a one_of draw lists its values".into());
             };
             let count = u64::try_from(values.len()).unwrap_or(u64::MAX);
             let at = self
@@ -117,6 +118,6 @@ impl Draws {
                 .ok_or_else(|| "a one_of draw lists at least one value".to_owned())?;
             return Ok(at.clone());
         }
-        Err("a draw is \"seed\", {\"int\": [lo, hi]} or {\"one_of\": [...]}".to_owned())
+        Err("a draw is \"seed\", {\"int\": [lo, hi]} or {\"one_of\": [...]}".into())
     }
 }

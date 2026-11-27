@@ -498,14 +498,14 @@ fn run(request_path: &str, journal: Option<&str>) -> Result<String, WillNotRun> 
     let mut world = World::new(&shared, door, steps.unwrap_or(u64::MAX), oracles);
     let mut moves = Vec::new();
     for (place, one) in list(&request, "moves").iter().enumerate() {
-        let (set, record) = record_named(text(one, "record")?).map_err(will_not)?;
+        let (set, record) = record_named(text(one, "record")?).map_err(|why| will_not(why.0))?;
         let action = Name::parse(text(one, "action")?).map_err(|_| will_not("a move names no action"))?;
         let principal = principal_of(member(one, "principal").unwrap_or(&Json::Null))?;
         let at_ms = whole(one, "at_ms")?.unwrap_or(start_ms);
         // The body as a route reads it, which the action's schema then reads (`input_of`, `move_of`).
         let given = member(one, "input").cloned().unwrap_or(Json::Null);
         let input = match &given {
-            Json::Object(fields) => input_values(fields).map_err(will_not)?,
+            Json::Object(fields) => input_values(fields).map_err(|why| will_not(why.0))?,
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => Vec::new(),
         };
         moves.push((

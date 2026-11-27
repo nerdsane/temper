@@ -17,6 +17,7 @@ use temper_api::json::{parse, written};
 use temper_api::refusal::Status;
 use temper_api::{Runs, runs_as};
 use temper_ir::encoding::read_stored;
+use temper_ir::errors::NotSimulable;
 use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
@@ -320,7 +321,7 @@ fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
     }
     let mut moves = Vec::new();
     for (at, one) in listed.iter().enumerate() {
-        moves.push(move_of_body(one, app, caller).map_err(|why| bad(&why, Some(at)))?);
+        moves.push(move_of_body(one, app, caller).map_err(|why| bad(&why.0, Some(at)))?);
     }
     Ok(Body {
         moves,
@@ -331,29 +332,25 @@ fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
     })
 }
 
-fn move_of_body(one: &Json, app: &App, caller: &Principal) -> Result<Asked, String> {
+fn move_of_body(one: &Json, app: &App, caller: &Principal) -> Result<Asked, NotSimulable> {
     let Json::Object(fields) = one else {
-        return Err("a move is an object".to_owned());
+        return Err("a move is an object".into());
     };
     if let Some((unknown, _)) = fields.iter().find(|(name, _)| !MOVE_FIELDS.contains(&name.as_str())) {
-        return Err(format!("a move holds no field {unknown}"));
+        return Err(format!("a move holds no field {unknown}").into());
     }
     let (set, id) = record_named(text(one, "record").ok_or("a move names its record")?)?;
     if app.record(&set).is_none() {
-        return Err(format!("the bundle declares no record {}", set.as_str()));
+        return Err(format!("the bundle declares no record {}", set.as_str()).into());
     }
     let action = text(one, "action").ok_or("a move names its action")?;
     let action = Name::parse(action).map_err(|_| format!("{action} names no action"))?;
     if app.action(&set, &action).is_none() {
-        return Err(format!(
-            "the bundle declares no action {} of {}",
-            action.as_str(),
-            set.as_str()
-        ));
+        return Err(format!("the bundle declares no action {} of {}", action.as_str(), set.as_str()).into());
     }
     let input = member(one, "input").cloned().unwrap_or(Json::Object(Vec::new()));
     if !matches!(input, Json::Object(_)) {
-        return Err("a move's input is an object".to_owned());
+        return Err("a move's input is an object".into());
     }
     // Each draw is checked before any run, so a bad one is told once, here.
     let mut tried = Draws::of(0);
@@ -505,16 +502,16 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
     for (at, one) in body.moves.iter().enumerate() {
         let at_ms = draws
             .fill(&one.at_ms, DepthLeft::of(RECURSION))
-            .map_err(|why| bad(&why, Some(at)))?;
+            .map_err(|why| bad(&why.0, Some(at)))?;
         let at_ms = whole(&at_ms).ok_or_else(|| bad("at_ms is a whole number of 0 or more", Some(at)))?;
         let input = draws
             .fill(&one.input, DepthLeft::of(RECURSION))
-            .map_err(|why| bad(&why, Some(at)))?;
+            .map_err(|why| bad(&why.0, Some(at)))?;
         // The body as a route reads it, which the action's schema then reads (`move_of`).
         let Json::Object(fields) = &input else {
             return Err(bad("a move's input is an object", Some(at)));
         };
-        let values = input_values(fields).map_err(|why| bad(&why, Some(at)))?;
+        let values = input_values(fields).map_err(|why| bad(&why.0, Some(at)))?;
         let request = request_of(&one.set, &one.action, &one.id, values, one.runs.principal());
         drawn.push((at_ms, at, request, input));
     }
