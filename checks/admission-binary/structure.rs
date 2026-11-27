@@ -85,18 +85,20 @@ const EXIT_CODE: &str = "std::process::ExitCode";
 /// that rests on one of these depends on the machine's speed and load.
 const WALL_CLOCK_OPTIONS: [&str; 4] = ["tlimit", "timeout", "try-for", "-t:"];
 /// What the serving crate may name of it, once it exists. It can read the store. It can't write it, or run a
-/// program but one: the simulation program beside it (`temper-sim-app simulate`, S-READ-10, C-15), found by
-/// `program_beside_this_one`, run by `run_bytes_within` within its time, at most `cpus_here` at once (Rita via hub
-/// 26 Nov 3:34 PM ET: sim-anywhere in full).
-const SERVE_MAY_NAME: [&str; 9] = [
+/// program but one (C-15): the simulation program shipped beside it, `temper-sim-app` at its path next to the serving
+/// binary, and only at the SHA-256 the release's SHA256SUMS names for it when the list names it (S-READ-10). The
+/// I/O crate's `SimulationProgram` is that program and takes no path, so serve names no other, at most `cpus_here`
+/// runs at once; the fixtures hold it to the one beside and to its sum, and serve's own code names nothing of
+/// `std::process` but its exit code (Rita via hub 26 Nov 3:34 PM ET: sim-anywhere in full; narrowed to C-15, Rita via
+/// hub 26 Nov 11:20 PM ET overnight mandate).
+const SERVE_MAY_NAME: [&str; 8] = [
     "arguments",
     "files_in",
     "read_text",
     "say",
     "IoFailure",
     "listen",
-    "program_beside_this_one",
-    "run_bytes_within",
+    "SimulationProgram",
     "cpus_here",
 ];
 /// What the serving crate must name, once it exists: the one rule for what a serving node loads.
@@ -364,6 +366,16 @@ fn beyond(who: &str, dump: &Dump, allowed: &[&str]) -> Vec<String> {
     let extra = io_names(dump).into_iter().filter(|name| !allowed.contains(name));
     extra
         .map(|name| format!("{who} names temper_io::{name}, which is no declared input"))
+        .collect()
+}
+
+/// What in serve's code runs a program other than the simulation program beside it (C-15): any of `std::process` but
+/// its exit code, as the one program it runs it runs only through the I/O crate's `SimulationProgram`.
+fn runs_beside_the_one(who: &str, dump: &Dump) -> Vec<String> {
+    let is_within = |name: &str, path: &str| name == path || name.strip_prefix(path).is_some_and(|rest| rest.starts_with("::"));
+    let other_ways = dump.all_names().filter(|name| is_within(name, STD_PROCESS) && !is_within(name, EXIT_CODE));
+    other_ways
+        .map(|name| format!("{who} names {name}, a way to run a program other than the simulation program beside it"))
         .collect()
 }
 
@@ -1294,6 +1306,7 @@ fn serve_code(root: &Path, built: &Path, graph: &Graph) -> Result<Vec<String>> {
     for (who, target) in targets {
         let code = dump(root, built, SERVE, target)?;
         broken.extend(beyond(who, &code, &SERVE_MAY_NAME));
+        broken.extend(runs_beside_the_one(who, &code));
         decides |= code.mentions_anywhere(DECIDE_LOAD);
     }
     if !decides {

@@ -160,6 +160,13 @@ module host is). A crash, stack overflow or runaway in a simulation then cannot 
 reason for keeping admission out of serve. The serving binary still links no solver, verifier or module compiler: the
 program links what serve already links (the step, the kernel, Cedar, temper-wasm's runner).
 
+Serve runs no program but this one (C-15): `temper-sim-app` at its path beside the serving binary, as a release lays
+its programs side by side, never one the search path finds; when the release's `SHA256SUMS` beside it names the
+program, serve runs it only while its file is at that SHA-256, read before each run. temper-io's `SimulationProgram` is
+that program and takes no path, and `checks/44-admission-out-of-serve` holds serve to it, with a plant for each way
+round (a path one directory over, a program serve starts itself). A release must ship `temper-sim-app` beside
+`temper-serve` for the route to answer.
+
 Not the CI warm pool: a snapshot is the app's private records, and sending it to a build box would put app data in a
 store outside the app's prefix (S-LOG-04). A node with no spare core answers `busy`.
 

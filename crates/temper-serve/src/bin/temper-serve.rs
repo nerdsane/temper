@@ -48,10 +48,7 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
-use temper_io::{
-    ExitCode, IoFailure, Lines, arguments, cpus_here, files_in, program_beside_this_one, read_text, run_bytes_within,
-    say,
-};
+use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
@@ -523,7 +520,7 @@ struct Shell {
 /// process holding one CPU, so at most as many at once as the host has CPUs, where more would only wait in the OS's
 /// queue past their time.
 struct Simulations {
-    program: Option<String>,
+    program: Option<SimulationProgram>,
     slots: u64,
     running: AtomicU64,
 }
@@ -531,7 +528,7 @@ struct Simulations {
 impl Simulations {
     fn found() -> Self {
         Self {
-            program: program_beside_this_one(SIMULATION_PROGRAM),
+            program: SimulationProgram::beside_this_one(),
             slots: cpus_here(),
             running: AtomicU64::new(0),
         }
@@ -539,16 +536,11 @@ impl Simulations {
 
     /// What the program answered this request, or the answer `busy` when every slot is taken; none if it did not end.
     fn run(&self, request: &[u8]) -> Option<Vec<u8>> {
-        let program = self.program.as_deref()?;
+        let program = self.program.as_ref()?;
         let taken = self.running.fetch_add(1, Ordering::AcqRel);
         let answered = if taken < self.slots {
             let Milliseconds(within) = SIMULATION_RUNS_WITHIN.value();
-            run_bytes_within(
-                program,
-                &[String::from("simulate")],
-                request.to_vec(),
-                Duration::from_millis(within),
-            )
+            program.run(request.to_vec(), Duration::from_millis(within))
         } else {
             Some(br#"{"status":503,"body":{"code":"busy"}}"#.to_vec())
         };
@@ -556,8 +548,6 @@ impl Simulations {
         answered
     }
 }
-
-const SIMULATION_PROGRAM: &str = "temper-sim-app";
 
 impl Shell {
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node

@@ -7,12 +7,13 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::num::NonZero;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use temper_ir::hash::sha256;
 use temper_ir::limits::{Milliseconds, PROGRAM_EXIT_LOOKED_AT_EVERY};
 
 pub use std::process::ExitCode;
@@ -146,14 +147,57 @@ pub fn find_on_path(program: &str) -> Option<(String, String)> {
     ))
 }
 
-/// A program of this name in the directory this program runs from, as a release puts its programs side by side, or
-/// else the first on the search path.
-pub fn program_beside_this_one(program: &str) -> Option<String> {
-    let beside = env::current_exe().ok()?.parent()?.join(program);
-    if beside.is_file() {
-        return Some(beside.to_string_lossy().into_owned());
+/// The simulation program's name, as a release lays it beside the serving program (S-READ-10, C-15).
+pub const SIMULATION_PROGRAM: &str = "temper-sim-app";
+/// The release's list of its files' SHA-256s, beside its programs, as `sha256sum` writes and checks it.
+pub const RELEASE_SUMS: &str = "SHA256SUMS";
+
+/// The one program a serving node runs (C-15): the simulation program at its path beside the program that runs it, as
+/// a release lays its programs side by side, and never one the search path or a caller names. When the release's
+/// SHA256SUMS beside it names the program, it runs only while its file is at that SHA-256, read before each run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimulationProgram {
+    path: PathBuf,
+    sums: PathBuf,
+}
+
+impl SimulationProgram {
+    /// The simulation program beside this one, if a file is there.
+    #[must_use]
+    pub fn beside_this_one() -> Option<Self> {
+        let directory = env::current_exe().ok()?.parent()?.to_path_buf();
+        let path = directory.join(SIMULATION_PROGRAM);
+        path.is_file().then(|| Self {
+            path,
+            sums: directory.join(RELEASE_SUMS),
+        })
     }
-    find_on_path(program).map(|(_, file)| file)
+
+    /// What the program wrote on its standard output given this request on its standard input, run as
+    /// `temper-sim-app simulate`; none if its file is not at the SHA-256 the release names, or it did not exit 0
+    /// within this time, when it is killed.
+    #[must_use]
+    pub fn run(&self, request: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
+        if !self.at_the_release_sum() {
+            return None;
+        }
+        run_bytes_within(&self.path, request, within)
+    }
+
+    /// Whether the program's file is at the SHA-256 the release's SHA256SUMS names for it: so with no such list, or
+    /// one that names it not, and never when the list or the file can't be read.
+    fn at_the_release_sum(&self) -> bool {
+        let listed = match fs::read_to_string(&self.sums) {
+            Ok(listed) => listed,
+            Err(error) => return error.kind() == ErrorKind::NotFound,
+        };
+        let named = listed.lines().find_map(|line| {
+            let (sum, name) = line.split_once(char::is_whitespace)?;
+            let name = name.trim_start().trim_start_matches('*').trim_start_matches("./");
+            (name == SIMULATION_PROGRAM).then_some(sum)
+        });
+        named.is_none_or(|sum| fs::read(&self.path).is_ok_and(|bytes| sha256(&bytes).hex().eq_ignore_ascii_case(sum)))
+    }
 }
 
 pub fn files_in(directory: &str) -> Result<Vec<String>, IoFailure> {
@@ -223,11 +267,11 @@ pub fn run_for_bytes(program: &str, args: &[String]) -> Result<FinishedBytes, Io
     })
 }
 
-/// What a program wrote on its standard output given these bytes on its standard input, or none if it did not exit 0
-/// within this time, when it is killed (S-READ-10's simulation program, which runs apart from the node, C-15).
-pub fn run_bytes_within(program: &str, args: &[String], input: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
+/// What the simulation program wrote on its standard output given these bytes on its standard input, or none if it did
+/// not exit 0 within this time, when it is killed ([`SimulationProgram::run`]).
+fn run_bytes_within(program: &Path, input: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
     let mut child = Command::new(program)
-        .args(args)
+        .arg("simulate")
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
