@@ -32,6 +32,8 @@ use crate::secret::Secret;
 /// The header that carries an effect's stored key, on every attempt and every status query, whether or not
 /// its destination honours keys.
 pub const KEY_HEADER: &str = "idempotency-key";
+/// The header a call carries the W3C trace context of the request behind it in (S-OBSERVE-04).
+pub const TRACEPARENT_HEADER: &str = "traceparent";
 
 /// The work done, or nothing if the deadline came first. The deadline is read first, so what has no time left never
 /// starts.
@@ -187,6 +189,16 @@ impl DoorCall {
             body: String::new(),
             keys_asked: Vec::new(),
         }
+    }
+
+    /// This call in a trace: it carries this traceparent in place of any its module named, so what it reaches joins the
+    /// trace of the request behind it (S-OBSERVE-04).
+    #[must_use]
+    pub fn in_trace(mut self, traceparent: String) -> Self {
+        self.headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT_HEADER));
+        self.headers.push((TRACEPARENT_HEADER.to_owned(), traceparent));
+        self
     }
 
     /// The keys this call asks to go with, by their handles, in the order it asks for them.

@@ -542,10 +542,18 @@ pub enum EffectWork {
         destination: Name,
         path: String,
         deadline: Milliseconds,
+        /// The trace context of the request behind the effect's move, which the query is sent in (S-OBSERVE-04).
+        trace: Vec<u8>,
     },
     /// This module call has no outcome yet, so the node runs it, on what its asking commit stored. A pure module touches
     /// nothing outside, so running it twice costs what it ran, and the first end to reach the log is the one that counts.
-    RunModule { key: String, module: Name, input: Value },
+    /// It runs in the trace of the request behind its asking move (S-OBSERVE-04).
+    RunModule {
+        key: String,
+        module: Name,
+        input: Value,
+        trace: Vec<u8>,
+    },
 }
 
 /// The answer to [`EffectAsk::Next`]: the holder that answered, and for each record with an effect waiting, in the
@@ -577,6 +585,7 @@ impl EffectWork {
                 destination,
                 path,
                 deadline,
+                trace,
             } => {
                 out.push(b'q');
                 put_text(key, out)?;
@@ -584,12 +593,19 @@ impl EffectWork {
                 put_text(destination.as_str(), out)?;
                 put_text(path, out)?;
                 put_number(deadline.0, out);
+                put_bytes(trace, out)?;
             }
-            EffectWork::RunModule { key, module, input } => {
+            EffectWork::RunModule {
+                key,
+                module,
+                input,
+                trace,
+            } => {
                 out.push(b'r');
                 put_text(key, out)?;
                 put_text(module.as_str(), out)?;
                 write_value(input, out)?;
+                put_bytes(trace, out)?;
             }
         }
         Ok(())
@@ -612,11 +628,13 @@ impl EffectWork {
                 destination: reader.name()?,
                 path: reader.text()?,
                 deadline: Milliseconds(reader.number()?),
+                trace: reader.bytes()?,
             },
             b'r' => EffectWork::RunModule {
                 key: reader.text()?,
                 module: reader.name()?,
                 input: read_value(reader)?,
+                trace: reader.bytes()?,
             },
             _ => {
                 return Err(InputError::Malformed {
@@ -668,6 +686,8 @@ pub enum GoAhead {
         /// ends unknown" (S-WORK-07), so its node sends nothing once that much has passed on its clocks since it asked
         /// to begin. A first attempt has none, as the window bounds resends only.
         window_left: Option<Milliseconds>,
+        /// The trace context of the request behind the effect's move, which the attempt is sent in (S-OBSERVE-04).
+        trace: Vec<u8>,
     },
     No,
 }
@@ -682,6 +702,7 @@ impl GoAhead {
                 refused_path,
                 deadline,
                 window_left,
+                trace,
             } => {
                 out.push(b's');
                 put_text(destination.as_str(), &mut out)?;
@@ -695,6 +716,7 @@ impl GoAhead {
                     }
                     None => out.push(0),
                 }
+                put_bytes(trace, &mut out)?;
             }
             Self::No => out.push(b'n'),
         }
@@ -710,6 +732,7 @@ impl GoAhead {
                 refused_path: reader.optional(Reader::name)?,
                 deadline: Milliseconds(reader.number()?),
                 window_left: reader.optional(|reader| Ok(Milliseconds(reader.number()?)))?,
+                trace: reader.bytes()?,
             },
             b'n' => Self::No,
             _ => {
@@ -827,6 +850,7 @@ impl WaitingEffect {
                     destination: self.asked.destination.clone(),
                     path: String::from(query.path.as_str()),
                     deadline,
+                    trace: self.trace_context.clone(),
                 };
             }
         }

@@ -6,6 +6,11 @@
 //! statuses it left and entered, whether it applied or what refused it, and its trace. Its trace is the request's when
 //! the commit kept a traceparent, and else one of its own, drawn from the actor and the position, as its own id always
 //! is, so a commit told twice is the same. It starts at the move's now and ends when the confirmation was heard.
+//!
+//! A step of a node's outside work, a module call's run or a call through its door, is told as a span of the trace of
+//! the request behind the move that asked it, its parent that request's span, once it has ended (S-OBSERVE-04). A
+//! step whose move kept no traceparent is in no request's trace and is told nothing of, so a run with no traceparent
+//! says what it said before. A call carries the traceparent that names its own step, so what it reaches joins the trace.
 
 use temper_ir::values::OpaqueId;
 use temper_ir::views::{Shown, SpanId, TraceId, View};
@@ -15,15 +20,91 @@ use crate::node_task::named_app;
 
 /// What a move is called, as a view.
 pub const MOVED: &str = "move";
+/// What a module call's run is called, as a view.
+pub const MODULE_RAN: &str = "module";
+/// What a call through the node's door is called, as a view.
+pub const DOOR_CALLED: &str = "door";
+
+/// The id of this actor's app as a route names it: its handle's name, past the `a` that marks it as an app's. It is hex,
+/// which may start with a digit, so it shows as an id, not a name.
+fn app_id_of(actor: &str) -> Option<OpaqueId> {
+    let (_, app) = named_app(actor)?;
+    app.as_str().strip_prefix('a').map(|id| OpaqueId::new(id.to_owned()))
+}
+
+/// One step of outside work in the trace of the request behind it: that trace, its parent's span (that request's, or
+/// for a call a module's run makes, the run's), and its own, drawn from its actor, its work's key, which part of that
+/// work it is and its attempt or place, so a step told twice is the same span.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    trace: TraceId,
+    parent: SpanId,
+    own: SpanId,
+    app: Option<OpaqueId>,
+}
+
+impl Step {
+    /// The step of this actor's work under this key, this part of it at this attempt or place, if the move that asked it
+    /// kept a traceparent; none if it kept none.
+    #[must_use]
+    pub fn of(trace_context: &[u8], named: (&str, &str, &str, u64)) -> Option<Self> {
+        let (trace, parent) = TraceId::of_traceparent(trace_context)?;
+        Some(Self::under(trace, parent, named))
+    }
+
+    /// A step inside this one: a call of a module's run, its parent the run's span.
+    #[must_use]
+    pub fn child(&self, named: (&str, &str, &str, u64)) -> Self {
+        Self::under(self.trace, self.own, named)
+    }
+
+    fn under(trace: TraceId, parent: SpanId, (actor, key, part, at): (&str, &str, &str, u64)) -> Self {
+        let mut named = Vec::new();
+        for words in [actor, key, part] {
+            named.extend_from_slice(words.as_bytes());
+            named.push(0);
+        }
+        named.extend_from_slice(&at.to_be_bytes());
+        Self {
+            trace,
+            parent,
+            own: SpanId::drawn(&named),
+            app: app_id_of(actor),
+        }
+    }
+
+    /// The traceparent a call of this step carries: its trace, with this step's span as the caller's.
+    #[must_use]
+    pub fn traceparent(&self) -> String {
+        format!("00-{}-{}-01", self.trace, self.own)
+    }
+
+    /// Tells this step as a span named `what`, from `start_ms` to `end_ms` on the node's wall clock, with these fields.
+    pub fn tell(
+        &self,
+        what: &'static str,
+        (start_ms, end_ms): (u64, u64),
+        named: &[(&'static str, Shown<'_>)],
+        tell: impl FnOnce(&View<'_>),
+    ) {
+        let start = start_ms.saturating_mul(1_000_000);
+        let end = end_ms.saturating_mul(1_000_000).max(start);
+        let mut fields = vec![
+            ("trace_id", Shown::Trace(self.trace)),
+            ("span_id", Shown::SpanId(self.own)),
+            ("parent_span_id", Shown::SpanId(self.parent)),
+            ("start_unix_nano", Shown::Number(start)),
+            ("end_unix_nano", Shown::Number(end)),
+        ];
+        fields.extend(self.app.as_ref().map(|app| ("app_id", Shown::Id(app))));
+        fields.extend_from_slice(named);
+        tell(&View { what, fields: &fields });
+    }
+}
 
 /// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`.
 pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl FnMut(&View<'_>)) {
-    let Some((_, app)) = named_app(actor) else {
-        return;
-    };
-    // The app's id as a route names it: its handle's name, past the `a` that marks it as an app's. It is hex, which may
-    // start with a digit, so it shows as an id, not a name.
-    let Some(app) = app.as_str().strip_prefix('a').map(|id| OpaqueId::new(id.to_owned())) else {
+    let Some(app) = app_id_of(actor) else {
         return;
     };
     for told in notes.iter().filter_map(|note| MoveTold::from_bytes(note).ok()) {

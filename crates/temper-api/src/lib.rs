@@ -64,7 +64,7 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
+    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, TRACEPARENT_HEADER, is_internal,
     kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written, written_object};
@@ -367,6 +367,8 @@ enum Job {
 struct Conditions {
     if_match: Option<u64>,
     pinned: Option<String>,
+    /// The request's traceparent, which the commit keeps if it is one (the kernel reads it) so the move joins its trace.
+    trace: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -878,7 +880,18 @@ fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
         .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
         .transpose()?;
     let pinned = pin_of(request)?;
-    Ok(Conditions { if_match, pinned })
+    let trace = trace_of(&request.headers);
+    Ok(Conditions { if_match, pinned, trace })
+}
+
+/// A request's traceparent. Two or more are ignored rather than refused, as W3C's Trace Context says a receiver does
+/// with one it can't use, so the move starts a trace of its own.
+pub(crate) fn trace_of(headers: &[(String, String)]) -> Vec<u8> {
+    let mut found = headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT_HEADER));
+    match (found.next(), found.next()) {
+        (Some((_, value)), None) => value.trim().as_bytes().to_vec(),
+        _ => Vec::new(),
+    }
 }
 
 fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
@@ -3111,7 +3124,7 @@ impl Api {
             input: request,
             principal,
             key,
-            trace_context: Vec::new(),
+            trace_context: conditions.trace.clone(),
             platform_positions: read,
             stored_bytes: stored_bytes.clone(),
         };

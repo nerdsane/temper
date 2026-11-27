@@ -3042,6 +3042,7 @@ impl MoveMachine {
                             key: call.asked.key.clone(),
                             module: call.module.clone(),
                             input: call.input.clone(),
+                            trace: call.trace_context.clone(),
                         };
                         alloc::vec![(call.asked.record.clone(), work)]
                     },
@@ -3386,6 +3387,7 @@ impl MoveMachine {
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
             window_left: (attempt > 1).then(|| Milliseconds(effect.window_left(now_ms, declared))),
+            trace: effect.trace_context.clone(),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),

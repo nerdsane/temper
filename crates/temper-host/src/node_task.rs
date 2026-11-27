@@ -36,6 +36,7 @@ use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHan
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
+use crate::told::{DOOR_CALLED, MODULE_RAN, Step};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1080,9 +1081,19 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             destination,
             path,
             deadline,
+            trace,
         } => {
-            let call = DoorCall::of_status(&destination, (&path, &key));
+            let step = Step::of(&trace, (actor, &key, "query", u64::from(attempt)));
+            let started = seam.now_ms();
+            let call = in_trace(DoorCall::of_status(&destination, (&path, &key)), step.as_ref());
             let done = status_heard(seam.send(call), seam.after(deadline)).await;
+            if let Some(step) = &step {
+                let fields = [
+                    ("temper.destination", Shown::Name(&destination)),
+                    ("success", Shown::Flag(done.is_some())),
+                ];
+                step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+            }
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1091,22 +1102,38 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             };
             ask_again(seam, actor, &asked).await
         }
-        EffectWork::RunModule { key, module, input } => {
-            run_module(seam.clone(), actor, (key, module, input), epoch).await
+        EffectWork::RunModule {
+            key,
+            module,
+            input,
+            trace,
+        } => {
+            let step = Step::of(&trace, (actor, &key, "module", 0));
+            run_module(seam.clone(), actor, (key, module, input), (epoch, step)).await
         }
     }
 }
 
 /// Runs one module call, or one calling module's run, and journals how it ended. A run told not to go on journals nothing,
-/// since what it came to is what its journal says already, or what a later life of it finds there.
+/// since what it came to is what its journal says already, or what a later life of it finds there. A run in a request's
+/// trace is told as its step once it ends, and its door calls as steps inside it.
 async fn run_module<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: &str,
     (key, module, input): (String, Name, Value),
-    epoch: u64,
+    (epoch, step): (u64, Option<Step>),
 ) -> Result<Vec<u8>, AskFailed> {
-    let door = runs_door(seam.clone(), actor.to_owned(), key.clone(), epoch);
-    let Ok((ended, instructions)) = seam.run_module(actor, &module, &input, door).await else {
+    let started = seam.now_ms();
+    let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+    let ran = seam.run_module(actor, &module, &input, door).await;
+    if let Some(step) = &step {
+        let fields = [
+            ("temper.module", Shown::Name(&module)),
+            ("success", Shown::Flag(matches!(ran, Ok((ModuleEnded::Answered(_), _))))),
+        ];
+        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
+    let Ok((ended, instructions)) = ran else {
         return Ok(Vec::new());
     };
     let asked = EffectAsk::ModuleEnded {
@@ -1119,11 +1146,27 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
 }
 
 /// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.
-fn runs_door<S: NodeSeam + Clone + 'static>(seam: S, actor: String, key: String, epoch: u64) -> RunsDoor {
+fn runs_door<S: NodeSeam + Clone + 'static>(
+    seam: S,
+    actor: String,
+    (key, run): (String, Option<Step>),
+    epoch: u64,
+) -> RunsDoor {
     Box::new(move |place, request, instructions| {
         let (seam, actor, key) = (seam.clone(), actor.clone(), key.clone());
-        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions)).await })
+        let step = run
+            .as_ref()
+            .map(|run| run.child((&actor, &key, "place", u64::from(place))));
+        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions), step).await })
     })
+}
+
+/// This call, carrying the traceparent of its step if it is in a request's trace.
+fn in_trace(call: DoorCall, step: Option<&Step>) -> DoorCall {
+    match step {
+        Some(step) => call.in_trace(step.traceparent()),
+        None => call,
+    }
 }
 
 /// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
@@ -1135,6 +1178,7 @@ async fn door_call(
     seam: &dyn NodeSeam,
     (actor, key, epoch): (&str, &str, u64),
     (place, request, instructions): (u32, DoorRequest, Count),
+    step: Option<Step>,
 ) -> Result<DoorReply, RunStopped> {
     let asked = EffectAsk::DoorCall {
         key: key.to_owned(),
@@ -1150,14 +1194,27 @@ async fn door_call(
         DoorGoAhead::Stop => return Err(RunStopped),
         DoorGoAhead::Send { key, deadline } => (key, deadline),
     };
+    let started = seam.now_ms();
     let heard = match DoorCall::of_module_call(&request, &call_key) {
-        Some(call) => match keyed(seam, actor, call).await {
+        Some(call) => match keyed(seam, actor, in_trace(call, step.as_ref())).await {
             Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
             // Nothing was sent: a failure with no status, as a call that made no connection is.
             None => DoorHeard::Failed { status: 0 },
         },
         None => DoorHeard::Refused,
     };
+    if let Some(step) = &step {
+        let status = match &heard {
+            DoorHeard::Answered { status, .. } | DoorHeard::Failed { status } => Some(*status),
+            DoorHeard::Refused | DoorHeard::Unknown => None,
+        };
+        let mut fields = vec![
+            ("temper.destination", Shown::Name(&request.destination)),
+            ("success", Shown::Flag(matches!(heard, DoorHeard::Answered { .. }))),
+        ];
+        fields.extend(status.map(|status| ("http.status_code", Shown::Number(u64::from(status)))));
+        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,
@@ -1242,12 +1299,15 @@ async fn attempt_once(
         refused_path,
         deadline,
         window_left,
+        trace,
     } = GoAhead::from_bytes(&said).map_err(|_| AskFailed)?
     else {
         return Ok(Vec::new());
     };
+    let step = Step::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
+    let started = seam.now_ms();
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
-        Some(call) => match keyed(seam, actor, call).await {
+        Some(call) => match keyed(seam, actor, in_trace(call, step.as_ref())).await {
             // A resend whose window has run out: nothing is sent, as if no connection could be made.
             Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
             Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
@@ -1256,6 +1316,13 @@ async fn attempt_once(
         },
         None => AttemptHeard::Failed,
     };
+    if let Some(step) = &step {
+        let fields = [
+            ("temper.destination", Shown::Name(&destination)),
+            ("success", Shown::Flag(matches!(heard, AttemptHeard::Answered(_)))),
+        ];
+        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
     let ended = EffectAsk::End {
         key,
         attempt,
