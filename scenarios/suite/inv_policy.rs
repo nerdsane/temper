@@ -1524,6 +1524,146 @@ const TEXTS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The jots' moves: the waits', and `jot`, which the edit adds to the waits' first statement.
+const JOT_MOVES: &[&str] = &["open", "jot", "poke", "settle", "reopen", "close", "lapse"];
+const JOTS_STATEMENT: &str = "the jots' first statement: Permit CallerPerson MovesOf Wait [open, jot, poke, settle, \
+                              reopen, close, lapse] when Always";
+/// The jots' moves no route makes.
+const JOT_UNHOOKED_MOVES: &[&str] = &["jot", "reopen", "close", "lapse"];
+
+/// The jots (scenarios/lists' an_index_checkpoints_by_bytes_too and an_actor_s_log_stays_within_its_checkpoints): the
+/// waits with an indexed text field `note` on its wait and a move `jot` from Settled to Settled that writes it. Its
+/// loader makes the same bundle those scenarios install, by the same edit of the waits' text, as the notes' loader does.
+fn jots_waits() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
+    const ASKED: &str = "type Ask = NoAsks";
+    const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;
+    const TIMERS: &str = "pure val status_timers";
+    const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
+    const POKE: &str = "pure def poke_guard";
+    const MOVES: &str = r#"moves: ["open", "poke", "settle", "reopen", "close", "lapse"] }"#;
+    apps::waits_edited(|text| {
+        if ![ROW, ASKED, OPEN, TIMERS, OPENED, POKE, MOVES]
+            .iter()
+            .all(|line| text.contains(line))
+        {
+            return None;
+        }
+        let jot = format!(
+            "pure def jot_guard(t: Row, i: JotIn, c: Ctx): bool = true\n  pure def jot_apply(t: Row, i: JotIn, c: Ctx): \
+             Move[Row, Do, Msg, Ask] = {{ next: {{ ...t, note: i.note }}, follow: [] }}\n  {POKE}"
+        );
+        Some(
+            text.replacen(
+                ROW,
+                "type Row = { status: WaitStatus, pokes: int, lapses: int, note: str }",
+                1,
+            )
+            .replacen(ASKED, &format!("{ASKED}\n  type JotIn = {{ note: str }}"), 1)
+            .replacen(
+                OPEN,
+                &format!("{OPEN}\n    {{ name: \"jot\", from: Statuses([Settled]) }},"),
+                1,
+            )
+            .replacen(
+                TIMERS,
+                &format!("pure val marks: List[Mark] = [Indexed(\"note\")]\n  {TIMERS}"),
+                1,
+            )
+            .replacen(OPENED, r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#, 1)
+            .replacen(POKE, &jot, 1)
+            .replacen(
+                MOVES,
+                r#"moves: ["open", "jot", "poke", "settle", "reopen", "close", "lapse"] }"#,
+                1,
+            ),
+        )
+    })
+}
+
+const JOTS: Table = Table {
+    name: "jots",
+    loaded: jots_waits,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: JOTS_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: JOT_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: JOT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: WAIT_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// The filer's moves: a doc's, and a note's.
 const ATTACH: &[&str] = &["attach"];
 const KEEP: &[&str] = &["keep"];
@@ -1857,8 +1997,9 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 13] = [
+const TABLES: [&Table; 14] = [
     &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
+    &JOTS,
 ];
 
 /// A table, with the bundle the storm loads it as.

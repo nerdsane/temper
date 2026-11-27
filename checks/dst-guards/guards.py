@@ -227,7 +227,13 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A search of every field reads only text fields (task
                                                 # t-v2-search-across-fields, 25 November).
                                                 ("scenarios/lists/text_only.rs",
-                                                 "a_search_of_every_field_reads_only_text_fields")},
+                                                 "a_search_of_every_field_reads_only_text_fields"),
+                                                # An actor's log bounded by bytes as well as entries, its jots
+                                                # installed before the faults as its subject is the log, not installing
+                                                # (task t-v2-actor-db-cap, DST-FINDINGS 255, 27 November).
+                                                ("scenarios/lists/heavy.rs", "an_index_checkpoints_by_bytes_too"),
+                                                ("scenarios/lists/record_logs.rs",
+                                                 "an_actor_s_log_stays_within_its_checkpoints")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
