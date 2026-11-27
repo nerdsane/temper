@@ -1570,7 +1570,11 @@ fn jots_waits() -> Result<Loaded, String> {
                 &format!("pure val marks: List[Mark] = [Indexed(\"note\")]\n  {TIMERS}"),
                 1,
             )
-            .replacen(OPENED, r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#, 1)
+            .replacen(
+                OPENED,
+                r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#,
+                1,
+            )
             .replacen(POKE, &jot, 1)
             .replacen(
                 MOVES,

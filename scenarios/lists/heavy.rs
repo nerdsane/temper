@@ -4,7 +4,8 @@
 //! the seed's faults held (`Run::start_set_up_before_the_faults`, decision 207), ends the faults (`Sim::quiet`), opens
 //! and settles a few small waits of its own, and then rewrites one wait's note `JOTS` times, each time with about
 //! `NOTE_BYTES` of text that differs from the last, letting `FEED_SETTLE_MS` pass after each jot so its feed reaches
-//! the index.
+//! the index. It lists the jots once before the first jot, so a node takes up the app's index, and once after the last,
+//! with the run's clock past the index's passes, so a feed lost on the way is repaired before the log is judged.
 //!
 //! What it holds the run to, as the index's log stands in the bucket, which is what its next take-up restores and what
 //! the runtime's cap on an actor's database counts: the rows of the commits after its latest checkpoint, all but the
@@ -22,6 +23,7 @@
 use temper_ir::values::Value;
 
 use super::checkpoints::AFTER;
+use super::starting::{listed, past_its_passes};
 use super::{WAIT_SET, Waits, failure_of, moved};
 use crate::Ending;
 use crate::client::To;
@@ -48,6 +50,10 @@ pub(super) const ASKS: usize = 8;
 /// How many steps of the run go by between two asks of one move.
 pub(super) const BETWEEN_ASKS: usize = 60;
 
+/// A commit of the index's log as the judge reads it: its position, its row's bytes, the entries it writes, and the
+/// checkpoint it names.
+type Weighed = (u64, usize, Vec<(String, String)>, Option<u64>);
+
 pub fn an_index_checkpoints_by_bytes_too(seed: u64) -> Ending {
     let started = jots()
         .map_err(|why| Ending::failed(String::new(), why))
@@ -72,15 +78,20 @@ fn checkpointed_by_bytes(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let heavy = format!("hj-{seed}");
     moved(run, &jots, (&heavy, "open"), &format!("{heavy}-open"))?;
     moved(run, &jots, (&heavy, "settle"), &format!("{heavy}-settle"))?;
+    // A list takes the jots' index up, so the feeds of the moves after it reach a held index.
+    listed(run, &jots, 1, 0)?;
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
     for at in 0..JOTS {
         let note = note_of(at);
         jotted(run, &jots, &heavy, (&note, &format!("{heavy}-jot-{at}")))?;
         run.sim.pass(FEED_SETTLE_MS, &nodes, &mut run.judge)?;
     }
+    // Past a pass of the index and a period of them, so a feed lost on the way is repaired before the log is judged.
+    listed(run, &jots, 1, 0)?;
+    past_its_passes(run, 0)?;
     let index = jots.place.actor(INDEX_ACTOR);
     let log = stored_rows(run, &index)?;
-    let read: Vec<(u64, usize, Vec<(String, String)>, Option<u64>)> = log
+    let read: Vec<Weighed> = log
         .iter()
         .map(|(commit, bytes)| {
             let (entries, named) = entries_of(commit);
@@ -117,7 +128,9 @@ fn checkpointed_by_bytes(run: &mut Run, seed: u64) -> Result<(), Failure> {
     {
         return Err(failure_of(
             run,
-            format!("nothing tested: no commit of the index's log from its checkpoint at {checkpoint} on copies {heavy}"),
+            format!(
+                "nothing tested: no commit of the index's log from its checkpoint at {checkpoint} on copies {heavy}"
+            ),
         ));
     }
     if last < u64::try_from(JOTS).unwrap_or(u64::MAX) {
@@ -188,7 +201,11 @@ pub(super) fn jots() -> Result<Loaded, String> {
                 &format!("pure val marks: List[Mark] = [Indexed(\"note\")]\n  {TIMERS}"),
                 1,
             )
-            .replacen(OPENED, r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#, 1)
+            .replacen(
+                OPENED,
+                r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#,
+                1,
+            )
             .replacen(POKE, &jot, 1)
             .replacen(
                 MOVES,

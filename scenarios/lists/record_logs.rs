@@ -25,7 +25,9 @@
 //! route = "dst"
 
 use super::checkpoints::AFTER;
-use super::heavy::{ASKS, BETWEEN_ASKS, NOTE_BYTES, installed_jots, jots, jotted, note_of, posted, stored_rows, text_of};
+use super::heavy::{
+    ASKS, BETWEEN_ASKS, NOTE_BYTES, installed_jots, jots, jotted, note_of, posted, stored_rows, text_of,
+};
 use super::starting::restarted;
 use super::{WAIT_SET, failure_of, moved, read_one, value_after};
 use crate::Ending;
@@ -63,7 +65,9 @@ fn kept_within(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let Some(first) = first else {
         return Err(failure_of(
             run,
-            format!("nothing tested: the open of {id} under {first_key} was told no receipt, once the faults had ended"),
+            format!(
+                "nothing tested: the open of {id} under {first_key} was told no receipt, once the faults had ended"
+            ),
         ));
     };
     moved(run, &jots, (&id, "settle"), &format!("{id}-settle"))?;
@@ -117,7 +121,9 @@ fn repeated_first(
     let Some(answer) = posted(run, jots, (id, "open"), (body, key))? else {
         return Err(failure_of(
             run,
-            format!("after every node started again the open of {id} asked again under {key} was told no end in {ASKS} asks"),
+            format!(
+                "after every node started again the open of {id} asked again under {key} was told no end in {ASKS} asks"
+            ),
         ));
     };
     let position = front::number(&answer, "position");
@@ -138,7 +144,11 @@ fn repeated_first(
 
 /// A single read of the wait, asked until one is answered: it finds the last note written, at its jot's position or
 /// later.
-fn read_last(run: &mut Run, (jots, id): (&super::Waits, &str), (position, note): &(u64, String)) -> Result<(), Failure> {
+fn read_last(
+    run: &mut Run,
+    (jots, id): (&super::Waits, &str),
+    (position, note): &(u64, String),
+) -> Result<(), Failure> {
     for _ in 0..ASKS {
         let Some(seen) = read_one(run, jots, id)? else {
             run.steps(BETWEEN_ASKS)?;
