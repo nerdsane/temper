@@ -656,7 +656,13 @@ fn to_an_end(
             front::post(&path, &key, Some(&credential), &body)
         };
         let answer = run.at_a_front(To::Any, actor, Box::new(signed))?;
-        if let Some(answer) = answer.filter(|answer| !front::unavailable(answer) && !front::under_way(answer)) {
+        // A 503 is a fault to ask through, but for a module that did not load: the same request is answered the same
+        // until the app is admitted again, so that is its end.
+        let an_end = |answer: &ApiAnswer| {
+            let unloaded = front::said(answer, "code").as_deref() == Some("modules_not_loaded");
+            (unloaded || !front::unavailable(answer)) && !front::under_way(answer)
+        };
+        if let Some(answer) = answer.filter(an_end) {
             return Ok(Some(answer));
         }
     }
