@@ -139,9 +139,12 @@ const TELEMETRY_MACHINE: [&str; 6] = [
     "std::net",
     "std::env::var_os",
     "std::fs::File",
-    "std::thread::LocalKey",
+    "std::thread::local::LocalKey",
     "std::thread::local_impl",
 ];
+/// The modules a path through them names on its way, which the dump lists by themselves: named whole, nothing in them
+/// is, so only these exact names pass, never what is inside them beyond the items above.
+const TELEMETRY_MODULES: [&str; 3] = ["std::env", "std::fs", "std::thread"];
 /// The variables the sink may read, as OpenTelemetry's specification names them, and the one file it may open.
 const TELEMETRY_READS: [&str; 7] = [
     "\"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT\"",
@@ -699,7 +702,8 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
             if sink {
-                if is_machine(name) && !TELEMETRY_MACHINE.iter().any(|part| is_within(name, part)) {
+                let allowed = TELEMETRY_MODULES.contains(&name) || TELEMETRY_MACHINE.iter().any(|part| is_within(name, part));
+                if is_machine(name) && !allowed {
                     broken.push(format!("temper_io::{function}, the telemetry sink, names {name}"));
                 }
                 continue;
