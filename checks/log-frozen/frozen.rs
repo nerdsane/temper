@@ -9,7 +9,13 @@
 //! - Each frozen row of this build's `LOG_SCHEMA_VERSION` reads as a commit at the position its key names, and that commit
 //!   writes back to the frozen bytes byte for byte. So a build that reads its own version in another form, or writes it in
 //!   another form, is found.
+//! - Each frozen row of the version before, `LOG_SCHEMA_BEFORE`, reads through that version's own reader as a commit at
+//!   the position its key names that holds no record moved, which the version before did not keep, and written in this
+//!   build's form it reads back as the same commit. So a node upgraded in place reads what the release before wrote
+//!   (S-EVOLVE-04), and a build that reads that version as its own is found, since its rows lack what this one holds.
 //! - Each frozen row of any other version is refused, so a build that reads an older version as its own is found.
+//!   (Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Schema 6 adds the moved record for siblings' timers,
+//!   S-WORK-01, and production holds schema-5 logs; every version but those two is still refused.)
 //! - This build's version has frozen rows, and every file here is a frozen file with rows in it.
 //! - Every refusal a kernel move can journal is held by some frozen row of this build's version. A refusal no frozen row of
 //!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
@@ -28,7 +34,7 @@ use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_kernel::commit::{CommitRecord, RefusedFor};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::mint_running;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
@@ -158,14 +164,45 @@ fn frozen_files(broken: &mut Vec<String>) -> Vec<(String, String, Vec<Row>)> {
 }
 
 /// Each frozen row of this build's version reads as a commit at its own position that writes back to its bytes, each of
-/// another version is refused, and this build's version has some.
+/// the version before reads as a commit at its own position with no record moved that reads back the same from this
+/// build's form, each of another version is refused, and this build's version has some.
 fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
     let ours = String::from_utf8_lossy(LOG_SCHEMA_VERSION).into_owned();
+    let before = String::from_utf8_lossy(LOG_SCHEMA_BEFORE).into_owned();
     let mut of_ours = 0_usize;
+    let mut of_before = 0_usize;
     for (file, version, rows) in frozen_files(broken) {
         for (key, value) in rows {
             let shown = format!("{file}: {}", String::from_utf8_lossy(&key));
             let read = CommitRecord::from_row(&value);
+            if version == before {
+                of_before += 1;
+                match read {
+                    Err(why) => broken.push(format!(
+                        "the frozen row {shown} of schema version {version}, the one before this build's, does not read \
+                         in this build: {}. A node upgraded in place reads the logs the release before wrote",
+                        why.0
+                    )),
+                    Ok(commit) if commit.moved.is_some() => broken.push(format!(
+                        "the frozen row {shown} of schema version {version} reads in this build as a commit with a \
+                         record moved, which that version never kept: it was read as this build's form"
+                    )),
+                    Ok(commit) if log_key(commit.position) != key => broken.push(format!(
+                        "the frozen row {shown} of schema version {version} reads in this build as the commit at position {}",
+                        commit.position
+                    )),
+                    Ok(commit) => {
+                        let again = commit.to_row().and_then(|row| CommitRecord::from_row(&row));
+                        if again.as_ref() != Ok(&commit) {
+                            broken.push(format!(
+                                "the frozen row {shown} of schema version {version} reads in this build as a commit that \
+                                 this build's form does not keep"
+                            ));
+                        }
+                    }
+                }
+                continue;
+            }
             if version != ours {
                 if read.is_ok() {
                     broken.push(format!(
@@ -205,6 +242,9 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
             "{FROZEN} keeps no frozen row of this build's schema version {ours}: the build that defines a version freezes its \
              rows with --freeze"
         ));
+    }
+    if of_before == 0 {
+        broken.push(format!("{FROZEN} keeps no frozen row of schema version {before}, the one before this build's"));
     }
 }
 

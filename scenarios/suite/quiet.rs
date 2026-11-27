@@ -50,7 +50,7 @@
 //! route = "dst"
 use std::collections::BTreeMap;
 
-use temper_ir::values::{Name, Time, Value};
+use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
@@ -354,14 +354,15 @@ fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
 /// arms a timer replaces its arming before, one that cancels it ends it, and a fire or a give-up that names an arming
 /// (`fired` and `caused_by`) ends that arming, refused or not. A due time that does not read as milliseconds is due at
 /// once.
+// Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Keyed by record and timer (`moved`), as the kernel keeps
+// siblings' armings apart (S-WORK-01); a cancel also ends a record-less arming of log schema 5. Nothing is loosened: by
+// name alone a sibling's arming hid another's still live.
 fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
     let mut every = vec![];
-    let mut live: BTreeMap<&Name, (u64, u64)> = BTreeMap::new();
+    let mut live: BTreeMap<(Option<&(Name, OpaqueId)>, &Name), (u64, u64)> = BTreeMap::new();
     for (_, commit) in log {
-        if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by)
-            && live.get(timer).is_some_and(|(at, _)| *at == armed)
-        {
-            live.remove(timer);
+        if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by) {
+            live.retain(|(_, named), (at, _)| !(*named == timer && *at == armed));
         }
         if commit.refused.is_some() {
             continue;
@@ -375,10 +376,11 @@ fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
                     };
                     let due = due.unwrap_or_default();
                     every.push(due);
-                    live.insert(timer, (commit.position, due));
+                    live.insert((commit.moved.as_ref(), timer), (commit.position, due));
                 }
                 Planned::CancelTimer { timer } => {
-                    live.remove(timer);
+                    live.remove(&(commit.moved.as_ref(), timer));
+                    live.remove(&(None, timer));
                 }
                 _ => {}
             }

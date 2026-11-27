@@ -168,12 +168,21 @@ fn ends_only_live_armings(log: &[CommitRecord], mut judged: impl FnMut(u64)) -> 
             continue;
         }
         judged(end.position);
+        // Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. An arming is the record's that armed it
+        // (`moved`), so only that record's arming or cancel of the timer ends it, and any cancel of it ends one a row
+        // of log schema 5 left, which names no record (S-WORK-01). By name alone a sibling's arming broke this.
+        let armed_on = log
+            .iter()
+            .find(|one| one.position == armed_at)
+            .and_then(|one| one.moved.as_ref());
         let between = log
             .iter()
             .filter(|one| armed_at < one.position && one.position < end.position && one.refused.is_none());
         for one in between {
+            let same = one.moved.as_ref() == armed_on;
             let touches = one.follow_ons.iter().any(|planned| match planned {
-                Planned::ArmTimer { timer: named, .. } | Planned::CancelTimer { timer: named } => named == timer,
+                Planned::ArmTimer { timer: named, .. } => named == timer && same,
+                Planned::CancelTimer { timer: named } => named == timer && (same || armed_on.is_none()),
                 _ => false,
             });
             if touches {

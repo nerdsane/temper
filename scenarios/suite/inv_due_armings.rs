@@ -42,7 +42,7 @@ use std::collections::BTreeMap;
 
 use super::invariant::{Broken, Invariant, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
-use temper_ir::values::{Name, Time, Value};
+use temper_ir::values::{Name, OpaqueId, Time, Value};
 use temper_kernel::commit::CommitRecord;
 use temper_step::Planned;
 
@@ -199,16 +199,17 @@ fn armed_in_the_bucket(seen: &Snapshot, (actor, timer, position): &Arming, due: 
 
 /// Each arming this log holds, by its timer, the position that armed it and its due time; and each arming it ends, by
 /// its timer and the position that armed it: a fire or a give-up naming it, refused or not, or an applied commit's new
-/// arming of its timer or cancel of it.
+/// arming of its timer on the same record (`moved`) or cancel of it. A cancel also ends the arming of its timer that a
+/// commit naming no record left, a row of log schema 5, whose meaning is one per name (S-WORK-01).
+// Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Keyed by record and timer as the kernel now keeps
+// siblings' armings apart; by name alone this judge took a sibling's arming for the end of another's, and missed it lost.
 fn armings_of(log: &[CommitRecord]) -> Armings {
     let (mut arms, mut ends) = (vec![], vec![]);
-    let mut live: BTreeMap<Name, u64> = BTreeMap::new();
+    let mut live: BTreeMap<(Option<(Name, OpaqueId)>, Name), u64> = BTreeMap::new();
     for commit in log {
         if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by) {
             ends.push((timer.clone(), armed));
-            if live.get(timer) == Some(&armed) {
-                live.remove(timer);
-            }
+            live.retain(|(_, named), at| !(named == timer && *at == armed));
         }
         if commit.refused.is_some() {
             continue;
@@ -220,14 +221,16 @@ fn armings_of(log: &[CommitRecord]) -> Armings {
                         Value::Time(Time(ms)) => ms.small().and_then(|ms| u64::try_from(ms).ok()),
                         _ => None,
                     };
-                    if let Some(before) = live.insert(timer.clone(), commit.position) {
+                    if let Some(before) = live.insert((commit.moved.clone(), timer.clone()), commit.position) {
                         ends.push((timer.clone(), before));
                     }
                     arms.push((timer.clone(), commit.position, due.unwrap_or_default()));
                 }
                 Planned::CancelTimer { timer } => {
-                    if let Some(before) = live.remove(timer) {
-                        ends.push((timer.clone(), before));
+                    for record in [commit.moved.clone(), None] {
+                        if let Some(before) = live.remove(&(record, timer.clone())) {
+                            ends.push((timer.clone(), before));
+                        }
                     }
                 }
                 _ => {}
