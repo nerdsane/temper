@@ -64,8 +64,8 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, TRACEPARENT_HEADER, is_internal,
-    kernel_openapi, metadata, openapi, text_of as document_text,
+    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER,
+    TRACEPARENT_HEADER, is_internal, kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
@@ -881,13 +881,19 @@ fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
         .transpose()?;
     let pinned = pin_of(request)?;
     let trace = trace_of(&request.headers);
-    Ok(Conditions { if_match, pinned, trace })
+    Ok(Conditions {
+        if_match,
+        pinned,
+        trace,
+    })
 }
 
 /// A request's traceparent. Two or more are ignored rather than refused, as W3C's Trace Context says a receiver does
 /// with one it can't use, so the move starts a trace of its own.
 pub(crate) fn trace_of(headers: &[(String, String)]) -> Vec<u8> {
-    let mut found = headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT_HEADER));
+    let mut found = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT_HEADER));
     match (found.next(), found.next()) {
         (Some((_, value)), None) => value.trim().as_bytes().to_vec(),
         _ => Vec::new(),
