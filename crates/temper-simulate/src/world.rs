@@ -742,40 +742,6 @@ impl<'a> World<'a> {
         fields_to_json(Some(app), set, read.fields()).ok()
     }
 
-    /// Whether this caller may read every record of every actor the run read, whole, as the snapshot holds them.
-    pub fn reads_all_it_read(&mut self, caller: &Principal) -> bool {
-        let shared = self.shared;
-        let now = time_of(shared.now_ms);
-        let app = shared.app;
-        let read: Vec<String> = self.read.keys().cloned().collect();
-        for actor in read {
-            let Some(held) = shared.actors.get(&actor) else {
-                continue;
-            };
-            let Some(under) = self.door_at(&now) else {
-                return false;
-            };
-            let at = ReadAt {
-                cause: Cause::Request,
-                now: &now,
-            };
-            for declared in &app.records {
-                for id in held.records.ids_of(&declared.name) {
-                    let Some(stored) = of_a_simulation(&held.records, (&declared.name, id), held.position.unwrap_or(0))
-                    else {
-                        continue;
-                    };
-                    let whole = held.records.record(&declared.name, id).map_or(0, |fields| fields.len());
-                    let read = read_of_a_simulation(stored, caller, at, under);
-                    if read.is_none_or(|read| read.fields().len() != whole) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
-    }
-
     /// What was still due or could not run at the end, each line with the record it names.
     pub fn pending(&self) -> Vec<Left> {
         let base = self.shared.now_ms;

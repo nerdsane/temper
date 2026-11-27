@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 
 use temper_api::json::{as_value, parse, written};
 use temper_api::refusal::Status;
+use temper_api::{Runs, runs_as};
 use temper_ir::encoding::read_stored;
 use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
 use temper_ir::json::Json;
@@ -122,7 +123,6 @@ struct Read {
     artefacts: Vec<NamedArtefact>,
     principal: Principal,
     grants: AdoptedGrants,
-    reads_grants: bool,
     now_ms: u64,
     actors: BTreeMap<String, Held>,
     bundle: String,
@@ -151,7 +151,6 @@ fn read_request(request: &Json) -> Option<Read> {
     let ControlReply::Grants { position, grants } = ControlReply::from_bytes(&grants).ok()? else {
         return None;
     };
-    let reads_grants = member(request, "reads_grants") == Some(&Json::Bool(true));
     let now_ms = whole(member(request, "now_ms")?)?;
     let mut actors = BTreeMap::new();
     if let Some(Json::Object(given)) = member(request, "actors") {
@@ -172,7 +171,6 @@ fn read_request(request: &Json) -> Option<Read> {
         artefacts,
         principal,
         grants: AdoptedGrants { position, grants },
-        reads_grants,
         now_ms,
         actors,
         bundle,
@@ -194,72 +192,6 @@ fn principal_of(json: &Json) -> Option<Principal> {
         }
         _ => None,
     }
-}
-
-/// The person a caller is or acts for.
-fn person_of(caller: &Principal) -> Option<&OpaqueId> {
-    match caller.kind() {
-        CallerKind::Person => Some(caller.id()),
-        CallerKind::AgentForPerson => caller.acting_for(),
-        CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => None,
-    }
-}
-
-/// Who an asked move runs as.
-enum Runs {
-    /// The caller, or its own agent.
-    Own(Principal),
-    /// Another person, or their agent: allowed only to a caller who may read the app's grants and every record the
-    /// run reads.
-    Other(Principal),
-}
-
-impl Runs {
-    fn principal(&self) -> &Principal {
-        match self {
-            Self::Own(principal) | Self::Other(principal) => principal,
-        }
-    }
-}
-
-/// Who a move's `as` names, by the ids the app's grants name people and agents by; none when it names nothing this
-/// caller may run as.
-fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs>, String> {
-    let Some(said_as) = said_as else {
-        return Ok(Some(Runs::Own(caller.clone())));
-    };
-    let Json::Object(fields) = said_as else {
-        return Err("as is an object".to_owned());
-    };
-    if let Some((unknown, _)) = fields
-        .iter()
-        .find(|(name, _)| !["person", "client_id", "agent_kind"].contains(&name.as_str()))
-    {
-        return Err(format!("as holds no field {unknown}"));
-    }
-    let person = text(said_as, "person").map(|person| OpaqueId::new(person.to_owned()));
-    let client = text(said_as, "client_id").map(|client| OpaqueId::new(client.to_owned()));
-    let kind = match text(said_as, "agent_kind") {
-        Some(kind) => Some(Name::parse(kind).map_err(|_| format!("{kind} is no agent kind"))?),
-        None => None,
-    };
-    let own = person_of(caller);
-    let Some(person) = person.or_else(|| own.cloned()) else {
-        return Ok(None);
-    };
-    let is_own_person = own == Some(&person);
-    let runs = match client {
-        None => Principal::verified(CallerKind::Person, person, None),
-        Some(client) => Principal::verified_agent(client, person, kind),
-    };
-    // A person runs as itself and its own agents; an agent caller runs only as itself.
-    let own_run = is_own_person
-        && match caller.kind() {
-            CallerKind::Person => true,
-            CallerKind::AgentForPerson => runs == *caller,
-            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => false,
-        };
-    Ok(Some(if own_run { Runs::Own(runs) } else { Runs::Other(runs) }))
 }
 
 /// One asked move as the caller wrote it.
@@ -462,17 +394,6 @@ fn answered(request: &[u8]) -> Said {
         Ok(body) => body,
         Err(said) => return said,
     };
-    // Another person's moves are simulated only for a caller who may read the app's grants. The route refuses a move
-    // whose `as.person` is not the caller before it reads a snapshot; this also holds an agent caller to itself, which
-    // the route's gate does not see.
-    if let Some(at) = body
-        .moves
-        .iter()
-        .position(|one| matches!(one.runs, Runs::Other(_)))
-        .filter(|_| !read.reads_grants)
-    {
-        return refusal(Status::NotAllowed, "not_your_move", vec![("move", place(at))]);
-    }
     let Count(budget) = STEPS_ONE_SIMULATION_RUNS.value();
     let runs = u64::try_from(body.seeds.len()).unwrap_or(u64::MAX);
     let per_run = match body.steps {
@@ -543,13 +464,6 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             Err(said) => return said,
         };
         needs.extend(world.unreached.iter().cloned());
-        let other = body.moves.iter().position(|one| matches!(one.runs, Runs::Other(_)));
-        if let Some(at) = other
-            && world.unreached.is_empty()
-            && !world.reads_all_it_read(&read.principal)
-        {
-            return refusal(Status::NotAllowed, "not_your_move", vec![("move", place(at))]);
-        }
         for (root, position) in world.positions() {
             as_of.insert(root, position.map_or(Json::Null, number));
         }

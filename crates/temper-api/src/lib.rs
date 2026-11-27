@@ -19,7 +19,7 @@ use temper_ir::encoding::{read_stored, write_u64};
 use temper_ir::hash::{bundle_hash, hex_of, sha256};
 use temper_ir::json::{Json, fields_to_json, from_json, to_json};
 use temper_ir::kinds::policy::{AppChange, AppPart, Grantable, GroupRef, RoleRef};
-use temper_ir::kinds::principal::Principal;
+use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::Field;
 use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
@@ -748,7 +748,6 @@ impl Simulating {
             ("artefacts", written_object(&[])),
             ("principal", principal),
             ("grants", quoted(&hex_of(&self.grants))),
-            ("reads_grants", self.reads_grants.to_string()),
             ("now_ms", self.now_ms.to_string()),
             ("actors", written_object(&snapshots)),
         ];
@@ -782,27 +781,92 @@ impl Simulating {
     }
 }
 
-/// The first move of a simulation's body whose `as` names a person other than this caller (S-READ-10). A body
-/// `read_of` did not find an object, or a move with no `as.person`, names none: the program refuses what is malformed.
+/// The first move of a simulation's body that runs as someone other than this caller (S-READ-10), by `runs_as`: the
+/// route's one gate on simulating as another person. A body `read_of` did not find an object, or a move whose `as` is
+/// malformed, names none: the program refuses what is malformed.
 fn as_another(asked: &[u8], caller: &Principal) -> Option<usize> {
     let Some(Json::Object(fields)) = parse(asked) else {
         return None;
     };
-    let caller = caller
-        .person()
-        .and_then(|person| to_json(&Value::User(person.clone()), DepthLeft::of(RECURSION)).ok());
     let moves = fields.iter().find(|(key, _)| key == "moves").map(|(_, moves)| moves);
     let Some(Json::Array(moves)) = moves else {
         return None;
     };
     moves.iter().position(|one| {
         let Json::Object(one) = one else { return false };
-        let Some((_, Json::Object(as_who))) = one.iter().find(|(key, _)| key == "as") else {
-            return false;
-        };
-        let person = as_who.iter().find(|(key, _)| key == "person").map(|(_, person)| person);
-        person.is_some_and(|person| caller.as_ref() != Some(person))
+        let said_as = one.iter().find(|(key, _)| key == "as").map(|(_, said_as)| said_as);
+        matches!(runs_as(caller, said_as), Ok(Some(Runs::Other(_))))
     })
+}
+
+/// Who a simulated move runs as (S-READ-10).
+pub enum Runs {
+    /// The caller, or, for a person, one of its own agents.
+    Own(Principal),
+    /// Anyone else: allowed only to a caller who may read the app's grants and every record the run reads.
+    Other(Principal),
+}
+
+impl Runs {
+    #[must_use]
+    pub fn principal(&self) -> &Principal {
+        match self {
+            Self::Own(principal) | Self::Other(principal) => principal,
+        }
+    }
+}
+
+/// Who a simulated move's `as` names, by the ids the app's grants name people and agents by; none when it names nothing
+/// this caller may run as. A person runs as itself and its own agents, and an agent only as itself, so its own person
+/// and the person's other agents are others to it.
+///
+/// # Errors
+///
+/// Why `as` is no caller: not an object, a field it can't hold, or an agent kind that is no name.
+pub fn runs_as(caller: &Principal, said_as: Option<&Json>) -> Result<Option<Runs>, String> {
+    let Some(said_as) = said_as else {
+        return Ok(Some(Runs::Own(caller.clone())));
+    };
+    let Json::Object(fields) = said_as else {
+        return Err("as is an object".to_owned());
+    };
+    if let Some((unknown, _)) = fields
+        .iter()
+        .find(|(name, _)| !["person", "client_id", "agent_kind"].contains(&name.as_str()))
+    {
+        return Err(format!("as holds no field {unknown}"));
+    }
+    let text = |key: &str| {
+        fields
+            .iter()
+            .find(|(name, _)| name == key)
+            .and_then(|(_, value)| match value {
+                Json::Text(value) => Some(value.as_str()),
+                Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => None,
+            })
+    };
+    let person = text("person").map(|person| OpaqueId::new(person.to_owned()));
+    let client = text("client_id").map(|client| OpaqueId::new(client.to_owned()));
+    let kind = match text("agent_kind") {
+        Some(kind) => Some(Name::parse(kind).map_err(|_| format!("{kind} is no agent kind"))?),
+        None => None,
+    };
+    let own = caller.person();
+    let Some(person) = person.or_else(|| own.cloned()) else {
+        return Ok(None);
+    };
+    let is_own_person = own == Some(&person);
+    let runs = match client {
+        None => Principal::verified(CallerKind::Person, person, None),
+        Some(client) => Principal::verified_agent(client, person, kind),
+    };
+    let own_run = is_own_person
+        && match caller.kind() {
+            CallerKind::Person => true,
+            CallerKind::AgentForPerson => runs == *caller,
+            CallerKind::App | CallerKind::Platform | CallerKind::Anonymous | CallerKind::Hook => false,
+        };
+    Ok(Some(if own_run { Runs::Own(runs) } else { Runs::Other(runs) }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

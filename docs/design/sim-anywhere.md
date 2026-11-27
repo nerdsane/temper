@@ -372,7 +372,6 @@ Three pieces, joined by two byte formats. Nothing else crosses between them.
   "artefacts": {"<file name the verdict's module lines name>": "<hex bytes>"},
   "principal": {"kind": "person", "id": "...", "acting_for": null, "agent_kind": "..."},
   "grants": "<hex of the control actor's ControlReply::Grants bytes, as it answered ControlRequest::Grants>",
-  "reads_grants": true,
   "now_ms": 0,
   "actors": {"<actor name as the door gives it>": "<hex ActorSnapshot bytes>"}
 }
@@ -385,7 +384,7 @@ The answer is JSON, one of:
 - `{"needs": ["<actor name>", ...]}`: the run reached actors the request did not carry. The route asks each for its snapshot and asks again with them added. The first ask carries no actors, so the program, not the route, decides which actors a request reaches (from its moves and their follow-ons).
 - `{"status": 200, "body": {"code": "forecast", ...}}`, or any status and body of section 7's table: the route answers it as is.
 
-`reads_grants` is the route's Cedar answer to "may this caller read the app's grants" (`MayRead { part: AppPart::Grants }`), which `as.person` needs; the program checks every record a run reads with the door itself, from the verdict's app and `grants`. Another bundle (`asked.bundle`) is resolved by the route: it needs `MayRead`/AppReadProposals, then sends that bundle's verdict and artefacts.
+Simulating as someone else has one gate, the route's, before any snapshot is asked: a move runs as another when `temper_api::runs_as` says so (a person runs as itself and its own agents; an agent only as itself, so its own person is another to it). Such a request needs the route's Cedar answer to "may this caller read the app's grants" (`MayRead { part: AppPart::Grants }`), or it is refused `not_your_move`, and each snapshot is then asked with the caller as its reader, answered `Withheld` (and so `not_your_move`) unless the caller may read every record of it whole. The program sends each record of its answer through the read door for the caller. Another bundle (`asked.bundle`) is resolved by the route: it needs `MayRead`/AppReadProposals, then sends that bundle's verdict and artefacts.
 
 **The route (temper-api, `POST /apps/{app}/simulations`).** A `Job::Simulate` whose turns are: the pointer (which bundle serves), the grants from the control log, the policy answers above, then `Turn::Simulate(request bytes)`, which the shell runs by `ShellsNode::simulate`; on `needs`, one `Turn::Ask` per named actor with `SnapshotAsk`, then `Turn::Simulate` again. The rounds end when the program answers anything but `needs`; an actor count past the run's memory bound ends them `413 too_much` (`what: actors`). `None` from the shell is `503 unavailable` or `busy`, as the shell says.
 
