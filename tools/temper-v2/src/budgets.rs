@@ -35,7 +35,11 @@ const LINE_BUDGETS: [(&str, u64); 0] = [];
 // Raised again on 25 November 2026 (Approved: Rita, hub chat 12:30 ET, "ok fine, go", up to 96,800) from 95,500, for the
 // JSON and calendar guest kit admission holds (guest_kits.rs, about 1,140 lines), which 13 of Axia's modules each
 // carried word for word before (t-v2-app-ergonomics).
-const IMPLEMENTATION_LINES_BELOW: u64 = 96_800;
+// Raised on 27 November 2026 (Approved: hub on Rita's behalf 27 Nov 09:54Z overnight authority) from 96,800, for
+// temper-simulate, S-READ-10's simulation program (about 1,700 lines), now counted among admission's crates, net of the
+// 597 lines t-v2-sim-anywhere deleted from temper-sim-app's old engine and the dead code taken out beside it. The three
+// JSON readers' duplication (about 220 lines) is t-v2-one-json-reader.
+const IMPLEMENTATION_LINES_BELOW: u64 = 97_100;
 const NODE_CRATES: [&str; 12] = [
     "temper-serve",
     "temper-api",
