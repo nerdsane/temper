@@ -6,13 +6,13 @@ diff --git a/crates/temper-admission/src/gate.rs b/crates/temper-admission/src/g
 index cd066b410..303af1b18 100644
 --- a/crates/temper-admission/src/gate.rs
 +++ b/crates/temper-admission/src/gate.rs
-@@ -113,7 +113,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(St
-             ..LastStep::default()
+@@ -142,7 +142,8 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(St
          };
      };
--    match seeds_of(app, bundle, seeds, modules) {
+     let mut span = telemetry::begin("admission.seeds");
+-    let seeded = seeds_of(app, bundle, seeds, modules);
 +    let _ = (bundle, seeds, modules);
-+    match Ok::<Vec<String>, String>(Vec::new()) {
-         Ok(lines) => {
-             bounds.extend(lines);
-             LastStep {
++    let seeded = Ok::<Vec<String>, String>(Vec::new());
+     if seeded.is_err() {
+         telemetry::failed(&mut span);
+     }

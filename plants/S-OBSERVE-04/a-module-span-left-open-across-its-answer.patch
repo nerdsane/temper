@@ -6,12 +6,13 @@ diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_t
 index fa7444654b..d876f4d0a6 100644
 --- a/crates/temper-host/src/node_task.rs
 +++ b/crates/temper-host/src/node_task.rs
-@@ -1126,23 +1126,22 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
+@@ -1126,24 +1126,26 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
      let started = seam.now_ms();
      let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
      let ran = seam.run_module(actor, &module, &input, door).await;
 -    if let Some(step) = &step {
 -        let fields = [
+-            ("name", Shown::Name(&module)),
 -            ("temper.module", Shown::Name(&module)),
 -            ("success", Shown::Flag(matches!(ran, Ok((ModuleEnded::Answered(_), _))))),
 -        ];
@@ -31,7 +32,11 @@ index fa7444654b..d876f4d0a6 100644
 -    ask_again(&seam, actor, &asked).await
 +    let said = ask_again(&seam, actor, &asked).await;
 +    if let Some(step) = &step {
-+        let fields = [("temper.module", Shown::Name(&module)), ("success", Shown::Flag(success))];
++        let fields = [
++            ("name", Shown::Name(&module)),
++            ("temper.module", Shown::Name(&module)),
++            ("success", Shown::Flag(success)),
++        ];
 +        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
 +    }
 +    said
