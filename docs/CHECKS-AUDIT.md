@@ -109,7 +109,7 @@ Sources: warm-box logs ~/.local/share/temper-v2-overnight/warm/submits/*.log (me
 | 101 | 50-ledger | The ledger is consistent: ID lists match SPEC, covers lines/plants/RED.md name only what exists, every check names an ID and route, no unit tests land, and red/green rules count correctly. [C-07] | 18 (warm, n=36) | gate | partial: C-07: 60-no-phase-without-faults, 70-plants, 86-reads-name-what-builds |
 | 102 | 60-dst | Every scenario runs on its first 3 seeds and each RED.md seed, the first and each RED seed twice to one trace; scenario and invariant lists agree with covers lines. [C-17] | 333 (warm, n=28) | background-only | none (only check for C-17); scenarios are also run on other seeds by 62-storm-reach and 49-a-fire-applies-once |
 | 103 | 60-no-phase-without-faults | No scenario or phase draws no faults unless a row says why: every fault-ending call, fault-free run and filtered fault list is accounted for. [C-07, C-09] (helpers: checks/dst-guards) | 1252 (warm, n=30) | gate | partial: C-07: 50-ledger, 70-plants, 86-reads-name-what-builds; C-09: 47-sim-runs-production, 62-storm-reach |
-| 104 | 61-no-unrun-code | Every kernel function runs in at least one check, measured by compiler coverage over scenarios and scripts; held until its not-yet-run list is empty. [C-14] | none | background-only | partial: C-14: 43-proof-gate-says-no, 44-real-socket, 44-serve-messages, 49-paths-nothing-else-runs |
+| 104 | 61-no-unrun-code | Every kernel function runs in at least one check, measured by compiler coverage over scenarios and scripts; held until its not-yet-run list is empty. [C-14] | 3,900 median, 2,556-4,710 (warm, n=4: exit 2, 2, 1, 1; v2-evolve-migrate and v2-plant-s-verify-10 jobs, 26-27 Nov) | background-only | partial: C-14: 43-proof-gate-says-no, 44-real-socket, 44-serve-messages, 49-paths-nothing-else-runs |
 | 105 | 62-storm-reach | Each storm reaches what its floors name (fault kinds, judges, paths) over its seed set, so a passing audit is not vacuous. [C-09] | 470 (warm, n=34) | boxes/background | partial: C-09: 47-sim-runs-production, 60-no-phase-without-faults |
 | 106 | 63-temperd-storm | temperd's own storms keep their audit clean on every seed its storm test runs (soak 400 x 1000), built from the vendored tree. [C-13] | 126 (warm, n=4) | gate | partial: C-13: 84-release-integrity |
 | 107 | 70-plants | Every planted bug makes its check fail on an assertion. [C-07] | none | background-only | none (runs every other check's plant; partial C-07 with 50-ledger, 60-no-phase-without-faults, 86-reads-name-what-builds) |
@@ -151,6 +151,33 @@ Total with a warm-box time: 149.3 s (141 + 5.3 + 3.0), of which 141 s is on the 
 Not recommended: 83-authoring-pilot (350 s warm, boxes/background). Its header says it cannot meet B-15's qa route, but it is the only check naming B-15, so removing it leaves B-15 uncovered. That is a decision for Rita.
 
 Work repeated, not removable: `crate-graph` runs four times (41, 43-one-way-out, 49-kernel-generic, 49-no-evolution-in-kernel) and `core-build` twice (40, 49-no-waits-in-a-step). Most checks that share an ID prove different parts of it (different routes or different inputs), so they are partial overlaps and are not listed above.
+
+## 61-no-unrun-code: where its 65 to 78 minutes go (focus, 27 Nov)
+
+Measured on warm boxes: 2,556, 4,058, 3,740 and 4,710 s, exit 2, 2, 1 and 1. It is background-only, so the Factory gate
+never runs it. It does run in landing gates, because `check --touched-by` takes it for any change to kernel code, which
+is nearly every change. What it does, in order (checks/61-no-unrun-code):
+- builds the whole workspace once with coverage counters, through a rustc wrapper of its own, in a target of its own
+  (line 117: cold, since none of the shared target can be used);
+- runs every scenario on seeds 1, 2 and 3 under coverage (`xargs -P nproc`, line 174);
+- runs every check script again under coverage, except the 25 it names (`xargs -P nproc/3+1`, line 215). That is most
+  of the suite a second time, so it takes at least as long as its slowest script, 60's canaries and 84 among them;
+- builds the workspace again with `--all-features` (line 226), and once more per kernel crate for the const-fn log
+  (line 344);
+- merges the profiles and runs llvm-cov.
+
+Its verdict can't count today. promises/held.txt holds C-14's row until checks/no-unrun-code/not-yet-run.txt is empty.
+It has never passed on main (16 of 16 background runs by 13 Nov, plus the four runs above). While any script it runs is
+red, an unrun function makes it exit 2, not 1. In a landing gate it is therefore red at the head and at main alike, and
+reads as main's red: 65 to 78 minutes of a 16-core box that decide nothing.
+
+Options for Rita (nothing is removed here):
+1. Leave 61 out of landing gates, as the Factory gate already does, and keep it on the background/nightly line only,
+   until not-yet-run.txt is empty and C-14's row comes out of held.txt. This saves its full 65 to 78 minutes per landing.
+2. Keep it in landing gates, but skip the second run of the suite in step 3 there. Rerunning every check under coverage
+   is the cost; the scenarios alone reach most kernel code. This changes what 61 counts, so it needs Rita's word.
+3. Remove it. This is not advised: it is the only check that measures C-14 by coverage. The four other C-14 checks
+   prove paths, not coverage.
 
 ## Slowest on the gate
 
