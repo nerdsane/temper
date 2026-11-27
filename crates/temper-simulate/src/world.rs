@@ -28,9 +28,7 @@ use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, m
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::module_call::{DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input};
 use temper_kernel::policy::{PolicyAnswer, PolicyDoor};
-use temper_kernel::read::{
-    GuardRead, ReadAt, StoredRecord, UnderPolicy, guard_may_read, of_a_simulation, read_of_a_simulation,
-};
+use temper_kernel::read::{GuardRead, ReadAt, UnderPolicy, guard_may_read_in_a_simulation, read_of_a_simulation};
 use temper_step::authorized::{NotAuthorized, through_the_door};
 use temper_step::interpret::Planned;
 use temper_step::one_move::{ActorRecords, Moved, StepOutcome, TransitionTable, step, step_on_message};
@@ -202,15 +200,11 @@ fn work_of(request: MoveRequest, cause: Cause) -> Work {
     }
 }
 
-/// Every record of this type the actor holds at this position, but the move's own: what a guard that reads the table
-/// is checked against.
-fn others_of_type(held: &Held, table: &Name, (own_type, own): (&Name, &OpaqueId)) -> Vec<StoredRecord> {
-    let position = held.position.unwrap_or(0);
+/// The id of every record of this type the actor holds, but the move's own: what a guard that reads the table is
+/// checked against.
+fn others_of_type(held: &Held, table: &Name, (own_type, own): (&Name, &OpaqueId)) -> Vec<OpaqueId> {
     let ids = held.records.ids_of(table);
-    let others = ids.filter(|id| table != own_type || *id != own);
-    others
-        .filter_map(|id| of_a_simulation(&held.records, (table, id), position))
-        .collect()
+    ids.filter(|id| table != own_type || *id != own).cloned().collect()
 }
 
 impl<'a> World<'a> {
@@ -381,7 +375,8 @@ impl<'a> World<'a> {
             cause: one.cause,
             now: &one.now,
         };
-        match guard_may_read(&declared.guard, others, &one.principal, at, Some(under)) {
+        let records = (&held.records, held.position.unwrap_or(0));
+        match guard_may_read_in_a_simulation(&declared.guard, records, others, &one.principal, at, under) {
             GuardRead::Allowed => {}
             GuardRead::Refused => return Err(refused(RefusedFor::PolicyRefused)),
             GuardRead::Undecided { why } => return Err(refused(RefusedFor::EngineError { why })),
@@ -731,14 +726,14 @@ impl<'a> World<'a> {
         let app = self.shared.app;
         let actor = actor_at_the_door(app, set, id);
         let held = self.actors.get(&actor)?.clone();
-        let stored = of_a_simulation(&held.records, (set, id), held.position.unwrap_or(0))?;
         let now = time_of(self.now_ms);
         let under = self.door_at(&now)?;
         let at = ReadAt {
             cause: Cause::Request,
             now: &now,
         };
-        let read = read_of_a_simulation(stored, caller, at, under)?;
+        let records = (&held.records, held.position.unwrap_or(0));
+        let read = read_of_a_simulation(records, (set, id), caller, at, under)?;
         fields_to_json(Some(app), set, read.fields()).ok()
     }
 

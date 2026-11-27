@@ -86,7 +86,7 @@ impl UnderPolicy {
 
 /// One record's stored value at a named position of its actor's log, which the door may be asked about.
 #[derive(Debug)]
-pub struct StoredRecord {
+pub(crate) struct StoredRecord {
     pub(crate) record: Name,
     pub(crate) id: OpaqueId,
     pub(crate) position: u64,
@@ -103,13 +103,9 @@ pub struct ReadAt<'a> {
 /// One record of a simulation's run (S-READ-10), as the run's fold of its actor's snapshot and its simulated moves
 /// left it at this simulated position: the only other maker of a [`StoredRecord`], so what a simulation answers or a
 /// guard there reads is decided by the door as a node's read is. Its records start as an `ActorSnapshot`, which only an
-/// actor's machine makes, and change only by the step's moves the program decides.
-#[must_use]
-pub fn of_a_simulation(
-    records: &ActorRecords,
-    (record, id): (&Name, &OpaqueId),
-    position: u64,
-) -> Option<StoredRecord> {
+/// actor's machine makes, and change only by the step's moves the program decides. It stays in this module, so a
+/// simulation's record reaches nothing but the door.
+fn of_a_simulation(records: &ActorRecords, (record, id): (&Name, &OpaqueId), position: u64) -> Option<StoredRecord> {
     Some(StoredRecord {
         record: record.clone(),
         id: id.clone(),
@@ -118,15 +114,17 @@ pub fn of_a_simulation(
     })
 }
 
-/// What the door lets this caller read of a simulation's record, or none when it lets nothing through or could not
-/// decide (S-AUTH-11).
+/// What the door lets this caller read of a simulation's record, as the run's records left it at this position, or none
+/// when the run holds no such record, or the door lets nothing through or could not decide (S-AUTH-11).
 #[must_use]
 pub fn read_of_a_simulation(
-    stored: StoredRecord,
+    (records, position): (&ActorRecords, u64),
+    record: (&Name, &OpaqueId),
     caller: &Principal,
     at: ReadAt<'_>,
     under: &UnderPolicy,
 ) -> Option<AuthorizedRead> {
+    let stored = of_a_simulation(records, record, position)?;
     match AuthorizedRead::mint(stored, caller, at, Some(under)) {
         Minted::Read(read) => Some(read),
         Minted::Refused | Minted::Undecided { .. } => None,
@@ -310,7 +308,7 @@ pub enum GuardRead {
 /// and the value of a reference picks the row, which only the step knows, so this asks of every row the table holds
 /// but the move's own: a caller who may not read one row of a table the guard reads can't make the move. `stored`
 /// gives those rows.
-pub fn guard_may_read(
+pub(crate) fn guard_may_read(
     guard: &[Require],
     stored: impl Fn(&Name) -> Vec<StoredRecord>,
     caller: &Principal,
@@ -334,4 +332,23 @@ pub fn guard_may_read(
         }
     }
     GuardRead::Allowed
+}
+
+/// `guard_may_read` in a simulation's run (S-READ-10): the rows are the records `others` names of each table, as the
+/// run's records left them at this position.
+pub fn guard_may_read_in_a_simulation(
+    guard: &[Require],
+    (records, position): (&ActorRecords, u64),
+    others: impl Fn(&Name) -> Vec<OpaqueId>,
+    caller: &Principal,
+    at: ReadAt<'_>,
+    under: &UnderPolicy,
+) -> GuardRead {
+    let stored = |table: &Name| {
+        others(table)
+            .iter()
+            .filter_map(|id| of_a_simulation(records, (table, id), position))
+            .collect()
+    };
+    guard_may_read(guard, stored, caller, at, Some(under))
 }
