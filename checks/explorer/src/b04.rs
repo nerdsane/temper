@@ -922,10 +922,10 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     if has_instruction_counter()? {
         compare_instructions(log)?;
     } else {
-        println!(
-            "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter, so `checks/48-explorer-search` judges them by valgrind, where it is installed, and the \
-             laptop hourly, by `checks/48-explorer-search instructions`, whose result is in run/corpus-latest"
+        log.could_not_run(
+            "B-04's instructions per generated state beside Stateright's: this machine has no hardware counter, and \
+             no check in the same gate judges them by one (48-explorer-search's valgrind count is another measure, \
+             and the laptop's hourly run is not in it)",
         );
     }
     println!(

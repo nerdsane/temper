@@ -77,7 +77,14 @@ fn main() -> ExitCode {
             eprintln!("explorer-check: {why}");
             ExitCode::from(2)
         }
-        Ok(()) if log.failures.is_empty() => ExitCode::SUCCESS,
+        Ok(()) if log.failures.is_empty() && log.unrun.is_empty() => ExitCode::SUCCESS,
+        Ok(()) if log.failures.is_empty() => {
+            println!("{} could not run here, so this check tested less than it says:", log.unrun.len());
+            for part in &log.unrun {
+                println!("COULD NOT RUN: {part}");
+            }
+            ExitCode::from(2)
+        }
         Ok(()) => {
             // The checks show only the end of what a check prints.
             println!("{} failed:", log.failures.len());
