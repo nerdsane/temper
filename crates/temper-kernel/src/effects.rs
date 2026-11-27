@@ -919,6 +919,13 @@ impl WaitingEffect {
     }
 }
 
+/// An attempt's number as a checkpoint holds it, refused past what an attempt's number holds.
+fn read_attempt_number(attempt: u64) -> Result<u32, InputError> {
+    u32::try_from(attempt).map_err(|_| InputError::Malformed {
+        reading: "an attempt's number",
+    })
+}
+
 impl EffectsSoFar {
     /// What a checkpoint holds of these (S-LOG-10): every effect with no outcome yet, whole, in log order, so a log
     /// folded from the checkpoint goes on with each as a log folded from its first commit does.
@@ -966,37 +973,22 @@ impl EffectsSoFar {
                     reading: "a checkpoint's waiting effect",
                 });
             };
-            let principal = reader.read()?;
-            let trace_context = reader.bytes()?;
-            let position = reader.number()?;
-            let asked_at = reader.number()?;
-            let moved_at = reader.number()?;
-            let started = read_attempt(reader)?;
-            let open = read_position(reader)?;
-            let last_end = reader.optional(|reader| AttemptEnd::from_tag(reader.byte()?))?;
-            let queried = read_position(reader)?
-                .map(|attempt| {
-                    u32::try_from(attempt).map_err(|_| InputError::Malformed {
-                        reading: "an attempt's number",
-                    })
-                })
-                .transpose()?;
-            let retry_at = read_position(reader)?;
+            // Each field is read in the order put writes it: a struct's fields are made in the order they are written.
             Ok(WaitingEffect {
                 asked,
                 set,
                 request,
                 paths,
-                principal,
-                trace_context,
-                position,
-                asked_at,
-                moved_at,
-                started,
-                open,
-                last_end,
-                queried,
-                retry_at,
+                principal: reader.read()?,
+                trace_context: reader.bytes()?,
+                position: reader.number()?,
+                asked_at: reader.number()?,
+                moved_at: reader.number()?,
+                started: read_attempt(reader)?,
+                open: read_position(reader)?,
+                last_end: reader.optional(|reader| AttemptEnd::from_tag(reader.byte()?))?,
+                queried: read_position(reader)?.map(read_attempt_number).transpose()?,
+                retry_at: read_position(reader)?,
             })
         })?;
         Ok(Self { waiting })

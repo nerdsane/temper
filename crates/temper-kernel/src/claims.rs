@@ -982,19 +982,14 @@ impl ClaimsSoFar {
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
         let holds = reader.many(|reader| {
             let slot = Slot(reader.bytes()?);
-            let claim = ClaimId::of_digest(reader.text()?);
-            let claiming = reader.text()?;
-            let id = reader.id()?;
-            let bound = reader.present()?;
-            Ok((
-                slot,
-                Hold {
-                    claim,
-                    claiming,
-                    id,
-                    bound,
-                },
-            ))
+            // In the order put writes them: a struct's fields are made in the order they are written.
+            let hold = Hold {
+                claim: ClaimId::of_digest(reader.text()?),
+                claiming: reader.text()?,
+                id: reader.id()?,
+                bound: reader.present()?,
+            };
+            Ok((slot, hold))
         })?;
         let slot_of = reader.many(|reader| Ok((ClaimId::of_digest(reader.text()?), Slot(reader.bytes()?))))?;
         let set = |reader: &mut Reader<'_>| -> Result<BTreeSet<ClaimId>, InputError> {

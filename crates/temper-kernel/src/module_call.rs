@@ -820,27 +820,23 @@ impl CallsSoFar {
                     reading: "a checkpoint's waiting module call",
                 });
             };
-            let principal = reader.read()?;
-            let trace_context = reader.bytes()?;
-            let position = reader.number()?;
-            let moved_at = reader.number()?;
-            let door = reader.many(|reader| {
-                Ok(DoorPlace {
-                    digest: reader.bytes()?,
-                    reply: reader.optional(DoorReply::read)?,
-                })
-            })?;
+            // Each field is read in the order put writes it: a struct's fields are made in the order they are written.
             Ok(WaitingCall {
                 asked,
                 set,
                 module,
                 input,
                 paths,
-                principal,
-                trace_context,
-                position,
-                moved_at,
-                door,
+                principal: reader.read()?,
+                trace_context: reader.bytes()?,
+                position: reader.number()?,
+                moved_at: reader.number()?,
+                door: reader.many(|reader| {
+                    Ok(DoorPlace {
+                        digest: reader.bytes()?,
+                        reply: reader.optional(DoorReply::read)?,
+                    })
+                })?,
             })
         })?;
         Ok(Self { waiting })

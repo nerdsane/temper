@@ -654,15 +654,7 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(KernelCause::Move {
             position: message.position,
         });
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(())
     }
 

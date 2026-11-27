@@ -1374,7 +1374,7 @@ impl MoveMachine {
         // one this follows go first, so the commit has their room; that one goes once a checkpoint has read its head.
         let from = named.unwrap_or(0);
         taken_out_before(from.min(position.saturating_sub(1)), txn)?;
-        Self::append_commit(&self.serving, &request, cause, position, stored, None, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         taken_out_before(from, txn)?;
         let row = commit_row_at(position, txn)?
             .ok_or_else(|| MachineError(String::from("the feed's commit is not there")))?;

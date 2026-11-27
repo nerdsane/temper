@@ -1596,16 +1596,10 @@ impl LogSoFar {
     /// This commit, whose row is this, counted toward the next checkpoint: an entry for its dedup entry and one for each
     /// record it wrote, and its row's bytes.
     fn counted(&mut self, commit: &CommitRecord, row: &[u8]) {
-        let entries = u64::try_from(commit.written.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(1);
-        self.since_checkpoint = SinceCheckpoint {
-            entries: self.since_checkpoint.entries.saturating_add(entries),
-            bytes: self
-                .since_checkpoint
-                .bytes
-                .saturating_add(u64::try_from(row.len()).unwrap_or(u64::MAX)),
-        };
+        let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+        let since = &mut self.since_checkpoint;
+        since.entries = since.entries.saturating_add(wide(commit.written.len()).saturating_add(1));
+        since.bytes = since.bytes.saturating_add(wide(row.len()));
     }
 
     /// What the next commit of the log leaves of the log so far. This is the one fold: a read of every row and a read
@@ -2483,15 +2477,7 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(KernelCause::Conversion { deploy });
         let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(Self::with_converted(log, written, position, commit_time))
     }
 
@@ -3080,15 +3066,7 @@ impl MoveMachine {
                         self.told.push(told);
                     }
                     stored.refused = Some(reason);
-                    let reply = Self::append_commit(
-                        &self.serving,
-                        request,
-                        CommitCause::Move(cause),
-                        position,
-                        stored,
-                        self.checkpoints(),
-                        txn,
-                    )?;
+                    let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
                     if touches_effects {
                         set_wake(log.wake_after_commit(false, time_ms), txn)?;
                     }
@@ -3155,15 +3133,7 @@ impl MoveMachine {
         if let Some(told) = told {
             self.told.push(told);
         }
-        let reply = Self::append_commit(
-            &self.serving,
-            request,
-            CommitCause::Move(cause),
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
@@ -3419,15 +3389,7 @@ impl MoveMachine {
         stored.caused_by = Some(run.position);
         let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
         let request = kernel_request(run.trace_context.clone())?;
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -3521,15 +3483,7 @@ impl MoveMachine {
             position: call.position,
         });
         let request = kernel_request(call.trace_context.clone())?;
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -3754,15 +3708,7 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -4064,8 +4010,18 @@ impl MoveMachine {
 
     /// The bundle this actor's commits keep their checkpoint under (S-LOG-10): every actor this machine runs but its
     /// app's index, which keeps its own (`index`).
-    fn checkpoints(&self) -> Option<&App> {
-        (!self.runs_the_index()).then(|| self.table.app())
+    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's keeps its
+    /// checkpoint (S-LOG-10), and an app's index keeps its own.
+    fn append_own(
+        &self,
+        request: &MoveRequest,
+        cause: CommitCause,
+        position: u64,
+        stored: Stored,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
+        let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+        Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
     }
 
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
@@ -4127,15 +4083,7 @@ impl MoveMachine {
             return Ok(entry.receipt(Mark::Replayed));
         }
         let stored = Stored::at(key, commit_time, log.next_due());
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            log.next_position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )
+        self.append_own(&request, cause, log.next_position, stored, txn)
     }
 
     /// One commit that says this of a claim, as the platform, under this key and cause.
@@ -4150,15 +4098,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.claims.push(fact);
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(())
     }
 
@@ -4269,15 +4209,7 @@ impl MoveMachine {
             .map(OutsideChange::to_written)
             .collect::<Result<Vec<_>, InputError>>()?;
         let journaled = journaled_in(log.next_position, &stored.written)?;
-        Self::append_commit(
-            &self.serving,
-            request,
-            CommitCause::Move(cause),
-            log.next_position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
         Ok(journaled)
     }
 }
@@ -4680,15 +4612,7 @@ impl ActorMachine for MoveMachine {
         stored.moved = Some((delivered.set, delivered.record));
         let request = kernel_request(delivered.trace_context)?;
         let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
-        Self::append_commit(
-            &self.serving,
-            &request,
-            cause,
-            log.next_position,
-            stored,
-            self.checkpoints(),
-            txn,
-        )?;
+        self.append_own(&request, cause, log.next_position, stored, txn)?;
         Ok(true)
     }
 }
