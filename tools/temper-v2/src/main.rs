@@ -106,7 +106,7 @@ pub const SHARED_BUILD: &str = "TEMPER_V2_SHARED_BUILD";
 const OWN_BUILDS: &str = "TEMPER_V2_OWN_BUILDS";
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
 pub(crate) const RUNNER: &str = "1";
-pub(crate) const INHERITED: [&str; 27] = [
+pub(crate) const INHERITED: [&str; 28] = [
     "PATH",
     "HOME",
     "USER",
@@ -120,6 +120,10 @@ pub(crate) const INHERITED: [&str; 27] = [
     "CARGO_HOME",
     "RUSTUP_HOME",
     "CARGO_BUILD_JOBS",
+    // The gate's own setting (0), so a check's cargo builds what the gate built: with it unset, a check's build of
+    // temper-v2 is another unit, and its uplift replaced the gate's running tool (27 Nov, job 55763: 0 then unset
+    // compiles again and swaps target/debug/temper-v2; 0 then 0 is Fresh and leaves it).
+    "CARGO_INCREMENTAL",
     "CARGO_TARGET_DIR",
     "CARGO_PROFILE_DEV_OPT_LEVEL",
     "Z3_SYS_Z3_HEADER",
