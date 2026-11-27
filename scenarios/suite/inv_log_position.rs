@@ -996,7 +996,7 @@ fn log_starts_at(node: u64, actor: &str, rows: &[Row]) -> Result<u64, String> {
         return Ok(0);
     }
     let ends = [decoded_row(node, actor, &first.1)?, decoded_row(node, actor, &last.1)?];
-    Ok(view_starts_at(actor, &ends).unwrap_or(0))
+    Ok(view_starts_at(actor, &ends, &[]).unwrap_or(0))
 }
 
 /// Whether this runtime name is an app's actor, not its control actor nor a tenant's platform log: the actors an app's

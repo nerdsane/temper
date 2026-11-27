@@ -19,6 +19,10 @@ use crate::{Event, NodeView, World};
 
 const WRITES: &[u8] = b"row/";
 const PAIRS: &[u8] = b"pair/";
+/// What every key of a record actor's checkpoint row starts with, its position following as a log key's does
+/// (S-LOG-10): the kernel's `read_models::CHECKPOINT_PREFIX`, spelled here so the library holds on a tree whose kernel
+/// keeps no checkpoint yet. Added for t-v2-actor-db-cap.
+const CHECKPOINTS: &[u8] = b"checkpoint/";
 
 /// Counts what each property was evaluated on, and keeps the first one broken.
 #[derive(Debug, Default)]
@@ -227,9 +231,20 @@ fn show_stored<B: Backend>(library: &mut Library<B>, node: u64, actor: &str, row
     writes
 }
 
-/// The write this run's commit row names as its actor's checkpoint, if it names one: an index's commit names the latest,
-/// which holds the whole view, so its log's writes before it may be taken out (S-LOG-10). Any other commit names none.
+/// The write this run's commit keeps its actor's log from, if it keeps one, so its log's writes before it may be taken
+/// out (S-LOG-10): the latest checkpoint an index's commit row names, which holds the whole view; or the commit of any
+/// other actor that made a checkpoint row beside its log at its own position P, `checkpoint/P` with `commit/P`, which
+/// holds the whole fold to there (t-v2-actor-db-cap: record actors keep the index's checkpoint and trim rule). Any
+/// other commit keeps none.
 fn checkpoint_named(rows: &[Row], made: &[Vec<u8>]) -> Option<String> {
+    let at_its_own = |key: &Vec<u8>| {
+        let position = key.strip_prefix(CHECKPOINTS)?;
+        let commit = [LOG_PREFIX, position].concat();
+        made.contains(&commit).then_some(commit)
+    };
+    if let Some(commit) = made.iter().find_map(at_its_own) {
+        return write_names([&commit]).pop();
+    }
     let (_, row) = rows
         .iter()
         .find(|(key, _)| key.starts_with(LOG_PREFIX) && made.contains(key))?;
