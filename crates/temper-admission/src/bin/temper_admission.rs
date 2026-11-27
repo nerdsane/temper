@@ -20,6 +20,7 @@ use temper_admission::tool_lock::compare_with_path;
 use temper_admission::vacuity::SeedTools;
 use temper_check::checker::table::this_checker;
 use temper_check::gate::ModuleTools;
+use temper_io::telemetry::{self, Span};
 use temper_io::{ExitCode, arguments, read_bytes, say};
 use temper_ir::built_from;
 use temper_ir::verdict_record::{PROOF_CHECKER_TABLE, THIS_RELEASE};
@@ -69,13 +70,17 @@ fn is_this_releases_checker() -> bool {
         && checker.table.hex() == PROOF_CHECKER_TABLE
 }
 
-fn run(args: &[String]) -> Result<bool, WillNotRun> {
+fn run(args: &[String], span: &mut Span) -> Result<bool, WillNotRun> {
     let inputs = inputs(args)?;
+    let lock = telemetry::begin("admission.tool_lock");
     let tools = compare_with_path().map_err(WillNotRun::Tool)?;
+    drop(lock);
     if !is_this_releases_checker() {
         return Err(WillNotRun::OtherChecker);
     }
     let bundle = read_bytes(inputs.bundle).map_err(WillNotRun::Bundle)?;
+    let hash = bundle_hash(&bundle);
+    telemetry::note(span, "temper.bundle", &hash);
     let reviewer = match inputs.stand_in_passes {
         None => StandInReviewer::default(),
         Some(list) => {
@@ -117,7 +122,7 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     let mut module_tools = ModuleBuilder {
         tools: tools_for_modules,
         store: inputs.store.to_string(),
-        artefacts: format!("{}/{}", inputs.store, bundle_hash(&bundle)),
+        artefacts: format!("{}/{}", inputs.store, hash),
         given: Default::default(),
     };
     let seeds = SeedTools {
@@ -141,11 +146,27 @@ fn run(args: &[String]) -> Result<bool, WillNotRun> {
     Ok(record.is_admitting())
 }
 
+/// The run, and then its spans to the collector the environment names, if one: one trace a run, rooted at this span.
 fn main() -> ExitCode {
-    match run(&arguments()) {
+    let mut span = telemetry::begin("admission");
+    let code = said_and_exit(run(&arguments(), &mut span), &mut span);
+    drop(span);
+    telemetry::send("temper-admission");
+    code
+}
+
+fn said_and_exit(ran: Result<bool, WillNotRun>, span: &mut Span) -> ExitCode {
+    let outcome = match &ran {
+        Ok(true) => "admitted",
+        Ok(false) => "refused",
+        Err(_) => "will not run",
+    };
+    telemetry::note(span, "temper.outcome", outcome);
+    match ran {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(why) => {
+            telemetry::failed(span);
             match why {
                 WillNotRun::Usage => {
                     say(&format!("admission: {}", built_from::said()));

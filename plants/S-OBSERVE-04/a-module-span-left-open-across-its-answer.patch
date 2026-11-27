@@ -1,0 +1,45 @@
+check: a_chain_is_one_trace
+line: left open across a move
+why: S-OBSERVE-04: a module's run is told as its step only after the move that takes its answer has committed, so its span stays open across that move and ends after the move began: a step span not closed with its own step, which Rita ruled out with the scattered pieces (hub, 26 Nov 9:41 PM ET). Seed 0 catches it (the module span ends at 169265 ms, the took move started at 168602 ms); on seed 1 the answer's reply lands in the same simulated millisecond the took move starts, so the late end equals that start and nothing told differs.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index fa7444654b..d876f4d0a6 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -1126,24 +1126,26 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
+     let started = seam.now_ms();
+     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+     let ran = seam.run_module(actor, &module, &input, door).await;
+-    if let Some(step) = &step {
+-        let fields = [
+-            ("name", Shown::Name(&module)),
+-            ("temper.module", Shown::Name(&module)),
+-            ("success", Shown::Flag(matches!(ran, Ok((ModuleEnded::Answered(_), _))))),
+-        ];
+-        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+-    }
++    let success = matches!(ran, Ok((ModuleEnded::Answered(_), _)));
+     let Ok((ended, instructions)) = ran else {
+         return Ok(Vec::new());
+     };
+     let asked = EffectAsk::ModuleEnded {
+         key,
+-        module,
++        module: module.clone(),
+         ended,
+         instructions,
+     };
+-    ask_again(&seam, actor, &asked).await
++    let said = ask_again(&seam, actor, &asked).await;
++    if let Some(step) = &step {
++        let fields = [
++            ("name", Shown::Name(&module)),
++            ("temper.module", Shown::Name(&module)),
++            ("success", Shown::Flag(success)),
++        ];
++        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
++    }
++    said
+ }
+ 
+ /// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.

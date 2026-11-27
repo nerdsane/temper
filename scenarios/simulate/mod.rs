@@ -30,6 +30,17 @@
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
 //! the person may not read.
 //!
+//! On the pager (apps/pager.qnt), whose one move asks its calling module's run (pager.rs, two door calls), by the same
+//! person: a simulation of a fresh page's ask, with the two replies its destination is stated to give, must be answered
+//! a forecast in which the module ran on what admission compiled of it, as serving runs it, and its answer, the second
+//! reply's status, ended the page: `Answered` with that status. A route that hands the program no module, so the run
+//! can't load one, answers no forecast.
+//!
+//! On the belfry (apps/belfry.qnt), by the same person: a simulation that founds a fresh tower, hangs its four bells,
+//! its children, so all five are one actor, and arms each bell a second apart, run past their toll, must be answered a
+//! forecast in which every bell rang once. Each bell arms the same timer, `toll`, on itself, and a timer fires on the
+//! record that armed it (S-WORK-01): a run that keeps one arming per actor and timer name rings only the last bell.
+//!
 //! A counter or entry whose start, read or real move was told no end in `ASKS` asks is set aside for a fresh one, at
 //! most `TRIES`; if none came through, the run says "nothing tested" and fails.
 //!
@@ -61,9 +72,22 @@ pub const SCENARIOS: &[Entry] = &[Entry {
 const ASKS: usize = 16;
 /// How many fresh counters, and then entries, are tried at most for one that comes through the faults.
 const TRIES: usize = 12;
-/// The counter's record type, and the ledger's.
+/// The counter's record type, the ledger's and the pager's.
 const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
+const PAGE: &str = "Page";
+/// What the pager's destination is stated to answer its module's two calls, in order, and the status the second gives,
+/// which is the module's answer. The first is the form a live app's file writes (Axia's pass 2, as it stands): no
+/// headers, and the body as the text it is. The second gives its body as bytes, in base64.
+const PAGE_REPLIES: &str = r#"{"keeper":[{"answered":{"status":200,"body":"{\"answers\":{\"q0\":{\"choice\":\"Rally\",\"probabilities\":{\"Rally\":0.90,\"Flat\":0.10}}}}"}},{"answered":{"status":207,"headers":[],"body_base64":"b2s="}}]}"#;
+const PAGE_ANSWER: &str = "207";
+/// The belfry's record types, its bells' own parts in the order they are armed, how far apart, and how long the run
+/// goes on after the first: past every bell's 30 s toll.
+const TOWER: &str = "Tower";
+const BELL: &str = "Bell";
+const BELLS: [&str; 4] = ["a", "b", "c", "d"];
+const BELLS_APART_MS: u64 = 1_000;
+const BELLS_RUN_FOR_MS: u64 = 120_000;
 /// Who a move is simulated as when its caller names a person other than itself.
 const AS_ANOTHER: &str = r#""as":{"person":"someone-else"}"#;
 /// Who a move is simulated as when an agent's caller names no person and no program: the agent's own person.
@@ -115,9 +139,17 @@ enum Tried {
 pub fn a_forecast_is_what_the_moves_then_do(seed: u64) -> Ending {
     let started = apps::guarded()
         .and_then(|guarded| apps::ledger().map(|ledger| (guarded, ledger)))
+        .and_then(|(guarded, ledger)| apps::pager().map(|pager| (guarded, ledger, pager)))
+        .and_then(|(guarded, ledger, pager)| apps::belfry().map(|belfry| (guarded, ledger, pager, belfry)))
         .map_err(|why| Ending::failed(String::new(), why))
-        .and_then(|(guarded, ledger)| {
-            Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded), ("entries", ledger)])
+        .and_then(|(guarded, ledger, pager, belfry)| {
+            let apps = vec![
+                ("guarded", guarded),
+                ("entries", ledger),
+                ("pages", pager),
+                ("bells", belfry),
+            ];
+            Run::start_set_up_before_the_faults(seed, apps)
         });
     let mut run = match started {
         Ok(run) => run,
@@ -128,11 +160,13 @@ pub fn a_forecast_is_what_the_moves_then_do(seed: u64) -> Ending {
 }
 
 fn forecasts(run: &mut Run) -> Result<(), Failure> {
-    let (Some(counter), Some(ledger)) = (run.more.first().copied().flatten(), run.more.get(1).copied().flatten())
+    let installed = |at: usize| run.more.get(at).copied().flatten();
+    let (Some(counter), Some(ledger), Some(pager), Some(belfry)) =
+        (installed(0), installed(1), installed(2), installed(3))
     else {
         return Err(failed(
             run,
-            "nothing tested: the guarded counter or the ledger was not installed".to_owned(),
+            "nothing tested: the guarded counter, the ledger, the pager or the belfry was not installed".to_owned(),
         ));
     };
     let Some(made) = run.made.first().cloned() else {
@@ -144,6 +178,7 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
         program: None,
     };
     let (counter, ledger) = (Installed { place: counter }, Installed { place: ledger });
+    let (pager, belfry) = (Installed { place: pager }, Installed { place: belfry });
     let mut why_not = vec![];
     let mut judged = false;
     for at in 0..TRIES {
@@ -158,10 +193,36 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
     if !judged {
         return Err(nothing_tested(run, &why_not));
     }
+    judged = false;
     for at in 0..TRIES {
         match entry_try(run, &person, ledger, &format!("sim-e-{at}"))? {
-            Tried::Judged => return run.sim.quiet(&mut run.judge),
+            Tried::Judged => {
+                judged = true;
+                break;
+            }
             Tried::Stopped(why) => why_not.push(format!("entry {at}: {why}")),
+        }
+    }
+    if !judged {
+        return Err(nothing_tested(run, &why_not));
+    }
+    judged = false;
+    for at in 0..TRIES {
+        match page_try(run, &person, pager, &format!("sim-p-{at}"))? {
+            Tried::Judged => {
+                judged = true;
+                break;
+            }
+            Tried::Stopped(why) => why_not.push(format!("page {at}: {why}")),
+        }
+    }
+    if !judged {
+        return Err(nothing_tested(run, &why_not));
+    }
+    for at in 0..TRIES {
+        match bells_try(run, &person, belfry, &format!("sim-t-{at}"))? {
+            Tried::Judged => return run.sim.quiet(&mut run.judge),
+            Tried::Stopped(why) => why_not.push(format!("belfry {at}: {why}")),
         }
     }
     Err(nothing_tested(run, &why_not))
@@ -355,6 +416,77 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
         return Ok(Tried::Stopped("its real amend was told no end".to_owned()));
     };
     same_end(run, (&record, "amend", 0), outcome, &real)?;
+    Ok(Tried::Judged)
+}
+
+/// The pager's fresh page: its ask simulated with its destination's replies stated. The forecast must show the module
+/// ran, as serving runs it on what admission compiled of it, and its answer ended the page.
+fn page_try(run: &mut Run, person: &Person, pager: Installed, id: &str) -> Result<Tried, Failure> {
+    let record = format!("{PAGE}('{id}')");
+    let ask = format!(r#"{{"record":"{record}","action":"ask","input":{{"path":"pages/{id}"}},"at_ms":0}}"#);
+    let body = format!(r#"{{"moves":[{ask}],"run_for_ms":0,"replies":{PAGE_REPLIES}}}"#);
+    let Some(answer) = simulated(run, person, pager, &body)? else {
+        return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
+    };
+    let whole = a_forecast(run, &answer, &record)?;
+    let forecast = first_run(&whole);
+    let fields = record_in(forecast, &record).and_then(|said| member(said, "fields"));
+    let said = |field: &str| fields.and_then(|fields| member(fields, field)).map(text_json);
+    if said("phase").as_deref() != Some("Answered") || said("status").as_deref() != Some(PAGE_ANSWER) {
+        return Err(failed(
+            run,
+            format!(
+                "a simulation of {record}'s ask, whose module's destination is stated to answer {PAGE_ANSWER} last,                  forecast the page holding {fields:?}: S-READ-10, a module runs in a simulation as serving runs it, on                  what admission compiled of it ({})",
+                text_of(&answer)
+            ),
+        ));
+    }
+    Ok(Tried::Judged)
+}
+
+/// A fresh tower founded, its bells hung and each armed a second apart, simulated past their toll. The forecast must
+/// show every bell rung once: each arming is its own bell's, beside its siblings' of the same timer.
+fn bells_try(run: &mut Run, person: &Person, belfry: Installed, id: &str) -> Result<Tried, Failure> {
+    let tower = format!("{TOWER}('{id}')");
+    let mut moves = vec![
+        format!(r#"{{"record":"{tower}","action":"found","input":{{}},"at_ms":0}}"#),
+        format!(r#"{{"record":"{tower}","action":"hang","input":{{}},"at_ms":1}}"#),
+    ];
+    let bells: Vec<String> = BELLS.iter().map(|bell| format!("{BELL}('{id}.{bell}')")).collect();
+    for (at, bell) in (1u64..).zip(&bells) {
+        let at_ms = at * BELLS_APART_MS;
+        moves.push(format!(
+            r#"{{"record":"{bell}","action":"arm","input":{{}},"at_ms":{at_ms}}}"#
+        ));
+    }
+    let body = format!(r#"{{"moves":[{}],"run_for_ms":{BELLS_RUN_FOR_MS}}}"#, moves.join(","));
+    let Some(answer) = simulated(run, person, belfry, &body)? else {
+        return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
+    };
+    let whole = a_forecast(run, &answer, &tower)?;
+    let forecast = first_run(&whole);
+    let held: Vec<(String, Option<String>, Option<String>)> = bells
+        .iter()
+        .map(|bell| {
+            let fields = record_in(forecast, bell).and_then(|said| member(said, "fields"));
+            let said = |field: &str| fields.and_then(|fields| member(fields, field)).map(text_json);
+            (bell.clone(), said("status"), said("rings"))
+        })
+        .collect();
+    if held
+        .iter()
+        .any(|(_, status, rings)| status.as_deref() != Some("Rung") || rings.as_deref() != Some("1"))
+    {
+        return Err(failed(
+            run,
+            format!(
+                "a simulation of {tower}'s four bells, each armed toll a second apart and run {BELLS_RUN_FOR_MS} ms, \
+                 forecast them holding (bell, status, rings) {held:?}: S-WORK-01, a timer fires on the record that \
+                 armed it, beside a sibling's of the same name ({})",
+                text_of(&answer)
+            ),
+        ));
+    }
     Ok(Tried::Judged)
 }
 
@@ -605,7 +737,13 @@ fn to_an_end(
             front::post(&path, &key, Some(&credential), &body)
         };
         let answer = run.at_a_front(To::Any, actor, Box::new(signed))?;
-        if let Some(answer) = answer.filter(|answer| !front::unavailable(answer) && !front::under_way(answer)) {
+        // A 503 is a fault to ask through, but for a module that did not load: the same request is answered the same
+        // until the app is admitted again, so that is its end.
+        let an_end = |answer: &ApiAnswer| {
+            let unloaded = front::said(answer, "code").as_deref() == Some("modules_not_loaded");
+            (unloaded || !front::unavailable(answer)) && !front::under_way(answer)
+        };
+        if let Some(answer) = answer.filter(an_end) {
             return Ok(Some(answer));
         }
     }

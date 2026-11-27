@@ -18,10 +18,24 @@ use temper_step::Planned;
 
 use crate::{MachineError, Row, Txn};
 
-/// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A row of any other
-/// version is refused, never read as this one. Every actor's log holds this form, a kernel-run actor's and a
-/// platform log's too, and what else a change needs goes in it, so there is never a second format to replay.
-pub const LOG_SCHEMA_VERSION: &[u8] = b"5";
+/// The version of the log's one schema (S-LOG-04), the first thing in every commit row. A build writes this one
+/// alone. Every actor's log holds this form, a kernel-run actor's and a platform log's too, and what else a change
+/// needs goes in it.
+pub const LOG_SCHEMA_VERSION: &[u8] = b"6";
+
+/// The version before it, which a build reads through that version's own reader and never as its own, so a node
+/// upgraded in place reads the logs the release before wrote (S-EVOLVE-04): version 5's row is version 6's without the
+/// record its move was on. A row of any other version is refused by its number.
+pub const LOG_SCHEMA_BEFORE: &[u8] = b"5";
+
+/// Which of the two versions a build reads a row was written in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SchemaRead {
+    /// [`LOG_SCHEMA_VERSION`], this build's.
+    Ours,
+    /// [`LOG_SCHEMA_BEFORE`].
+    Before,
+}
 
 /// Every commit row's key starts with this, and sorts by position after it. It is not `log/`, since
 /// the pinned runtime's replay, which the simulator reads a stored file with, takes a row under `log/`
@@ -402,17 +416,24 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Reads what [`put_schema_version`] writes, and refuses any other version. The version is held only there:
-    /// the row must start with what it writes, and the length that goes first keeps a longer version out.
-    pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
+    /// Reads what [`put_schema_version`] writes, or the version before it, and says which; any other version is
+    /// refused. The row must start with one of those two as they are written, and the length that goes first keeps a
+    /// longer version out.
+    pub(crate) fn schema_version(&mut self) -> Result<SchemaRead, InputError> {
         let mut ours = Vec::new();
         put_schema_version(&mut ours)?;
-        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
-            self.at = self.at.saturating_add(ours.len());
-            Ok(())
+        let mut before = Vec::new();
+        put_bytes(LOG_SCHEMA_BEFORE, &mut before)?;
+        let rest = self.bytes.get(self.at..).unwrap_or_default();
+        let (read, len) = if rest.starts_with(&ours) {
+            (SchemaRead::Ours, ours.len())
+        } else if rest.starts_with(&before) {
+            (SchemaRead::Before, before.len())
         } else {
-            Err(malformed("a commit row's schema version"))
-        }
+            return Err(malformed("a commit row's schema version"));
+        };
+        self.at = self.at.saturating_add(len);
+        Ok(read)
     }
 
     /// The value whose form comes next, by its own decoder, or the refusal of any other bytes.

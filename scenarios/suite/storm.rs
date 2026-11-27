@@ -2440,12 +2440,18 @@ impl Run {
 
     /// A caller's request, by the one client, its first try at this node's front, kept with how its last try ended.
     pub fn ask(&mut self, to: To, request: &Request) -> Result<Asked, Failure> {
+        self.ask_with(to, request, &[])
+    }
+
+    /// As [`Self::ask`], each try carrying these headers too, as a request in a caller's trace carries its traceparent
+    /// (scenarios/one_trace).
+    pub fn ask_with(&mut self, to: To, request: &Request, headers: &[(String, String)]) -> Result<Asked, Failure> {
         let (path, key, signer, body) = self.at_its_front(request)?;
         let caller = self.a_caller(
             to,
             Some(&request.actor),
             (("POST", &path), &key, signer.as_ref(), &body),
-            (&[], None),
+            (headers, None),
         );
         let answer = self.until_over(caller)?;
         self.the_callers(request, (caller, to), answer.as_ref())
