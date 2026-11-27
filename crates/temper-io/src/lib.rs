@@ -193,7 +193,7 @@ impl SimulationProgram {
         };
         let named = listed.lines().find_map(|line| {
             let (sum, name) = line.split_once(char::is_whitespace)?;
-            let name = name.trim_start().trim_start_matches('*').trim_start_matches("./");
+            let name = name.trim_start().trim_start_matches('*');
             (name == SIMULATION_PROGRAM).then_some(sum)
         });
         named.is_none_or(|sum| fs::read(&self.path).is_ok_and(|bytes| sha256(&bytes).hex().eq_ignore_ascii_case(sum)))
