@@ -273,11 +273,18 @@ fn fired_from(
     rows: &mut Rows,
     row: impl FnOnce(&CommitRecord) -> Result<Vec<u8>, MachineError>,
 ) -> Result<(), MachineError> {
-    const FIRE: &str = "fire";
-    let timer = name(FIRE);
     let armed_at = u64::try_from(rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).expect("few rows");
+    rows.put(&log_key(armed_at), &row(&arming_of(one, armed_at, None))?)?;
+    the_fire_of(machine, one, armed_at, rows)
+}
+
+const FIRE: &str = "fire";
+
+/// The commit at this position that arms `fire` for this move, on this record or, as log schema 5's did, on none.
+fn arming_of(one: &MoveRequest, armed_at: u64, moved: Option<(Name, OpaqueId)>) -> CommitRecord {
+    let timer = name(FIRE);
     let due = Time(Int::from_i128(i128::from(NOW)));
-    let arming = CommitRecord {
+    CommitRecord {
         position: armed_at,
         action: one.action.clone(),
         cause: CommitCause::Move(Cause::Request),
@@ -308,9 +315,13 @@ fn fired_from(
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
         door_journal: Vec::new(),
-        moved: None,
-    };
-    rows.put(&log_key(armed_at), &row(&arming)?)?;
+        moved,
+    }
+}
+
+/// The delivery of the arming of `fire` made at this position.
+fn the_fire_of(machine: &mut MoveMachine, one: &MoveRequest, armed_at: u64, rows: &mut Rows) -> Result<(), MachineError> {
+    let timer = name(FIRE);
     let fire = MoveRequest {
         key: fire_key(armed_at, &timer),
         ..one.clone()
@@ -374,6 +385,28 @@ fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<
                 && fire.caused_by == Some(1)
                 && fire.moved == Some((name("Order"), opaque("old"))) => {}
         fire => broken.push(format!("the arming a commit of schema version 5 left fired as {fire:?}")),
+    }
+    an_old_arming_ends_when_its_name_is_armed_again(broken)
+}
+
+/// An arming a commit of schema version 5 left is one per name, so a record's later arming of its timer replaces it, as
+/// a later arming of the name did under version 5, and its delivery fires nothing (S-WORK-01).
+fn an_old_arming_ends_when_its_name_is_armed_again(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut rows = Rows::default();
+    let ship = request("Ship", "old");
+    asked(&mut machine, &request("Open", "old"), &mut rows)?;
+    rows.put(&log_key(1), &row_of_schema_5(&arming_of(&ship, 1, None))?)?;
+    let again = CommitRecord {
+        key: CommitKey::Caller("a fixture's second arming".to_string()),
+        follow_on_keys: vec![CommitKey::Kernel(b"a fixture's second fire".to_vec())],
+        ..arming_of(&ship, 2, Some((name("Order"), opaque("old"))))
+    };
+    rows.put(&log_key(2), &again.to_row()?)?;
+    the_fire_of(&mut machine, &ship, 1, &mut rows)?;
+    if let Some(row) = rows.rows.get(&log_key(3)) {
+        let fire = CommitRecord::from_row(row);
+        broken.push(format!("an arming of schema version 5 that a record's arming of its name replaced fired as {fire:?}"));
     }
     Ok(())
 }

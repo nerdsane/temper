@@ -199,8 +199,8 @@ fn armed_in_the_bucket(seen: &Snapshot, (actor, timer, position): &Arming, due: 
 
 /// Each arming this log holds, by its timer, the position that armed it and its due time; and each arming it ends, by
 /// its timer and the position that armed it: a fire or a give-up naming it, refused or not, or an applied commit's new
-/// arming of its timer on the same record (`moved`) or cancel of it. A cancel also ends the arming of its timer that a
-/// commit naming no record left, a row of log schema 5, whose meaning is one per name (S-WORK-01).
+/// arming of its timer on the same record (`moved`) or cancel of it. An arming or cancel also ends the arming of its
+/// timer that a commit naming no record left, a row of log schema 5, whose meaning is one per name (S-WORK-01).
 // Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Keyed by record and timer as the kernel now keeps
 // siblings' armings apart; by name alone this judge took a sibling's arming for the end of another's, and missed it lost.
 fn armings_of(log: &[CommitRecord]) -> Armings {
@@ -222,6 +222,11 @@ fn armings_of(log: &[CommitRecord]) -> Armings {
                         _ => None,
                     };
                     if let Some(before) = live.insert((commit.moved.clone(), timer.clone()), commit.position) {
+                        ends.push((timer.clone(), before));
+                    }
+                    if commit.moved.is_some()
+                        && let Some(before) = live.remove(&(None, timer.clone()))
+                    {
                         ends.push((timer.clone(), before));
                     }
                     arms.push((timer.clone(), commit.position, due.unwrap_or_default()));

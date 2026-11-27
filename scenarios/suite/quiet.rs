@@ -355,8 +355,8 @@ fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
 /// (`fired` and `caused_by`) ends that arming, refused or not. A due time that does not read as milliseconds is due at
 /// once.
 // Approved: Rita via hub 26 Nov 11:20 PM ET overnight mandate. Keyed by record and timer (`moved`), as the kernel keeps
-// siblings' armings apart (S-WORK-01); a cancel also ends a record-less arming of log schema 5. Nothing is loosened: by
-// name alone a sibling's arming hid another's still live.
+// siblings' armings apart (S-WORK-01); an arming or cancel also ends a record-less arming of log schema 5. Nothing is
+// loosened: by name alone a sibling's arming hid another's still live.
 fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
     let mut every = vec![];
     let mut live: BTreeMap<(Option<&(Name, OpaqueId)>, &Name), (u64, u64)> = BTreeMap::new();
@@ -377,6 +377,9 @@ fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
                     let due = due.unwrap_or_default();
                     every.push(due);
                     live.insert((commit.moved.as_ref(), timer), (commit.position, due));
+                    if commit.moved.is_some() {
+                        live.remove(&(None, timer));
+                    }
                 }
                 Planned::CancelTimer { timer } => {
                     live.remove(&(commit.moved.as_ref(), timer));

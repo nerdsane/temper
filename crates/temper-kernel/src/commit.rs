@@ -1448,7 +1448,8 @@ spec fn timer_row(change: TimerChange<'_>) -> (bool, Seq<char>) {
 @*/
 
 /// What these follow-ons do to the actor's timers, in order, or the first timer due at a time the seam can't
-/// hold. So the seam's timers are exactly the timer rows of the commit that holds these (S-COMMIT-01).
+/// hold. So the seam's timers follow the timer rows of the commit that holds these, each under its record's row, with
+/// a record-less row of log schema 5 its timer ends (S-COMMIT-01).
 fn timer_changes(follow_ons: &[Planned<Value>]) -> Result<Vec<TimerChange<'_>>, &Name> /*@ named changes @*/
 /*@
     ensures
@@ -1657,9 +1658,10 @@ impl LogSoFar {
 
     /// What the commit at this position, on this record, does to the actor's timers, each arming under the key that
     /// commit stored. Its changes are its follow-ons' timer rows in order (`timer_changes`), so each has its follow-on's
-    /// step. An arming replaces only that record's arming of its timer. A cancel ends that record's, and an arming of
-    /// its timer a row of log schema 5 left, whose meaning is one per name; comes back with the timers of each of those
-    /// it ended, whose seam rows are named by the timer alone.
+    /// step. An arming replaces only that record's arming of its timer. A cancel ends that record's. Either ends the
+    /// arming of its timer a row of log schema 5 left, whose meaning is one per name, as a later arming or cancel of
+    /// that name did under schema 5; comes back with the timers of each of those it ended, whose seam rows are named by
+    /// the timer alone.
     fn follow_timers(
         &mut self,
         changes: &[TimerChange<'_>],
@@ -1681,6 +1683,10 @@ impl LogSoFar {
                         )));
                     };
                     let due = (*due).clone();
+                    // A record's arming ends one of its name that names no record, as it replaced it under schema 5.
+                    if record.is_some() && self.timers.remove(&(None, (*timer).clone())).is_some() {
+                        unnamed_ended.push((*timer).clone());
+                    }
                     self.timers
                         .insert((record.cloned(), (*timer).clone()), ArmedTimer { due, armed_at, key });
                 }
