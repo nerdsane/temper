@@ -20,6 +20,8 @@ const DECISIONS: &str = "decisions";
 const SIMULATIONS: &str = "simulations";
 /// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
 const ANSWERS: &str = "answers";
+/// Where an app's approver reads which of its proposals wait for an answer (S-EVOLVE-06): `/apps/{app}/holds`.
+const HOLDS: &str = "holds";
 const VAULT: &str = "vault";
 const HOOKS: &str = "hooks";
 const GRANTS: &str = "grants";
@@ -93,6 +95,9 @@ pub enum Route {
     ProposalOf {
         app: AppId,
         proposal: u64,
+    },
+    Holds {
+        app: AppId,
     },
     Move {
         app: AppId,
@@ -185,6 +190,7 @@ impl Route {
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
+            | Self::Holds { app }
             | Self::Move { app, .. }
             | Self::Hook { app, .. }
             | Self::Create { app, .. }
@@ -316,6 +322,7 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     app,
                     proposal: proposal.parse().ok()?,
                 }),
+                [HOLDS] => Some(Route::Holds { app }),
                 [RECORDS, EVENTS] => Some(Route::Events { app }),
                 [RECORDS, one] => {
                     let one = decoded(one)?;

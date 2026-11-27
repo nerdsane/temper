@@ -18,6 +18,12 @@
 //!   refused `not_that_content`, since an approval names exactly what it allows;
 //! - and their answer naming the version's own hash is journaled.
 //!
+//! Who may read the app's held proposals is asked as well (S-EVOLVE-06): before the grant, the proposer, the agent and
+//! the other person are each answered byte for byte as a caller is of an app that does not exist, so the route says
+//! nothing of the app to anyone but its approver; once the grant is given, the approver reads the proposal held, with
+//! the judge's words on it, that it is not additive over the version it was compared with; once answered, it is gone
+//! from the list.
+//!
 //! The proposer then asks again under the proposal's key, and the version goes live: its deploy is answered with the
 //! bundle, and the proposal reads back admitted. A decision its proposer asks of the app twice is filed once. Every invariant judges every step, so no pointer moves to the held
 //! version before its answer (`a_deploy_flips_from_its_parent` holds a flip only to a proposal whose row says admitted).
@@ -161,11 +167,49 @@ fn held(run: &mut Run) -> Result<(), Failure> {
         r#"{{"issuer":"{}","subject":"{}","approver":true}}"#,
         made.issuer.name, other.2
     );
+    let holds = format!("/apps/{id}/holds");
+    let nowhere = format!("/apps/{}/holds", another_id(&id));
+    let missing = to_an_end(run, &other, ("GET", &nowhere, ""), "")?;
+    for (what, who) in [
+        ("the proposer", &proposer),
+        ("an agent acting for the proposer", &agent),
+        ("a person who is not the app's approver", &other),
+    ] {
+        let read = to_an_end(run, who, ("GET", &holds, ""), "")?;
+        if missing.is_none() || read.as_ref().map(heard) != missing.as_ref().map(heard) {
+            return Err(failed(
+                run,
+                format!(
+                    "{what} reading the app's holds was not answered as for a missing app ({}): {}",
+                    told(missing.as_ref()),
+                    told(read.as_ref())
+                ),
+            ));
+        }
+    }
     let given = to_an_end(run, &platform, ("POST", &grants, "held-approver"), &grant)?;
     if !given.as_ref().is_some_and(front::done) {
         return Err(failed(
             run,
             format!("the platform's approver grant was not given: {}", told(given.as_ref())),
+        ));
+    }
+    let listed = to_an_end(run, &other, ("GET", &holds, ""), "")?;
+    let shows = |answer: &&ApiAnswer| {
+        let body = String::from_utf8_lossy(&answer.body);
+        front::done(answer)
+            && body.contains(&format!(r#""proposal":{proposal},"#))
+            && body.contains(&format!(r#""bundle":"{}""#, second.hash))
+            && body.contains(&format!(r#""parent":"{}""#, first.hash))
+            && body.contains(&format!("{}: this version is not additive", first.hash))
+    };
+    if listed.as_ref().filter(shows).is_none() {
+        return Err(failed(
+            run,
+            format!(
+                "the approver's read of the app's holds does not show the proposal held, with the judge's words: {}",
+                told(listed.as_ref())
+            ),
         ));
     }
     let wrong = to_an_end(
@@ -189,6 +233,16 @@ fn held(run: &mut Run) -> Result<(), Failure> {
         return Err(failed(
             run,
             format!("the approver's answer was not journaled: {}", told(right.as_ref())),
+        ));
+    }
+    let after = to_an_end(run, &other, ("GET", &holds, ""), "")?;
+    if !after
+        .as_ref()
+        .is_some_and(|answer| front::done(answer) && answer.body.as_slice() == br#"{"holds":[]}"#)
+    {
+        return Err(failed(
+            run,
+            format!("an answered proposal still reads as held: {}", told(after.as_ref())),
         ));
     }
     let live = to_an_end(run, &proposer, ("POST", &bundles, "held-second"), &second.written)?;
@@ -246,6 +300,17 @@ fn held(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     Ok(())
+}
+
+/// An answer's status and bytes, all a caller is told.
+fn heard(answer: &ApiAnswer) -> (String, Vec<u8>) {
+    (answer.status.to_string(), answer.body.clone())
+}
+
+/// An app id no app has: the made one's, its last digit changed.
+fn another_id(id: &str) -> String {
+    let (head, last) = id.split_at(id.len().saturating_sub(1));
+    format!("{head}{}", if last == "0" { "1" } else { "0" })
 }
 
 fn told(answer: Option<&ApiAnswer>) -> String {
