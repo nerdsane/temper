@@ -114,10 +114,10 @@ const UNREAD_PARENT: &str = "the version it replaces was written under the relea
 const NO_PARENT_HASH: &str =
     "parse and type-check into canonical IR: its parent file names no bundle's hash, in lower-case hex";
 
-fn the_version_replaced(
-    named: Option<&str>,
-    replaced: Option<&[u8]>,
-) -> Result<Option<(Option<App>, Vec<u8>)>, NotOverStored> {
+/// The version a bundle replaces: its app, if this release's library parses it, and its bytes.
+type Replaced = (Option<App>, Vec<u8>);
+
+fn the_version_replaced(named: Option<&str>, replaced: Option<&[u8]>) -> Result<Option<Replaced>, NotOverStored> {
     let (named, replaced) = match (named, replaced) {
         (None, None) => return Ok(None),
         (None, Some(_)) => {
