@@ -6,7 +6,7 @@ module page_record {
   import temper.* from "./temper"
 
   type PageId = Id
-  type Phase = Asked
+  type Phase = | Asked
   type Row = { phase: Phase, path: str, status: int, asked: int }
   type Msg = NoMsgs
   type Ask = NoAsks
