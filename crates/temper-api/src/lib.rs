@@ -733,8 +733,8 @@ struct Simulating {
 impl Simulating {
     /// The program's request: section 8's JSON, with the caller's body as it sent it, which `read_of` found an object.
     fn request(&self) -> Option<Vec<u8>> {
-        let depth = DepthLeft::of(RECURSION);
-        let principal = written(&to_json(&Value::Principal(self.principal.clone()), depth).ok()?, depth)?;
+        let principal = to_json(&Value::Principal(self.principal.clone()), DepthLeft::of(RECURSION)).ok()?;
+        let principal = written(&principal, DepthLeft::of(RECURSION))?;
         let snapshots: Vec<(&str, String)> = self
             .snapshots
             .iter()
