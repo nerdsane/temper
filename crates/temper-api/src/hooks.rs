@@ -93,28 +93,71 @@ fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
     found.next().is_none().then_some(value.as_str())
 }
 
-/// The JSON value at this pointer (RFC 6901) in this body.
-fn at_pointer(body: &[u8], pointer: &str) -> Option<Json> {
-    let mut at = parse(body)?;
+/// What a pointer (RFC 6901) finds in a delivery's body.
+enum Pointed {
+    At(Json),
+    /// The body is JSON and an object on the way has no member by the pointer's next name, or a list no item at its
+    /// index.
+    LeftOut,
+    /// The body is no JSON, the pointer is not one, a name on the way is held twice, or the way runs through a value
+    /// that holds none.
+    Unreadable,
+}
+
+fn pointed(body: &[u8], pointer: &str) -> Pointed {
+    let Some(mut at) = parse(body) else {
+        return Pointed::Unreadable;
+    };
     if pointer.is_empty() {
-        return Some(at);
+        return Pointed::At(at);
     }
-    for token in pointer.strip_prefix('/')?.split('/') {
+    let Some(tokens) = pointer.strip_prefix('/') else {
+        return Pointed::Unreadable;
+    };
+    for token in tokens.split('/') {
         let token = token.replace("~1", "/").replace("~0", "~");
         at = match at {
             Json::Object(fields) => {
                 let mut named = fields.into_iter().filter(|(key, _)| *key == token);
-                let (_, value) = named.next()?;
+                let Some((_, value)) = named.next() else {
+                    return Pointed::LeftOut;
+                };
                 if named.next().is_some() {
-                    return None;
+                    return Pointed::Unreadable;
                 }
                 value
             }
-            Json::Array(items) => items.into_iter().nth(token.parse::<usize>().ok()?)?,
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => return None,
+            Json::Array(items) => match token.parse::<usize>() {
+                Ok(index) => match items.into_iter().nth(index) {
+                    Some(item) => item,
+                    None => return Pointed::LeftOut,
+                },
+                Err(_) => return Pointed::Unreadable,
+            },
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => return Pointed::Unreadable,
         };
     }
-    Some(at)
+    Pointed::At(at)
+}
+
+/// The JSON value at this pointer in this body.
+fn at_pointer(body: &[u8], pointer: &str) -> Option<Json> {
+    match pointed(body, pointer) {
+        Pointed::At(json) => Some(json),
+        Pointed::LeftOut | Pointed::Unreadable => None,
+    }
+}
+
+/// Whether a delivery leaves this part out: it carries no header by its name, or its body is JSON with nothing at its
+/// pointer.
+fn left_out(hooking: &Hooking, part: &Part) -> bool {
+    match part {
+        Part::Header(name) => !hooking
+            .headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case(name.as_str())),
+        Part::Body(pointer) => matches!(pointed(&hooking.body, pointer.as_str()), Pointed::LeftOut),
+    }
 }
 
 /// A part of a delivery as text: a header's value, or a body's text or number at a pointer.
@@ -300,6 +343,12 @@ impl Api {
         };
         let mut request = Vec::new();
         for (field, part) in &one.inputs {
+            // A part the delivery leaves out is left out of the move, for the move's input schema to judge as it
+            // judges a person's request that leaves a key out: an optional input is `None`, a required one is refused
+            // (S-IR-06). A part that is there but is no value is malformed.
+            if left_out(hooking, part) {
+                continue;
+            }
             let Some(value) = value_of(hooking, part) else {
                 return done(refused(Status::Malformed, "malformed_body"));
             };
