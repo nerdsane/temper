@@ -44,14 +44,14 @@ fn app_id_of(actor: &str) -> Option<OpaqueId> {
 /// for a call a module's run makes, the run's), and its own, drawn from its actor, its work's key, which part of that
 /// work it is and its attempt or place, so a step told twice is the same span.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StepSpan {
+pub struct ToldStep {
     trace: TraceId,
     parent: SpanId,
     own: SpanId,
     app: Option<OpaqueId>,
 }
 
-impl StepSpan {
+impl ToldStep {
     /// The step of this actor's work under this key, this part of it at this attempt or place, if the move that asked it
     /// kept a traceparent; none if it kept none.
     #[must_use]
