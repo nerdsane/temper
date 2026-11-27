@@ -86,7 +86,7 @@ fn checkpoint_key(position: u64) -> Vec<u8> {
 /// record it moved, the nodes that showed it there, and the order it was first shown in. A log that starts past 0 at its
 /// checkpoint is folded from these, never judged again (S-LOG-10). Added for t-v2-actor-db-cap.
 #[derive(Debug)]
-struct Judged {
+struct Compared {
     position: u64,
     before: u64,
     commit: CommitRecord,
@@ -155,7 +155,7 @@ pub struct Watching {
     unread: BTreeSet<(u64, String)>,
     /// Each commit compared already, by its actor and a digest of its log up to it, kept whole so a log that starts at
     /// its checkpoint is folded from the commits before it that this run judged (S-LOG-10, t-v2-actor-db-cap).
-    judged: BTreeMap<(String, u64), Judged>,
+    judged: BTreeMap<(String, u64), Compared>,
     /// Each log row a node committed (`Event::Committed`), restored or showed, by actor and node and then position, kept
     /// past the trim of a checkpoint that took it out: a commit can be taken out before any look reads it, and is
     /// judged from here (S-LOG-10). Added for t-v2-actor-db-cap.
@@ -579,14 +579,17 @@ impl Watching {
                     .push(state);
             }
             let order = self.judged.len();
-            let judged = self.judged.entry((actor.to_owned(), digest)).or_insert_with(|| Judged {
-                position: commit.position,
-                before,
-                commit: commit.clone(),
-                moved,
-                shown_on: BTreeSet::new(),
-                order,
-            });
+            let judged = self
+                .judged
+                .entry((actor.to_owned(), digest))
+                .or_insert_with(|| Compared {
+                    position: commit.position,
+                    before,
+                    commit: commit.clone(),
+                    moved,
+                    shown_on: BTreeSet::new(),
+                    order,
+                });
             judged.shown_on.insert(node);
             fold = after;
         }
