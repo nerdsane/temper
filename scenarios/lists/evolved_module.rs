@@ -341,10 +341,14 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
     // may end within this ask, its move landed on a later try under the second.
     let from = run.judge.tried.len();
     let first = once(run, via, &person, ("POST", &ask, "behind-ask"), &asking, 0)?;
+    let caller = run.judge.tried.get(from).map(|tried| tried.caller);
     let tries: Vec<ApiAnswer> = run.judge.tried[from..]
         .iter()
+        .filter(|tried| Some(tried.caller) == caller)
         .filter_map(|tried| tried.answer.clone())
         .collect();
+    // The bundle an answer names is the one its front read; a done one is the second's run too, as the first declares
+    // no `ask`.
     let under_second = |answer: &ApiAnswer| {
         front::done(answer) && front::said(answer, "bundle").as_deref() == Some(second.hash.as_str())
     };
