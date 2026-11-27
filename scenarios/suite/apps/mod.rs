@@ -389,6 +389,12 @@ impl FindsBundles for FoundIn {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
         verdicts_among(bundle, &journaled(&self.0, actors, bundle))
     }
+
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        let held = journaled(&self.0, actors, bundle);
+        held.into_iter()
+            .find_map(|(name, text)| (name == file).then(|| text.into_bytes()))
+    }
 }
 
 /// The IR any store on this thread holds for this bundle of this app. A bundle is named by its bytes' hash, so every

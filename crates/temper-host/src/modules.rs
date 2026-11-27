@@ -315,22 +315,38 @@ impl FoundBundles {
 pub struct StoreBundles {
     found: FoundBundles,
     store: BundleStore,
+    /// How the files admission wrote beside a bundle's verdicts are read there, as serving reads its modules.
+    modules: ModulesStore,
     app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
 }
 
 impl StoreBundles {
     pub const fn new(
         found: FoundBundles,
-        store: BundleStore,
+        (store, modules): (BundleStore, ModulesStore),
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     ) -> Self {
-        Self { found, store, app_of }
+        Self {
+            found,
+            store,
+            modules,
+            app_of,
+        }
     }
 }
 
 impl FindsBundles for StoreBundles {
     fn verdicts(&self, _actors: &str, _bundle: &str) -> Vec<VerdictRecord> {
         Vec::new()
+    }
+
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        let app = (self.app_of)(actors)?;
+        let beside = BesideABundle {
+            bundle: bundle.to_owned(),
+            file: file.to_owned(),
+        };
+        (self.modules.read_artefact)(&self.store.at, &app, &beside)
     }
 
     fn loaded(&self, actors: &str, bundle: &str) -> Option<LoadedBundle> {
