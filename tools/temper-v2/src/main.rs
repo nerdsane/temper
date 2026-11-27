@@ -285,11 +285,8 @@ fn clean_env(command: &mut Command) -> &mut Command {
             command.env(name, value);
         }
     }
-    // Builds take the machine's cores, as cargo's own default does: a fixed 4 left 12 of a 16-core gate box idle on
-    // every build a check makes. CARGO_BUILD_JOBS set by the caller still wins.
     if env::var_os("CARGO_BUILD_JOBS").is_none() {
-        let cores = thread::available_parallelism().map_or(1, |n| n.get());
-        command.env("CARGO_BUILD_JOBS", cores.to_string());
+        command.env("CARGO_BUILD_JOBS", "4");
     }
     command
 }
