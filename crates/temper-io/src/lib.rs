@@ -2,6 +2,7 @@ pub mod listen;
 pub mod log;
 pub mod net;
 pub mod shared;
+pub mod telemetry;
 
 use std::env;
 use std::fs::{self, File};
@@ -39,18 +40,22 @@ pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> 
         return items.iter().map(work).collect();
     }
     let next = AtomicUsize::new(0);
+    // Each worker's spans are children of the span open where the work was handed out.
+    let carried = telemetry::carried();
     let mut answers: Vec<(usize, A)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
-                    let mut answers = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(item) = items.get(at) else {
-                            return answers;
-                        };
-                        answers.push((at, work(item)));
-                    }
+                    telemetry::within(carried, || {
+                        let mut answers = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(item) = items.get(at) else {
+                                return answers;
+                            };
+                            answers.push((at, work(item)));
+                        }
+                    })
                 })
             })
             .collect();

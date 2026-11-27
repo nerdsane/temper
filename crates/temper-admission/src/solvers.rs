@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use temper_check::checker::Why;
 use temper_check::checker::text::{Sexp, read_sexps, write_sexp};
+use temper_io::telemetry;
 use temper_io::{Finished, IoFailure, run_with_input, write_text};
 use temper_ir::limits::{Count, DepthLeft, Limit, RECURSION, Z3_WORK};
 use temper_step::terms::{Node, Quantifier, SortId, SortNode, TermError, TermId, Terms};
@@ -96,8 +97,11 @@ pub fn ask_cvc5_counted(tools: &Tools, question: &str, most: Count) -> Result<(A
         format!("--rlimit={}", most.0),
     ];
     let input = solver_input(question, "(get-info :all-statistics)\n(get-info :reason-unknown)\n");
+    let mut span = telemetry::begin("admission.cvc5");
     let finished = run_with_input(&tools.cvc5, &args, &input)?;
     let used = cvc5_units_used(&finished.output).ok_or(SolverFailure::NoAnswer)?;
+    telemetry::count(&mut span, "temper.solver_units", used.0);
+    drop(span);
     Ok((read_cvc5_answer(&finished)?, used))
 }
 
@@ -159,7 +163,9 @@ fn read_cvc5_answer(finished: &Finished) -> Result<Answer, SolverFailure> {
 
 /// What cvc5 says its version is, which a verdict's basis names.
 pub fn cvc5_version(tools: &Tools) -> Result<String, SolverFailure> {
+    let span = telemetry::begin("admission.cvc5_version");
     let finished = run_with_input(&tools.cvc5, &["--version".to_string()], "")?;
+    drop(span);
     let line = finished.output.lines().next().ok_or(SolverFailure::NoAnswer)?;
     Ok(line.to_string())
 }
@@ -191,7 +197,9 @@ pub fn second_opinion_counted(
     let args = ["-in".to_string(), "-smt2".to_string()];
     let limit = format!("(set-option :rlimit {})\n", most.0);
     let input = limit + &solver_input(question, "(get-info :rlimit)\n");
+    let mut span = telemetry::begin("admission.z3");
     let finished = run_with_input(&tools.z3, &args, &input)?;
+    drop(span);
     let mut lines = finished.output.trim().lines();
     let (Some(answer), Some(report), None) = (lines.next(), lines.next(), lines.next()) else {
         return Err(SolverFailure::NoAnswer);
@@ -211,7 +219,9 @@ pub fn ethos_accepts(tools: &Tools, solver_proof: &str, name: &str) -> Result<bo
     let path = format!("{}/{name}.eo", tools.scratch);
     let text = format!("(include \"{}\")\n{solver_proof}\n", tools.calculus);
     write_text(&path, &text)?;
+    let span = telemetry::begin("admission.ethos");
     let finished = run_with_input(&tools.ethos, &[path], "")?;
+    drop(span);
     Ok(first_word(&finished.output) == "correct" && finished.code == Some(0))
 }
 
@@ -219,7 +229,9 @@ pub fn ethos_accepts(tools: &Tools, solver_proof: &str, name: &str) -> Result<bo
 pub fn logos_accepts(tools: &Tools, solver_proof: &str, name: &str) -> Result<bool, SolverFailure> {
     let path = format!("{}/{name}.cpc", tools.scratch);
     write_text(&path, solver_proof)?;
+    let span = telemetry::begin("admission.logos");
     let finished = run_with_input(&tools.logos, &[path], "")?;
+    drop(span);
     Ok(first_word(&finished.output) == "correct" && finished.code == Some(0))
 }
 
@@ -289,7 +301,14 @@ pub fn judge_claims(
     }
     script.push_str(&written);
     let args = ["-in".to_string(), "-smt2".to_string()];
+    let mut span = telemetry::begin("admission.z3_claims");
+    telemetry::count(
+        &mut span,
+        "temper.claims",
+        u64::try_from(claims.len()).unwrap_or(u64::MAX),
+    );
     let finished = run_with_input(&tools.z3, &args, &script)?;
+    drop(span);
     let mut judged = Judged::default();
     let mut answered = 0_usize;
     for line in finished.output.lines() {

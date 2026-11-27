@@ -1239,8 +1239,10 @@ fn verus_over(
     let args = [file.to_string(), "--crate-type=lib".to_string()];
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
+    let span = temper_io::telemetry::begin("admission.verus");
     let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
         .map_err(|failure| could_not_run("verus", &failure))?;
+    drop(span);
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(None);
     }
@@ -1349,7 +1351,9 @@ fn build(
     args.push(format!("-Clink-arg=--component-type={interface}"));
     args.push(format!("-o{out}"));
     args.push(file.to_string());
+    let span = temper_io::telemetry::begin("admission.rustc");
     let finished = run_with_input(&tools.rustc, &args, "").map_err(|failure| could_not_run("rustc", &failure))?;
+    drop(span);
     if finished.code == Some(0) {
         return Ok(());
     }
@@ -1389,6 +1393,7 @@ fn on_one_line(text: &str) -> String {
 
 impl ModuleTools for ModuleBuilder {
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
+        let _span = temper_io::telemetry::begin("admission.module");
         let tools = &self.tools;
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
@@ -1419,8 +1424,10 @@ impl ModuleTools for ModuleBuilder {
         let built = built_module_path(&self.store, contract);
         make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
         let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
+        let span = temper_io::telemetry::begin("admission.module_compile");
         let finished = run_with_input(&tools.module_compile, &args, "")
             .map_err(|failure| could_not_run("the module compiler", &failure))?;
+        drop(span);
         let mut printed = finished.output.lines();
         let hash = printed.next().unwrap_or_default().trim().to_string();
         let bytes = printed.next().and_then(|hex| bytes_of_hex(hex.trim()));

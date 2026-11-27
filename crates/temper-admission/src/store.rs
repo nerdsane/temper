@@ -35,6 +35,7 @@ pub fn record_text(record: &VerdictRecord) -> Result<String, JournalFailure> {
 /// Journals a verdict under its key and says where. The same key again replaces what is there: admission
 /// on the same inputs writes the same bytes.
 pub fn journal(store: &str, record: &VerdictRecord) -> Result<String, JournalFailure> {
+    let _span = temper_io::telemetry::begin("admission.journal");
     let text = record_text(record)?;
     let directory = format!("{store}/{}", record.key.bundle);
     make_directories(&directory)?;
