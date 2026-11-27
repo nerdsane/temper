@@ -945,7 +945,10 @@ fn log_starts_at(
         return Ok(start);
     }
     if checkpoints != [checkpoint_key(start)].as_slice() {
-        let beside: Vec<_> = checkpoints.iter().map(|key| String::from_utf8_lossy(key)).collect();
+        let beside: Vec<_> = checkpoints
+            .iter()
+            .map(|key| String::from_utf8_lossy(key.as_slice()))
+            .collect();
         return Err(format!(
             "its log starts at position {start}, which is not its one checkpoint: the rows beside it under checkpoint/ \
              are {beside:?}"
@@ -1127,7 +1130,7 @@ impl Scenario for Watching {
                 // A log that starts past 0 is read with the checkpoint rows beside it, where it must start (S-LOG-10,
                 // t-v2-actor-db-cap); while they don't read, the log waits for the next look, as an unread log does.
                 let past_0 = rows.first().is_some_and(|(key, _)| *key != log_key(0));
-                let checkpoints = if past_0 {
+                let checkpoints: Vec<Vec<u8>> = if past_0 {
                     let Some(beside) = node.rows(&actor, CHECKPOINT_ROWS)? else {
                         continue;
                     };
