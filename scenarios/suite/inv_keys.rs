@@ -10,13 +10,13 @@
 //! What an observer sees is every whole request the run's outside world heard (`Observed::outside_heard`), every row
 //! each node's logs hold, and every answer the one client heard. This holds them to two promises:
 //! - [`KeyGoesWhereBound`], after every step:
-//!   - each request heard under either path carries the key in that one header, behind its prefix, and nothing else
-//!     there;
-//!   - no request the world heard holds the key elsewhere: in its target, another header or its body, in any of the
-//!     forms below;
-//!   - each request heard under either path carries one `x-nonce`, and no two share one. The signer writes there the
-//!     random bytes it is handed, and each send is signed afresh, in an instance of its own, with bytes drawn for it, so
-//!     a call the node sends again after a break or a busy answer is signed again, not sent as it was signed before.
+//!   - each request heard under either path carries the key in that one header, behind its prefix, and nothing else;
+//!   - no request the world heard holds the key elsewhere (its target, another header, its body) in any form below;
+//!   - each request heard under either path carries one `x-nonce`, and no two share one.
+//!
+//!   The signer writes there the random bytes it is handed, and each send is signed afresh, in an instance of its own,
+//!   with bytes drawn for it, so a call the node sends again after a break or a busy answer is signed again, not sent
+//!   as it was signed before.
 //!
 //!   A call whose key the vault holds no value for yet goes out with none and sends nothing (the door's `no_key`), so the
 //!   far side hears nothing of it, which this passes.
