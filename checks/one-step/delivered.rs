@@ -45,6 +45,11 @@ pub trait FixtureLog: Txn {
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError>;
     /// The commit at this position, read beside the machine.
     fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError>;
+    /// Every commit the log still holds, in order: what the fixture reads to name the records its moves wrote. Rows
+    /// that keep what a checkpoint took out (S-LOG-10) give those commits too; no check judges the log by them.
+    fn history(&self) -> Result<Vec<CommitRecord>, MachineError> {
+        (self.first_position()..self.next_position()).map(|position| self.commit_at(position)).collect()
+    }
 }
 
 /// Where an actor's log in these rows starts, and the position its next commit fills. A log may start past 0 at its
@@ -195,8 +200,8 @@ fn wake_up(now: u64) -> DueTimer {
 /// A move writes its own record, so a move that left work for later rewrote it.
 fn own_record<R: FixtureLog>(rows: &R) -> Result<WrittenRecord, MachineError> {
     let mut own: Option<WrittenRecord> = None;
-    for position in rows.first_position()..rows.next_position() {
-        for written in rows.commit_at(position)?.written {
+    for commit in rows.history()? {
+        for written in commit.written {
             match &own {
                 Some(held) if held.record != written.record || held.id != written.id => {}
                 _ => own = Some(written),
@@ -215,8 +220,8 @@ fn sender_of_a_call<R: FixtureLog>(rows: &R, asking: &Asking<'_>) -> Result<Writ
         return own_record(rows);
     };
     let mut moved = None;
-    for position in rows.first_position()..rows.next_position() {
-        for written in rows.commit_at(position)?.written {
+    for commit in rows.history()? {
+        for written in commit.written {
             if written.record == record && written.id == asking.request.record {
                 moved = Some(written);
             }
