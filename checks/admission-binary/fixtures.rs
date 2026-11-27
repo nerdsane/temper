@@ -51,7 +51,7 @@ const BUDGET_RELEASES: [(u64, &str); 4] = [
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 18] = [
+const LIBRARY_RELEASES: [(u64, &str); 19] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
