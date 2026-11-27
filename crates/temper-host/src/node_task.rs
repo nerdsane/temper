@@ -1089,6 +1089,7 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             let done = status_heard(seam.send(call), seam.after(deadline)).await;
             if let Some(step) = &step {
                 let fields = [
+                    ("name", Shown::Name(&destination)),
                     ("temper.destination", Shown::Name(&destination)),
                     ("success", Shown::Flag(done.is_some())),
                 ];
@@ -1128,6 +1129,7 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     let ran = seam.run_module(actor, &module, &input, door).await;
     if let Some(step) = &step {
         let fields = [
+            ("name", Shown::Name(&module)),
             ("temper.module", Shown::Name(&module)),
             ("success", Shown::Flag(matches!(ran, Ok((ModuleEnded::Answered(_), _))))),
         ];
@@ -1209,9 +1211,11 @@ async fn door_call(
             DoorHeard::Refused | DoorHeard::Unknown => None,
         };
         let mut fields = vec![
+            ("name", Shown::Name(&request.destination)),
             ("temper.destination", Shown::Name(&request.destination)),
             ("success", Shown::Flag(matches!(heard, DoorHeard::Answered { .. }))),
         ];
+        fields.extend(status.map(|status| ("name", Shown::Number(u64::from(status)))));
         fields.extend(status.map(|status| ("http.status_code", Shown::Number(u64::from(status)))));
         step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
     }
@@ -1318,6 +1322,7 @@ async fn attempt_once(
     };
     if let Some(step) = &step {
         let fields = [
+            ("name", Shown::Name(&destination)),
             ("temper.destination", Shown::Name(&destination)),
             ("success", Shown::Flag(matches!(heard, AttemptHeard::Answered(_)))),
         ];

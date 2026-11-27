@@ -48,7 +48,7 @@ const PAGE: &str = "Page";
 const RUNNER: &str = "Runner";
 const DESK: &str = "Desk";
 /// The views that are spans.
-const SPANS: [&str; 4] = ["move", "module", "door", "request"];
+const SPANS: [&str; 4] = ["move", "wasm", "door", "request"];
 /// How many steps the run takes between looks, and how many looks at most before a part of the chain must have ended.
 const STRETCH: usize = 200;
 const STRETCHES: usize = 60;
@@ -287,7 +287,7 @@ fn judged(
         }
     }
     let nanos = |line: &Line<'_>, label: &str| line.fields.get(label).and_then(|at| at.parse::<u64>().ok());
-    for step in lines.iter().filter(|line| line.what == "module" || line.what == "door") {
+    for step in lines.iter().filter(|line| line.what == "wasm" || line.what == "door") {
         let (Some(began), Some(ended)) = (nanos(step, "start_unix_nano"), nanos(step, "end_unix_nano")) else {
             return Err(format!("a step's span names no start or end: {}", step.whole));
         };
@@ -336,7 +336,7 @@ fn judged(
     };
     let parts = [
         ("the page's move", any("move", Some(PAGE))),
-        ("the module's run", any("module", None)),
+        ("the module's run", any("wasm", None)),
         ("a door call", any("door", None)),
         ("the runner's move", any("move", Some(RUNNER))),
         ("the desk's move", any("move", Some(DESK))),

@@ -21,7 +21,7 @@ use crate::node_task::named_app;
 /// What a move is called, as a view.
 pub const MOVED: &str = "move";
 /// What a module call's run is called, as a view.
-pub const MODULE_RAN: &str = "module";
+pub const MODULE_RAN: &str = "wasm";
 /// What a call through the node's door is called, as a view.
 pub const DOOR_CALLED: &str = "door";
 
@@ -125,11 +125,12 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
             ("start_unix_nano", Shown::Number(start)),
             ("end_unix_nano", Shown::Number(end)),
             ("app_id", Shown::Id(&app)),
+            // Its span's name, `<Record>.<action>` (the telemetry writer joins them).
+            ("title", Shown::Name(&told.set)),
+            ("name.", Shown::Name(&told.action)),
             ("entity_type", Shown::Name(&told.set)),
             ("entity_id", Shown::Id(&told.record)),
             ("temper.action", Shown::Name(&told.action)),
-            // What the upstream team groups a service's spans by: the action, as the proxy's spans say `move <action>`.
-            ("resource.name", Shown::Name(&told.action)),
             ("temper.position", Shown::Number(told.position)),
             ("temper.principal", Shown::Id(&told.principal)),
         ]);
