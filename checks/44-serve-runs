@@ -72,6 +72,9 @@ FIRST_RUN_NO_APP=1 FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/front" "
 
 FIRST_RUN_PORT=$listen tools/first-run/run.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
     "docker stop -t 1 $bucket" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/front-printed" "$work/printed" && exit 2
 log=$work/run/out/node.log
 
 # Tenant, issuer, tenant, issuer, two apps; a move with no bundle, a bundle, the platform giving its maker the app's

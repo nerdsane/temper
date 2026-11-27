@@ -90,8 +90,13 @@ if grep -nE '\b(assume|admit) *\(|\b(external|external_body|external_fn_specific
     echo "small-checker: a trust escape in $source_file" >&2
     exit 1
 fi
-if ! proof="$(cd "$scratch" && timeout 300 "$verus" --crate-type=lib verdict.rs 2>&1)"; then
+command -v timeout >/dev/null || { echo "small-checker: no timeout here, so the proof can't run" >&2; exit 2; }
+proof="$(cd "$scratch" && timeout 300 "$verus" --crate-type=lib verdict.rs 2>&1)"
+proved=$?
+if [ "$proved" != 0 ]; then
     printf '%s\n' "$proof" >&2
+    # 126 and 127: Verus did not start, so nothing was proved or refuted.
+    case $proved in 126|127) echo "small-checker: Verus could not start (exit $proved), so this can't run" >&2; exit 2 ;; esac
     echo "small-checker: the Verus proof of the verdict code fails" >&2
     exit 1
 fi

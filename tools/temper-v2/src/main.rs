@@ -304,6 +304,9 @@ pub struct CheckRun {
     name: String,
     ok: bool,
     secs: f64,
+    /// It exited with a code `could_not_run` reads (2, the code every check gives when a tool, a store or a setting it
+    /// needs is not there, or the shell's 126 or 127): it tested nothing, so it is neither a pass nor a finding.
+    unrun: bool,
 }
 
 pub fn check_scripts(tree: &Path) -> Result<Vec<PathBuf>> {
@@ -527,6 +530,7 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
         name: name.to_string(),
         ok: false,
         secs: 0.0,
+        unrun: false,
     };
     let found = structure::build_time_code(tree).unwrap_or_else(|error| vec![error]);
     if !found.is_empty() {
@@ -723,6 +727,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name: name.clone(),
             ok: false,
             secs: 0.0,
+            unrun: false,
         }
     };
     if name != file_name {
@@ -745,6 +750,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name,
             ok: true,
             secs: 0.0,
+            unrun: false,
         });
     }
     if alone {
@@ -755,6 +761,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     let out = run_boxed(tree, script, boxed).map_err(|e| format!("{name}: {e}"))?;
     let secs = start.elapsed().as_secs_f64();
     let ok = out.status.success();
+    let unrun = out.status.code().is_some_and(could_not_run);
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -762,6 +769,10 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     );
     let lines: Vec<&str> = text.lines().collect();
     let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
+    if unrun {
+        let code = out.status.code().unwrap_or_default();
+        shown = format!("{shown} could not run: it exited {code}, so it tested nothing");
+    }
     if !ok {
         shown = format!("{shown}\n{}", what_a_failure_keeps(&lines));
         if let Some(file) = keep_whole_output(tree, &name, &text) {
@@ -784,7 +795,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     if let (true, Some(kept), Some(commit)) = (ok, &kept, commit) {
         kept.record(commit);
     }
-    Ok(CheckRun { name, ok, secs })
+    Ok(CheckRun { name, ok, secs, unrun })
 }
 
 fn keep_whole_output(tree: &Path, name: &str, text: &str) -> Option<PathBuf> {
@@ -1040,6 +1051,16 @@ pub fn touched_cases() -> (usize, Vec<String>) {
     (cases.len() + to_the_background.len(), broken)
 }
 
+/// The one exit code a check gives when it could not run, and that `check` gives when every check that failed could
+/// not run: a caller reads it as UNRUN, never as a pass or as a finding (focus, Forum a Forum post, 27 Nov).
+const UNRUN_EXIT: i32 = 2;
+
+/// A check's exit code that says it tested nothing: UNRUN_EXIT, or the shell's 126 and 127, a command it runs that is not
+/// there or not executable (a `set -e` script missing git, cargo, python3 or flock ends so, with no word of its own).
+fn could_not_run(code: i32) -> bool {
+    matches!(code, UNRUN_EXIT | 126 | 127)
+}
+
 fn check_cmd(args: &[String]) -> Result<bool> {
     let part = Part::parse(args)?;
     let root = repo_root()?;
@@ -1069,7 +1090,7 @@ fn check_cmd(args: &[String]) -> Result<bool> {
             write_record(&state, &format!("{commit}.check"), &record)?;
         }
         println!("{}", if ok { "all checks pass" } else { "checks failed" });
-        return Ok(ok);
+        return unrun_or(ok, &runs);
     }
     if !dirty {
         write_part(&state, &commit, &record, &part.word())?;
@@ -1079,6 +1100,17 @@ fn check_cmd(args: &[String]) -> Result<bool> {
         part.word(),
         if ok { "none failed" } else { "some failed" }
     );
+    unrun_or(ok, &runs)
+}
+
+/// `check`'s own answer: exit 2 (UNRUN_EXIT, through `Err`) when every check that failed could not run, so that a
+/// caller running one check reads that check's own code; any finding among them makes it a plain failure.
+fn unrun_or(ok: bool, runs: &[CheckRun]) -> Result<bool> {
+    let failed: Vec<&CheckRun> = runs.iter().filter(|run| !run.ok).collect();
+    if !failed.is_empty() && failed.iter().all(|run| run.unrun) {
+        let names: Vec<&str> = failed.iter().map(|run| run.name.as_str()).collect();
+        return Err(format!("could not run, so tested nothing: {}", names.join(", ")));
+    }
     Ok(ok)
 }
 
