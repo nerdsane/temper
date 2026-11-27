@@ -4,10 +4,13 @@ base must pass at the commit (the rule dst-compare.py holds for DST seeds, here 
 usage: python3 -I .github/checks-compare.py share <i> <n>          names of share i of n, comma-separated
        python3 -I .github/checks-compare.py docker                 names of the fast checks that run a container
        python3 -I .github/checks-compare.py heavy                  names of the checks this job leaves to the boxes
+       python3 -I .github/checks-compare.py after                  names of those the line runs after its deploy
        python3 -I .github/checks-compare.py causes                 the same, one a line with why each is left
        python3 -I .github/checks-compare.py reds <dir> <i> <n>     names of share i of n of the checks red in the
                                                                    commit's checks-commit-<j>.txt in dir
+       python3 -I .github/checks-compare.py reds-after <dir>       names of `after`'s checks red in dir's checks-commit-1.txt
        python3 -I .github/checks-compare.py compare <dir> <n>      compare checks-<tree>-<i>.txt, tree base/commit, i 1..n
+       python3 -I .github/checks-compare.py compare-after <dir>    the same for the after-deploy run: given `after`, n 1
 
 A check is a file in checks/ (tools/temper-v2/src/main.rs `check_scripts`: not a folder, not one of CHECK_DATA). The
 job runs the fast ones: those background-only.txt (tools/temper-v2/src, decision 186's long ones) does not list and
@@ -76,8 +79,11 @@ def script(check):
 def fast():
     globs = [words[0] for words in lines("tools/temper-v2/src/background-only.txt")]
     took = seconds()
-    return [c for c in checks() if c not in ELSEWHERE and (DOCKER.search(script(c)) or (
-            not any(fnmatch.fnmatchcase(c, g) for g in globs) and took.get(c, 0) < FAST_S))]
+    # A container check background-only.txt lists stays here whatever it costs (the boxes once had no docker, and its
+    # seconds are a GitHub runner's); every other check stays only under FAST_S, so a slow one, container or not, runs
+    # after the deploy (`after`; Rita's P0, 27 Nov).
+    return [c for c in checks() if c not in ELSEWHERE and (
+            DOCKER.search(script(c)) if any(fnmatch.fnmatchcase(c, g) for g in globs) else took.get(c, 0) < FAST_S)]
 
 
 def docker():
@@ -88,6 +94,19 @@ def docker():
 
 def heavy():
     return [c for c in checks() if c not in fast()]
+
+
+# Left out of the after-deploy run too: it runs in the nightly on main (focus's ruling a Forum post, 27 Nov).
+NIGHTLY_ONLY = {"61-no-unrun-code"}
+
+
+def after():
+    """The checks the line runs after its deploy (decision 186: everything heavy runs on main after the push): every
+    check the gate leaves out, but ELSEWHERE's two (the gate's dst and the plants' own runs), the nightly's, and the
+    TLC checks, which have no pinned jar anywhere yet. Fastest first, so a run the next gate stops has answered the most."""
+    took = seconds()
+    held = [c for c in heavy() if c not in ELSEWHERE and c not in NIGHTLY_ONLY and not TLC.search(script(c))]
+    return sorted(held, key=lambda c: (took.get(c, 0), c))
 
 
 def causes():
@@ -127,12 +146,12 @@ def share(i, n):
     return shares[i - 1]
 
 
-def reds(directory, i, n):
+def reds(directory, i, n, pool=None):
     red = set()
     for j in range(1, n + 1):
         red |= {name for name, (ok, _) in (answers(os.path.join(directory, f"checks-commit-{j}.txt"))[0] or {}).items()
                 if not ok}
-    return [c for k, c in enumerate(c for c in dealt() if c in red) if k % n == i - 1]
+    return [c for k, c in enumerate(c for c in (dealt() if pool is None else pool) if c in red) if k % n == i - 1]
 
 
 def answers(path):
@@ -152,7 +171,7 @@ def answers(path):
     return held, code
 
 
-def compare(directory, n):
+def compare(directory, n, given_of=None):
     new_reds, still_red, unanswered, slow, passed = [], [], [], [], 0
     base = {}  # a check's share can differ between the trees, so the base's answers are taken from every share
     # Why the gate gave a check no run (deploy/gate.sh writes it: docker unreachable for the gate user), as {name: why}.
@@ -166,7 +185,7 @@ def compare(directory, n):
     for i in range(1, n + 1):
         base.update(answers(os.path.join(directory, f"checks-base-{i}.txt"))[0] or {})
     for i in range(1, n + 1):
-        given = share(i, n)
+        given = share(i, n) if given_of is None else given_of()
         head, code = answers(os.path.join(directory, f"checks-commit-{i}.txt"))
         if head is None:
             unanswered.append((f"share {i}", "the commit's run left no output"))
@@ -190,11 +209,13 @@ def compare(directory, n):
                 new_reds.append((name, why, was))
             else:
                 still_red.append(name)
-    for name, why in ELSEWHERE.items():
-        print(f"  not run here: {name}: {why}")
-    for name, why in causes():
-        if name not in ELSEWHERE:
+    if given_of is None:
+        for name, why in ELSEWHERE.items():
             print(f"  not run here: {name}: {why}")
+        later = set(after())
+        for name, why in causes():
+            if name not in ELSEWHERE:
+                print(f"  {'after the deploy' if name in later else 'not run here'}: {name}: {why}")
     print(f"checks-compare: {passed} pass, {len(still_red)} red at the base too, {len(new_reds)} new reds, "
           f"{len(unanswered)} with no answer at the commit")
     for name in still_red:
@@ -204,7 +225,8 @@ def compare(directory, n):
     for name, why in unanswered:
         print(f"  NO ANSWER: {name}: {why}")
     for name, took in slow:
-        print(f"  SLOW: {name} took {took} s, {FAST_S} or more: its line in .github/check-seconds.txt moves it to the boxes")
+        if given_of is None:
+            print(f"  SLOW: {name} took {took} s, {FAST_S} or more: its line in .github/check-seconds.txt moves it after the deploy")
     return 1 if new_reds or unanswered else 0
 
 
@@ -218,6 +240,14 @@ if __name__ == "__main__":
     if sys.argv[1] == "heavy":
         print(",".join(heavy()))
         sys.exit(0)
+    if sys.argv[1] == "after":
+        print(",".join(after()))
+        sys.exit(0)
+    if sys.argv[1] == "reds-after":
+        print(",".join(reds(sys.argv[2], 1, 1, after())))
+        sys.exit(0)
+    if sys.argv[1] == "compare-after":
+        sys.exit(compare(sys.argv[2], 1, after))
     if sys.argv[1] == "causes":
         for name, why in causes():
             print(f"{name}\t{why}")

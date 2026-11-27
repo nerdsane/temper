@@ -4,21 +4,27 @@
 # check with no line is run there once, so its first answer says what it costs. The compare names any check it ran that
 # took 300 s or more, and that check's line moves here. The rest run on the line's Tensorlake boxes from the pinned image.
 # Times include the check's share of its builds, so a check that builds first can read slower than it is.
+# Line box seconds where a check's line gate run took 300 s or more (checks-compare's SLOW lines, Rita's P0 of 27 Nov):
+# 60-no-phase-without-faults, 84-overdue-timers, 40-core-build from gate 41847 (cold, 27 Nov), 44-app-sim and
+# 49-one-meaning from 78161, and 300 for the rest, SLOW at 0006fd7850's line gate (r2 releases/0006fd7850/answers).
+# A line of 300 or more runs the check after the deploy, not in the gate (checks-compare.py `after`).
 10-build 1027
 20-lint 535
-40-core-build 166
+40-core-build 302
 41-crate-graph 557
 42-no-escapes 536
 43-no-issuer 961
-43-one-way-out 141
+43-one-way-out 300
 43-proof-gate-says-no 56
 43-rule-reach 39
 43-small-checker 25
 44-admission-no-modes 878
 44-admission-out-of-serve 1035
+44-app-sim 363
+44-app-sim-replay 300
 44-declared-destinations 638
 44-key-places 639
-44-listener 81
+44-listener 300
 44-real-socket 21
 44-secret-type 47
 44-serve-app-source 1207
@@ -84,16 +90,16 @@
 49-one-loader 2
 49-one-log-schema 23
 49-one-log-schema-frozen 1
-49-one-meaning 241
+49-one-meaning 315
 49-one-owner 1346
 49-one-timer-kind 360
 49-one-unsafe-call 1
 49-paths-nothing-else-runs 136
 49-policy-sheet 2
-49-policy-typed 285
+49-policy-typed 300
 49-question-words 0
 49-quint-forms 19
-49-quint-parser 69
+49-quint-parser 300
 49-quint-skin 708
 49-quint-walks-the-step 483
 49-read-door 876
@@ -101,7 +107,7 @@
 49-status-timers 1
 49-vault-write-names-its-decision 0
 50-ledger 31
-60-no-phase-without-faults 4
+60-no-phase-without-faults 1096
 62-storm-reach 2382
 71-trace-check-canaries 20
 72-trace-check-against-the-model 125
@@ -115,6 +121,7 @@
 83-authoring-pilot 757
 83-open-files 8
 83-start-read-idle 24
+84-overdue-timers 640
 84-release-integrity 14
 85-quint-models-on-tlc 0
 85-suite-verdicts-are-admissions 660
