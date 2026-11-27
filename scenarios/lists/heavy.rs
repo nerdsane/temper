@@ -4,8 +4,9 @@
 //! the seed's faults held (`Run::start_set_up_before_the_faults`, decision 207), ends the faults (`Sim::quiet`), opens
 //! and settles a few small waits of its own, and then rewrites one wait's note `JOTS` times, each time with about
 //! `NOTE_BYTES` of text that differs from the last, letting `FEED_SETTLE_MS` pass after each jot so its feed reaches
-//! the index. It lists the jots once before the first jot, so a node takes up the app's index, and once after the last,
-//! with the run's clock past the index's passes, so a feed lost on the way is repaired before the log is judged.
+//! the index. Before the first jot it starts every node again and lists the jots once, so a node takes up the app's
+//! index, as checkpoints.rs does; it lists them once more after the last, with the run's clock past the index's
+//! passes, so a feed lost on the way is repaired before the log is judged.
 //!
 //! What it holds the run to, as the index's log stands in the bucket, which is what its next take-up restores and what
 //! the runtime's cap on an actor's database counts: the rows of the commits after its latest checkpoint, all but the
@@ -23,7 +24,7 @@
 use temper_ir::values::Value;
 
 use super::checkpoints::AFTER;
-use super::starting::{listed, past_its_passes};
+use super::starting::{listed, past_its_passes, restarted};
 use super::{WAIT_SET, Waits, failure_of, moved};
 use crate::Ending;
 use crate::client::To;
@@ -78,7 +79,9 @@ fn checkpointed_by_bytes(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let heavy = format!("hj-{seed}");
     moved(run, &jots, (&heavy, "open"), &format!("{heavy}-open"))?;
     moved(run, &jots, (&heavy, "settle"), &format!("{heavy}-settle"))?;
-    // A list takes the jots' index up, so the feeds of the moves after it reach a held index.
+    // Every node started again, as checkpoints.rs starts them, and a list that takes the jots' index up, so the feeds of
+    // the moves after it reach a held index.
+    restarted(run)?;
     listed(run, &jots, 1, 0)?;
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(temper_sim::NodeView::id).collect();
     for at in 0..JOTS {
