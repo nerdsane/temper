@@ -85,8 +85,13 @@ impl LogSoFar {
             fields.retain(|name, _| named.is_some_and(|named| named.contains(name)));
             write_value(&Value::Record(fields.into()), out)
         })?;
-        put_list(self.timers.values(), &mut out, |armed, out| {
-            write(&armed.name, out)?;
+        // A timer is keyed by the record whose move armed it, when one did (sibling timers, log schema 6), and its name.
+        put_list(self.timers.iter(), &mut out, |((record, name), armed), out| {
+            put_option(record.as_ref(), out, |(record, id), out| {
+                write(record, out)?;
+                write(id, out)
+            })?;
+            write(name, out)?;
             write(&armed.due, out)?;
             write_u64(armed.armed_at, out);
             armed.key.put(out)
@@ -157,14 +162,14 @@ impl LogSoFar {
             log.wrote.insert((record, id), at);
         }
         for _ in 0..reader.number()? {
+            let record = reader.optional(|reader| Ok((reader.name()?, reader.id()?)))?;
             let name: Name = reader.name()?;
             let armed = ArmedTimer {
-                name: name.clone(),
                 due: reader.read()?,
                 armed_at: reader.number()?,
                 key: CommitKey::read(&mut reader)?,
             };
-            log.timers.insert(name, armed);
+            log.timers.insert((record, name), armed);
         }
         for _ in 0..reader.number()? {
             let key = CommitKey::read(&mut reader)?;

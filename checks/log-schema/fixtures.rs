@@ -6,7 +6,9 @@
 //!   the one schema, at its own position, in its one form, or is what folding the log says it is. So a journal
 //!   written beside the commit, in any format and by any path these moves take, is found here.
 //! - A row of another schema version, or of none, is refused, every version up to this one and just past it among
-//!   them, so a reader that also takes the next version, or a bump that still reads the last, is found.
+//!   them, so a reader that also takes the next version, or a bump that still reads the last as its own, is found. A
+//!   move's commit holds the record it moved. A row of version 5, the one before, reads through its own reader as a
+//!   commit with no record moved, and the arming it holds fires as it did; this version's row under 5 is refused.
 //! - A move that changes the key table, the vault or the blob bytes is one commit that names the key or the hash:
 //!   it reads back, holds no key and no wrapped key, leaves no row beside it, sends nothing and leaves later moves
 //!   as they were. A record of that type holding anything else reads as no change, and no app may declare it.
@@ -47,7 +49,7 @@ use temper_kernel::commit::{
 };
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
-use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_VERSION, log_key};
+use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::outside::{Journaled, OutsideChange};
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::read_models;
@@ -261,11 +263,28 @@ fn asked(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 /// Fires a timer through the seam, as a host does. A commit arms it first, due by now and writing nothing, since a
 /// delivery with no arming fires nothing, and the fire comes under that arming's key.
 fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Result<(), MachineError> {
-    const FIRE: &str = "fire";
-    let timer = name(FIRE);
+    fired_from(machine, one, rows, CommitRecord::to_row)
+}
+
+/// The same, with the arming's row as `row` writes it.
+fn fired_from(
+    machine: &mut MoveMachine,
+    one: &MoveRequest,
+    rows: &mut Rows,
+    row: impl FnOnce(&CommitRecord) -> Result<Vec<u8>, MachineError>,
+) -> Result<(), MachineError> {
     let armed_at = u64::try_from(rows.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).expect("few rows");
+    rows.put(&log_key(armed_at), &row(&arming_of(one, armed_at, None))?)?;
+    the_fire_of(machine, one, armed_at, rows)
+}
+
+const FIRE: &str = "fire";
+
+/// The commit at this position that arms `fire` for this move, on this record or, as log schema 5's did, on none.
+fn arming_of(one: &MoveRequest, armed_at: u64, moved: Option<(Name, OpaqueId)>) -> CommitRecord {
+    let timer = name(FIRE);
     let due = Time(Int::from_i128(i128::from(NOW)));
-    let arming = CommitRecord {
+    CommitRecord {
         position: armed_at,
         action: one.action.clone(),
         cause: CommitCause::Move(Cause::Request),
@@ -296,8 +315,13 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
         door_journal: Vec::new(),
-    };
-    rows.put(&log_key(armed_at), &arming.to_row()?)?;
+        moved,
+    }
+}
+
+/// The delivery of the arming of `fire` made at this position.
+fn the_fire_of(machine: &mut MoveMachine, one: &MoveRequest, armed_at: u64, rows: &mut Rows) -> Result<(), MachineError> {
+    let timer = name(FIRE);
     let fire = MoveRequest {
         key: fire_key(armed_at, &timer),
         ..one.clone()
@@ -312,6 +336,80 @@ fn fired(machine: &mut MoveMachine, one: &MoveRequest, rows: &mut Rows) -> Resul
 }
 
 // ---- the log's one schema ----
+
+/// A row of log schema 5 as the release before wrote this commit: version 6's row, which ends with the record moved,
+/// without that record, under version 5. Only a commit with no record moved has one.
+fn row_of_schema_5(commit: &CommitRecord) -> Result<Vec<u8>, MachineError> {
+    let row = commit.to_row()?;
+    let ours = version_bytes(LOG_SCHEMA_VERSION);
+    let rest = row.strip_prefix(ours.as_slice()).and_then(|rest| rest.strip_suffix(&[0]));
+    match rest.filter(|_| commit.moved.is_none()) {
+        Some(rest) => Ok([version_bytes(LOG_SCHEMA_BEFORE), rest.to_vec()].concat()),
+        None => Err(MachineError("a commit with a record moved has no row of schema 5".to_string())),
+    }
+}
+
+/// A move's commit holds the record it moved. A commit the release before wrote reads, as a commit with no record
+/// moved, and its arming fires under the seam row named by its timer alone; a row of this version under version 5's
+/// number is refused, so version 5's reader reads nothing past version 5's form (S-EVOLVE-04, S-WORK-01).
+fn an_old_commit_reads_and_its_arming_fires(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut rows = Rows::default();
+    let opened = asked(&mut machine, &request("Open", "old"), &mut rows)?;
+    if opened != (MoveReply::Applied { position: 0 }) {
+        broken.push(format!("Open answered {opened:?}"));
+    }
+    let Some(first) = rows.rows.get(&log_key(0)).cloned() else {
+        broken.push("Open left no commit".to_string());
+        return Ok(());
+    };
+    let commit = CommitRecord::from_row(&first)?;
+    if commit.moved != Some((name("Order"), opaque("old"))) {
+        broken.push(format!("a move's commit holds {:?} as the record it moved", commit.moved));
+    }
+    let rest = first.strip_prefix(version_bytes(LOG_SCHEMA_VERSION).as_slice()).unwrap_or_default();
+    if CommitRecord::from_row(&[version_bytes(LOG_SCHEMA_BEFORE), rest.to_vec()].concat()).is_ok() {
+        broken.push("a commit row of this version, with its record moved, was read under schema version 5".to_string());
+    }
+    let unmoved = CommitRecord { moved: None, ..commit };
+    match row_of_schema_5(&unmoved).and_then(|row| CommitRecord::from_row(&row)) {
+        Ok(read) if read == unmoved => {}
+        read => broken.push(format!("a commit row of schema version 5 read as {read:?}")),
+    }
+    fired_from(&mut machine, &request("Ship", "old"), &mut rows, row_of_schema_5)?;
+    match rows.rows.get(&log_key(2)).map(|row| CommitRecord::from_row(row)) {
+        Some(Ok(fire))
+            if fire.cause == CommitCause::Move(Cause::TimerFire)
+                && fire.refused.is_none()
+                && fire.fired == Some(name("fire"))
+                && fire.caused_by == Some(1)
+                && fire.moved == Some((name("Order"), opaque("old"))) => {}
+        fire => broken.push(format!("the arming a commit of schema version 5 left fired as {fire:?}")),
+    }
+    an_old_arming_ends_when_its_name_is_armed_again(broken)
+}
+
+/// An arming a commit of schema version 5 left is one per name, so a record's later arming of its timer replaces it, as
+/// a later arming of the name did under version 5, and its delivery fires nothing (S-WORK-01).
+fn an_old_arming_ends_when_its_name_is_armed_again(broken: &mut Vec<String>) -> Result<(), MachineError> {
+    let mut machine = under_the_door(TransitionTable::new(orders()), serving());
+    let mut rows = Rows::default();
+    let ship = request("Ship", "old");
+    asked(&mut machine, &request("Open", "old"), &mut rows)?;
+    rows.put(&log_key(1), &row_of_schema_5(&arming_of(&ship, 1, None))?)?;
+    let again = CommitRecord {
+        key: CommitKey::Caller("a fixture's second arming".to_string()),
+        follow_on_keys: vec![CommitKey::Kernel(b"a fixture's second fire".to_vec())],
+        ..arming_of(&ship, 2, Some((name("Order"), opaque("old"))))
+    };
+    rows.put(&log_key(2), &again.to_row()?)?;
+    the_fire_of(&mut machine, &ship, 1, &mut rows)?;
+    if let Some(row) = rows.rows.get(&log_key(3)) {
+        let fire = CommitRecord::from_row(row);
+        broken.push(format!("an arming of schema version 5 that a record's arming of its name replaced fired as {fire:?}"));
+    }
+    Ok(())
+}
 
 fn version_bytes(version: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -1124,6 +1222,7 @@ fn run(broken: &mut Vec<String>) -> Result<(), MachineError> {
     a_platform_log_writes_nothing_for_a_timer(broken)?;
     let mut rows = moves_leave_only_the_log(broken)?;
     the_schema_is_versioned(&rows, broken);
+    an_old_commit_reads_and_its_arming_fires(broken)?;
     no_app_declares_that_record(broken);
     each_id_has_one_object_and_one_text(&mut rows, broken)?;
     a_key_is_wrapped_and_opens_only_as_itself(&mut rows, broken)?;

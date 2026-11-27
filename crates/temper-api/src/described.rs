@@ -24,6 +24,8 @@ pub const IF_MATCH_HEADER: &str = "if-match";
 pub const MIN_POSITION_HEADER: &str = "x-temper-min-position";
 pub const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 pub const ASKED_MS_HEADER: &str = "x-temper-budget-ms";
+/// The W3C trace context a move's request came in, which its commit keeps (S-OBSERVE-04).
+pub const TRACEPARENT_HEADER: &str = "traceparent";
 pub const VAULT_EXPECTED_HEADER: &str = "x-temper-vault-version";
 pub const VAULT_USER_HEADER: &str = "x-temper-vault-user";
 

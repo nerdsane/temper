@@ -66,8 +66,8 @@ use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
 use crate::described::{
-    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER, is_internal,
-    kernel_openapi, metadata, openapi, text_of as document_text,
+    ASKED_MS_HEADER, BUNDLE_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_HEADER, MIN_POSITION_HEADER, PIN_HEADER,
+    TRACEPARENT_HEADER, is_internal, kernel_openapi, metadata, openapi, text_of as document_text,
 };
 use crate::json::{as_value, object, parse, quoted, written, written_object};
 use crate::kernel_routes::{KERNEL_ROUTES, VAULT_EXPECTED_HEADER, VAULT_USER_HEADER};
@@ -380,6 +380,8 @@ enum Job {
 struct Conditions {
     if_match: Option<u64>,
     pinned: Option<String>,
+    /// The request's traceparent, which the commit keeps if it is one (the kernel reads it) so the move joins its trace.
+    trace: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -736,6 +738,10 @@ struct Simulating {
     now_ms: u64,
     bundle: String,
     verdict: String,
+    /// What admission compiled of each module the verdict names, in the file its line names (`<hash>.artefact`), as hex:
+    /// what serving loads the app's modules from. A file that is not there is left out, and the program names the module
+    /// it can't load.
+    artefacts: Vec<(String, String)>,
     snapshots: BTreeMap<String, Vec<u8>>,
 }
 
@@ -749,11 +755,16 @@ impl Simulating {
             .iter()
             .map(|(actor, bytes)| (actor.as_str(), quoted(&hex_of(bytes))))
             .collect();
+        let artefacts: Vec<(&str, String)> = self
+            .artefacts
+            .iter()
+            .map(|(file, hex)| (file.as_str(), quoted(hex)))
+            .collect();
         let fields = [
             ("asked", String::from_utf8(self.asked.clone()).ok()?),
             ("bundle", quoted(&self.bundle)),
             ("verdict", quoted(&self.verdict)),
-            ("artefacts", written_object(&[])),
+            ("artefacts", written_object(&artefacts)),
             ("principal", principal),
             ("grants", quoted(&hex_of(&self.grants))),
             ("now_ms", self.now_ms.to_string()),
@@ -1066,7 +1077,24 @@ fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
         .map(|text| position_in(text).ok_or_else(|| refused(Status::Malformed, "malformed_if_match")))
         .transpose()?;
     let pinned = pin_of(request)?;
-    Ok(Conditions { if_match, pinned })
+    let trace = trace_of(&request.headers);
+    Ok(Conditions {
+        if_match,
+        pinned,
+        trace,
+    })
+}
+
+/// A request's traceparent. Two or more are ignored rather than refused, as W3C's Trace Context says a receiver does
+/// with one it can't use, so the move starts a trace of its own.
+pub(crate) fn trace_of(headers: &[(String, String)]) -> Vec<u8> {
+    let mut found = headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT_HEADER));
+    match (found.next(), found.next()) {
+        (Some((_, value)), None) => value.trim().as_bytes().to_vec(),
+        _ => Vec::new(),
+    }
 }
 
 fn pin_of(request: &ApiRequest) -> Result<Option<String>, ApiAnswer> {
@@ -1545,6 +1573,9 @@ fn page_answer(page: &HistoryPage, bundle: &str, app: Option<&App>, record: &Nam
 /// [`LoadedBundle`] via [`Self::loaded`].
 pub trait FindsBundles: Send + Sync {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord>;
+    /// A file admission wrote beside the verdicts on this bundle of this app, by its name there, such as a module's
+    /// compiled bytes in hex (`<hash>.artefact`), if it is there.
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>>;
     fn loaded(&self, _actors: &str, _bundle: &str) -> Option<LoadedBundle> {
         None
     }
@@ -1553,6 +1584,9 @@ pub trait FindsBundles: Send + Sync {
 pub struct Api {
     door: CallerDoor,
     held: BTreeMap<String, LoadedBundle>,
+    /// The files admission wrote beside each held bundle's verdict that this node was started with, by bundle and then
+    /// name: each module's compiled bytes, in hex, as serving loads them.
+    held_beside: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     finds: Option<Box<dyn FindsBundles>>,
 }
 
@@ -1561,6 +1595,7 @@ impl Api {
         Self {
             door: CallerDoor::new(root_key),
             held: BTreeMap::new(),
+            held_beside: BTreeMap::new(),
             finds: None,
         }
     }
@@ -1583,8 +1618,20 @@ impl Api {
         Some(share_app(app, Some(verdict)))
     }
 
-    pub fn hold(&mut self, bundle: &str, app: App, verdict: Option<VerdictRecord>) {
+    /// A bundle this node was started with: its app, the verdict it serves under, and the files admission wrote beside
+    /// that verdict, by name.
+    pub fn hold(&mut self, bundle: &str, app: App, verdict: Option<VerdictRecord>, beside: BTreeMap<String, Vec<u8>>) {
         self.held.insert(bundle.to_owned(), share_app(app, verdict));
+        self.held_beside.insert(bundle.to_owned(), beside);
+    }
+
+    /// A file admission wrote beside this bundle's verdict, by its name there: held with the bundle, if this node was
+    /// started with it, or read where the node finds others.
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        if let Some(held) = self.held_beside.get(bundle) {
+            return held.get(file).cloned();
+        }
+        self.finds.as_ref()?.beside(actors, bundle, file)
     }
 
     pub fn begin(&self, request: &ApiRequest, now_ms: u64, nonce: &Nonce) -> Turn {
@@ -2201,6 +2248,7 @@ impl Api {
                     now_ms: 0,
                     bundle: String::new(),
                     verdict: String::new(),
+                    artefacts: Vec::new(),
                     snapshots: BTreeMap::new(),
                 };
                 let at = At::AppToSimulate {
@@ -3406,7 +3454,7 @@ impl Api {
             input: request,
             principal,
             key,
-            trace_context: Vec::new(),
+            trace_context: conditions.trace.clone(),
             platform_positions: read,
             stored_bytes: stored_bytes.clone(),
         };
@@ -4279,11 +4327,24 @@ impl Api {
             let finds = self.finds.as_ref()?;
             serving_verdict(&bundle, &THIS_RELEASE, finds.verdicts(&simulating.actors, &bundle))
         });
-        let Some(Ok(verdict)) = verdict.map(|verdict| verdict.text()) else {
+        let Some(verdict) = verdict else {
             return done(unavailable());
         };
+        let Ok(text) = verdict.text() else {
+            return done(unavailable());
+        };
+        simulating.artefacts = verdict
+            .modules
+            .iter()
+            .filter_map(|line| {
+                let file = format!("{}.artefact", line.split_once(' ')?.1);
+                let held = self.beside(&simulating.actors, &bundle, &file)?;
+                let hex = String::from_utf8(held).ok()?.trim().to_owned();
+                Some((file, hex))
+            })
+            .collect();
         simulating.bundle = bundle;
-        simulating.verdict = verdict;
+        simulating.verdict = text;
         Self::ask_the_program(simulating)
     }
 

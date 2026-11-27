@@ -35,7 +35,7 @@ use temper_kernel::read::UnderPolicy;
 use temper_kernel::snapshot::ActorSnapshot;
 use temper_policy::CedarDoor;
 use temper_step::one_move::TransitionTable;
-use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
+use temper_wasm::{AppModules, LoadRefused, ModuleHost, NamedArtefact};
 
 use crate::draws::{Draws, GENERATOR};
 use crate::world::{
@@ -211,8 +211,12 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
         Json::Text(word) if word == "key_without_middleware" => Some(DoorReply::KeyWithoutMiddleware),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
-                let Some(Json::Text(body)) = member(answered, "body") else {
-                    return None;
+                // The body as the text it is, the form apps wrote before door-pieces and still write, or as bytes in
+                // base64: one of the two, never both.
+                let body = match (member(answered, "body"), member(answered, "body_base64")) {
+                    (Some(Json::Text(text)), None) => text.as_bytes().to_vec(),
+                    (None, Some(Json::Text(bytes))) => bytes_of_base64(bytes)?,
+                    _ => return None,
                 };
                 let headers = match member(answered, "headers") {
                     Some(Json::Array(pairs)) => pairs.as_slice(),
@@ -233,7 +237,7 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
                 Some(DoorReply::Answered {
                     status: status(answered)?,
                     headers,
-                    body: bytes_of_base64(body)?,
+                    body,
                 })
             } else if let Some(too_large) = member(json, "too_large") {
                 Some(DoorReply::TooLarge {
@@ -325,7 +329,11 @@ fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
                     .iter()
                     .map(reply_of)
                     .collect::<Option<VecDeque<_>>>()
-                    .ok_or_else(|| bad(&format!("a reply of {destination} is no reply"), None))?;
+                    .ok_or_else(|| {
+                        let form =
+                            "an answered reply holds a status and its body as text in body or as base64 in body_base64";
+                        bad(&format!("a reply of {destination} is no reply: {form}"), None)
+                    })?;
                 replies.insert(name, said);
             }
         }
@@ -430,13 +438,36 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
     let modules = if read.app.module_contracts.is_empty() {
         None
     } else {
+        // A module that can't load leaves the run nothing to run its calls on, so the answer says which, and why, as
+        // serving refuses such an app's actors (C-15).
         host = match ModuleHost::new() {
             Ok(host) => host,
-            Err(_) => return unavailable(),
+            Err(_) => {
+                return refusal(
+                    Status::Unavailable,
+                    "modules_not_loaded",
+                    vec![("why", said("no module engine"))],
+                );
+            }
         };
         match AppModules::load(&host, &read.app, &read.artefacts) {
             Ok(modules) => Some(modules),
-            Err(_) => return unavailable(),
+            Err(refused) => {
+                // A word for why, never the engine's own text, which speaks of this host.
+                let why = match refused.why {
+                    LoadRefused::NotWhatWasNamed => "not what the verdict named",
+                    LoadRefused::WrongEngine(_) => "another engine's",
+                    LoadRefused::Import(_) => "an import no module may make",
+                    LoadRefused::NotLinked(_) => "an import this host does not link",
+                    LoadRefused::Engine(_) => "no module engine",
+                };
+                let module = ("module", said(refused.module.as_str()));
+                return refusal(
+                    Status::Unavailable,
+                    "modules_not_loaded",
+                    vec![module, ("why", said(why))],
+                );
+            }
         }
     };
     let table = TransitionTable::new(read.app.clone());

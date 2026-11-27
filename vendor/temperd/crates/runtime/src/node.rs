@@ -174,6 +174,8 @@ pub struct Confirmed {
     pub epoch: u64,
     /// What the run behind the commit noted (`Actor::told`), told once and only once it is confirmed.
     pub notes: Vec<Vec<u8>>,
+    /// When its run started, returned, asked to commit, committed and was confirmed (wall-clock ms).
+    pub times: temperd_execution::core::CommitTimes,
 }
 
 /// What a failure of a start or of its store came to, as a node's program may read it: the store's own kind, and what
@@ -313,6 +315,7 @@ fn hear_events(
                 actor,
                 epoch,
                 notes,
+                times,
             } => {
                 held(with_files).confirmed(&actor);
                 if let Some(tell) = &*held(telling) {
@@ -320,6 +323,7 @@ fn hear_events(
                         actor,
                         epoch,
                         notes,
+                        times,
                     }));
                 }
             }

@@ -1,0 +1,19 @@
+check: 44-admission-one-trace
+line: the run's roots are
+why: each span is sent without its parent, so one run's stages arrive as roots of their own, scattered pieces no one trace reaches (Rita, 26 Nov 9:41 PM ET: one trace, no scattered pieces).
+
+diff --git a/crates/temper-io/src/telemetry.rs b/crates/temper-io/src/telemetry.rs
+index b008146cb1..352334cd5e 100644
+--- a/crates/temper-io/src/telemetry.rs
++++ b/crates/temper-io/src/telemetry.rs
+@@ -442,9 +442,7 @@ fn span_json(trace: &str, ended: &Ended) -> String {
+             }
+         })
+         .collect();
+-    let parent = open
+-        .parent
+-        .map_or(String::new(), |parent| format!(r#""parentSpanId":"{}","#, hex(&parent)));
++    let parent = String::new();
+     let status = if open.failed { r#","status":{"code":2}"# } else { "" };
+     format!(
+         r#"{{"traceId":"{trace}","spanId":"{}",{parent}"name":"{}","kind":1,"startTimeUnixNano":"{}","endTimeUnixNano":"{end_unix}","attributes":[{}]{status}}}"#,

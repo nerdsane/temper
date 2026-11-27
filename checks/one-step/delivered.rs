@@ -286,6 +286,7 @@ impl Asking<'_> {
             asked_modules: Vec::new(),
             module_journal: Vec::new(),
             door_journal: Vec::new(),
+            moved: None,
         }
     }
 }

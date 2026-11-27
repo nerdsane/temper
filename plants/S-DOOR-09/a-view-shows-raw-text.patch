@@ -22,9 +22,9 @@ index 505cec97d2..aa23c1a6d9 100644
 --- a/crates/temper-host/src/told.rs
 +++ b/crates/temper-host/src/told.rs
 @@ -44,6 +44,7 @@ pub fn tell_moves(actor: &str, notes: &[Vec<u8>], now_ms: u64, mut tell: impl Fn
-             ("start_unix_nano", Shown::Number(start)),
-             ("end_unix_nano", Shown::Number(end)),
-             ("app_id", Shown::Id(&app)),
+             // Its span's name, `<Record>.<action>` (the telemetry writer joins them).
+             ("title", Shown::Name(&told.set)),
+             ("name.", Shown::Name(&told.action)),
 +            ("temper.actor", Shown::Text(actor)),
              ("entity_type", Shown::Name(&told.set)),
              ("entity_id", Shown::Id(&told.record)),
