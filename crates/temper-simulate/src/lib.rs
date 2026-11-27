@@ -371,9 +371,9 @@ fn move_of_body(one: &Json, app: &App, caller: &Principal) -> Result<Asked, Stri
     }
     // Each draw is checked before any run, so a bad one is told once, here.
     let mut tried = Draws::of(0);
-    tried.fill(&input)?;
+    tried.fill(&input, DepthLeft::of(RECURSION))?;
     let at_ms = member(one, "at_ms").cloned().unwrap_or(number(0));
-    tried.fill(&at_ms)?;
+    tried.fill(&at_ms, DepthLeft::of(RECURSION))?;
     let runs = runs_as(caller, member(one, "as"))?.ok_or("as names no one this caller may run as")?;
     Ok(Asked {
         set,
@@ -499,7 +499,9 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             ("trace_hash", said(&hex_of(&sha256(traced.as_bytes()).0))),
         ]));
     }
-    let summary = summary(body.moves.len(), &answered_runs);
+    let Some(summary) = summary(body.moves.len(), &answered_runs) else {
+        return refusal(Status::BodyTooLong, "too_much", vec![("what", said("summary"))]);
+    };
     Said::Answer(
         Status::Done,
         texts(vec![
@@ -519,9 +521,13 @@ fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<
     let mut draws = Draws::of(seed);
     let mut drawn = Vec::new();
     for (at, one) in body.moves.iter().enumerate() {
-        let at_ms = draws.fill(&one.at_ms).map_err(|why| bad(&why, Some(at)))?;
+        let at_ms = draws
+            .fill(&one.at_ms, DepthLeft::of(RECURSION))
+            .map_err(|why| bad(&why, Some(at)))?;
         let at_ms = whole(&at_ms).ok_or_else(|| bad("at_ms is a whole number of 0 or more", Some(at)))?;
-        let input = draws.fill(&one.input).map_err(|why| bad(&why, Some(at)))?;
+        let input = draws
+            .fill(&one.input, DepthLeft::of(RECURSION))
+            .map_err(|why| bad(&why, Some(at)))?;
         // The body as a route reads it, which the action's schema then reads (`move_of`).
         let Json::Object(fields) = &input else {
             return Err(bad("a move's input is an object", Some(at)));
@@ -631,9 +637,12 @@ fn forecast_line(event: &Event, start_ms: u64) -> Option<(Json, bool, (Name, Opa
     Some((texts(line), asked.is_some(), record.clone()))
 }
 
-/// What the runs came to together, from the runs alone: how each asked move ended, and each record's distinct ends.
-fn summary(moves: usize, runs: &[Json]) -> Json {
-    let mut ended: Vec<(u64, BTreeMap<String, u64>)> = vec![(0, BTreeMap::new()); moves];
+/// What the runs came to together, from the runs alone: how each asked move ended, and each record's distinct ends; or
+/// nothing when there is no room for a line per move.
+fn summary(moves: usize, runs: &[Json]) -> Option<Json> {
+    let mut ended: Vec<(u64, BTreeMap<String, u64>)> = Vec::new();
+    ended.try_reserve_exact(moves).ok()?;
+    ended.resize(moves, (0, BTreeMap::new()));
     let mut ends: Vec<(String, Vec<(Json, u64)>)> = Vec::new();
     for run in runs {
         if let Some(Json::Array(outcomes)) = member(run, "outcomes") {
@@ -703,9 +712,9 @@ fn summary(moves: usize, runs: &[Json]) -> Json {
             texts(vec![("record", said(&name)), ("ends", Json::Array(distinct))])
         })
         .collect();
-    texts(vec![
+    Some(texts(vec![
         ("runs", number(u64::try_from(runs.len()).unwrap_or(u64::MAX))),
         ("moves", Json::Array(moves)),
         ("records", Json::Array(records)),
-    ])
+    ]))
 }

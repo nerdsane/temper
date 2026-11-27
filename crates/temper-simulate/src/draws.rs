@@ -6,6 +6,7 @@
 
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
+use temper_ir::limits::DepthLeft;
 use temper_ir::values::Int;
 
 /// The generator's name, as the answer gives it.
@@ -51,7 +52,8 @@ impl Draws {
 
     /// This value with each draw in it filled, and each `{"literal": ...}` taken as what it holds; or why a draw in it
     /// is no draw.
-    pub fn fill(&mut self, json: &Json) -> Result<Json, String> {
+    pub fn fill(&mut self, json: &Json, depth: DepthLeft) -> Result<Json, String> {
+        let below = depth.deeper().map_err(|_| "a value nests too deep".to_owned())?;
         if let Some(held) = only(json, "literal") {
             return Ok(held.clone());
         }
@@ -62,13 +64,13 @@ impl Draws {
             Json::Object(fields) => {
                 let mut filled = Vec::new();
                 for (name, value) in fields {
-                    filled.push((name.clone(), self.fill(value)?));
+                    filled.push((name.clone(), self.fill(value, below.child())?));
                 }
                 Ok(Json::Object(filled))
             }
             Json::Array(values) => values
                 .iter()
-                .map(|value| self.fill(value))
+                .map(|value| self.fill(value, below.child()))
                 .collect::<Result<Vec<_>, _>>()
                 .map(Json::Array),
             Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => Ok(json.clone()),
