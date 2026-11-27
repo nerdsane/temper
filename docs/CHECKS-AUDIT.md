@@ -154,9 +154,11 @@ Work repeated, not removable: `crate-graph` runs four times (41, 43-one-way-out,
 
 ## 61-no-unrun-code: where its 65 to 78 minutes go (focus, 27 Nov)
 
-Measured on warm boxes: 2,556, 4,058, 3,740 and 4,710 s, exit 2, 2, 1 and 1. It is background-only, so the Factory gate
-never runs it. It does run in landing gates, because `check --touched-by` takes it for any change to kernel code, which
-is nearly every change. What it does, in order (checks/61-no-unrun-code):
+Measured on warm boxes: 2,556, 4,058, 3,740 and 4,710 s, exit 2, 2, 1 and 1. It is background-only, so neither the
+Factory gate nor `check --touched-by` runs it (it has no reads line, and touched-by leaves every background-only check
+with none to the background). It ran in landings because the landing rule's whole-set run (dst-common addendum 3) named
+it by hand: all four runs above were workers' warm-pool jobs listing every check. What it does, in order
+(checks/61-no-unrun-code):
 - builds the whole workspace once with coverage counters, through a rustc wrapper of its own, in a target of its own
   (line 117: cold, since none of the shared target can be used);
 - runs every scenario on seeds 1, 2 and 3 under coverage (`xargs -P nproc`, line 174);
@@ -171,7 +173,13 @@ It has never passed on main (16 of 16 background runs by 13 Nov, plus the four r
 red, an unrun function makes it exit 2, not 1. In a landing gate it is therefore red at the head and at main alike, and
 reads as main's red: 65 to 78 minutes of a 16-core box that decide nothing.
 
-Options for Rita (nothing is removed here):
+**Decided: option 1** (focus-temper-v2, Forum a Forum post, 27 Nov, under the overnight mandate). 61 is left out
+of landing gates until not-yet-run.txt is empty, and runs in the Factory's nightly full lane on main (deploy/gate.sh
+with GATE_NIGHTLY=1), whose result goes in the morning report. deploy/gate.sh writes the reason beside the rule, and
+its verdict says `61-no-unrun-code: left out of landing gates (red on main, decides nothing; nightly)` on a line of its
+own, never as a pass; the nightly's says its exit, and decides nothing either. Nothing is removed.
+
+The options as they were put:
 1. Leave 61 out of landing gates, as the Factory gate already does, and keep it on the background/nightly line only,
    until not-yet-run.txt is empty and C-14's row comes out of held.txt. This saves its full 65 to 78 minutes per landing.
 2. Keep it in landing gates, but skip the second run of the suite in step 3 there. Rerunning every check under coverage
