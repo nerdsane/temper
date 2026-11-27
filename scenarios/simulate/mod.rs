@@ -30,6 +30,12 @@
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
 //! the person may not read.
 //!
+//! On the pager (apps/pager.qnt), whose one move asks its calling module's run (pager.rs, two door calls), by the same
+//! person: a simulation of a fresh page's ask, with the two replies its destination is stated to give, must be answered
+//! a forecast in which the module ran on what admission compiled of it, as serving runs it, and its answer, the second
+//! reply's status, ended the page: `Answered` with that status. A route that hands the program no module, so the run
+//! can't load one, answers no forecast.
+//!
 //! A counter or entry whose start, read or real move was told no end in `ASKS` asks is set aside for a fresh one, at
 //! most `TRIES`; if none came through, the run says "nothing tested" and fails.
 //!
@@ -61,9 +67,14 @@ pub const SCENARIOS: &[Entry] = &[Entry {
 const ASKS: usize = 16;
 /// How many fresh counters, and then entries, are tried at most for one that comes through the faults.
 const TRIES: usize = 12;
-/// The counter's record type, and the ledger's.
+/// The counter's record type, the ledger's and the pager's.
 const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
+const PAGE: &str = "Page";
+/// What the pager's destination is stated to answer its module's two calls, in order, and the status the second gives,
+/// which is the module's answer.
+const PAGE_REPLIES: &str = r#"{"keeper":[{"answered":{"status":200,"headers":[],"body":"b2s="}},{"answered":{"status":207,"headers":[],"body":""}}]}"#;
+const PAGE_ANSWER: &str = "207";
 /// Who a move is simulated as when its caller names a person other than itself.
 const AS_ANOTHER: &str = r#""as":{"person":"someone-else"}"#;
 /// Who a move is simulated as when an agent's caller names no person and no program: the agent's own person.
@@ -115,9 +126,10 @@ enum Tried {
 pub fn a_forecast_is_what_the_moves_then_do(seed: u64) -> Ending {
     let started = apps::guarded()
         .and_then(|guarded| apps::ledger().map(|ledger| (guarded, ledger)))
+        .and_then(|(guarded, ledger)| apps::pager().map(|pager| (guarded, ledger, pager)))
         .map_err(|why| Ending::failed(String::new(), why))
-        .and_then(|(guarded, ledger)| {
-            Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded), ("entries", ledger)])
+        .and_then(|(guarded, ledger, pager)| {
+            Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded), ("entries", ledger), ("pages", pager)])
         });
     let mut run = match started {
         Ok(run) => run,
@@ -128,11 +140,11 @@ pub fn a_forecast_is_what_the_moves_then_do(seed: u64) -> Ending {
 }
 
 fn forecasts(run: &mut Run) -> Result<(), Failure> {
-    let (Some(counter), Some(ledger)) = (run.more.first().copied().flatten(), run.more.get(1).copied().flatten())
-    else {
+    let installed = |at: usize| run.more.get(at).copied().flatten();
+    let (Some(counter), Some(ledger), Some(pager)) = (installed(0), installed(1), installed(2)) else {
         return Err(failed(
             run,
-            "nothing tested: the guarded counter or the ledger was not installed".to_owned(),
+            "nothing tested: the guarded counter, the ledger or the pager was not installed".to_owned(),
         ));
     };
     let Some(made) = run.made.first().cloned() else {
@@ -144,6 +156,7 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
         program: None,
     };
     let (counter, ledger) = (Installed { place: counter }, Installed { place: ledger });
+    let pager = Installed { place: pager };
     let mut why_not = vec![];
     let mut judged = false;
     for at in 0..TRIES {
@@ -158,10 +171,23 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
     if !judged {
         return Err(nothing_tested(run, &why_not));
     }
+    judged = false;
     for at in 0..TRIES {
         match entry_try(run, &person, ledger, &format!("sim-e-{at}"))? {
-            Tried::Judged => return run.sim.quiet(&mut run.judge),
+            Tried::Judged => {
+                judged = true;
+                break;
+            }
             Tried::Stopped(why) => why_not.push(format!("entry {at}: {why}")),
+        }
+    }
+    if !judged {
+        return Err(nothing_tested(run, &why_not));
+    }
+    for at in 0..TRIES {
+        match page_try(run, &person, pager, &format!("sim-p-{at}"))? {
+            Tried::Judged => return run.sim.quiet(&mut run.judge),
+            Tried::Stopped(why) => why_not.push(format!("page {at}: {why}")),
         }
     }
     Err(nothing_tested(run, &why_not))
@@ -355,6 +381,31 @@ fn entry_try(run: &mut Run, person: &Person, ledger: Installed, id: &str) -> Res
         return Ok(Tried::Stopped("its real amend was told no end".to_owned()));
     };
     same_end(run, (&record, "amend", 0), outcome, &real)?;
+    Ok(Tried::Judged)
+}
+
+/// The pager's fresh page: its ask simulated with its destination's replies stated. The forecast must show the module
+/// ran, as serving runs it on what admission compiled of it, and its answer ended the page.
+fn page_try(run: &mut Run, person: &Person, pager: Installed, id: &str) -> Result<Tried, Failure> {
+    let record = format!("{PAGE}('{id}')");
+    let ask = format!(r#"{{"record":"{record}","action":"ask","input":{{"path":"pages/{id}"}},"at_ms":0}}"#);
+    let body = format!(r#"{{"moves":[{ask}],"run_for_ms":0,"replies":{PAGE_REPLIES}}}"#);
+    let Some(answer) = simulated(run, person, pager, &body)? else {
+        return Ok(Tried::Stopped("its simulation was told no end".to_owned()));
+    };
+    let whole = a_forecast(run, &answer, &record)?;
+    let forecast = first_run(&whole);
+    let fields = record_in(forecast, &record).and_then(|said| member(said, "fields"));
+    let said = |field: &str| fields.and_then(|fields| member(fields, field)).map(text_json);
+    if said("phase").as_deref() != Some("Answered") || said("status").as_deref() != Some(PAGE_ANSWER) {
+        return Err(failed(
+            run,
+            format!(
+                "a simulation of {record}'s ask, whose module's destination is stated to answer {PAGE_ANSWER} last,                  forecast the page holding {fields:?}: S-READ-10, a module runs in a simulation as serving runs it, on                  what admission compiled of it ({})",
+                text_of(&answer)
+            ),
+        ));
+    }
     Ok(Tried::Judged)
 }
 
