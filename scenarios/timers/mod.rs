@@ -34,10 +34,18 @@ use temper_kernel::log::LOG_PREFIX;
 use temper_sim::{Event, Failure, Options, Request, Scenario, Schedule, Sim, Step, StoreKind, World};
 use temper_step::TransitionTable;
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_failed_first_wake_fires_within_one_scan",
-    run: a_failed_first_wake_fires_within_one_scan,
-}];
+mod siblings;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_failed_first_wake_fires_within_one_scan",
+        run: a_failed_first_wake_fires_within_one_scan,
+    },
+    Entry {
+        name: "each_record_s_timer_fires_beside_its_siblings",
+        run: siblings::each_record_s_timer_fires_beside_its_siblings,
+    },
+];
 
 /// Two nodes so the elected scanner sends wakes across the network to the actor's holder.
 const NODES: [u64; 2] = [1, 2];

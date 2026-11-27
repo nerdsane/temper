@@ -1,19 +1,20 @@
 check: 49-one-log-schema
-line: one-log-schema: a commit row of schema version [50] was read as this one
-why: S-LOG-04: a reader that also takes the next version, so a second format can arrive beside the one schema with no bump anyone has to make.
+line: one-log-schema: a commit row of schema version [55] was read as this one
+why: S-LOG-04: a reader that also takes the next version, 7, as its own, so a second format can arrive beside the one schema with no bump anyone has to make.
 
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
-index 155eba79..01f4af23 100644
+index 952dea7..807ce57 100644
 --- a/crates/temper-kernel/src/log.rs
 +++ b/crates/temper-kernel/src/log.rs
-@@ -125,7 +125,9 @@ impl<'a> Reader<'a> {
-     pub(crate) fn schema_version(&mut self) -> Result<(), InputError> {
-         let mut ours = Vec::new();
+@@ -396,8 +396,10 @@ impl<'a> Reader<'a> {
          put_schema_version(&mut ours)?;
--        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours)) {
+         let mut before = Vec::new();
+         put_bytes(LOG_SCHEMA_BEFORE, &mut before)?;
 +        let mut next = Vec::new();
-+        put_bytes(b"2", &mut next)?;
-+        if self.bytes.get(self.at..).is_some_and(|rest| rest.starts_with(&ours) || rest.starts_with(&next)) {
-             self.at = self.at.saturating_add(ours.len());
-             Ok(())
-         } else {
++        put_bytes(b"7", &mut next)?;
+         let rest = self.bytes.get(self.at..).unwrap_or_default();
+-        let (read, len) = if rest.starts_with(&ours) {
++        let (read, len) = if rest.starts_with(&ours) || rest.starts_with(&next) {
+             (SchemaRead::Ours, ours.len())
+         } else if rest.starts_with(&before) {
+             (SchemaRead::Before, before.len())

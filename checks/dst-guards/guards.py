@@ -165,6 +165,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-imported-times-review).
                                                 ("scenarios/migrate/before_the_epoch.rs",
                                                  "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
+                                                # The simulation's (S-READ-10, task t-v2-sim-anywhere, Rita via hub
+                                                # 26 Nov 3:34 PM ET: sim-anywhere in full): its two apps are installed
+                                                # before the faults, as its subject is forecasting, not installing.
+                                                ("scenarios/simulate/mod.rs", "a_forecast_is_what_the_moves_then_do"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
@@ -217,6 +221,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # Each committed move told once as a typed view (S-DOOR-09, task
                                                 # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
                                                 ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
+                                                # One chain of work told as one trace, every span reachable from its
+                                                # root (S-OBSERVE-04; Rita via hub 26 Nov 9:41 PM ET).
+                                                ("scenarios/one_trace/mod.rs", "a_chain_is_one_trace"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),

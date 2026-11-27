@@ -84,6 +84,10 @@ const WAITS_VERDICT: &str = include_str!("waits.verdict");
 const HELD_FIRST: &str = include_str!("held-first.qnt");
 /// What the production admission program journals on the first version's bundle.
 const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
+/// A tower and its four bells, each arming the same timer on itself (scenarios/simulate, S-WORK-01).
+const BELFRY: &str = include_str!("belfry.qnt");
+/// What the production admission program journals on the belfry's bundle.
+const BELFRY_VERDICT: &str = include_str!("belfry.verdict");
 /// The cards a V1 app's records come in as through its import action (scenarios/migrate, S-EVOLVE-05).
 const CARRIED: &str = include_str!("carried.qnt");
 /// What the production admission program journals on the cards' bundle.
@@ -124,6 +128,11 @@ pub fn carried() -> Result<Loaded, String> {
 /// The relay, through the one generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
+}
+
+/// The belfry, through the one generator and the one loader.
+pub fn belfry() -> Result<Loaded, String> {
+    loaded(("belfry.qnt", BELFRY), &[], (BELFRY_VERDICT, &[]))
 }
 
 /// The waits, through the one generator and the one loader.
@@ -388,6 +397,12 @@ pub struct FoundIn(pub String);
 impl FindsBundles for FoundIn {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
         verdicts_among(bundle, &journaled(&self.0, actors, bundle))
+    }
+
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        let held = journaled(&self.0, actors, bundle);
+        held.into_iter()
+            .find_map(|(name, text)| (name == file).then(|| text.into_bytes()))
     }
 }
 

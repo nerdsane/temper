@@ -30,8 +30,9 @@
 //! What it holds the run to, line by line, of every `move` line any node said:
 //! - at least one was said;
 //! - each is `move` and then `label=value` words, each label once, the labels exactly the view's: `trace_id`, `span_id`,
-//!   `start_unix_nano`, `end_unix_nano`, `app_id`, `entity_type`, `entity_id`, `temper.action`, `resource.name` (the
-//!   action again), `temper.position`, `success`, `temper.outcome`, `factory.transition_ms`, and only these beside them:
+//!   `start_unix_nano`, `end_unix_nano`, `app_id`, `title` and `name.` (its span's name, the record type and the
+//!   action again), `entity_type`, `entity_id`, `temper.action`, `temper.position`, `temper.principal`, `success`, `temper.outcome`, `factory.transition_ms`, and only
+//!   these beside them:
 //!   `parent_span_id`, `temper.from_status`, `temper.to_status`;
 //! - none tells a move of `kernel_commit`, the kernel's own record type, which no app declares;
 //! - none holds `PLANTED` anywhere, the one text value the workload writes into records, and some line tells a move
@@ -103,17 +104,19 @@ const STRETCH: usize = 200;
 const STRETCHES: usize = 40;
 
 /// The labels every `move` line holds, and those it may hold beside them.
-const ALWAYS: [&str; 13] = [
+const ALWAYS: [&str; 15] = [
     "trace_id",
     "span_id",
     "start_unix_nano",
     "end_unix_nano",
     "app_id",
+    "title",
+    "name.",
     "entity_type",
     "entity_id",
     "temper.action",
-    "resource.name",
     "temper.position",
+    "temper.principal",
     "success",
     "temper.outcome",
     "factory.transition_ms",
@@ -510,8 +513,8 @@ fn the_commits(
         field("entity_id").unwrap_or_default(),
     );
     let applied = commit.refused.is_none();
-    if field("resource.name") != field("temper.action") {
-        return Err("its resource.name is not its temper.action".to_owned());
+    if field("title") != field("entity_type") || field("name.") != field("temper.action") {
+        return Err("its name is not its record type and action".to_owned());
     }
     if field("temper.action") != Some(commit.action.as_str()) {
         return Err(format!(

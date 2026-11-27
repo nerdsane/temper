@@ -1,0 +1,17 @@
+check: 44-admission-out-of-serve
+line: serve's one program is not the simulation program beside it
+why: C-15: serve runs no program but the simulation program shipped beside it, named by its path next to the serve binary. Here the I/O crate looks for it one directory over, so serve would run whatever sits there.
+
+diff --git a/crates/temper-io/src/lib.rs b/crates/temper-io/src/lib.rs
+index 546a26b..28c37e6 100644
+--- a/crates/temper-io/src/lib.rs
++++ b/crates/temper-io/src/lib.rs
+@@ -166,7 +166,7 @@ impl SimulationProgram {
+     #[must_use]
+     pub fn beside_this_one() -> Option<Self> {
+         let directory = env::current_exe().ok()?.parent()?.to_path_buf();
+-        let path = directory.join(SIMULATION_PROGRAM);
++        let path = directory.join("..").join(SIMULATION_PROGRAM);
+         path.is_file().then(|| Self {
+             path,
+             sums: directory.join(RELEASE_SUMS),

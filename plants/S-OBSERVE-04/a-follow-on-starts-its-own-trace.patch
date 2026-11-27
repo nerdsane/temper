@@ -1,0 +1,17 @@
+check: a_chain_is_one_trace
+line: traces, not the one its request sent
+why: S-OBSERVE-04: the move that takes a module's answer is asked with no trace context, so it draws a trace of its own: a follow-on that starts a new trace_id splits one chain into two traces, the scattered duplicate Rita ruled out (hub, 26 Nov 9:41 PM ET).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 5c73952e08..d74a937aab 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -3289,7 +3289,7 @@ impl MoveMachine {
+                 input,
+                 principal: call.principal.clone(),
+                 key: key.clone(),
+-                trace_context: call.trace_context.clone(),
++                trace_context: Vec::new(),
+                 platform_positions: Vec::new(),
+                 stored_bytes: None,
+             }

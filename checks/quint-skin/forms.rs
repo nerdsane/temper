@@ -592,6 +592,7 @@ fn the_sender_delivered(table: &TransitionTable) -> Result<(Vec<Planned<Value>>,
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
         door_journal: Vec::new(),
+        moved: None,
     };
     let mut notes = Rows::default();
     notes.rows.insert(log_key(0), sending.to_row().map_err(|why| why.0)?);

@@ -337,6 +337,8 @@ pub enum Output {
         seq: u64,
         /// What the run behind it noted.
         notes: Vec<Vec<u8>>,
+        /// Where its time went, for telemetry.
+        times: crate::core::CommitTimes,
     },
 }
 
@@ -618,6 +620,7 @@ impl Engine {
                 activation,
                 seq,
                 notes,
+                times,
             } => {
                 let last = self.confirmed.entry(activation.actor.clone()).or_default();
                 if seq > *last {
@@ -626,6 +629,7 @@ impl Engine {
                         activation,
                         seq,
                         notes,
+                        times,
                     });
                 }
             }

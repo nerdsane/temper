@@ -41,6 +41,8 @@ pub struct MoveTold {
     pub outcome: Name,
     /// The move's now, in milliseconds of the wall clock.
     pub commit_ms: u64,
+    /// The id of who the move ran as, as its request's principal names them.
+    pub principal: OpaqueId,
     /// The traceparent its commit keeps, read as the commit reads it, which is empty when the request sent none, sent one
     /// that is no traceparent, or the kernel started the move.
     pub trace_context: Vec<u8>,
@@ -74,6 +76,7 @@ impl MoveTold {
             to: to.filter(|_| refused.is_none()),
             outcome: Name::parse(refused.map_or(APPLIED, RefusedFor::code)).ok()?,
             commit_ms,
+            principal: request.principal.id().clone(),
             trace_context: TraceContext::held(TraceContext::of(&request.trace_context)),
         })
     }
@@ -94,6 +97,7 @@ impl MoveTold {
         put_option(self.to.as_ref(), &mut out, write)?;
         write(&self.outcome, &mut out)?;
         write_u64(self.commit_ms, &mut out);
+        write(&self.principal, &mut out)?;
         put_bytes(&self.trace_context, &mut out)?;
         Ok(out)
     }
@@ -109,6 +113,7 @@ impl MoveTold {
             to: reader.optional(Reader::name)?,
             outcome: reader.name()?,
             commit_ms: reader.number()?,
+            principal: reader.id()?,
             trace_context: reader.bytes()?,
         };
         reader.finished()?;

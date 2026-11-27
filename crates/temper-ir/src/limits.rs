@@ -365,6 +365,34 @@ pub const EXPAND_ITEMS: Limit<Count> = Limit::new(
     Reason::Resource("repeated items repeat the read of each, so depth alone bounds nothing"),
 );
 
+/// How many actors one simulation reads (S-READ-10).
+pub const ACTORS_ONE_SIMULATION_READS: Limit<Count> = Limit::new(
+    "actors one simulation reads",
+    Count(64),
+    Reason::Resource("each actor's records are held whole in the program's memory, and each one reached runs it again"),
+);
+
+/// How long one simulation program may run before the node kills it (S-READ-10, C-15).
+pub const SIMULATION_RUNS_WITHIN: Limit<Milliseconds> = Limit::new(
+    "the time a node lets one simulation program run",
+    Milliseconds(30_000),
+    Reason::Resource("a run holds one CPU of the node and its caller's connection thread until it ends"),
+);
+
+/// The steps one simulation request's runs take in all, which its `steps` divides among its seeds (S-READ-10).
+pub const STEPS_ONE_SIMULATION_RUNS: Limit<Count> = Limit::new(
+    "steps one simulation request's runs take in all",
+    Count(100_000),
+    Reason::Resource("its runs hold one CPU of the node until they end, and a count, not the clock, stops them alike"),
+);
+
+/// How often a node looks whether a program it runs has exited.
+pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
+    "time between a node's looks at whether a program it runs has exited",
+    Milliseconds(5),
+    Reason::Resource("each look is one system call, and its caller waits at most this past the program's end"),
+);
+
 /// How many moves one `POST /api/authorize` may ask about (S-READ-03, S-READ-02).
 pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
     "moves one request to authorize asks about",
@@ -1098,13 +1126,6 @@ pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     "a caller's idempotency key",
     Bytes(255),
     Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
-);
-
-/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
-pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
-    "a key the kernel makes",
-    Bytes(32),
-    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
 );
 
 /// The one window dedup and history reads share.

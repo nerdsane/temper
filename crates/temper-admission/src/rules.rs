@@ -177,7 +177,10 @@ pub fn judge_rules_under(
     exploring: &Budget,
     proving: &ProofBudget,
 ) -> Result<RulesJudged, StepFailed> {
+    let mut span = temper_io::telemetry::begin("admission.explore");
     let report = explore_rules(app, exploring);
+    temper_io::telemetry::count(&mut span, "temper.states", report.states);
+    drop(span);
     let mut defect = None;
     for searched in report.rules.iter().chain(&report.sends) {
         if matches!(searched.ending, Ending::CheckerDefect(_)) {
@@ -210,7 +213,18 @@ pub fn judge_rules_under(
     }
     // Each rule's proof on its own thread, and the app's budgets taken in the rules' order after, so the verdicts are
     // the ones one thread gives (`prove_app_on`).
-    let proved = prove_app_on(tools, &asked_of, proving, store, true)?;
+    let mut span = temper_io::telemetry::begin("admission.prove");
+    temper_io::telemetry::count(
+        &mut span,
+        "temper.rules_asked",
+        u64::try_from(asked_of.len()).unwrap_or(u64::MAX),
+    );
+    let proved = prove_app_on(tools, &asked_of, proving, store, true);
+    if proved.is_err() {
+        temper_io::telemetry::failed(&mut span);
+    }
+    drop(span);
+    let proved = proved?;
     let mut proofs = proved.rules.into_iter();
     let (mut next_proof, solver) = (proofs.next(), String::new());
 

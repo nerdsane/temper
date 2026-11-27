@@ -146,14 +146,6 @@ pub enum HistoryOutcome {
 
 /*@ } @*/
 
-impl HistoryOutcome {
-    /// Whether asking again may give another answer. A page at the window's edge is a page, so it says no.
-    #[must_use]
-    pub const fn retryable(&self) -> bool {
-        matches!(self, Self::Unavailable { .. })
-    }
-}
-
 /*@ data { @*/
 
 /// What a machine replies to a request for a page, on the log as it stood in that handler, with what a refused caller

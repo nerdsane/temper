@@ -32,14 +32,20 @@ use reading::{Result, Workspace, closer, finish, real_path, scan, workspace};
 const KERNEL: &str = "temper-kernel";
 const WITH_MIR: &str = "tools/temper-v2/src/structure/rustc-with-mir";
 /// The crates a node doesn't link, or whose whole point is what's on a proposal, not what's in a store.
-const NOT_ON_A_NODE: [&str; 1] = ["temper-admission"];
+/// temper-simulate runs in a process of its own (`temper-sim-app simulate`, C-15) and folds the actors' snapshots, which
+/// carry record data outside the minted door as R1 of S-READ-01 allows; what it answers is what `read::mint` makes.
+/// `off_every_node` holds each of these to it: no crate the node's binary links may depend on one.
+const NOT_ON_A_NODE: [&str; 2] = ["temper-admission", "temper-simulate"];
+/// The crate whose binary is a node, from which every crate a node links is reached.
+const THE_NODE: &str = "temper-serve";
 /// The core crates, which hold what the machine is made of and serve nothing themselves.
 const THE_CORE: [&str; 5] = ["temper-ir", "temper-step", "temper-check", "temper-quint", "temper-quint-parser"];
 
 /// Who may build what. A constructor shim, `fn Type::Variant(..)`, is the compiler's own.
 const ONLY_BUILT_IN: [(&str, &[&str]); 3] = [
     ("AuthorizedRead {", &["read::mint"]),
-    ("StoredRecord {", &["commit::stored"]),
+    // A simulation's record, as its run left it from an actor's snapshot (S-READ-10, R1 of S-READ-01).
+    ("StoredRecord {", &["commit::stored", "of_a_simulation"]),
     ("ReadReply::Found(", &["outcome::of", "ReadReply::Found"]),
 ];
 
@@ -59,9 +65,22 @@ const READ_THE_FOLD: [(&str, &[&str]); 2] = [
             // typed non-secret telemetry, 24 November 2026): only the status's variant, a name the app declares, is
             // kept, never a field's value, and it goes to the operator's collector, not to a caller.
             "moved::of",
+            // An actor's snapshot, which only the simulation program reads and no caller sees (R1 of S-READ-01), and
+            // the record of a simulation's run handed to the door.
+            "snapshot::of",
+            "of_a_simulation",
         ],
     ),
-    ("ActorRecords::ids_of::", &["commit::others_of_type"]),
+    (
+        "ActorRecords::ids_of::",
+        &[
+            "commit::others_of_type",
+            // The same snapshot, and the door asked of each of its records for the reader a run as another person
+            // needs (S-READ-10).
+            "snapshot::of",
+            "commit::run_snapshot::{closure#0}",
+        ],
+    ),
 ];
 
 /// The types a move's answer is made of, each read as tokens: none may hold a value of a record.
@@ -84,6 +103,7 @@ fn main() -> ExitCode {
 
 fn check(ws: &Workspace) -> Result<Vec<String>> {
     let mut broken = a_moves_answer_holds_no_value(ws)?;
+    off_every_node(ws, &mut broken)?;
     let node_crates: Vec<&str> = ws
         .crates
         .iter()
@@ -209,6 +229,32 @@ fn a_moves_answer_holds_no_value(ws: &Workspace) -> Result<Vec<String>> {
 }
 
 // ---- the other crates of a node ----
+
+/// A crate read as off a node is one the node's binary never links: none of the crates it reaches depends on it.
+fn off_every_node(ws: &Workspace, broken: &mut Vec<String>) -> Result<()> {
+    let by_name: BTreeMap<&str, &[String]> =
+        ws.crates.iter().map(|one| (one.name.as_str(), one.dependencies.as_slice())).collect();
+    if !by_name.contains_key(THE_NODE) {
+        return Err(format!("no crate is named {THE_NODE}, so this can't say what a node links"));
+    }
+    let mut reached = BTreeSet::from([THE_NODE]);
+    let mut next = vec![THE_NODE];
+    while let Some(name) = next.pop() {
+        for dependency in by_name.get(name).copied().unwrap_or_default() {
+            if let Some((known, _)) = by_name.get_key_value(dependency.as_str())
+                && reached.insert(known)
+            {
+                next.push(known);
+            }
+        }
+    }
+    for name in NOT_ON_A_NODE {
+        if reached.contains(name) {
+            broken.push(format!("{THE_NODE} links {name}, which this reads as off a node"));
+        }
+    }
+    Ok(())
+}
 
 fn a_node_crate(krate: &str, mir: &str, broken: &mut Vec<String>) {
     let functions = functions_of(mir);

@@ -134,11 +134,6 @@ pub(crate) mod word {
     pub(crate) const MOVED_AT: &str = "moved_at";
 }
 
-/// One of the index's own words ([`word`]) as a name.
-fn word_name(word: &str) -> Result<Name, InputError> {
-    Name::parse(word)
-}
-
 /// Whether this text says one of the kernel's own words: a list's word for a row's id ([`word::ID`]), or what the
 /// kernel calls an app's index actor ([`INDEX_ACTOR`]). No app declares either, so nothing here keys on a name an app
 /// chose.
@@ -879,9 +874,9 @@ impl ActorRows {
 /// actor holds of the app's, and the fold holds it as the record it copies ([`copied`]).
 fn copy_of(record: &Name, id: &OpaqueId, fields: BTreeMap<Name, Value>) -> Result<WrittenRecord, MachineError> {
     let mut held = BTreeMap::new();
-    held.insert(word_name(word::OF)?, Value::Text(Text::new(record.as_str())));
-    held.insert(word_name(word::ID)?, Value::Text(Text::new(id.as_str())));
-    held.insert(word_name(word::ROW)?, Value::Record(fields.into()));
+    held.insert(Name::parse(word::OF)?, Value::Text(Text::new(record.as_str())));
+    held.insert(Name::parse(word::ID)?, Value::Text(Text::new(id.as_str())));
+    held.insert(Name::parse(word::ROW)?, Value::Record(fields.into()));
     Ok(WrittenRecord {
         record: kernel_set()?,
         id: OpaqueId::parse(&crate::claims::name_at_the_door(record, id.as_str()))?,
@@ -925,13 +920,13 @@ impl Source {
 
     fn as_value(&self) -> Result<Value, InputError> {
         let mut fields = BTreeMap::new();
-        fields.insert(word_name(word::ACTOR)?, Value::Text(Text::new(&self.actor)));
-        fields.insert(word_name(word::POSITION)?, number_value(self.position));
+        fields.insert(Name::parse(word::ACTOR)?, Value::Text(Text::new(&self.actor)));
+        fields.insert(Name::parse(word::POSITION)?, number_value(self.position));
         fields.insert(
-            word_name(word::HEAD)?,
+            Name::parse(word::HEAD)?,
             Value::Text(Text::new(&crate::keys::hex_of(&self.head))),
         );
-        fields.insert(word_name(word::MOVED_AT)?, number_value(self.moved_at));
+        fields.insert(Name::parse(word::MOVED_AT)?, number_value(self.moved_at));
         Ok(Value::Record(fields.into()))
     }
 
@@ -997,10 +992,10 @@ enum OwnEntry {
 /// reads as copies with no place and no checkpoint: the fold reads it whole, and the next pass asks every actor and
 /// writes a checkpoint of the new form.
 fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
-    if written.record == word_name(word::CHECKPOINT).ok()? {
+    if written.record == Name::parse(word::CHECKPOINT).ok()? {
         return number_in(&written.fields, word::AT).map(OwnEntry::Checkpoint);
     }
-    if written.record != word_name(word::PLACE).ok()? {
+    if written.record != Name::parse(word::PLACE).ok()? {
         return None;
     }
     let at = StoredAt::of(
@@ -1015,13 +1010,13 @@ fn own_entry(written: &WrittenRecord) -> Option<OwnEntry> {
 /// no other record the index does not know, are left out of the fold, so a log written before reads as its copies with
 /// no place and no checkpoint (S-READ-04).
 fn written_before_facts(written: &WrittenRecord) -> Result<bool, InputError> {
-    if written.record != word_name(KERNEL_COMMIT_ACTION)? {
+    if written.record != Name::parse(KERNEL_COMMIT_ACTION)? {
         return Ok(false);
     }
     let holds_only = |words: &[&str]| -> Result<bool, InputError> {
         let wanted = words
             .iter()
-            .map(|word| word_name(word))
+            .map(|word| Name::parse(word))
             .collect::<Result<BTreeSet<Name>, _>>()?;
         Ok(written.fields.keys().eq(wanted.iter()))
     };

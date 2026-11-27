@@ -284,6 +284,27 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
         ..BASE
     },
     KernelRoute {
+        method: POST,
+        path: "/apps/{app}/simulations",
+        operation: "simulate",
+        principal: "any caller of the app's tenant, for its own moves and its agents', and another person's only when the \
+                    policy lets it read the app's grants and every record the run reads",
+        body: RouteBody::Json,
+        outcomes: &[
+            "forecast",
+            "malformed_body",
+            "bad_request",
+            "not_your_move",
+            "too_much",
+            "busy",
+            "no_bundle",
+            "no_such",
+            "gone",
+            "unavailable",
+        ],
+        ..BASE
+    },
+    KernelRoute {
         path: "/named/{owner}/{readable}",
         operation: "redirect_named",
         principal: "any caller of the tenant",

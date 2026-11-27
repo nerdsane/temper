@@ -20,5 +20,6 @@ temper-ir = { path = "../temper-ir" }
 temper-kernel = { path = "../temper-kernel" }
 temper-policy = { path = "../temper-policy" }
 temper-sim = { path = "../temper-sim" }
+temper-simulate = { path = "../temper-simulate" }
 temper-step = { path = "../temper-step" }
 temper-wasm = { path = "../temper-wasm" }

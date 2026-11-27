@@ -54,6 +54,10 @@ crate temper-source kernel
 # One app's moves run in memory over the one step and its policy, for what-if runs (Axia's world simulation): a program
 # outside the node, as admission is (C-15), that commits nothing and calls out only to the oracles a request names.
 crate temper-sim-app kernel
+# What a simulation decides (S-READ-10): the run of one app's moves over the one step and its policy, as a function of a
+# request's bytes, which the node's shell runs in a process of its own (temper-sim-app simulate) and the simulator's
+# front runs on its one thread. No serving process calls it (C-15).
+crate temper-simulate kernel
 
 crate temper-sim harness runtime
 # DST runs the same rustls as a node with the seed's bytes (Sesh, decision 143 item 12; the lead's reading under it):
