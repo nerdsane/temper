@@ -317,14 +317,17 @@ pub struct StoreBundles {
     store: BundleStore,
     /// How a file admission wrote beside a bundle's verdicts is read there, as serving reads its modules
     /// ([`ModulesStore::read_artefact`]): the one part of how serving reads modules that this needs.
-    read_artefact: ReadsBeside,
+    read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
     app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
 }
 
 impl StoreBundles {
     pub fn new(
         found: FoundBundles,
-        (store, read_artefact): (BundleStore, ReadsBeside),
+        (store, read_artefact): (
+            BundleStore,
+            fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
+        ),
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     ) -> Self {
         Self {
@@ -377,10 +380,6 @@ pub struct BesideABundle {
     pub file: String,
 }
 
-/// How a file admission wrote beside the verdicts on a bundle of an app is read in a store, by its name there: its
-/// bytes, if it is there.
-pub type ReadsBeside = fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>;
-
 #[derive(Clone, Copy)]
 pub struct ModulesStore {
     /// The `module` lines of the verdict that lets this node load this bundle of this app, each a module and the hash of
@@ -388,7 +387,7 @@ pub struct ModulesStore {
     pub read_modules: fn(at: &str, app: &ScopeHandle<AppScope>, bundle: &str) -> Option<Vec<String>>,
     /// The bytes of a file admission wrote beside the verdicts on this bundle of this app, by its name there
     /// (`<hash>.artefact`, a module's compiled bytes in hex), if it is there.
-    pub read_artefact: ReadsBeside,
+    pub read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
 }
 
 /// It prints without its functions, whose addresses differ on every run.
