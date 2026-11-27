@@ -32,6 +32,9 @@
 //! A counter or entry whose start, read or real move was told no end in `ASKS` asks is set aside for a fresh one, at
 //! most `TRIES`; if none came through, the run says "nothing tested" and fails.
 //!
+//! Then the run's liveness tail (`Sim::quiet`): the faults stop, so the invariants' look at the run's end can read each
+//! log a move changed, which a node the faults left down would never serve. Nothing is asked after it.
+//!
 //! check = "a_forecast_is_what_the_moves_then_do"
 //! covers = ["S-READ-10"]
 //! route = "dst"
@@ -138,7 +141,7 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
     }
     for at in 0..TRIES {
         match entry_try(run, &person, ledger, &format!("sim-e-{at}"))? {
-            Tried::Judged => return Ok(()),
+            Tried::Judged => return run.sim.quiet(&mut run.judge),
             Tried::Stopped(why) => why_not.push(format!("entry {at}: {why}")),
         }
     }
