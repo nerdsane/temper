@@ -91,7 +91,7 @@ struct Judged {
     before: u64,
     commit: CommitRecord,
     moved: Option<OpaqueId>,
-    nodes: BTreeSet<u64>,
+    shown_on: BTreeSet<u64>,
     order: usize,
 }
 
@@ -156,6 +156,10 @@ pub struct Watching {
     /// Each commit compared already, by its actor and a digest of its log up to it, kept whole so a log that starts at
     /// its checkpoint is folded from the commits before it that this run judged (S-LOG-10, t-v2-actor-db-cap).
     judged: BTreeMap<(String, u64), Judged>,
+    /// Each log row a node committed (`Event::Committed`), restored or showed, by actor and node and then position, kept
+    /// past the trim of a checkpoint that took it out: a commit can be taken out before any look reads it, and is
+    /// judged from here (S-LOG-10). Added for t-v2-actor-db-cap.
+    held: BTreeMap<(String, u64), BTreeMap<u64, Vec<u8>>>,
     /// The epoch each request last ran under, by actor and request.
     ran_in: BTreeMap<(String, Vec<u8>), u64>,
     /// What an answer named: each position of an actor's log, the key it holds and the epoch that showed it.
@@ -228,6 +232,7 @@ impl Watching {
             seen: Seen::default(),
             unread: BTreeSet::new(),
             judged: BTreeMap::new(),
+            held: BTreeMap::new(),
             ran_in: BTreeMap::new(),
             answered: BTreeMap::new(),
             first_receipt: BTreeMap::new(),
@@ -512,10 +517,24 @@ impl Watching {
         let (Some((_, _, first)), Some((_, _, last))) = (commits.first(), commits.last()) else {
             return Ok(());
         };
-        let start =
+        let at_checkpoint =
             log_starts_at(actor, first, last, checkpoints).map_err(|why| format!("{actor} on node {node}: {why}"))?;
+        self.hold(node, actor, rows, false);
+        // The commits before its checkpoint this node committed and no look read before they were taken out are judged
+        // here, from the rows it committed, on from where what this run judged before folds.
+        let start = self.judged_from(node, actor, at_checkpoint)?;
+        let held = self.held.get(&(actor.to_owned(), node));
+        let earlier: Vec<(Vec<u8>, Vec<u8>)> = (start..at_checkpoint)
+            .filter_map(|position| Some((log_key(position), held?.get(&position)?.clone())))
+            .collect();
+        let mut taken_out = Vec::with_capacity(earlier.len());
+        for (key, row) in &earlier {
+            let commit = CommitRecord::from_row(row)
+                .map_err(|why| format!("{actor} on node {node}: a row it committed does not read: {why:?}"))?;
+            taken_out.push((key, row, commit));
+        }
         let (mut fold, mut digest, mut keys) = self.replayed(node, actor, start)?;
-        for (at, (key, row, commit)) in commits.iter().enumerate() {
+        for (at, (key, row, commit)) in taken_out.iter().chain(&commits).enumerate() {
             let expected = u64::try_from(at).ok().and_then(|at| start.checked_add(at));
             if expected != Some(commit.position) || **key != log_key(commit.position) {
                 return Err(format!(
@@ -565,13 +584,61 @@ impl Watching {
                 before,
                 commit: commit.clone(),
                 moved,
-                nodes: BTreeSet::new(),
+                shown_on: BTreeSet::new(),
                 order,
             });
-            judged.nodes.insert(node);
+            judged.shown_on.insert(node);
             fold = after;
         }
         Ok(())
+    }
+
+    /// Keeps these rows of this actor's log on this node, each under its position, beside those kept before (`held`); a
+    /// restore's (`fresh`) are its database's whole log, so they replace what this node held. Added for
+    /// t-v2-actor-db-cap.
+    fn hold(&mut self, node: u64, actor: &str, rows: &[(Vec<u8>, Vec<u8>)], fresh: bool) {
+        let held = self.held.entry((actor.to_owned(), node)).or_default();
+        if fresh {
+            held.clear();
+        }
+        for (key, row) in rows {
+            let digits = key
+                .strip_prefix(LOG_PREFIX)
+                .and_then(|digits| std::str::from_utf8(digits).ok());
+            if let Some(position) = digits.and_then(|digits| digits.parse::<u64>().ok()) {
+                held.insert(position, row.clone());
+            }
+        }
+    }
+
+    /// Where this node's log, which starts at its checkpoint at `at_checkpoint`, is judged from: the first position of
+    /// the rows this node held without a gap up to it, at which what this run judged before folds on (`replayed`), the
+    /// highest such. A log whose commits before it neither are held here nor were judged is refused. Added for
+    /// t-v2-actor-db-cap (S-LOG-10).
+    fn judged_from(&self, node: u64, actor: &str, at_checkpoint: u64) -> Result<u64, String> {
+        let held = self.held.get(&(actor.to_owned(), node));
+        let mut lowest = at_checkpoint;
+        while let Some(before) = lowest.checked_sub(1) {
+            if !held.is_some_and(|held| held.contains_key(&before)) {
+                break;
+            }
+            lowest = before;
+        }
+        let this_actor = (actor.to_owned(), 0)..=(actor.to_owned(), u64::MAX);
+        let judged_at = |position: u64| {
+            self.judged
+                .range(this_actor.clone())
+                .any(|(_, judged)| judged.position == position)
+        };
+        let from = (lowest..=at_checkpoint)
+            .rev()
+            .find(|start| start.checked_sub(1).is_none_or(judged_at));
+        from.ok_or_else(|| {
+            format!(
+                "{actor} on node {node}: its log starts at its checkpoint at position {at_checkpoint}, past commits \
+                 this run never judged and this node was not heard committing"
+            )
+        })
     }
 
     /// The fold, digest and caller keys of this actor's log before `start`, from the commits this run judged there,
@@ -589,7 +656,7 @@ impl Watching {
             .judged
             .range(this_actor)
             .filter(|(_, judged)| judged.position == before);
-        let chosen = candidates.max_by_key(|(_, judged)| (judged.nodes.contains(&node), judged.order));
+        let chosen = candidates.max_by_key(|(_, judged)| (judged.shown_on.contains(&node), judged.order));
         let Some(((_, end), _)) = chosen else {
             return Err(format!(
                 "{actor} on node {node}: its log starts at its checkpoint at position {start}, past commits this run \
@@ -1105,8 +1172,12 @@ impl Scenario for Watching {
                 rows,
             } => {
                 self.unread.insert((*node, actor.clone()));
+                self.hold(*node, actor, rows, true);
                 self.restored(*node, actor, *epoch, rows)?;
             }
+            // Each commit's rows, as it commits, so one a later commit's checkpoint takes out before a look reads it is
+            // still judged (S-LOG-10, t-v2-actor-db-cap).
+            Event::Committed { node, actor, made, .. } => self.hold(*node, actor, made, false),
             Event::Answered { actor, body, reply, .. } => {
                 self.reply = Some(reply.clone());
                 self.answered(actor, body, reply)?;
