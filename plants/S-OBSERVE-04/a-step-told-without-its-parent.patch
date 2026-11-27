@@ -6,7 +6,7 @@ diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
 index 9beac4d9c0..e310bc996f 100644
 --- a/crates/temper-host/src/told.rs
 +++ b/crates/temper-host/src/told.rs
-@@ -92,7 +92,6 @@ impl StepSpan {
+@@ -92,7 +92,6 @@ impl ToldStep {
          let mut fields = vec![
              ("trace_id", Shown::Trace(self.trace)),
              ("span_id", Shown::SpanId(self.own)),

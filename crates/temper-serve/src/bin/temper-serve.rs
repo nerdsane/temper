@@ -568,14 +568,14 @@ impl Shell {
             return None;
         }
         let count = self.traces.fetch_add(1, Ordering::Relaxed);
-        let (trace, span) = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
+        let (trace, edge) = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
         request
             .headers
             .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT));
         request
             .headers
-            .push((TRACEPARENT.to_owned(), format!("00-{trace}-{span}-01")));
-        Some((trace, span))
+            .push((TRACEPARENT.to_owned(), format!("00-{trace}-{edge}-01")));
+        Some((trace, edge))
     }
 
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node
@@ -1235,7 +1235,7 @@ const TRACEPARENT: &str = "traceparent";
 /// Tells the span of a request whose trace started at this edge, the root of all it caused (S-OBSERVE-04): from when it
 /// came to when it was answered, with its method and its answer's status. Its path is not told: it can hold a record's
 /// id, which a move's span tells only as that move's.
-fn tell_a_request(io: &ServeIo, (trace, span): (TraceId, SpanId), (started, request, status): (u64, &ApiRequest, u16)) {
+fn tell_a_request(io: &ServeIo, (trace, edge): (TraceId, SpanId), (started, request, status): (u64, &ApiRequest, u16)) {
     let start = started.saturating_mul(1_000_000);
     let end = Node::<Hosted<PlatformMachine>>::now_ms()
         .saturating_mul(1_000_000)
@@ -1243,7 +1243,7 @@ fn tell_a_request(io: &ServeIo, (trace, span): (TraceId, SpanId), (started, requ
     let method = OpaqueId::new(request.method.clone());
     let fields = [
         ("trace_id", Shown::Trace(trace)),
-        ("span_id", Shown::SpanId(span)),
+        ("span_id", Shown::SpanId(edge)),
         ("start_unix_nano", Shown::Number(start)),
         ("end_unix_nano", Shown::Number(end)),
         ("http.method", Shown::Id(&method)),

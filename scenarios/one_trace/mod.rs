@@ -27,6 +27,8 @@
 //! The chain is asked once the seed's faults have stopped (`Sim::quiet`): a line is told after its commit is confirmed,
 //! and a node that crashes between the two never tells it (exactly once is not held, S-OBSERVE-03), which would read
 //! here as an orphan of what it parents. What the nodes say under the faults is moves_are_told_once_as_typed_views's.
+//!
+//! covers = ["S-OBSERVE-04"]
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client::To;
