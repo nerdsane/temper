@@ -49,7 +49,7 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
                 Shown::Name(name) => name.as_str().to_owned(),
                 Shown::Id(id) => id.as_str().to_owned(),
                 Shown::Number(number) => number.to_string(),
-                _ => continue,
+                Shown::SecretHandle(_) | Shown::Flag(_) | Shown::Trace(_) | Shown::SpanId(_) => continue,
             };
             match *label {
                 "title" => name = words,

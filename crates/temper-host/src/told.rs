@@ -125,12 +125,7 @@ pub fn tell_moves(
             None => (TraceId::drawn(&named), None),
         };
         let staged = times.started_ms > 0;
-        let begun_ms = if staged {
-            told.commit_ms.min(times.started_ms)
-        } else {
-            told.commit_ms
-        };
-        let start = begun_ms.saturating_mul(1_000_000);
+        let start = told.commit_ms.saturating_mul(1_000_000);
         let end = now_ms.saturating_mul(1_000_000).max(start);
         let own = SpanId::drawn(&named);
         let mut fields = vec![("trace_id", Shown::Trace(trace)), ("span_id", Shown::SpanId(own))];
@@ -164,15 +159,17 @@ pub fn tell_moves(
         if !staged {
             continue;
         }
+        // Each stage inside the move's own span, which starts at the move's now: the handler's run began there, whatever
+        // the engine read when it asked for the run.
         let edges = [
-            times.started_ms,
+            times.started_ms.max(told.commit_ms),
             times.returned_ms,
             times.asked_ms,
             times.committed_ms,
             times.confirmed_ms,
         ];
-        for (at, what) in COMMIT_STAGES.into_iter().enumerate() {
-            let (from_ms, to_ms) = (edges[at], edges[at + 1]);
+        for (pair, what) in edges.windows(2).zip(COMMIT_STAGES) {
+            let [from_ms, to_ms] = [pair.first().copied().unwrap_or(0), pair.last().copied().unwrap_or(0)];
             // A stage that never ran (a commit with no timer entry) or that has no end is not told.
             if from_ms == 0 || to_ms <= from_ms {
                 continue;
