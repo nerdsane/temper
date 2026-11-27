@@ -1,0 +1,16 @@
+check: 49-one-log-schema
+line: `Lines::open` is not
+why: S-LOG-04: Lines::open cuts serve's span file to nothing as it opens it, so spans the collector had not read yet are lost; the call count and the function it sits in are as before, so only the pin on its whole body catches it (rv-54c65da32e).
+
+diff --git a/crates/temper-io/src/lib.rs b/crates/temper-io/src/lib.rs
+index 7fad1b012b..5f33743963 100644
+--- a/crates/temper-io/src/lib.rs
++++ b/crates/temper-io/src/lib.rs
+@@ -116,6 +116,7 @@ pub struct Lines(std::sync::Arc<File>);
+ impl Lines {
+     pub fn open(path: &str) -> Result<Self, IoFailure> {
+         let file = fs::OpenOptions::new().create(true).append(true).open(path);
++        drop(file.as_ref().map(|file| file.set_len(0)));
+         Ok(Self(file.map_err(failed("opening a file to add lines to"))?.into()))
+     }
+ 
