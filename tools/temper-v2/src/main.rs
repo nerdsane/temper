@@ -285,6 +285,8 @@ fn clean_env(command: &mut Command) -> &mut Command {
             command.env(name, value);
         }
     }
+    // 4 jobs, not the machine's cores: a gate runs about 16 checks at once beside dst, and 16 jobs each starved dst's
+    // scenario run, the gate's limiting lane (measured gate 876 s at 16 jobs, 512 s at 4, verdicts identical; 27 Nov).
     if env::var_os("CARGO_BUILD_JOBS").is_none() {
         command.env("CARGO_BUILD_JOBS", "4");
     }
