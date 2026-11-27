@@ -68,6 +68,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: evolved_module::an_evolved_apps_module_answers_on_a_running_node,
     },
     Entry {
+        name: "a_new_record_goes_under_the_deploy_its_node_has_not_read",
+        run: evolved_module::a_new_record_goes_under_the_deploy_its_node_has_not_read,
+    },
+    Entry {
         name: "an_index_of_an_app_started_with_is_heard_with_no_pointer",
         run: started_with::an_index_of_an_app_started_with_is_heard_with_no_pointer,
     },
