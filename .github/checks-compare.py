@@ -8,9 +8,11 @@ usage: python3 -I .github/checks-compare.py share <i> <n>          names of shar
        python3 -I .github/checks-compare.py causes                 the same, one a line with why each is left
        python3 -I .github/checks-compare.py reds <dir> <i> <n>     names of share i of n of the checks red in the
                                                                    commit's checks-commit-<j>.txt in dir
-       python3 -I .github/checks-compare.py reds-after <dir>       names of `after`'s checks red in dir's checks-commit-1.txt
+       python3 -I .github/checks-compare.py after-take <state> <answers> <commit>
+                                                                   each answer in <answers> into the after-deploy
+                                                                   checks' history <state> (below), in place
+       python3 -I .github/checks-compare.py after-blocking <state>  the checks in <state> that block a ship
        python3 -I .github/checks-compare.py compare <dir> <n>      compare checks-<tree>-<i>.txt, tree base/commit, i 1..n
-       python3 -I .github/checks-compare.py compare-after <dir>    the same for the after-deploy run: given `after`, n 1
 
 A check is a file in checks/ (tools/temper-v2/src/main.rs `check_scripts`: not a folder, not one of CHECK_DATA). The
 job runs the fast ones: those background-only.txt (tools/temper-v2/src, decision 186's long ones) does not list and
@@ -146,12 +148,77 @@ def share(i, n):
     return shares[i - 1]
 
 
-def reds(directory, i, n, pool=None):
+def reds(directory, i, n):
     red = set()
     for j in range(1, n + 1):
         red |= {name for name, (ok, _) in (answers(os.path.join(directory, f"checks-commit-{j}.txt"))[0] or {}).items()
                 if not ok}
-    return [c for k, c in enumerate(c for c in (dealt() if pool is None else pool) if c in red) if k % n == i - 1]
+    return [c for k, c in enumerate(c for c in dealt() if c in red) if k % n == i - 1]
+
+
+# The after-deploy checks' history (Rita's P0, 27 Nov): one line per check, `<name> <status> <commit> <since>`, the
+# status from its last answer on main. A run the next gate stops still answers what it reached, since each answer
+# counts as it comes, so no run has to finish, and no base is run: a check's own last answer is its base.
+#   ok         passed at <commit>
+#   known-red  red at <commit>, and never passed since the history began: main's known red, as at a base, blocks nothing
+#   new-red    red at <commit>, having passed at <since>: it blocks every ship until a gate sees it pass
+#   unrun      could not run at <commit> (UNRUN), having passed at <since>: it blocks too (an unrun check never counts)
+# A check no answer reached keeps its line. A check gone from checks/ leaves the history.
+BLOCKS = ("new-red", "unrun")
+
+
+def history(path):
+    held = {}
+    try:
+        for line in open(path, encoding="utf-8"):
+            words = line.split()
+            if len(words) == 4:
+                held[words[0]] = words[1:]
+    except OSError:
+        pass
+    return held
+
+
+def after_take(path, answers_path, commit):
+    held, (said, _) = history(path), answers(answers_path)
+    # The after-deploy checks and those the history holds: a gate's answers name its fast checks too, which its own
+    # compare judges. tree-unchanged and the like are no check of their own.
+    pool = (set(after()) | set(held)) & set(checks())
+    for name, (ok, why) in sorted((said or {}).items()):
+        if name not in pool:
+            continue
+        status, _, since = held.get(name, ["", "", "-"])
+        if ok:
+            held[name] = ["ok", commit, "-"]
+        elif UNRUN.search(why):
+            if status == "ok":
+                held[name] = ["unrun", commit, held[name][1]]
+            elif status in BLOCKS:
+                held[name] = [status, commit, since]
+        elif status == "ok":
+            held[name] = ["new-red", commit, held[name][1]]
+        elif status in BLOCKS:
+            held[name] = ["new-red", commit, since]
+        else:
+            held[name] = ["known-red", commit, "-"]
+        if held.get(name, [""])[0] in BLOCKS:
+            print(f"after: {name} {held[name][0]} at {commit[:10]}, passed at {held[name][2][:10]}")
+    gone = sorted(set(held) - set(checks()))
+    for name in gone:
+        print(f"after: {name} is no check now, so it leaves the history ({' '.join(held.pop(name))})")
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        for name in sorted(held):
+            f.write(" ".join([name, *held[name]]) + "\n")
+    os.replace(path + ".new", path)
+    counts = {}
+    for status, *_ in held.values():
+        counts[status] = counts.get(status, 0) + 1
+    print("after: history " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
+
+
+def after_blocking(path):
+    have = set(checks())
+    return [name for name, (status, *_) in sorted(history(path).items()) if status in BLOCKS and name in have]
 
 
 def answers(path):
@@ -171,7 +238,7 @@ def answers(path):
     return held, code
 
 
-def compare(directory, n, given_of=None):
+def compare(directory, n):
     new_reds, still_red, unanswered, slow, passed = [], [], [], [], 0
     base = {}  # a check's share can differ between the trees, so the base's answers are taken from every share
     # Why the gate gave a check no run (deploy/gate.sh writes it: docker unreachable for the gate user), as {name: why}.
@@ -185,7 +252,7 @@ def compare(directory, n, given_of=None):
     for i in range(1, n + 1):
         base.update(answers(os.path.join(directory, f"checks-base-{i}.txt"))[0] or {})
     for i in range(1, n + 1):
-        given = share(i, n) if given_of is None else given_of()
+        given = share(i, n)
         head, code = answers(os.path.join(directory, f"checks-commit-{i}.txt"))
         if head is None:
             unanswered.append((f"share {i}", "the commit's run left no output"))
@@ -209,13 +276,12 @@ def compare(directory, n, given_of=None):
                 new_reds.append((name, why, was))
             else:
                 still_red.append(name)
-    if given_of is None:
-        for name, why in ELSEWHERE.items():
-            print(f"  not run here: {name}: {why}")
-        later = set(after())
-        for name, why in causes():
-            if name not in ELSEWHERE:
-                print(f"  {'after the deploy' if name in later else 'not run here'}: {name}: {why}")
+    for name, why in ELSEWHERE.items():
+        print(f"  not run here: {name}: {why}")
+    later = set(after())
+    for name, why in causes():
+        if name not in ELSEWHERE:
+            print(f"  {'after the deploy' if name in later else 'not run here'}: {name}: {why}")
     print(f"checks-compare: {passed} pass, {len(still_red)} red at the base too, {len(new_reds)} new reds, "
           f"{len(unanswered)} with no answer at the commit")
     for name in still_red:
@@ -225,8 +291,7 @@ def compare(directory, n, given_of=None):
     for name, why in unanswered:
         print(f"  NO ANSWER: {name}: {why}")
     for name, took in slow:
-        if given_of is None:
-            print(f"  SLOW: {name} took {took} s, {FAST_S} or more: its line in .github/check-seconds.txt moves it after the deploy")
+        print(f"  SLOW: {name} took {took} s, {FAST_S} or more: its line in .github/check-seconds.txt moves it after the deploy")
     return 1 if new_reds or unanswered else 0
 
 
@@ -243,11 +308,12 @@ if __name__ == "__main__":
     if sys.argv[1] == "after":
         print(",".join(after()))
         sys.exit(0)
-    if sys.argv[1] == "reds-after":
-        print(",".join(reds(sys.argv[2], 1, 1, after())))
+    if sys.argv[1] == "after-take":
+        after_take(sys.argv[2], sys.argv[3], sys.argv[4])
         sys.exit(0)
-    if sys.argv[1] == "compare-after":
-        sys.exit(compare(sys.argv[2], 1, after))
+    if sys.argv[1] == "after-blocking":
+        print(",".join(after_blocking(sys.argv[2])))
+        sys.exit(0)
     if sys.argv[1] == "causes":
         for name, why in causes():
             print(f"{name}\t{why}")
