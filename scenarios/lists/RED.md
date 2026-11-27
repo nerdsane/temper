@@ -207,3 +207,23 @@ by its pokes; a door that answered `contains(pokes, '0')` with anything but that
 it.
 
 scenario=a_search_of_every_field_reads_only_text_fields seed=0 commit=106bd77ad7aa4e21c863fa65427ee09e22e58cd5 assertion=transition 17494: the list contains(*, 'Word') and status eq 'Settled' answered 400: {"code":"unknown_property","names":"*"}
+
+## An actor's log bounded by its bytes too, index and record actor (S-READ-09, S-COMMIT-03, task t-v2-actor-db-cap, 27 November 2026)
+
+On the red commit an index makes its next checkpoint due by the entries written since its last one alone, so the
+jots' index takes one checkpoint at its take-up and then 24 commits of a 16 KiB copy each, 23 times its checkpoint's row
+in bytes; and a record's actor never takes out its log, so the wait keeps all 42 commits of its open, settle and 40
+jots, 40 times its largest row. As on the 27 November node (a production node), DST-FINDINGS 255. Run on warm-11, job
+v2-actor-db-cap-20261127T155531Z-90131.
+
+scenario=an_index_checkpoints_by_bytes_too seed=0 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 20507: after 24 jots of about 16384 bytes the 24 commits after the index's checkpoint at 0, all but the last, hold 400358 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (25 commits in its log, the last at 24)
+
+scenario=an_index_checkpoints_by_bytes_too seed=1 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 15087: after 24 jots of about 16384 bytes the 25 commits after the index's checkpoint at 0, all but the last, hold 400803 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (26 commits in its log, the last at 25)
+
+scenario=an_index_checkpoints_by_bytes_too seed=2 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 17500: after 24 jots of about 16384 bytes the 25 commits after the index's checkpoint at 0, all but the last, hold 400803 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (26 commits in its log, the last at 25)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=0 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 15073: after 40 jots of about 16384 bytes rj-0's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=1 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 10519: after 40 jots of about 16384 bytes rj-1's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=2 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 14165: after 40 jots of about 16384 bytes rj-2's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
