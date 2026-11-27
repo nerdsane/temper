@@ -2,13 +2,14 @@
 //! what a commit leaves, run as the node runs it. Each move goes through the kernel's [`move_of`], the policy's
 //! [`asked_first`], the read door's check of what its guard reads ([`guard_may_read`]), the one step ([`step`],
 //! [`step_on_message`]) and [`through_the_door`], called here and copied from nowhere; a refusal is told as a node's
-//! caller hears it ([`of_move`]). What a commit leaves runs as `crates/temper-kernel/src/commit/delivery.rs` runs it:
+//! caller hears it ([`heard`]). What a commit leaves runs as `crates/temper-kernel/src/commit/delivery.rs` runs it:
 //! intents before messages, a message's end back on its sender by the path it names, makes, timers by due time, and a
 //! module call by temper-wasm's [`AppModules::run`], its answer coming to the first move its spec names whose guard holds
-//! ([`guard_holds`]). Nothing leaves: a module's door call hears the request's stated reply for its destination, in
-//! order, or `refused`, and so does an outside call. A grant, a move to another app, a give-up and a minted make are
-//! named in what is left, never guessed. A move that reaches an actor the request did not carry is not run: that actor is
-//! named, and the route asks again with it.
+//! ([`guard_holds`]). Nothing leaves: a module's door call and an outside call hear what the run's [`DoorReplies`] say,
+//! for a node's simulation the request's stated reply for its destination, in order, or `refused`, and for the app
+//! runner (`temper-sim-app run`) its oracles. A grant, a move to another app, a give-up and a minted make are named in
+//! what is left, never guessed. A move that reaches an actor the request did not carry is not run: that actor is named,
+//! and the route asks again with it. What a run did is one log of [`Event`]s, which each program writes its answer from.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::poll_fn;
@@ -18,6 +19,7 @@ use std::task::{Context, Poll, Waker};
 
 use temper_api::json::parse;
 use temper_api::refusal::of_move;
+use temper_ir::hash::hex_of;
 use temper_ir::json::{Json, fields_to_json};
 use temper_ir::kinds::App;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
@@ -27,7 +29,7 @@ use temper_kernel::claims::{actor_at_the_door, root_of};
 use temper_kernel::commit::{MoveRequest, RefusedFor, asked_first, guard_holds, move_of};
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::module_call::{DoorReply, DoorRequest, ModuleEnded, RunStopped, answer_as_input};
-use temper_kernel::policy::{PolicyAnswer, PolicyDoor};
+use temper_kernel::policy::{Authority, PolicyAnswer, PolicyDoor};
 use temper_kernel::read::{GuardRead, ReadAt, UnderPolicy, guard_may_read_in_a_simulation, read_of_a_simulation};
 use temper_step::authorized::{NotAuthorized, through_the_door};
 use temper_step::interpret::Planned;
@@ -48,16 +50,66 @@ impl Held {
     }
 }
 
-/// What every run of one request shares: the app, its policy and modules, and the snapshot it starts from.
+/// What every run of one request shares: the app, its policy and modules, and the actors it starts from.
 pub struct Shared<'a> {
     pub app: &'a App,
     pub table: &'a TransitionTable,
     pub modules: Option<&'a AppModules>,
-    pub grants: &'a AdoptedGrants,
-    pub actors: &'a BTreeMap<String, Held>,
+    pub grants: Grants<'a>,
+    pub actors: Actors<'a>,
     /// The route's clock: a move's `at_ms` counts from here.
     pub now_ms: u64,
-    pub replies: &'a BTreeMap<Name, Vec<DoorReply>>,
+}
+
+/// The grants a run decides under: what the node adopted, as they stand at each move's time, or a fixed set.
+pub enum Grants<'a> {
+    Adopted(&'a AdoptedGrants),
+    Fixed(&'a Authority),
+}
+
+/// Where a run's actors start: each as the node read it, whole, at its position, or every one with no records yet.
+pub enum Actors<'a> {
+    Read(&'a BTreeMap<String, Held>),
+    Fresh,
+}
+
+/// What a door call hears, since nothing leaves a run: a calling module's, at its place in the module's run, and an
+/// outside call's.
+pub trait DoorReplies {
+    fn module_call(&mut self, place: u32, request: &DoorRequest) -> DoorReply;
+    fn outside_call(&mut self, destination: &Name) -> DoorReply;
+}
+
+/// The replies a request states, by destination, in order: a call past them, or to a destination with none, is refused.
+pub struct Stated(BTreeMap<Name, VecDeque<DoorReply>>);
+
+impl Stated {
+    #[must_use]
+    pub fn of(replies: &BTreeMap<Name, Vec<DoorReply>>) -> Self {
+        Self(
+            replies
+                .iter()
+                .map(|(to, said)| (to.clone(), said.iter().cloned().collect()))
+                .collect(),
+        )
+    }
+
+    fn next(&mut self, destination: &Name) -> DoorReply {
+        self.0
+            .get_mut(destination)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or(DoorReply::Refused)
+    }
+}
+
+impl DoorReplies for Stated {
+    fn module_call(&mut self, _place: u32, request: &DoorRequest) -> DoorReply {
+        self.next(&request.destination)
+    }
+
+    fn outside_call(&mut self, destination: &Name) -> DoorReply {
+        self.next(destination)
+    }
 }
 
 /// A move a commit left, to run as the node runs it.
@@ -86,12 +138,32 @@ struct Armed {
     request: MoveRequest,
 }
 
-/// One move a run made, and the record it moved, which decides whether its caller sees it.
-pub struct Outcome {
-    pub line: Json,
-    /// Which asked move this is, by its place in the request, or none for a follow-on.
-    pub asked: Option<usize>,
-    pub record: (Name, OpaqueId),
+/// What a run did, in its order.
+pub enum Event {
+    /// One move decided: its step, the clock it ran at, why it ran, its record and action, for an asked move the input
+    /// it was asked with and its place in the request, and how it ended.
+    Moved {
+        step: u64,
+        now_ms: u64,
+        cause: Cause,
+        record: (Name, OpaqueId),
+        action: Name,
+        asked: Option<(Json, usize)>,
+        ended: Result<(), RefusedFor>,
+    },
+    /// One module call a commit left, and how it ended: none for a run told not to go on.
+    ModuleCall {
+        module: Name,
+        record: (Name, OpaqueId),
+        ended: Option<ModuleEnded>,
+    },
+    /// One door call of a calling module's run, at its place in the run, by its destination and digest, and its reply.
+    Door {
+        place: u32,
+        destination: Name,
+        digest: String,
+        reply: DoorReply,
+    },
 }
 
 /// What was left at the end, and the record it names if it names one.
@@ -106,7 +178,7 @@ enum Stopped {
     Unreached,
 }
 
-pub struct World<'a> {
+pub struct World<'a, R> {
     shared: &'a Shared<'a>,
     door: Option<UnderPolicy>,
     /// Each actor the run reached, as it stands now.
@@ -114,11 +186,11 @@ pub struct World<'a> {
     timers: BTreeMap<(String, Name), Armed>,
     work: VecDeque<Work>,
     left: Vec<Left>,
-    replies: BTreeMap<Name, VecDeque<DoorReply>>,
+    pub replies: R,
     now_ms: u64,
     steps: u64,
     most_steps: u64,
-    pub outcomes: Vec<Outcome>,
+    pub events: Vec<Event>,
     /// Each record a move of the run wrote or was asked of, which the answer shows if its caller may read it.
     pub touched: BTreeSet<(Name, OpaqueId)>,
     /// Each actor the run read, with its root record as a route names it, which the answer names with the position it
@@ -148,11 +220,17 @@ pub fn said(text: &str) -> Json {
     Json::Text(text.to_owned())
 }
 
+/// A refusal as a node's caller hears it ([`of_move`]): its status and its body.
+pub fn heard(refused: &RefusedFor) -> (u64, Json) {
+    let answer = of_move(refused, None);
+    (u64::from(answer.status), parse(&answer.body).unwrap_or(Json::Null))
+}
+
 pub fn record_name(set: &Name, id: &OpaqueId) -> String {
     format!("{}('{}')", set.as_str(), id.as_str())
 }
 
-fn label(cause: Cause) -> &'static str {
+pub fn label(cause: Cause) -> &'static str {
     match cause {
         Cause::Request => "request",
         Cause::TimerFire => "timer",
@@ -207,13 +285,8 @@ fn others_of_type(held: &Held, table: &Name, (own_type, own): (&Name, &OpaqueId)
     ids.filter(|id| table != own_type || *id != own).cloned().collect()
 }
 
-impl<'a> World<'a> {
-    pub fn new(shared: &'a Shared<'a>, door: UnderPolicy, most_steps: u64) -> Self {
-        let replies = shared
-            .replies
-            .iter()
-            .map(|(destination, said)| (destination.clone(), said.iter().cloned().collect()))
-            .collect();
+impl<'a, R: DoorReplies> World<'a, R> {
+    pub fn new(shared: &'a Shared<'a>, door: UnderPolicy, most_steps: u64, replies: R) -> Self {
         Self {
             shared,
             door: Some(door),
@@ -225,7 +298,7 @@ impl<'a> World<'a> {
             now_ms: shared.now_ms,
             steps: 0,
             most_steps,
-            outcomes: Vec::new(),
+            events: Vec::new(),
             touched: BTreeSet::new(),
             read: BTreeMap::new(),
             unreached: BTreeSet::new(),
@@ -236,11 +309,18 @@ impl<'a> World<'a> {
     fn reached(&mut self, actor: &str, (set, id): (&Name, &OpaqueId)) -> Option<&Held> {
         let shared = self.shared;
         if !self.actors.contains_key(actor) {
-            let Some(held) = shared.actors.get(actor) else {
+            let held = match shared.actors {
+                Actors::Read(read) => read.get(actor).cloned(),
+                Actors::Fresh => Some(Held {
+                    records: ActorRecords::default(),
+                    position: None,
+                }),
+            };
+            let Some(held) = held else {
                 self.unreached.insert(actor.to_owned());
                 return None;
             };
-            self.actors.insert(actor.to_owned(), held.clone());
+            self.actors.insert(actor.to_owned(), held);
             let (root, root_id) = root_of(shared.app, set, id);
             self.read.insert(actor.to_owned(), record_name(root, &root_id));
         }
@@ -249,7 +329,10 @@ impl<'a> World<'a> {
 
     /// The door, deciding under the grants as they stand at this time, as a node decides a move at its commit's time.
     fn door_at(&mut self, now: &Time) -> Option<&UnderPolicy> {
-        let authority = self.shared.grants.authority_at(now);
+        let authority = match self.shared.grants {
+            Grants::Adopted(adopted) => adopted.authority_at(now),
+            Grants::Fixed(fixed) => fixed.clone(),
+        };
         let door = self.door.take()?.under(authority);
         self.door = Some(door);
         self.door.as_ref()
@@ -279,49 +362,32 @@ impl<'a> World<'a> {
             Err(Stopped::Refused(refused)) => Err(refused),
         };
         self.steps = self.steps.saturating_add(1);
-        let mut line = vec![
-            ("step", number(self.steps)),
-            ("at_ms", number(self.now_ms.saturating_sub(self.shared.now_ms))),
-            ("cause", said(label(work.cause))),
-            ("record", said(&record_name(&request.set, &request.record))),
-            ("action", said(request.action.as_str())),
-        ];
-        let place = asked.as_ref().map(|(_, place)| *place);
-        if let Some((input, place)) = asked {
-            line.push(("asked", Json::Bool(true)));
-            line.push(("move", number(u64::try_from(place).unwrap_or(u64::MAX))));
-            line.push(("input", input));
+        let step = self.steps;
+        if asked.is_some() {
             self.touched.insert((request.set.clone(), request.record.clone()));
         }
-        let mut found_there = false;
-        let applied = match decided {
+        let ended = match decided {
             Ok(moved) => {
-                line.push(("applied", Json::Bool(true)));
                 for (record, id) in moved.written() {
                     if let Value::Id { id, .. } = id {
                         self.touched.insert((record.clone(), id.clone()));
                     }
                 }
                 self.leave(work, &moved)?;
-                true
+                Ok(())
             }
-            Err(refused) => {
-                let answer = of_move(&refused, None);
-                let code = parse(&answer.body)
-                    .and_then(|body| member(&body, "code").cloned())
-                    .unwrap_or(Json::Null);
-                line.push((
-                    "refused",
-                    texts(vec![("status", number(u64::from(answer.status))), ("code", code)]),
-                ));
-                found_there = matches!(refused, RefusedFor::RecordExists);
-                false
-            }
+            Err(refused) => Err(refused),
         };
-        self.outcomes.push(Outcome {
-            line: texts(line),
-            asked: place,
+        let applied = ended.is_ok();
+        let found_there = matches!(ended, Err(RefusedFor::RecordExists));
+        self.events.push(Event::Moved {
+            step,
+            now_ms: self.now_ms,
+            cause: work.cause,
             record: (request.set.clone(), request.record.clone()),
+            action: request.action.clone(),
+            asked,
+            ended,
         });
         if let Some(reply) = &work.reply {
             // A make if missing that finds its record is told it is there and goes back by its applied path
@@ -521,7 +587,7 @@ impl<'a> World<'a> {
                 Planned::OutsideCall { destination, paths, .. } => {
                     // Nothing leaves (S-DOOR-12). A call with no stated reply, or one stated refused, is refused by the
                     // path that names it; any other stated reply is left named, as what this does not run.
-                    match self.next_reply(destination) {
+                    match self.replies.outside_call(destination) {
                         DoorReply::Refused => {
                             if let Some(action) = &paths.refused {
                                 let refused = request_of(&own, action, &request.record, Vec::new(), principal);
@@ -542,6 +608,11 @@ impl<'a> World<'a> {
                 }
                 Planned::ModuleCall { module, input, paths } => {
                     let ended = self.run_module(module, input);
+                    self.events.push(Event::ModuleCall {
+                        module: module.clone(),
+                        record: (own.clone(), request.record.clone()),
+                        ended: ended.clone(),
+                    });
                     let candidates: Vec<MoveRequest> = Self::candidates(paths, ended.as_ref())
                         .iter()
                         .map(|action| {
@@ -606,23 +677,15 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// The next stated reply for this destination, or `refused` past them or for one with none.
-    fn next_reply(&mut self, destination: &Name) -> DoorReply {
-        self.replies
-            .get_mut(destination)
-            .and_then(VecDeque::pop_front)
-            .unwrap_or(DoorReply::Refused)
-    }
-
     /// One call of an app's module on the input its asking move stored, run as a node runs it ([`AppModules::run`]). As a
     /// node's door asks its actor, the run asks this world: each door call goes over a channel with one of its own for the
-    /// reply, and the world answers it between polls of the run, from the stated replies. None is a run told not to go on.
+    /// reply, and the world answers it between polls of the run, from its replies. None is a run told not to go on.
     fn run_module(&mut self, module: &Name, input: &Value) -> Option<ModuleEnded> {
         let modules = self.shared.modules?;
-        let (asking, asks) = mpsc::channel::<(DoorRequest, mpsc::Sender<DoorReply>)>();
-        let door: ModuleDoor = Box::new(move |_place, request, _ran| {
+        let (asking, asks) = mpsc::channel::<(u32, DoorRequest, mpsc::Sender<DoorReply>)>();
+        let door: ModuleDoor = Box::new(move |place, request, _ran| {
             let (replying, reply) = mpsc::channel();
-            let sent = asking.send((request, replying));
+            let sent = asking.send((place, request, replying));
             Box::pin(poll_fn(move |_| match (&sent, reply.try_recv()) {
                 (Ok(()), Ok(answer)) => Poll::Ready(Ok(answer)),
                 (Ok(()), Err(mpsc::TryRecvError::Empty)) => Poll::Pending,
@@ -635,9 +698,15 @@ impl<'a> World<'a> {
             if let Poll::Ready(ran) = running.as_mut().poll(&mut turn) {
                 break ran;
             }
-            while let Ok((request, replying)) = asks.try_recv() {
-                let answered = replying.send(self.next_reply(&request.destination));
-                drop(answered);
+            while let Ok((place, request, replying)) = asks.try_recv() {
+                let reply = self.replies.module_call(place, &request);
+                self.events.push(Event::Door {
+                    place,
+                    destination: request.destination.clone(),
+                    digest: hex_of(&request.digest()),
+                    reply: reply.clone(),
+                });
+                drop(replying.send(reply));
             }
         };
         ran.ok().map(|(ended, _ran)| ended)
@@ -772,12 +841,18 @@ impl<'a> World<'a> {
         self.read
             .iter()
             .map(|(actor, root)| {
-                (
-                    root.clone(),
-                    self.shared.actors.get(actor).and_then(|held| held.position),
-                )
+                let position = match self.shared.actors {
+                    Actors::Read(read) => read.get(actor).and_then(|held| held.position),
+                    Actors::Fresh => None,
+                };
+                (root.clone(), position)
             })
             .collect()
+    }
+
+    /// The records of each actor the run reached, as it left them.
+    pub fn records(&self) -> impl Iterator<Item = &ActorRecords> {
+        self.actors.values().map(|held| &held.records)
     }
 
     /// The door, for the next run.

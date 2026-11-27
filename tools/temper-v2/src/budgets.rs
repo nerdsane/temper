@@ -50,7 +50,7 @@ const NODE_CRATES: [&str; 12] = [
     "temper-step",
     "temper-ir",
 ];
-const ADMISSION_CRATES: [&str; 7] = [
+const ADMISSION_CRATES: [&str; 8] = [
     "temper-check",
     "temper-quint",
     "temper-quint-parser",
@@ -58,6 +58,7 @@ const ADMISSION_CRATES: [&str; 7] = [
     "temper-bundle",
     "temper-source",
     "temper-sim-app",
+    "temper-simulate",
 ];
 const ADMISSION_FOLDERS: [&str; 1] = ["tools/module-compile"];
 const REPORTED_CRATES: [&str; 3] = ["temper-sim", "temper-scenarios", "temper-v2"];

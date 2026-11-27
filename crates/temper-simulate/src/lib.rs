@@ -9,7 +9,7 @@
 //! request did not carry answers which, and the route asks again with them.
 
 mod draws;
-mod world;
+pub mod world;
 
 use std::collections::BTreeMap;
 
@@ -37,7 +37,10 @@ use temper_step::one_move::TransitionTable;
 use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 
 use crate::draws::{Draws, GENERATOR};
-use crate::world::{Held, Shared, World, member, number, record_name, request_of, said, texts};
+use crate::world::{
+    Actors, Event, Grants, Held, Shared, Stated, World, heard, label, member, number, record_name, request_of, said,
+    texts,
+};
 
 /// The fields a caller's body may hold.
 const ASKED_FIELDS: [&str; 8] = [
@@ -204,8 +207,8 @@ struct Asked {
     runs: Runs,
 }
 
-/// A stated reply, as the request writes one.
-fn reply_of(json: &Json) -> Option<DoorReply> {
+/// A stated reply, as the request writes one, and as the app runner's journal holds an oracle's.
+pub fn reply_of(json: &Json) -> Option<DoorReply> {
     let status = |of: &Json| {
         member(of, "status")
             .and_then(whole)
@@ -442,10 +445,9 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
         app: &read.app,
         table: &table,
         modules: modules.as_ref(),
-        grants: &read.grants,
-        actors: &read.actors,
+        grants: Grants::Adopted(&read.grants),
+        actors: Actors::Read(&read.actors),
         now_ms: read.now_ms,
-        replies: &body.replies,
     };
     let mut door = Some(UnderPolicy::of(
         Box::new(CedarDoor::new(&read.app, POLICY_WORK.value())),
@@ -458,7 +460,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
         let Some(this_door) = door.take() else {
             return unavailable();
         };
-        let mut world = World::new(&shared, this_door, per_run);
+        let mut world = World::new(&shared, this_door, per_run, Stated::of(&body.replies));
         let ran = match one_run(&mut world, body, *seed) {
             Ok(ran) => ran,
             Err(said) => return said,
@@ -467,7 +469,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
         for (root, position) in world.positions() {
             as_of.insert(root, position.map_or(Json::Null, number));
         }
-        runs.push((*seed, ran, world_answer(&mut world, &read.principal)));
+        runs.push((*seed, ran, world_answer(&mut world, &read.principal, read.now_ms)));
         door = world.into_door();
     }
     if !needs.is_empty() {
@@ -513,7 +515,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
 
 /// One run's moves, drawn from its seed in the order the request names them and then made in the order of their times:
 /// the inputs it drew, or the 400 a drawn value is told.
-fn one_run(world: &mut World<'_>, body: &Body, seed: u64) -> Result<Vec<Json>, Said> {
+fn one_run(world: &mut World<'_, Stated>, body: &Body, seed: u64) -> Result<Vec<Json>, Said> {
     let mut draws = Draws::of(seed);
     let mut drawn = Vec::new();
     for (at, one) in body.moves.iter().enumerate() {
@@ -547,9 +549,9 @@ fn one_run(world: &mut World<'_>, body: &Body, seed: u64) -> Result<Vec<Json>, S
 }
 
 /// A run's outcomes, records and what was left, as the read door lets its caller see them at the run's end.
-fn world_answer(world: &mut World<'_>, caller: &Principal) -> (Vec<Json>, Vec<Json>, Vec<Json>) {
+fn world_answer(world: &mut World<'_, Stated>, caller: &Principal, start_ms: u64) -> (Vec<Json>, Vec<Json>, Vec<Json>) {
     let mut readable: BTreeMap<(Name, OpaqueId), Option<Json>> = BTreeMap::new();
-    let mut sees = |world: &mut World<'_>, record: &(Name, OpaqueId)| -> Option<Json> {
+    let mut sees = |world: &mut World<'_, Stated>, record: &(Name, OpaqueId)| -> Option<Json> {
         if let Some(seen) = readable.get(record) {
             return seen.clone();
         }
@@ -558,9 +560,9 @@ fn world_answer(world: &mut World<'_>, caller: &Principal) -> (Vec<Json>, Vec<Js
         seen
     };
     let lines: Vec<(Json, bool, (Name, OpaqueId))> = world
-        .outcomes
+        .events
         .iter()
-        .map(|one| (one.line.clone(), one.asked.is_some(), one.record.clone()))
+        .filter_map(|event| forecast_line(event, start_ms))
         .collect();
     let mut outcomes = Vec::new();
     for (line, asked, record) in lines {
@@ -590,6 +592,43 @@ fn world_answer(world: &mut World<'_>, caller: &Principal) -> (Vec<Json>, Vec<Js
         }
     }
     (outcomes, records, pending)
+}
+
+/// A move as a forecast tells it, with whether it was asked and the record it moved; none for any other event.
+fn forecast_line(event: &Event, start_ms: u64) -> Option<(Json, bool, (Name, OpaqueId))> {
+    let Event::Moved {
+        step,
+        now_ms,
+        cause,
+        record,
+        action,
+        asked,
+        ended,
+    } = event
+    else {
+        return None;
+    };
+    let mut line = vec![
+        ("step", number(*step)),
+        ("at_ms", number(now_ms.saturating_sub(start_ms))),
+        ("cause", said(label(*cause))),
+        ("record", said(&record_name(&record.0, &record.1))),
+        ("action", said(action.as_str())),
+    ];
+    if let Some((input, at)) = asked {
+        line.push(("asked", Json::Bool(true)));
+        line.push(("move", place(*at)));
+        line.push(("input", input.clone()));
+    }
+    match ended {
+        Ok(()) => line.push(("applied", Json::Bool(true))),
+        Err(refused) => {
+            let (status, body) = heard(refused);
+            let code = member(&body, "code").cloned().unwrap_or(Json::Null);
+            line.push(("refused", texts(vec![("status", number(status)), ("code", code)])));
+        }
+    }
+    Some((texts(line), asked.is_some(), record.clone()))
 }
 
 /// What the runs came to together, from the runs alone: how each asked move ended, and each record's distinct ends.

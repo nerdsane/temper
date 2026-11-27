@@ -22,4 +22,9 @@ caller as the route resolved it, the control actor's grants reply, whether the c
 route's clock and each actor's snapshot (`SnapshotAsk`'s answer, as hex). The answer is `{"needs": [...]}`, the actors a
 run reached that the request did not carry, or `{"status": ..., "body": ...}`, which the route answers as it is.
 
+`temper-sim-app run <request.json>` and `replay <request.json> <journal.jsonl>` run on the same world, every actor
+starting with no records under the request's grants: a module's door call to a destination the request names an oracle
+is made by the program itself and journaled, and `replay` answers it from the journal and calls nothing
+(`checks/44-app-sim-replay`). `checks/44-app-sim` holds `run` to a real node.
+
 The request files here (`*.request.json`) are moves `tools/first-run/app-sim.sh` makes on a real node.
