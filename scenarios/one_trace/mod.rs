@@ -93,7 +93,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let traceparent = format!("00-{trace}-{root}-01");
     let path = format!("one-trace-{seed}");
     let from = run.sim.node_said().len();
-    let heard_from = run.sim.outside_heard().len();
+    let heard_from = run.sim.world().outside_heard().len();
     let input = vec![("path".to_owned(), apps::text(&path))];
     asked(run, pager, (PAGE, &id, "ask"), (input, Some(&traceparent)))?;
     let page_ended = |run: &Run| {
@@ -104,6 +104,7 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     until(run, page_ended, "the page's move took the module's answer")?;
     let heard: Vec<String> = run
         .sim
+        .world()
         .outside_heard_since(heard_from)
         .into_iter()
         .filter(|one| one.target.contains(&path))
