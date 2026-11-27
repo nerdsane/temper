@@ -23,7 +23,8 @@
 //!    for run: the same seed on the same snapshot gives the same draw and the same trace.
 //! 6. A simulation of a move as another person must be refused `not_your_move`: the counter's policy does not let the
 //!    caller read the app's grants, and a caller simulates another person only when it may read them and every record
-//!    the run reads.
+//!    the run reads. So must one by an agent the person gave a program, of a move as that person: an agent runs as
+//!    itself alone, so its own person is another person to it.
 //!
 //! On the ledger, by the same person: an entry is opened for real, and a simulation of its amend must be answered a
 //! forecast whose outcome is what the real amend then hears, and which names no record and no field of the entry, which
@@ -65,15 +66,32 @@ const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
 /// Who a move is simulated as when its caller names a person other than itself.
 const AS_ANOTHER: &str = r#""as":{"person":"someone-else"}"#;
+/// Who a move is simulated as when an agent's caller names no person and no program: the agent's own person.
+const AS_ITS_PERSON: &str = r#""as":{}"#;
+/// The program the person gives the agent that asks for their simulation as them.
+const PROGRAM: &str = "sim-helper";
 /// The seeds of the many-seed simulation, in the order asked, and the ends of its drawn amount.
 const SEEDS: [u64; 3] = [5, 1, 9];
 const DRAWN: (u64, u64) = (1, 6);
 
-/// Who asks: the first tenant's first person, as its issuer signs them in.
+/// Who asks: the first tenant's first person, as its issuer signs them in, or their agent, given a program.
 #[derive(Clone)]
 struct Person {
     issuer: Issuer,
     subject: String,
+    program: Option<String>,
+}
+
+impl Person {
+    /// Their credential at this time, as their issuer signs it: given to their program, if they have one.
+    fn credential(&self, now_ms: u64) -> String {
+        let claims = Claims::of(AUDIENCE, &self.subject, now_ms);
+        let claims = match &self.program {
+            Some(program) => claims.by_program(program),
+            None => claims,
+        };
+        self.issuer.signed(&claims)
+    }
 }
 
 /// An installed app as its routes name it.
@@ -123,6 +141,7 @@ fn forecasts(run: &mut Run) -> Result<(), Failure> {
     let person = Person {
         issuer: made.issuer.clone(),
         subject: person_of(0, &made.tenant),
+        program: None,
     };
     let (counter, ledger) = (Installed { place: counter }, Installed { place: ledger });
     let mut why_not = vec![];
@@ -250,6 +269,28 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
             format!(
                 "a simulation of a move as another person, by a caller the policy does not let read the app's \
                  grants, was answered {} {}: S-READ-10",
+                refused.status,
+                text_of(&refused)
+            ),
+        ));
+    }
+    let agent = Person {
+        program: Some(PROGRAM.to_owned()),
+        ..person.clone()
+    };
+    let as_its_person = format!(
+        r#"{{"moves":[{{"record":"{record}","action":"bump","input":{{"amount":1}},"at_ms":0,{AS_ITS_PERSON}}}]}}"#
+    );
+    let Some(refused) = simulated(run, &agent, counter, &as_its_person)? else {
+        return Ok(Tried::Stopped(
+            "its simulation by an agent as its person was told no end".to_owned(),
+        ));
+    };
+    if front::said(&refused, "code").as_deref() != Some("not_your_move") {
+        return Err(failed(
+            run,
+            format!(
+                "a simulation by the person's agent of a move as that person, which is another person to the agent,                  was answered {} {}: S-READ-10",
                 refused.status,
                 text_of(&refused)
             ),
@@ -525,9 +566,9 @@ fn read(
         if at > 0 {
             pass_a_lease(run)?;
         }
-        let (issuer, subject, path) = (person.issuer.clone(), person.subject.clone(), path.clone());
+        let (who, path) = (person.clone(), path.clone());
         let signed = move |now_ms: u64| {
-            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+            let credential = who.credential(now_ms);
             front::get(&path, Some(&credential))
         };
         let Some(answer) = run.at_a_front(To::Any, None, Box::new(signed))? else {
@@ -557,10 +598,10 @@ fn to_an_end(
         if at > 0 {
             pass_a_lease(run)?;
         }
-        let (issuer, subject) = (person.issuer.clone(), person.subject.clone());
+        let who = person.clone();
         let (path, key, body) = (path.to_owned(), key.to_owned(), body.to_owned());
         let signed = move |now_ms: u64| {
-            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+            let credential = who.credential(now_ms);
             front::post(&path, &key, Some(&credential), &body)
         };
         let answer = run.at_a_front(To::Any, actor, Box::new(signed))?;
