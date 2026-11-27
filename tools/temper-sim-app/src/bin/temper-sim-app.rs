@@ -225,7 +225,11 @@ fn reply_json(reply: &DoorReply) -> Json {
                 texts(vec![
                     ("status", number(u64::from(*status))),
                     ("headers", Json::Array(headers)),
-                    ("body", said(&base64_of(body))),
+                    // Its body as the text it is when it is text, so the journal reads as the request writes it.
+                    match std::str::from_utf8(body) {
+                        Ok(text) => ("body", said(text)),
+                        Err(_) => ("body_base64", said(&base64_of(body))),
+                    },
                 ]),
             )])
         }

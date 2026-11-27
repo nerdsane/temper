@@ -211,8 +211,12 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
         Json::Text(word) if word == "key_without_middleware" => Some(DoorReply::KeyWithoutMiddleware),
         Json::Object(_) => {
             if let Some(answered) = member(json, "answered") {
-                let Some(Json::Text(body)) = member(answered, "body") else {
-                    return None;
+                // The body as the text it is, the form apps wrote before door-pieces and still write, or as bytes in
+                // base64: one of the two, never both.
+                let body = match (member(answered, "body"), member(answered, "body_base64")) {
+                    (Some(Json::Text(text)), None) => text.as_bytes().to_vec(),
+                    (None, Some(Json::Text(bytes))) => bytes_of_base64(bytes)?,
+                    _ => return None,
                 };
                 let headers = match member(answered, "headers") {
                     Some(Json::Array(pairs)) => pairs.as_slice(),
@@ -233,7 +237,7 @@ pub fn reply_of(json: &Json) -> Option<DoorReply> {
                 Some(DoorReply::Answered {
                     status: status(answered)?,
                     headers,
-                    body: bytes_of_base64(body)?,
+                    body,
                 })
             } else if let Some(too_large) = member(json, "too_large") {
                 Some(DoorReply::TooLarge {
@@ -325,7 +329,11 @@ fn body_of(asked: &Json, app: &App, caller: &Principal) -> Result<Body, Said> {
                     .iter()
                     .map(reply_of)
                     .collect::<Option<VecDeque<_>>>()
-                    .ok_or_else(|| bad(&format!("a reply of {destination} is no reply"), None))?;
+                    .ok_or_else(|| {
+                        let form =
+                            "an answered reply holds a status and its body as text in body or as base64 in body_base64";
+                        bad(&format!("a reply of {destination} is no reply: {form}"), None)
+                    })?;
                 replies.insert(name, said);
             }
         }
