@@ -930,9 +930,10 @@ pub struct OutsideWork<S> {
     passing_over: Option<S>,
 }
 
-/// How a node's outside work finds an app it was not started with (DST findings 184): what this life has found in its
-/// store, where that store is, a seam of this node to load each app's own from, and the bundle of each app it has tried,
-/// by its key prefix, so it tries each bundle of an app once a life.
+/// How a node's outside work finds an app it was not started with (DST findings 184), or a bundle of an app it has work
+/// for that the app's actors have come to serve since: what this life has found in its store, where that store is, a
+/// seam of this node to load each app's own from, and the bundle of each app it has tried, by its key prefix, so it
+/// tries each bundle of an app once in a row.
 struct Finding<S> {
     found_in: FoundIn,
     seam: S,
@@ -940,9 +941,9 @@ struct Finding<S> {
 }
 
 impl<S: NodeSeam + Clone + 'static> Finding<S> {
-    /// The work of the app this actor is of, if this life found that app in its store under a bundle it has not tried
-    /// yet, and that bundle has outside work this node can load.
-    fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
+    /// The key prefix of the app this actor is of and a seam over the doors and modules of the bundle its actors last
+    /// served here, if that is not the bundle last tried for it and this node can load that bundle's outside work.
+    fn seam_of(&mut self, actor: &str) -> Option<(String, S)> {
         let app = self.seam.app_of(actor)?;
         let (bundle, loaded) = self.seam.found_bundle(&app)?;
         let prefix = app.app_key_prefix();
@@ -952,7 +953,7 @@ impl<S: NodeSeam + Clone + 'static> Finding<S> {
         self.tried.insert(prefix, bundle.clone());
         let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle, &loaded)?;
         let seam = self.seam.load_app(&found)?;
-        Some(AppsWork::of(found.prefix, seam))
+        Some((found.prefix, seam))
     }
 }
 
@@ -1028,12 +1029,19 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
     /// found as it ran gets its work here first, if it has any. The commit says this node holds the actor under that
     /// epoch, as its take-up does ([`Self::took_up`]).
+    ///
+    /// An app's outside work follows the bundle its actors serve: once they serve one whose doors and modules this
+    /// node has not loaded, through an evolve after this node began or after it found the app, its work goes on over a
+    /// seam of that bundle. Each step already under way keeps the seam it began with, so a call in flight under the
+    /// old bundle ends there, and every look and step after is the new bundle's. Before this, a later bundle's doors and
+    /// modules never loaded within a node's life, so its module calls ended `CouldNotCall` with nothing run.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
         self.took_up(actor, epoch);
-        if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
-            && let Some(work) = self.finding.as_mut().and_then(|finding| finding.work_of(actor))
-        {
-            self.apps.push(work);
+        if let Some((prefix, seam)) = self.finding.as_mut().and_then(|finding| finding.seam_of(actor)) {
+            match self.apps.iter_mut().find(|app| app.prefix == prefix) {
+                Some(app) => app.work.seam = seam,
+                None => self.apps.push(AppsWork::of(prefix, seam)),
+            }
         }
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
         // Which of its app's actors this is, the kernel says from the scope the runtime holds it under.
