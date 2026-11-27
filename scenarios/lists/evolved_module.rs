@@ -337,29 +337,38 @@ fn behind(run: &mut Run) -> Result<(), Failure> {
     let (page, ask, asking) = page_of(&place, &id, "behind");
     let via = (To::Prefer(node), Some(page.as_str()));
     // Its first try is built under the second, which its node has not read: it is told to ask again, with its first
-    // move run nowhere, and its node is told to read the pointer.
-    let from = run.judge.heard.len();
+    // move run nowhere, and its node is told to read the pointer. The client asks again by its own rule, so the request
+    // may end within this ask, its move landed on a later try under the second.
+    let from = run.judge.tried.len();
     let first = once(run, via, &person, ("POST", &ask, "behind-ask"), &asking, 0)?;
-    let ran = run.judge.heard.as_slice()[from..]
+    let tries: Vec<ApiAnswer> = run.judge.tried[from..]
         .iter()
-        .any(|heard| heard.actor == page && ran_its_move(heard.ended.as_ref()));
-    if ran
-        || first
-            .as_ref()
-            .is_some_and(|answer| !front::unavailable(answer) && !front::under_way(answer))
-    {
+        .filter_map(|tried| tried.answer.clone())
+        .collect();
+    let under_second = |answer: &ApiAnswer| {
+        front::done(answer) && front::said(answer, "bundle").as_deref() == Some(second.hash.as_str())
+    };
+    let ended_otherwise =
+        |answer: &ApiAnswer| !front::unavailable(answer) && !front::under_way(answer) && !under_second(answer);
+    if !tries.first().is_some_and(front::unavailable) || tries.iter().any(ended_otherwise) {
         return Err(failed(
             run,
             format!(
                 "a new page's first try through node {node}, which had adopted the first version (position {first_at}) \
                  and not the second (position {second_at}) its request was built under, was not told to ask again with \
-                 its first move run nowhere: {}{}",
-                told(first.as_ref()),
-                if ran { ", and its first move ran" } else { "" }
+                 its first move run nowhere, then asked under the second: {}",
+                tries
+                    .iter()
+                    .map(|answer| told(Some(answer)))
+                    .collect::<Vec<_>>()
+                    .join("; ")
             ),
         ));
     }
-    let asked = to_an_end(run, via, &person, ("POST", &ask, "behind-ask"), &asking)?;
+    let asked = match first.filter(|answer| under_second(answer)) {
+        Some(landed) => Some(landed),
+        None => to_an_end(run, via, &person, ("POST", &ask, "behind-ask"), &asking)?,
+    };
     if adopted_on(run, node, &place) != Some(second_at) {
         return Err(failed(
             run,

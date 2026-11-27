@@ -811,11 +811,7 @@ impl GrantedMove {
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         let grants = reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)))?;
         reader.finished()?;
-        Ok(Self {
-            request,
-            grants,
-            under,
-        })
+        Ok(Self { request, grants, under })
     }
 
     /// What comes before its move, with the reader at its move.
