@@ -3393,15 +3393,17 @@ impl Api {
         actors: &str,
         now_ms: u64,
     ) -> Turn {
-        let (bundle, _) = match deployed_pointer(reply) {
+        let pointer = match deployed_pointer(reply) {
             Ok(pointer) => pointer,
             Err(turn) => return turn,
         };
-        self.move_under(actors, bundle, moving, now_ms)
+        self.move_under(actors, pointer, moving, now_ms)
     }
 
-    /// A move under the app's deployed bundle, by the actors' names its tenant's log gave.
-    fn move_under(&self, actors: &str, bundle: String, moving: Box<Moving>, now_ms: u64) -> Turn {
+    /// A move under the app's deployed bundle, at the position of its control log the pointer was read at, by the actors'
+    /// names its tenant's log gave. The move carries that position, so a holder that serves an older deploy runs none of
+    /// it (`Conditional::under`, DST findings 296).
+    fn move_under(&self, actors: &str, (bundle, under): (String, u64), moving: Box<Moving>, now_ms: u64) -> Turn {
         let held = self.held_of(actors, &bundle);
         let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
@@ -3471,6 +3473,7 @@ impl Api {
             request: asked,
             if_match: conditions.if_match,
             pinned: conditions.pinned,
+            under,
         };
         let writing = Writing {
             bare: bare.as_str().to_owned(),

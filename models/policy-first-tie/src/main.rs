@@ -300,7 +300,7 @@ fn sent(r: &Request) -> MoveRequest {
 /// A write's body: a pinned one is conditional.
 fn write_body(r: &Request) -> Result<Vec<u8>, MachineError> {
     match r.if_match {
-        Some(pin) => Conditional { request: sent(r), if_match: Some(u64::from(pin)), pinned: None }.to_bytes(),
+        Some(pin) => Conditional { request: sent(r), if_match: Some(u64::from(pin)), pinned: None, under: 0 }.to_bytes(),
         None => sent(r).to_bytes(),
     }
 }

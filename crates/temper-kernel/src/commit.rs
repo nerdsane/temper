@@ -313,6 +313,9 @@ pub struct Conditional {
     pub if_match: Option<u64>,
     /// The hash of the bundle the request was built for.
     pub pinned: Option<String>,
+    /// The position of its app's control log its front read the pointer at, which it was built under: a holder that
+    /// serves an older deploy runs no move of it (DST findings 296). Zero names no deploy, so no holder is behind it.
+    pub under: u64,
 }
 
 impl Conditional {
@@ -326,11 +329,30 @@ impl Conditional {
             None => out.push(0),
         }
         put_option(self.pinned.as_deref(), &mut out, put_text)?;
+        write_u64(self.under, &mut out);
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
+    /// Its form has one version, and nothing reads another: it is asked, never journaled, stored or put in a delivery
+    /// (a front's write task, `crate::claims::ClaimedMove`, which dies with its node, builds it, and its actor reads it).
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it, since every V2 deployment
+    /// runs one node per sandbox and restarts as a whole, so no node on an older kernel hears it. A rollout that
+    /// restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let (mut reader, if_match, pinned, under) = Self::head_of(bytes)?;
+        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        reader.finished()?;
+        Ok(Self {
+            request,
+            if_match,
+            pinned,
+            under,
+        })
+    }
+
+    /// What comes before its move: what it depends on and the position it was built under, with the reader at its move.
+    fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, Option<u64>, Option<String>, u64), MachineError> {
         let mut reader = Reader::over(bytes);
         let b'c' = reader.byte()? else {
             return Err(InputError::Malformed {
@@ -340,14 +362,18 @@ impl Conditional {
         };
         let if_match = reader.optional(Reader::number)?;
         let pinned = reader.optional(Reader::text)?;
-        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
-        reader.finished()?;
-        Ok(Self {
-            request,
-            if_match,
-            pinned,
-        })
+        let under = reader.number()?;
+        Ok((reader, if_match, pinned, under))
     }
+}
+
+/// The position of its app's control log a caller's write was built under (`Conditional::under`), asked of its record's
+/// set or not, read with no more of it than that: zero, which names no deploy, for every other request.
+#[must_use]
+pub fn built_under(request: &[u8]) -> u64 {
+    let of_a_set = AskedOfASet::from_bytes(request).ok();
+    let asked = of_a_set.as_ref().map_or(request, |of_a_set| of_a_set.asked.as_slice());
+    Conditional::head_of(asked).map_or(0, |(_, _, _, under)| under)
 }
 
 /*@ data { @*/

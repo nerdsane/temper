@@ -1419,6 +1419,8 @@ pub struct ClaimedMove {
     request: MoveRequest,
     /// What it asks its actor under, if it said (S-READ-03): the position it saw and the bundle it was built for.
     conditions: Option<(Option<u64>, Option<String>)>,
+    /// The position of its app's control log a route's move was built under (`Conditional::under`): zero for none.
+    under: u64,
     /// The set its route's path names, which its actor holds to the record its action moves.
     set: Option<Name>,
     /// This attempt's number, which a claim request carries.
@@ -1433,7 +1435,7 @@ impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::under(actor, request, None, None, attempt)
+        Self::under(actor, request, (None, 0), None, attempt)
     }
 
     /// The same, of a move a route heard, under the set its path names, and with what its caller made it depend on, if
@@ -1446,13 +1448,13 @@ impl ClaimedMove {
     ) -> Result<(Self, TaskStep), MachineError> {
         let said = asked.if_match.is_some() || asked.pinned.is_some();
         let conditions = said.then_some((asked.if_match, asked.pinned));
-        Self::under(actor, asked.request, conditions, Some(set), attempt)
+        Self::under(actor, asked.request, (conditions, asked.under), Some(set), attempt)
     }
 
     fn under(
         actor: &str,
         request: MoveRequest,
-        conditions: Option<(Option<u64>, Option<String>)>,
+        (conditions, under): (Option<(Option<u64>, Option<String>)>, u64),
         set: Option<Name>,
         attempt: u64,
     ) -> Result<(Self, TaskStep), MachineError> {
@@ -1460,6 +1462,7 @@ impl ClaimedMove {
             actor: String::from(actor),
             request,
             conditions,
+            under,
             set,
             attempt,
             begun: 0,
@@ -1472,14 +1475,18 @@ impl ClaimedMove {
 
     fn ask_actor(&mut self, asked: Asked, after_ms: u64) -> Result<TaskStep, MachineError> {
         self.asked = asked;
-        let body = match &self.conditions {
-            Some((if_match, pinned)) => Conditional {
-                request: self.request.clone(),
-                if_match: *if_match,
-                pinned: pinned.clone(),
+        let body = match (&self.conditions, self.under) {
+            (None, 0) => self.request.to_bytes()?,
+            (conditions, under) => {
+                let (if_match, pinned) = conditions.clone().unwrap_or_default();
+                Conditional {
+                    request: self.request.clone(),
+                    if_match,
+                    pinned,
+                    under,
+                }
+                .to_bytes()?
             }
-            .to_bytes()?,
-            None => self.request.to_bytes()?,
         };
         let body = match &self.set {
             Some(set) => AskedOfASet {
