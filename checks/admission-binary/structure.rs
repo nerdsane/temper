@@ -702,7 +702,7 @@ fn what_io_reaches(root: &Path, built: &Path) -> Result<Vec<String>> {
                 broken.push(format!("temper_io::{function} names {name}, a crate this can't read"));
             }
             if sink {
-                let allowed = TELEMETRY_MODULES.contains(&name) || TELEMETRY_MACHINE.iter().any(|part| is_within(name, part));
+                let allowed = TELEMETRY_MODULES.contains(&name.as_str()) || TELEMETRY_MACHINE.iter().any(|part| is_within(name, part));
                 if is_machine(name) && !allowed {
                     broken.push(format!("temper_io::{function}, the telemetry sink, names {name}"));
                 }

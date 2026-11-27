@@ -36,7 +36,7 @@ use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHan
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
-use crate::told::{DOOR_CALLED, MODULE_RAN, Step};
+use crate::told::{DOOR_CALLED, MODULE_RAN, StepSpan};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1083,7 +1083,7 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             deadline,
             trace,
         } => {
-            let step = Step::of(&trace, (actor, &key, "query", u64::from(attempt)));
+            let step = StepSpan::of(&trace, (actor, &key, "query", u64::from(attempt)));
             let started = seam.now_ms();
             let call = in_trace(DoorCall::of_status(&destination, (&path, &key)), step.as_ref());
             let done = status_heard(seam.send(call), seam.after(deadline)).await;
@@ -1108,7 +1108,7 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             input,
             trace,
         } => {
-            let step = Step::of(&trace, (actor, &key, "module", 0));
+            let step = StepSpan::of(&trace, (actor, &key, "module", 0));
             run_module(seam.clone(), actor, (key, module, input), (epoch, step)).await
         }
     }
@@ -1121,7 +1121,7 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: &str,
     (key, module, input): (String, Name, Value),
-    (epoch, step): (u64, Option<Step>),
+    (epoch, step): (u64, Option<StepSpan>),
 ) -> Result<Vec<u8>, AskFailed> {
     let started = seam.now_ms();
     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
@@ -1149,7 +1149,7 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
 fn runs_door<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: String,
-    (key, run): (String, Option<Step>),
+    (key, run): (String, Option<StepSpan>),
     epoch: u64,
 ) -> RunsDoor {
     Box::new(move |place, request, instructions| {
@@ -1162,7 +1162,7 @@ fn runs_door<S: NodeSeam + Clone + 'static>(
 }
 
 /// This call, carrying the traceparent of its step if it is in a request's trace.
-fn in_trace(call: DoorCall, step: Option<&Step>) -> DoorCall {
+fn in_trace(call: DoorCall, step: Option<&StepSpan>) -> DoorCall {
     match step {
         Some(step) => call.in_trace(step.traceparent()),
         None => call,
@@ -1178,7 +1178,7 @@ async fn door_call(
     seam: &dyn NodeSeam,
     (actor, key, epoch): (&str, &str, u64),
     (place, request, instructions): (u32, DoorRequest, Count),
-    step: Option<Step>,
+    step: Option<StepSpan>,
 ) -> Result<DoorReply, RunStopped> {
     let asked = EffectAsk::DoorCall {
         key: key.to_owned(),
@@ -1304,7 +1304,7 @@ async fn attempt_once(
     else {
         return Ok(Vec::new());
     };
-    let step = Step::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
+    let step = StepSpan::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
     let started = seam.now_ms();
     let heard = match DoorCall::of_attempt((&destination, &request), &key) {
         Some(call) => match keyed(seam, actor, in_trace(call, step.as_ref())).await {
