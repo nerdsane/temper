@@ -28,6 +28,20 @@ common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 2
 base="${CARGO_TARGET_DIR:-$PWD/target}"
 head=$(git rev-parse HEAD) || exit 2
 mkdir -p "$common/temper-v2" && exec 5>>"$common/temper-v2/runtime-canary.lock" && flock 5 || exit 2
+# When they run (Rita, 26 Nov 11:20 PM ET: a canary loop runs when what it reads changes, and nightly; t-v2-gate-speed).
+# A runtime canary reads its patch, each file a patch here patches, what runs it (checks/dst-guards/ and its runner,
+# checks/60-no-phase-without-faults) and the build settings. The last run here that caught every canary keeps its
+# commit and time in runtime-canary.passed. A run within 24 hours of it, at a commit whose diff from that one touches
+# none of those, says so and builds nothing: the answer is that run's. Any other run, so at least one a day, runs them
+# all. Removing the file runs them at once.
+passed="$common/temper-v2/runtime-canary.passed" now=$(date +%s)
+reads=(guard-canaries/runtime checks/dst-guards checks/60-no-phase-without-faults Cargo.toml rust-toolchain.toml .cargo)
+reads+=($(sed -n 's#^+++ b/##p' guard-canaries/runtime/*.patch 2>/dev/null | sort -u))
+if read -r was when <"$passed" 2>/dev/null && [ "$((now - when))" -lt 86400 ] && git cat-file -e "$was^{commit}" 2>/dev/null &&
+  changed=$(git diff --name-only "$was" "$head" -- "${reads[@]}") && [ -z "$changed" ]; then
+  echo "runtime canaries: held: all caught at ${was:0:12} $(((now - when) / 60)) min ago, and nothing they read has changed since"
+  exit 0
+fi
 seed0() { # seed0 <tree> <target>: storm seed 0's exit, its failure line in `said` and its stderr in `err`
   (cd "$1" && CARGO_TARGET_DIR="$2" cargo build -q --locked --bin temper-scenarios 5>&-) || return 2
   local d rc; d=$(mktemp -d)
@@ -72,4 +86,5 @@ for patch in guard-canaries/runtime/*.patch; do
     missed=1
   fi
 done
+if [ "$missed" = 0 ]; then echo "$head $now" >"$passed.new" && mv "$passed.new" "$passed"; else rm -f "$passed"; fi
 exit $missed
