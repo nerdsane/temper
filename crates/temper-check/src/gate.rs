@@ -572,7 +572,10 @@ fn over_the_parent(app: &App, parent: &Parent<'_>, judged: Judged) -> Judged {
     let concerns = concerns(parent.app, app);
     if concerns.len() > 1 {
         let groups: Vec<String> = concerns.iter().map(|group| format!("[{}]", group.join(", "))).collect();
-        changed.push(format!("it adds groups linked by no reference among them: {}", groups.join(" ")));
+        changed.push(format!(
+            "it adds groups linked by no reference among them: {}",
+            groups.join(" ")
+        ));
     }
     let why = if changed.is_empty() {
         KEPT_AND_REACHED.to_string()
