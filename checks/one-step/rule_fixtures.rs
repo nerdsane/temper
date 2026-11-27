@@ -28,7 +28,7 @@
 mod under_the_door;
 mod delivered;
 
-use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on};
+use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on, log_span};
 use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -799,7 +799,11 @@ impl Txn for Rows {
 
 impl FixtureLog for Rows {
     fn next_position(&self) -> u64 {
-        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+        log_span(&self.rows).1
+    }
+
+    fn first_position(&self) -> u64 {
+        log_span(&self.rows).0
     }
 
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
