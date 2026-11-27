@@ -4,14 +4,14 @@ by: v2-evolve-free
 why: S-EVOLVE-03: a holder serves only under the deploy the control actor names or a later one. This patch has a holder run a caller's write built under a later deploy than it serves, as before DST findings 296, so a page asked through a node that took the app up under held-first and read the pointer no more since runs its first move under held-first, which declares no ask, and is refused for good (404 undeclared_action), as on seed 35.
 
 diff --git a/crates/temper-kernel/src/served.rs b/crates/temper-kernel/src/served.rs
-index 822731ec9d..c87214edf1 100644
+index 3c1ac4a9b6..950e93bd30 100644
 --- a/crates/temper-kernel/src/served.rs
 +++ b/crates/temper-kernel/src/served.rs
-@@ -616,7 +616,7 @@ impl ActorMachine for ServedMachine {
+@@ -621,7 +621,7 @@ impl ActorMachine for ServedMachine {
          // A write built under a later deploy than this serves is stopped before its key, and its node told to read the
          // pointer, as a start waits for it (`can_serve`): the caller's ask again finds it read. Nothing waits here, so a
-         // node that can't reach the control actor holds no run for it.
--        if let Some(under) = self.behind(request) {
+         // node that can't reach the control actor holds no run for it. A control actor's own requests carry no deploy.
+-        if let Some(under) = self.behind(request).filter(|_| !is_control_actor(txn.running())) {
 +        if let Some(under) = self.behind(request).filter(|_| false) {
              txn.tell_node(NodeRow::Wants, &under.to_be_bytes());
              let why = MachineError(String::from(BEHIND_ITS_REQUEST));
