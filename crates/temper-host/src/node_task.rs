@@ -1105,7 +1105,14 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
                 // Nothing was sent, which says nothing was done.
                 None => (None, DoorSeen::not_sent("keys_unread")),
             };
-            tell_door(seam, step.as_ref(), (&destination, method, started), seen);
+            // A status query's non-2xx says only that the effect is not done yet, which every poll may say.
+            let logged = seen.status.is_none();
+            tell_door(
+                seam,
+                step.as_ref(),
+                (&destination, Some(method), started),
+                (seen, logged),
+            );
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1238,14 +1245,15 @@ fn in_trace(call: DoorCall, step: Option<&StepSpan>) -> DoorCall {
 /// How a door call ended, as its span shows it, a child of its step's: `door <destination> <method> <status>`, or the
 /// kind of its failure in place of a status it never got, with its method, status, body size and error kind as
 /// attributes, and an ending with no 2xx marked an error (S-OBSERVE-04). One that ended so is also a line of the node's
-/// log, in a trace or not. Its host is its destination's, which the bundle declares under that name.
+/// log, in a trace or not, if `logged`. Its host is its destination's, which the bundle declares under that name, and a
+/// call that could not be built has no method.
 fn tell_door(
     seam: &dyn NodeSeam,
     step: Option<&StepSpan>,
-    (destination, method, started): (&Name, DoorMethod, u64),
-    seen: DoorSeen,
+    (destination, method, started): (&Name, Option<DoorMethod>, u64),
+    (seen, logged): (DoorSeen, bool),
 ) {
-    let method = Name::parse(method.word()).ok();
+    let method = method.and_then(|method| Name::parse(method.word()).ok());
     let error = seen.error.and_then(|kind| Name::parse(kind).ok());
     let status = seen.status.map(u64::from);
     let mut fields = vec![("name", Shown::Name(destination))];
@@ -1270,10 +1278,12 @@ fn tell_door(
     fields.push(("success", Shown::Flag(seen.error.is_none())));
     if seen.error.is_some() {
         fields.push(("error", Shown::Flag(true)));
-        seam.tell(&View {
-            what: DOOR_FAILED,
-            fields: &fields,
-        });
+        if logged {
+            seam.tell(&View {
+                what: DOOR_FAILED,
+                fields: &fields,
+            });
+        }
     }
     if let Some(step) = step {
         step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
@@ -1323,7 +1333,12 @@ async fn door_call(
         None => (DoorHeard::Refused, None),
     };
     let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
-    tell_door(seam, step.as_ref(), (&request.destination, method, started), seen);
+    tell_door(
+        seam,
+        step.as_ref(),
+        (&request.destination, Some(method), started),
+        (seen, true),
+    );
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,
@@ -1437,11 +1452,13 @@ async fn attempt_once(
             };
             (heard, Some((method, seen)))
         }
+        // A request stored in a form no door can send: nothing was sent.
         None => (AttemptHeard::Failed, None),
     };
-    if let Some((method, seen)) = seen {
-        tell_door(seam, step.as_ref(), (&destination, method, started), seen);
-    }
+    let (method, seen) = seen.map_or((None, DoorSeen::not_sent("node_refused")), |(method, seen)| {
+        (Some(method), seen)
+    });
+    tell_door(seam, step.as_ref(), (&destination, method, started), (seen, true));
     let ended = EffectAsk::End {
         key,
         attempt,
