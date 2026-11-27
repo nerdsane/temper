@@ -19,7 +19,7 @@ use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{Count, DepthLeft, Limit, POLICY_WORK, RECURSION, Reason};
+use temper_ir::limits::{DepthLeft, POLICY_WORK, RECURSION};
 use temper_ir::values::{Name, OpaqueId};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::serving_verdict;
@@ -37,15 +37,11 @@ use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 use crate::draws::{Draws, GENERATOR};
 use crate::world::{Held, Shared, World, member, number, record_name, request_of, said, texts};
 
-/// The steps one request's runs take in all, which `steps` divides among its seeds.
-const STEPS_ONE_REQUEST_RUNS: Limit<Count> = Limit::new(
-    "steps one simulation request runs",
-    Count(100_000),
-    Reason::Resource(
-        "a request's runs hold one simulation slot's core until they end; counted, so where a run stops is no race with \
-         the clock. Owed: the step cost measured on the reference machine within the shell's time budget",
-    ),
-);
+/// The steps one request's runs take in all, which `steps` divides among its seeds. Its reason: a request's runs hold
+/// one simulation slot's core until they end, and a count, not the clock, says where a run stops, so its answer is the
+/// same every time. Owed: the step cost measured on the reference machine within the shell's time budget, and this as a
+/// typed limit in `temper_ir::limits`.
+const STEPS_ONE_REQUEST_RUNS: u64 = 100_000;
 
 /// The fields a caller's body may hold.
 const ASKED_FIELDS: [&str; 8] = [
@@ -474,7 +470,7 @@ fn answered(request: &[u8]) -> Said {
     {
         return refusal(403, "not_your_move", vec![("move", place(at))]);
     }
-    let budget = STEPS_ONE_REQUEST_RUNS.value();
+    let budget = STEPS_ONE_REQUEST_RUNS;
     let runs = u64::try_from(body.seeds.len()).unwrap_or(u64::MAX);
     let per_run = match body.steps {
         Some(steps) => Some(steps).filter(|steps| steps.saturating_mul(runs) <= budget),
