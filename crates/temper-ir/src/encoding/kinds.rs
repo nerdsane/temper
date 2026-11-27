@@ -1248,45 +1248,61 @@ impl Canonical for VerifierKind {
     }
 }
 
+impl Parts1 for KeyHandle {
+    type A = Name;
+    //@ open spec fn a(&self) -> Name { self.name }
+
+    fn part(&self) -> &Name {
+        &self.name
+    }
+
+    fn of(a: Name) -> Self {
+        Self { name: a }
+    }
+}
+
 impl Canonical for KeyHandle {
-    //@ open spec fn encoded(&self) -> Seq<u8> { self.name.encoded() }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.name) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.name.is_value((levels - 1) as nat)
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        self.name.encode(out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        write_parts1(self, out, depth)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
-        //@     implies holds_at(input@, at as int, value.name.encoded()) by {}
-        let (got_name, next) = Name::decode(input, at, below.child())?;
-        Ok((KeyHandle { name: got_name }, next))
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        read_parts1(input, at, depth)
+    }
+}
+
+impl Parts1 for StatusQuery {
+    type A = Text;
+    //@ open spec fn a(&self) -> Text { self.path }
+
+    fn part(&self) -> &Text {
+        &self.path
+    }
+
+    fn of(a: Text) -> Self {
+        Self { path: a }
     }
 }
 
 impl Canonical for StatusQuery {
-    //@ open spec fn encoded(&self) -> Seq<u8> { self.path.encoded() }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.path) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && self.path.is_value((levels - 1) as nat)
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.path.same_as(&other.path) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        self.path.encode(out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        write_parts1(self, out, depth)
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
-        //@     implies holds_at(input@, at as int, value.path.encoded()) by {}
-        let (got_path, next) = Text::decode(input, at, below.child())?;
-        Ok((StatusQuery { path: got_path }, next))
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        read_parts1(input, at, depth)
     }
 }
 
