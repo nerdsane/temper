@@ -1599,8 +1599,8 @@ impl Api {
             let wanted: Vec<String> = needs
                 .iter()
                 .filter_map(|actor| match actor {
-                    Json::Text(actor) if !simulating.snapshots.contains_key(actor) => Some(actor.clone()),
-                    _ => None,
+                    Json::Text(actor) => (!simulating.snapshots.contains_key(actor)).then(|| actor.clone()),
+                    Json::Null | Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => None,
                 })
                 .collect();
             // A program that needs only what it was sent would be asked the same again, for ever.
@@ -1623,7 +1623,7 @@ impl Api {
         }
         let status = match said("status") {
             Some(Json::Number(status)) => status.to_decimal().parse::<u16>().ok(),
-            _ => None,
+            Some(Json::Null | Json::Bool(_) | Json::Text(_) | Json::Array(_) | Json::Object(_)) | None => None,
         };
         let body = said("body").and_then(|body| written(body, DepthLeft::of(RECURSION)));
         match status
