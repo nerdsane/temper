@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
+use temper_egress::effects::{DoorCall, DoorCalling, DoorSeen, attempt_hears, ended, status_hears};
 use temper_ir::limits::{
     ASK_BODY, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
     INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
@@ -30,14 +30,14 @@ use temper_kernel::commit::index::{
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
-use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorMethod, DoorReply, DoorRequest, ModuleEnded, RunStopped};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temper_wasm::Signer;
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
-use crate::told::{DOOR_CALLED, MODULE_RAN, StepSpan};
+use crate::told::{DOOR_CALLED, DOOR_FAILED, MODULE_RAN, StepSpan};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1093,19 +1093,17 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             let step = StepSpan::of(&trace, (actor, &key, "query", u64::from(attempt)));
             let started = seam.now_ms();
             let call = in_trace(DoorCall::of_status(&destination, (&path, &key)), step.as_ref());
-            let done = match signed(seam, actor, call).await {
-                Some(call) => status_heard(seam.send(call), seam.after(deadline)).await,
+            let method = call.method();
+            let (done, seen) = match signed(seam, actor, call).await {
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (status_hears(outcome), seen)
+                }
                 // Nothing was sent, which says nothing was done.
-                None => None,
+                None => (None, DoorSeen::not_sent("keys_unread")),
             };
-            if let Some(step) = &step {
-                let fields = [
-                    ("name", Shown::Name(&destination)),
-                    ("temper.destination", Shown::Name(&destination)),
-                    ("success", Shown::Flag(done.is_some())),
-                ];
-                step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
-            }
+            tell_door(seam, step.as_ref(), (&destination, method, started), seen);
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1182,6 +1180,51 @@ fn in_trace(call: DoorCall, step: Option<&StepSpan>) -> DoorCall {
     }
 }
 
+/// How a door call ended, as its span shows it, a child of its step's: `door <destination> <method> <status>`, or the
+/// kind of its failure in place of a status it never got, with its method, status, body size and error kind as
+/// attributes, and an ending with no 2xx marked an error (S-OBSERVE-04). One that ended so is also a line of the node's
+/// log, in a trace or not. Its host is its destination's, which the bundle declares under that name.
+fn tell_door(
+    seam: &dyn NodeSeam,
+    step: Option<&StepSpan>,
+    (destination, method, started): (&Name, DoorMethod, u64),
+    seen: DoorSeen,
+) {
+    let method = Name::parse(method.word()).ok();
+    let error = seen.error.and_then(|kind| Name::parse(kind).ok());
+    let status = seen.status.map(u64::from);
+    let mut fields = vec![("name", Shown::Name(destination))];
+    fields.extend(method.as_ref().map(|method| ("name", Shown::Name(method))));
+    match (status, &error) {
+        (Some(status), _) => fields.push(("name", Shown::Number(status))),
+        (None, Some(error)) => fields.push(("name", Shown::Name(error))),
+        (None, None) => {}
+    }
+    fields.push(("temper.destination", Shown::Name(destination)));
+    fields.extend(
+        method
+            .as_ref()
+            .map(|method| ("http.request.method", Shown::Name(method))),
+    );
+    fields.extend(status.map(|status| ("http.status_code", Shown::Number(status))));
+    fields.extend(
+        seen.body_bytes
+            .map(|size| ("http.response.body.size", Shown::Number(size))),
+    );
+    fields.extend(error.as_ref().map(|error| ("error.type", Shown::Name(error))));
+    fields.push(("success", Shown::Flag(seen.error.is_none())));
+    if seen.error.is_some() {
+        fields.push(("error", Shown::Flag(true)));
+        seam.tell(&View {
+            what: DOOR_FAILED,
+            fields: &fields,
+        });
+    }
+    if let Some(step) = step {
+        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
+}
+
 /// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
 /// journaled reply, the go-ahead for a start journaled now, or a stop. On a go-ahead it sends that call, once, through the
 /// node's one door, held to its destination's deadline, and journals how it ended, which is what the module gets. A
@@ -1208,28 +1251,24 @@ async fn door_call(
         DoorGoAhead::Send { key, deadline } => (key, deadline),
     };
     let started = seam.now_ms();
-    let heard = match DoorCall::of_module_call(&request, &call_key) {
-        Some(call) => match signed(seam, actor, in_trace(call, step.as_ref())).await {
-            Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
-            // Nothing was sent: a failure with no status, as a call that made no connection is.
-            None => DoorHeard::Failed { status: 0 },
-        },
-        None => DoorHeard::Refused,
+    let (heard, seen) = match DoorCall::of_module_call(&request, &call_key) {
+        Some(call) => {
+            let method = call.method();
+            let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (DoorCall::module_hears(outcome), seen)
+                }
+                // Nothing was sent: a failure with no status, as a call that made no connection is.
+                None => (DoorHeard::Failed { status: 0 }, DoorSeen::not_sent("keys_unread")),
+            };
+            (heard, Some((method, seen)))
+        }
+        None => (DoorHeard::Refused, None),
     };
-    if let Some(step) = &step {
-        let status = match &heard {
-            DoorHeard::Answered { status, .. } | DoorHeard::Failed { status } => Some(*status),
-            DoorHeard::Refused | DoorHeard::Unknown => None,
-        };
-        let mut fields = vec![
-            ("name", Shown::Name(&request.destination)),
-            ("temper.destination", Shown::Name(&request.destination)),
-            ("success", Shown::Flag(matches!(heard, DoorHeard::Answered { .. }))),
-        ];
-        fields.extend(status.map(|status| ("name", Shown::Number(u64::from(status)))));
-        fields.extend(status.map(|status| ("http.status_code", Shown::Number(u64::from(status)))));
-        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
-    }
+    let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
+    tell_door(seam, step.as_ref(), (&request.destination, method, started), seen);
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,
@@ -1325,23 +1364,28 @@ async fn attempt_once(
     };
     let step = StepSpan::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
     let started = seam.now_ms();
-    let heard = match DoorCall::of_attempt((&destination, &request), &key) {
-        Some(call) => match signed(seam, actor, in_trace(call, step.as_ref())).await {
-            // A resend whose window has run out: nothing is sent, as if no connection could be made.
-            Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
-            Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
-            // Nothing was sent, and the same attempt can go again.
-            None => AttemptHeard::Transient,
-        },
-        None => AttemptHeard::Failed,
+    let (heard, seen) = match DoorCall::of_attempt((&destination, &request), &key) {
+        Some(call) => {
+            let method = call.method();
+            let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
+                // A resend whose window has run out: nothing is sent, as if no connection could be made.
+                Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => {
+                    (AttemptHeard::Transient, DoorSeen::not_sent("window_passed"))
+                }
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (attempt_hears(outcome, refused_path.as_ref()), seen)
+                }
+                // Nothing was sent, and the same attempt can go again.
+                None => (AttemptHeard::Transient, DoorSeen::not_sent("keys_unread")),
+            };
+            (heard, Some((method, seen)))
+        }
+        None => (AttemptHeard::Failed, None),
     };
-    if let Some(step) = &step {
-        let fields = [
-            ("name", Shown::Name(&destination)),
-            ("temper.destination", Shown::Name(&destination)),
-            ("success", Shown::Flag(matches!(heard, AttemptHeard::Answered(_)))),
-        ];
-        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    if let Some((method, seen)) = seen {
+        tell_door(seam, step.as_ref(), (&destination, method, started), seen);
     }
     let ended = EffectAsk::End {
         key,

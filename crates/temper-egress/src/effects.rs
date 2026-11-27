@@ -19,6 +19,7 @@ use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
 use std::task::Poll;
 
+use temper_io::net::NetError;
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::OutcomePaths;
 use temper_ir::values::{Name, Value};
@@ -47,6 +48,64 @@ async fn within<T>(work: impl Future<Output = T>, deadline: impl Future<Output =
         work.as_mut().poll(turn).map(Some)
     })
     .await
+}
+
+/// How a call ended, held to `deadline`: `None` is a call its deadline ended first.
+pub async fn ended(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> Option<Outcome> {
+    within(call, deadline).await
+}
+
+/// How a door call ended, as its span and its node's log show it (S-OBSERVE-04): its status if anything answered, the
+/// size of the answer's body, and for any ending but a 2xx, a word the code writes for its kind. No byte of what came
+/// back is in it, as a view holds none (S-DOOR-09).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DoorSeen {
+    pub status: Option<u16>,
+    pub body_bytes: Option<u64>,
+    /// `None` for a 2xx answer.
+    pub error: Option<&'static str>,
+}
+
+impl DoorSeen {
+    /// What this ending shows. `None` is a call its deadline ended.
+    pub fn of(ended: Option<&Outcome>) -> Self {
+        match ended {
+            Some(Outcome::Answered(reply)) => Self {
+                status: Some(reply.status),
+                body_bytes: u64::try_from(reply.body.len()).ok(),
+                error: (!(200..300).contains(&reply.status)).then_some("non_2xx"),
+            },
+            Some(Outcome::Refused(_)) => Self::not_sent("node_refused"),
+            Some(Outcome::Failed(failed) | Outcome::Unknown(failed)) => Self::not_sent(failed_kind(failed)),
+            None => Self::not_sent("timeout"),
+        }
+    }
+
+    /// A call that ended with no answer, for this reason.
+    pub const fn not_sent(why: &'static str) -> Self {
+        Self {
+            status: None,
+            body_bytes: None,
+            error: Some(why),
+        }
+    }
+}
+
+/// The kind of a call's failure, in the words its span shows: the node's own connect check refused it, its TLS
+/// handshake or certificate failed, its connection timed out, none could be made, the one made was lost, or what came back
+/// was past its bound or not HTTP.
+fn failed_kind(failed: &ClientError) -> &'static str {
+    match failed {
+        ClientError::Header | ClientError::Connect(_) => "node_refused",
+        ClientError::NotConnected(NetError::Certificate(_) | NetError::Handshake)
+        | ClientError::Lost(NetError::Certificate(_) | NetError::Handshake) => "tls",
+        ClientError::NotConnected(NetError::TimedOut) | ClientError::Lost(NetError::TimedOut) => "timeout",
+        ClientError::NotConnected(
+            NetError::NoSuchName | NetError::Refused | NetError::Closed | NetError::Failed(_),
+        ) => "connect",
+        ClientError::Lost(NetError::NoSuchName | NetError::Refused | NetError::Closed | NetError::Failed(_)) => "lost",
+        ClientError::Reply(_) => "bad_reply",
+    }
 }
 
 /// The method this word names, as HTTP says it.
@@ -155,12 +214,12 @@ impl DoorCall {
         })
     }
 
-    /// How a calling module's door call ended, held to `deadline`, as the kernel journals it for the module: any answer,
+    /// How a calling module's door call ended (`ended`), as the kernel journals it for the module: any answer,
     /// whatever its status, with its headers and body undecoded, as the door scrubbed them. A refusal sent nothing on the
     /// hop it names, and a call that made no connection sent nothing at all, a failure with no status. A reply past the
     /// door's bound is a failure too, and what may still be on the way when the deadline comes is unknown.
-    pub async fn heard_by_a_module(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> DoorHeard {
-        match within(call, deadline).await {
+    pub fn module_hears(ended: Option<Outcome>) -> DoorHeard {
+        match ended {
             Some(Outcome::Answered(reply)) => DoorHeard::Answered {
                 status: reply.status,
                 headers: reply.headers,
@@ -172,6 +231,11 @@ impl DoorCall {
             }
             Some(Outcome::Unknown(_)) | None => DoorHeard::Unknown,
         }
+    }
+
+    /// The method this call goes with.
+    pub const fn method(&self) -> Method {
+        self.method
     }
 
     /// A status query, under the effect's stored key.
@@ -272,22 +336,18 @@ impl DoorCall {
     }
 }
 
-/// How an attempt's call ended, held to `deadline`.
-pub async fn attempt_heard(
-    call: DoorCalling<'_>,
-    refused_path: Option<&Name>,
-    deadline: impl Future<Output = ()>,
-) -> AttemptHeard {
-    match within(call, deadline).await {
+/// How an attempt's call ended (`ended`): `None` is one its deadline ended first.
+pub fn attempt_hears(ended: Option<Outcome>, refused_path: Option<&Name>) -> AttemptHeard {
+    match ended {
         Some(outcome) => heard_of_door(outcome, refused_path),
         None => AttemptHeard::Unknown,
     }
 }
 
-/// How a status query's call ended, held to `deadline`: with a 2xx's body, which says the effect was done. Any other
+/// How a status query's call ended (`ended`): with a 2xx's body, which says the effect was done. Any other
 /// ending says it was not.
-pub async fn status_heard(call: DoorCalling<'_>, deadline: impl Future<Output = ()>) -> Option<Vec<u8>> {
-    let Some(Outcome::Answered(reply)) = within(call, deadline).await else {
+pub fn status_hears(ended: Option<Outcome>) -> Option<Vec<u8>> {
+    let Some(Outcome::Answered(reply)) = ended else {
         return None;
     };
     match AttemptHeard::of_status(reply.status, reply.body) {

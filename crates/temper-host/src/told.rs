@@ -25,6 +25,8 @@ pub const MOVED: &str = "move";
 pub const MODULE_RAN: &str = "wasm";
 /// What a call through the node's door is called, as a view.
 pub const DOOR_CALLED: &str = "door";
+/// What the node's log line of a door call that ended with no 2xx answer is called, as a view.
+pub const DOOR_FAILED: &str = "door failed";
 /// The stages of a move's commit, each a span inside the move's, in the order they run: its handler, a timer entry the
 /// bucket had to hold first, the commit to the node's own database, and the ownership check with its files in the bucket.
 pub const COMMIT_STAGES: [&str; 4] = ["handler", "timer.entry", "wal.commit", "bucket.confirm"];

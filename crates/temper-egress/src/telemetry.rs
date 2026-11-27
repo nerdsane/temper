@@ -5,8 +5,9 @@
 //! labelled `span_id` and `parent_span_id` its own id and its parent's, and `Number` fields labelled `start_unix_nano`
 //! and `end_unix_nano` its times. Its name is `what`, then each field labelled `name` after a space; one labelled `title`
 //! takes `what`'s place and one labelled `name.` follows after a dot, so a move reads `<Record>.<action>` and a door call
-//! `door <destination> <status>`. `what` is also its `temper.span` attribute, the kind a reduced span keeps. Every other
-//! field is one of its attributes, by its label. Nothing here is a field's value but what the view's typed forms show.
+//! `door <destination> <method> <status>`. `what` is also its `temper.span` attribute, the kind a reduced span keeps. A
+//! `Flag` labelled `error` that is true marks the span's status an error. Every other field is one of its attributes, by
+//! its label. Nothing here is a field's value but what the view's typed forms show.
 
 use core::convert::Infallible;
 use core::fmt::Write;
@@ -81,6 +82,12 @@ impl<Export: FnMut(Vec<u8>)> ViewWriter for TelemetryWriter<Export> {
             };
             if let Some((key, value)) = own {
                 let _written = write!(span, ",\"{key}\":\"{value}\"");
+                continue;
+            }
+            if let ("error", Shown::Flag(error)) = (*label, shown) {
+                if *error {
+                    span.push_str(",\"status\":{\"code\":2}");
+                }
                 continue;
             }
             if matches!(*label, "title" | "name" | "name.") {
