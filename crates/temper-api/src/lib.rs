@@ -742,7 +742,7 @@ impl Simulating {
             .collect();
         let fields = [
             ("asked", String::from_utf8(self.asked.clone()).ok()?),
-            ("app", quoted(&format!("{:x}", self.app))),
+            ("app", quoted(&format!("{:x}", self.app.bits()))),
             ("bundle", quoted(&self.bundle)),
             ("verdict", quoted(&self.verdict)),
             ("artefacts", written_object(&[])),
@@ -773,7 +773,11 @@ impl Simulating {
         let at = self.as_another.unwrap_or_default();
         answer(
             Status::NotAllowed,
-            &[("code", quoted("not_your_move")), ("move", at.to_string()), ("why", quoted(why))],
+            &[
+                ("code", quoted("not_your_move")),
+                ("move", at.to_string()),
+                ("why", quoted(why)),
+            ],
         )
     }
 }
