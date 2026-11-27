@@ -870,9 +870,9 @@ impl<'a> Observed<'a> {
             ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
                 "{actor} on node {node}: its checkpoints do not read, its lock poisoned by a panic: {failure}"
             )),
-            ReadFailure::Storage(failure) => {
-                LogUnread::Failed(format!("{actor} on node {node}: its checkpoints do not read: {failure}"))
-            }
+            ReadFailure::Storage(failure) => LogUnread::Failed(format!(
+                "{actor} on node {node}: its checkpoints do not read: {failure}"
+            )),
             ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
                 "{actor} on node {node}: its checkpoints read back what that node never wrote: {failure}"
             )),
