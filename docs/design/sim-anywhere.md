@@ -356,6 +356,7 @@ All have the shape `{"code": "<code>", ...}`, the API's usual refusal.
 | 413 | `too_much` | `what`: `steps` (count x steps over the per-request budget, with `most`), `actors` (the run reaches more actors than one run's memory holds, with `most`), `answer` (over the reply cap) |
 | 503 | `busy` | every simulation slot on the node is taken; ask again |
 | 503 | `unavailable` | a fault kept it from its end; ask again (it changes nothing) |
+| 503 | `modules_not_loaded` | `module`, `why`: a module the app declares did not load from what admission compiled of it, as serving would refuse that app's actors; asking again gives the same answer until the app is admitted again |
 | 404/410 | `no_such`, `gone`, `no_bundle` | as every app route |
 
 Determinism: a request's answer is a function of the snapshot (`as_of`), the bundle, the request and the seeds. Runs fan out over the node's simulation slots in parallel, and their order in `runs` is the request's.

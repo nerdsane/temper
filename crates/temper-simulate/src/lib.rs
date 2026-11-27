@@ -35,7 +35,7 @@ use temper_kernel::read::UnderPolicy;
 use temper_kernel::snapshot::ActorSnapshot;
 use temper_policy::CedarDoor;
 use temper_step::one_move::TransitionTable;
-use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
+use temper_wasm::{AppModules, LoadRefused, ModuleHost, NamedArtefact};
 
 use crate::draws::{Draws, GENERATOR};
 use crate::world::{
@@ -430,13 +430,36 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
     let modules = if read.app.module_contracts.is_empty() {
         None
     } else {
+        // A module that can't load leaves the run nothing to run its calls on, so the answer says which, and why, as
+        // serving refuses such an app's actors (C-15).
         host = match ModuleHost::new() {
             Ok(host) => host,
-            Err(_) => return unavailable(),
+            Err(_) => {
+                return refusal(
+                    Status::Unavailable,
+                    "modules_not_loaded",
+                    vec![("why", said("no module engine"))],
+                );
+            }
         };
         match AppModules::load(&host, &read.app, &read.artefacts) {
             Ok(modules) => Some(modules),
-            Err(_) => return unavailable(),
+            Err(refused) => {
+                // A word for why, never the engine's own text, which speaks of this host.
+                let why = match refused.why {
+                    LoadRefused::NotWhatWasNamed => "not what the verdict named",
+                    LoadRefused::WrongEngine(_) => "another engine's",
+                    LoadRefused::Import(_) => "an import no module may make",
+                    LoadRefused::NotLinked(_) => "an import this host does not link",
+                    LoadRefused::Engine(_) => "no module engine",
+                };
+                let module = ("module", said(refused.module.as_str()));
+                return refusal(
+                    Status::Unavailable,
+                    "modules_not_loaded",
+                    vec![module, ("why", said(why))],
+                );
+            }
         }
     };
     let table = TransitionTable::new(read.app.clone());

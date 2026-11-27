@@ -977,7 +977,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given = given
             .finding_others_in(store.clone())
             .keeping_what_it_finds_in(found.clone());
-        api.find_others_in(Box::new(StoreBundles::new(found.clone(), store.clone(), app_of_actors)));
+        api.find_others_in(Box::new(StoreBundles::new(
+            found.clone(),
+            (store.clone(), modules),
+            app_of_actors,
+        )));
         finding = Some((found, FoundIn { store, modules }));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
@@ -1301,6 +1305,8 @@ impl DoorIo for ServeIo {
 /// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
 /// is a verdict, not a bundle's bytes for the install checks (decision 190).
 mod startup {
+    use std::collections::BTreeMap;
+
     use temper_api::Api;
     use temper_host::grants::NodeGrants;
     use temper_io::{read_text, say};
@@ -1427,7 +1433,8 @@ mod startup {
                         bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
                     }
                 }
-                api.hold(&app.bundle, decoded, Some(verdict));
+                let beside = artefact_files(app, &verdict);
+                api.hold(&app.bundle, decoded, Some(verdict), beside);
                 say(&format!(
                     "serve: {} serves {}, as a verdict holds it",
                     app.prefix, app.bundle
@@ -1462,6 +1469,20 @@ mod startup {
     /// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the
     /// verdicts, as hex, since this program reads text. A file that is not there is no artefact, and what names it is
     /// what refuses.
+    /// The files this verdict's module lines name beside it, each by its name there and as it is held (hex), for the
+    /// API to hand a simulation of the app what serving loads its modules from.
+    fn artefact_files(app: &NamedApp, verdict: &VerdictRecord) -> BTreeMap<String, Vec<u8>> {
+        verdict
+            .modules
+            .iter()
+            .filter_map(|line| {
+                let file = format!("{}.artefact", line.split_once(' ')?.1);
+                let held = read_text(&file_under(&app.verdicts, &[&file])).ok()?;
+                Some((file, held.into_bytes()))
+            })
+            .collect()
+    }
+
     fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
         let read_file = |file: &str| {
             read_text(&file_under(&app.verdicts, &[file]))
