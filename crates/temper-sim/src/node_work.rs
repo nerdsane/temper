@@ -27,6 +27,7 @@ use temper_host::program::{self, ProgramSeam};
 use temper_host::start::StartSaid;
 use temper_io::listen::Ready;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::Count;
 use temper_ir::values::Name;
 use temper_ir::views::View;
@@ -159,8 +160,8 @@ impl OutsideIo for DeskIo {
     }
 
     /// Over the run's outside world, as serve's goes over its sockets: its steps go on as the run moves.
-    fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::over(Box::new(self.world.of_a_node(self.node))), doors, refused);
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
+        let door = EgressDoor::new(Client::over(Box::new(self.world.of_a_node(self.node))), bundle, refused);
         Box::pin(async move { call.through(&door).await })
     }
 

@@ -714,6 +714,9 @@ fn ir_app(acts: &[Act]) -> App {
             keeps_keys_for: None,
             status_query: None,
             at_most_once: false,
+            middleware: None,
+            params: Default::default(),
+            keys: Vec::new(),
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
                 host: "outside.example".to_string().into(),

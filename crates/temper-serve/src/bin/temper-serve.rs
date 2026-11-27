@@ -48,17 +48,18 @@ use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
-use temper_io::{ExitCode, IoFailure, Lines, arguments, files_in, read_text, say};
+use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
 use temper_ir::built_from;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    REQUESTS_AT_ONCE, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_ir::views::{View, ViewWriter};
+use temper_ir::views::{Shown, SpanId, TraceId, View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -508,12 +509,75 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
+    /// How many requests started a trace here (`Shell::trace_unless_traced`), which makes each one's its own.
+    traces: AtomicU64,
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
     claims: Latest<NodeClaims>,
+    /// The simulation program (S-READ-10), found beside this one as it booted, and how many of its runs may be under
+    /// way at once, with how many are.
+    simulations: Simulations,
+}
+
+/// Where a node runs its simulations: `temper-sim-app simulate`, a program apart from this one (C-15), one run a child
+/// process holding one CPU, so at most as many at once as the host has CPUs, where more would only wait in the OS's
+/// queue past their time.
+struct Simulations {
+    program: Option<SimulationProgram>,
+    slots: u64,
+    running: AtomicU64,
+}
+
+impl Simulations {
+    fn found() -> Self {
+        Self {
+            program: SimulationProgram::beside_this_one(),
+            slots: cpus_here(),
+            running: AtomicU64::new(0),
+        }
+    }
+
+    /// What the program answered this request, or the answer `busy` when every slot is taken; none if it did not end.
+    fn run(&self, request: &[u8]) -> Option<Vec<u8>> {
+        let program = self.program.as_ref()?;
+        let taken = self.running.fetch_add(1, Ordering::AcqRel);
+        let answered = if taken < self.slots {
+            let Milliseconds(within) = SIMULATION_RUNS_WITHIN.value();
+            program.run(request.to_vec(), Duration::from_millis(within))
+        } else {
+            Some(br#"{"status":503,"body":{"code":"busy"}}"#.to_vec())
+        };
+        self.running.fetch_sub(1, Ordering::AcqRel);
+        answered
+    }
 }
 
 impl Shell {
+    /// The trace this request starts here, if it came with no one traceparent that Trace Context reads, as one sent
+    /// straight to the node, not through its proxy, does: the request then carries that trace's traceparent, so all it
+    /// causes is in it, and this edge's span is that trace's root (S-OBSERVE-04). One that came in a trace is left as it
+    /// came, and the span that sent it is its parent.
+    fn trace_unless_traced(&self, request: &mut ApiRequest) -> Option<(TraceId, SpanId)> {
+        let mut sent = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT));
+        if let (Some((_, one)), None) = (sent.next(), sent.next())
+            && TraceId::of_traceparent(one.trim().as_bytes()).is_some()
+        {
+            return None;
+        }
+        let count = self.traces.fetch_add(1, Ordering::Relaxed);
+        let (trace, span) = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
+        request
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT));
+        request
+            .headers
+            .push((TRACEPARENT.to_owned(), format!("00-{trace}-{span}-01")));
+        Some((trace, span))
+    }
+
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node
     /// blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is polled, on this
     /// connection's own thread, as it always ran here.
@@ -603,6 +667,10 @@ impl ShellsNode for Shell {
             .as_ref()
             .and_then(|vault| temper_io::listen::on_this_thread(vault.file(object)).ok());
         core::future::ready(read)
+    }
+    /// As its vault's changes run, to its end on this connection's thread, in a child process of its own.
+    fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>> {
+        core::future::ready(self.simulations.run(request))
     }
     /// What admission, a program of its own, wrote of this bundle in this app's store, under the verdicts directory the
     /// operator named for it or else under the stores'. None is somewhere this node can't read from.
@@ -936,7 +1004,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         given = given
             .finding_others_in(store.clone())
             .keeping_what_it_finds_in(found.clone());
-        api.find_others_in(Box::new(StoreBundles::new(found.clone(), store.clone(), app_of_actors)));
+        api.find_others_in(Box::new(StoreBundles::new(
+            found.clone(),
+            (store.clone(), modules),
+            app_of_actors,
+        )));
         finding = Some((found, FoundIn { store, modules }));
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
@@ -1045,7 +1117,9 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
+        traces: AtomicU64::new(0),
         claims: Latest::<NodeClaims>::default(),
+        simulations: Simulations::found(),
     };
     // What the program below reads of the node and of each app's following, its own handles on the same, so the shell
     // goes to the listener now.
@@ -1066,14 +1140,19 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         Framing::Refused(answer) => Reading::Answer(framed(&answer)),
     };
-    let answering = move |request: ApiRequest| {
+    let answering = move |mut request: ApiRequest| {
         if probe_of(&request.path) == Some(Probe::Ready) {
             // A name no actor has, so the node keeps no answer of it and each probe asks the bucket.
             let listed = shell.io.node.has_files("readyz-probe");
             return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
         }
+        let started = Node::<Hosted<PlatformMachine>>::now_ms();
+        let started_here = shell.trace_unless_traced(&mut request);
         let answer = shell.answer(&request);
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
+        if let Some(trace) = started_here {
+            tell_a_request(&shell.io, trace, (started, &request, answer.status));
+        }
         framed(&answer)
     };
     let ready = Ready::not_yet();
@@ -1150,6 +1229,36 @@ struct ServeIo {
     moves: Option<Lines>,
 }
 
+/// The header a request's W3C trace context comes in.
+const TRACEPARENT: &str = "traceparent";
+
+/// Tells the span of a request whose trace started at this edge, the root of all it caused (S-OBSERVE-04): from when it
+/// came to when it was answered, with its method and its answer's status. Its path is not told: it can hold a record's
+/// id, which a move's span tells only as that move's.
+fn tell_a_request(io: &ServeIo, (trace, span): (TraceId, SpanId), (started, request, status): (u64, &ApiRequest, u16)) {
+    let start = started.saturating_mul(1_000_000);
+    let end = Node::<Hosted<PlatformMachine>>::now_ms()
+        .saturating_mul(1_000_000)
+        .max(start);
+    let method = OpaqueId::new(request.method.clone());
+    let fields = [
+        ("trace_id", Shown::Trace(trace)),
+        ("span_id", Shown::SpanId(span)),
+        ("start_unix_nano", Shown::Number(start)),
+        ("end_unix_nano", Shown::Number(end)),
+        ("http.method", Shown::Id(&method)),
+        ("http.status_code", Shown::Number(u64::from(status))),
+        ("success", Shown::Flag(status < 500)),
+    ];
+    io.tell(&View {
+        what: REQUEST,
+        fields: &fields,
+    });
+}
+
+/// What a request a trace started at this edge is called, as a view.
+const REQUEST: &str = "request";
+
 /// Adds, to the file the node's collector reads, each move this confirmed commit noted, written as a typed view
 /// (S-DOOR-09) in one OTLP JSON line, so no field's value or secret can be in it. The collector sends it on, so one that
 /// is slow or gone delays no move and fails none (S-OBSERVE-03).
@@ -1159,7 +1268,7 @@ fn tell_the_collector(io: &ServeIo, commit: &Confirmed) {
     };
     let mut writer = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line));
     let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-    temper_host::told::tell_moves(&commit.actor, &commit.notes, now_ms, |view| {
+    temper_host::told::tell_moves(&commit.actor, &commit.notes, (commit.times, now_ms), |view| {
         let Ok(()) = writer.write(view);
     });
 }
@@ -1191,9 +1300,20 @@ impl NodeIo for ServeIo {
         Box::pin(on_a_thread(move || run_here(work)))
     }
     /// A typed view of the node's own work, said in its own text, `what label=value…`, the one form a view takes in
-    /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it.
+    /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it. A view in a
+    /// request's trace is a span of that trace (S-OBSERVE-04), which goes to the collector's file with the moves and is
+    /// said nowhere else, so each step is in its trace once.
     fn tell(&self, view: &View<'_>) {
-        say(&view.to_string());
+        let traced = view
+            .fields
+            .iter()
+            .any(|(label, shown)| *label == "trace_id" && matches!(shown, Shown::Trace(_)));
+        match &self.moves {
+            Some(moves) if traced => {
+                let Ok(()) = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line)).write(view);
+            }
+            _ => say(&view.to_string()),
+        }
     }
 }
 
@@ -1217,8 +1337,8 @@ impl OutsideIo for ServeIo {
         mint_running(actor)
     }
     /// Over this host's network, trusting what its operator named, on the work's own thread (`beside`).
-    fn send(&self, (doors, refused): (&[Door], &[&str]), call: DoorCall) -> Going<Outcome> {
-        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), doors, refused);
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome> {
+        let door = EgressDoor::new(Client::on_this_host(&self.trusted, &self.open), bundle, refused);
         Box::pin(async move { call.through(&door).await })
     }
     /// A vault of the node's own store, made for this read: a read draws nothing, so node and life name no draw. A node
@@ -1259,6 +1379,8 @@ impl DoorIo for ServeIo {
 /// boot-time load of the bundle a verdict names, which writes nothing to the log, and no app source, since what it names
 /// is a verdict, not a bundle's bytes for the install checks (decision 190).
 mod startup {
+    use std::collections::BTreeMap;
+
     use temper_api::Api;
     use temper_host::grants::NodeGrants;
     use temper_io::{read_text, say};
@@ -1385,7 +1507,8 @@ mod startup {
                         bundles.hold(&control.app(), HeldBundle::modules_refused(serving));
                     }
                 }
-                api.hold(&app.bundle, decoded, Some(verdict));
+                let beside = artefact_files(app, &verdict);
+                api.hold(&app.bundle, decoded, Some(verdict), beside);
                 say(&format!(
                     "serve: {} serves {}, as a verdict holds it",
                     app.prefix, app.bundle
@@ -1420,6 +1543,20 @@ mod startup {
     /// What this verdict names of each of an app's modules: its hash, and what is held under that name beside the
     /// verdicts, as hex, since this program reads text. A file that is not there is no artefact, and what names it is
     /// what refuses.
+    /// The files this verdict's module lines name beside it, each by its name there and as it is held (hex), for the
+    /// API to hand a simulation of the app what serving loads its modules from.
+    fn artefact_files(app: &NamedApp, verdict: &VerdictRecord) -> BTreeMap<String, Vec<u8>> {
+        verdict
+            .modules
+            .iter()
+            .filter_map(|line| {
+                let file = format!("{}.artefact", line.split_once(' ')?.1);
+                let held = read_text(&file_under(&app.verdicts, &[&file])).ok()?;
+                Some((file, held.into_bytes()))
+            })
+            .collect()
+    }
+
     fn artefacts_named(app: &NamedApp, verdict: &VerdictRecord) -> Result<Vec<NamedArtefact>, WillNotServe> {
         let read_file = |file: &str| {
             read_text(&file_under(&app.verdicts, &[file]))

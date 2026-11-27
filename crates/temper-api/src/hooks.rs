@@ -16,11 +16,11 @@
 use temper_ir::hash::sha256;
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
-use temper_ir::kinds::door::{Door, HookMove, KeyPlace, Part, Route, VerifierKind};
+use temper_ir::kinds::door::{Door, HookMove, Part, Route, VerifierKind};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::{HOOK_FRESHNESS, Milliseconds};
 use temper_ir::scope::{AppId, TenantId};
-use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::values::{OpaqueId, Value};
 use temper_kernel::caller::platform_read;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, vault_entry_ask, vault_entry_version};
@@ -28,7 +28,7 @@ use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformReply, vault_
 use crate::json::{as_value, parse, quoted};
 use crate::refusal::{Status, answer, refused, unavailable};
 use crate::route::actor_of;
-use crate::{Api, ApiRequest, At, Conditions, HookCheck, MoveOf, Moving, Turn, asking, done, status};
+use crate::{Api, ApiRequest, At, Conditions, HookCheck, MoveOf, Moving, Turn, asking, done, status, trace_of};
 
 /// What every key a hook's move is kept under starts with: a caller's request may name none (`key_of`).
 pub(crate) const HOOK_KEYS: &str = "hook/";
@@ -263,7 +263,7 @@ impl Api {
         let Some(route) = route_at(held.app(), &hooking.path) else {
             return crate::undeclared_route("POST", &hooking.asked);
         };
-        let key_header = header_of_key(held.app(), &route.verifier.key).unwrap_or_default();
+        let key_header = route.verifier.header.as_str().to_owned();
         let carried = header(&hooking.headers, &key_header).unwrap_or_default();
         let mut doomed = carried.is_empty();
         let signed_time = match &route.verifier.kind {
@@ -369,7 +369,10 @@ impl Api {
             record: record.to_string(),
             action: MoveOf::Action(one.action.clone()),
             key,
-            conditions: Conditions::default(),
+            conditions: Conditions {
+                trace: trace_of(&hooking.headers),
+                ..Conditions::default()
+            },
             made: false,
         });
         self.move_under(&checking.actors, checking.bundle.clone(), moving, hooking.now_ms)
@@ -382,17 +385,6 @@ fn route_at(app: &App, path: &str) -> Option<Route> {
         Door::Route(route) if same_path(route.path.as_str(), path) => Some(route.clone()),
         Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
     })
-}
-
-/// The header a route's key handle is read from, which admission holds is a header (`RouteKeyNotInAHeader`).
-fn header_of_key(app: &App, handle: &Name) -> Option<String> {
-    let Door::KeyHandle(key) = app.door(handle)? else {
-        return None;
-    };
-    let KeyPlace::Header(name) = &key.place else {
-        return None;
-    };
-    Some(name.as_str().to_owned())
 }
 
 /// Whether every condition of this move holds of this delivery.

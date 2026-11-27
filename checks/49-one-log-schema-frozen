@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # A commit row's form changes only with its schema version (decision 145, after DST finding 84). checks/log-frozen keeps
 # commit rows of each version as bytes, each written once by a build of that version. Each frozen row of this build's
-# version reads as a commit at the position its key names and writes back byte for byte, each of any other version is
-# refused, and this build's version has frozen rows. 49-one-log-schema holds a build's writer to its own reader, and those
+# version reads as a commit at the position its key names and writes back byte for byte, each of the version before reads
+# through that version's own reader with no record moved (S-EVOLVE-04; Approved: Rita via hub 26 Nov 11:20 PM ET overnight
+# mandate), each of any other version is refused, and this build's version has frozen rows, one with a record moved. 49-one-log-schema holds a build's writer to its own reader, and those
 # agree whatever form they share; a frozen row does not move with them.
 # covers = ["S-LOG-04"]
 # route = "structure"

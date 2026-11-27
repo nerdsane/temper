@@ -1,0 +1,518 @@
+#!/usr/bin/env bash
+# A destination's keys go only to the signing module it names, at the hash of its source the bundle names, and what that
+# module makes goes only to the destination's own host: run against the production door over a network at the I/O
+# boundary, with an actual secret and the keyed suite app's own signing module as admission compiled it. A signing
+# module that fails is one cause and says nothing else. Each send signs afresh, in an instance of its own, with the time
+# and random bytes it was handed. What comes back holds nothing of the key, in any common encoding. Route qa is what
+# counts for this ID: this holds the door's part of it for every push.
+# covers = ["S-DOOR-10"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["crate:temper-ir", "crate:temper-kernel", "crate:temper-io", "crate:temper-egress", "crate:temper-sim", "crate:temper-wasm", "crate:temper-check", ".cargo", "scenarios/suite/apps/keyed.qnt", "scenarios/suite/apps/keyed.rs", "scenarios/suite/apps/bearer.rs", "scenarios/suite/apps/keyed.verdict", "scenarios/suite/apps/keyed.artefact", "scenarios/suite/apps/bearer.artefact", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+built="$(mktemp -d)"
+trap 'rm -rf "$built"' EXIT
+sed -e '1,/^# ---- the program ----$/d' "$0" >"$built/signed_calls.rs"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$built/target}"
+# The far sides speak TLS through the simulator's own seeded server and authority, so the program links the simulator
+# and rustls too: the one rustls the egress crate was built with, as cargo names it.
+artifacts=$(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$built/target" cargo build -q --locked --message-format=json \
+    -p temper-ir -p temper-kernel -p temper-io -p temper-egress -p temper-sim -p temper-wasm -p temper-check) || exit 2
+# The workspace can hold more than one rustls (the pinned runtime's S3 client brings 0.21), so the one taken is the one
+# Cargo.lock names for the egress crate, by its version, and a lock with one rustls names it bare.
+egress_rustls=$(awk '/^name = "temper-egress"$/ { on = 1 } on && /^$/ { exit } on' "$root/Cargo.lock" |
+    sed -n -e 's/^ "rustls \([0-9][^ "]*\)",$/\1/p' -e 's/^ "rustls",$/[^"]*/p')
+[ "$(printf '%s\n' "$egress_rustls" | grep -c .)" -eq 1 ] || exit 2
+version=$(printf '%s' "$egress_rustls" | sed 's/[.]/[.]/g')
+rustls_lib=$(printf '%s\n' "$artifacts" |
+    sed -n "s/.*\"package_id\":\"[^\"]*#rustls@$version\".*\"filenames\":\[\"\([^\"]*\.rlib\)\".*/\1/p" | tail -1)
+[ -n "$rustls_lib" ] || exit 2
+debug="$built/target/debug"
+links=(-L "dependency=$shared/debug/deps" --extern "rustls=$rustls_lib")
+for name in temper_egress temper_io temper_ir temper_kernel temper_sim temper_wasm temper_check; do
+    links+=(--extern "$name=$debug/lib$name.rlib")
+done
+rustc --edition 2024 --cap-lints allow "${links[@]}" -o "$built/signed_calls" "$built/signed_calls.rs" || exit 2
+"$built/signed_calls" "$root/scenarios/suite/apps"
+exit 0
+# ---- the program ----
+//! `checks/44-signed-calls` (S-DOOR-10, S-DOOR-02), over the production door and the keyed suite app's own signing
+//! module. The only thing stood in for is the network.
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::pin::pin;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use rustls::RootCertStore;
+use rustls::crypto::CryptoProvider;
+use rustls::time_provider::TimeProvider;
+use temper_check::loader::{BundleFile, generate_marked_part, load};
+use temper_check::loader_checks::Ceilings;
+use temper_egress::client::{Client, Method, World};
+use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, RefusedFor, SignedBy};
+use temper_egress::secret::Secret;
+use temper_egress::secret::inbound::presented;
+use temper_io::net::{NetError, Network, Pending, Stream};
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::OutcomePaths;
+use temper_ir::kinds::door::{Destination, Door, Reach};
+use temper_ir::limits::{DESTINATION_DEADLINE_CEILING, Milliseconds};
+use temper_ir::values::{Name, Value};
+use temper_ir::verdict_record::VerdictRecord;
+use temper_sim::outside::{FarConnection, FarSide, Outside};
+use temper_wasm::{AppModules, ModuleHost, NamedArtefact, Signer};
+
+/// The keyed app's destination's host, as keyed.qnt declares it, and another host the far side also holds a certificate
+/// for, which a redirect may name.
+const API_HOST: &str = "api.keyed.example";
+const ELSEWHERE: &str = "elsewhere.keyed.example";
+
+/// What a far side hears and what it answers, a connection each, over TLS: the simulator's own seeded server, with a
+/// certificate for both declared hosts from the simulator's authority, which the client is told to trust, so a key is
+/// placed on its production path (decision 143, item 12).
+#[derive(Clone)]
+struct Boundary {
+    heard: Arc<Mutex<Vec<Vec<u8>>>>,
+    answers: Arc<Mutex<VecDeque<String>>>,
+    outside: Outside,
+    server: Arc<FarSide>,
+}
+
+impl Boundary {
+    fn new() -> Self {
+        let outside = Outside::new(0);
+        let server = outside.far_side(&[API_HOST, ELSEWHERE]).expect("a far side's TLS");
+        Self {
+            heard: Arc::default(),
+            answers: Arc::default(),
+            outside,
+            server: Arc::new(server),
+        }
+    }
+}
+
+impl World for Boundary {
+    fn crypto(&self) -> Arc<CryptoProvider> {
+        self.outside.crypto()
+    }
+    fn calendar(&self) -> Arc<dyn TimeProvider> {
+        self.outside.calendar()
+    }
+    fn authorities(&self) -> RootCertStore {
+        self.outside.authorities()
+    }
+}
+
+/// One connection's far side: what the client sends is opened by the server's TLS for it, and what it heard is that, as
+/// before. Its answer is sealed once a request has come.
+struct Peer {
+    address: SocketAddr,
+    heard: Arc<Mutex<Vec<Vec<u8>>>>,
+    answer: Vec<u8>,
+    tls: FarConnection,
+    wire: Vec<u8>,
+    sealed: bool,
+}
+
+impl Network for Boundary {
+    fn resolve<'a>(&'a self, _: &'a str, port: u16) -> Pending<'a, Vec<SocketAddr>> {
+        Box::pin(std::future::ready(Ok(vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)),
+            port,
+        )])))
+    }
+    fn open<'a>(&'a self, address: SocketAddr, _: Milliseconds) -> Pending<'a, Box<dyn Stream>> {
+        self.heard.lock().unwrap().push(Vec::new());
+        let answer = self.answers.lock().unwrap().pop_front().unwrap_or_else(|| plain("fine"));
+        let stream: Box<dyn Stream> = Box::new(Peer {
+            address,
+            heard: self.heard.clone(),
+            answer: answer.into_bytes(),
+            tls: self.server.connection().expect("a far side's TLS for the connection"),
+            wire: Vec::new(),
+            sealed: false,
+        });
+        Box::pin(std::future::ready(Ok(stream)))
+    }
+}
+
+impl Stream for Peer {
+    fn peer(&self) -> Result<SocketAddr, NetError> {
+        Ok(self.address)
+    }
+    fn send<'a>(&'a mut self, bytes: &'a [u8], _: Milliseconds) -> Pending<'a, ()> {
+        let mut plain = Vec::new();
+        self.tls.came(bytes, &mut plain, &mut self.wire).expect("the client's TLS");
+        self.heard.lock().unwrap().last_mut().unwrap().extend_from_slice(&plain);
+        Box::pin(std::future::ready(Ok(())))
+    }
+    fn receive(&mut self, _: Milliseconds) -> Pending<'_, Vec<u8>> {
+        let asked = !self.heard.lock().unwrap().last().unwrap().is_empty();
+        if asked && !self.sealed {
+            let answer = std::mem::take(&mut self.answer);
+            self.tls.last(&answer, &mut self.wire).expect("the answer sealed");
+            self.sealed = true;
+        }
+        Box::pin(std::future::ready(Ok(std::mem::take(&mut self.wire))))
+    }
+}
+
+fn plain(body: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len())
+}
+
+fn moved_to(location: &str) -> String {
+    format!("HTTP/1.1 302 Found\r\nlocation: {location}\r\ncontent-length: 0\r\n\r\n")
+}
+
+fn ended<T>(task: impl Future<Output = T>) -> T {
+    let mut task = pin!(task);
+    let mut turn = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(ended) = task.as_mut().poll(&mut turn) {
+            return ended;
+        }
+    }
+}
+
+fn name(text: &str) -> Name {
+    Name::parse(text).unwrap()
+}
+
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok())
+        .collect()
+}
+
+/// The keyed suite app, through the one generator and the one loader, with its modules as admission compiled them and
+/// its verdict names them: the app and its loaded modules.
+fn keyed(apps: &Path) -> Result<(App, AppModules), String> {
+    let read = |file: &str| std::fs::read_to_string(apps.join(file)).map_err(|why| format!("{file}: {why}"));
+    let written = generate_marked_part(&read("keyed.qnt")?).map_err(|why| format!("the generator refused keyed.qnt: {why:?}"))?;
+    let files = vec![
+        BundleFile { path: "keyed.qnt".to_owned(), text: written },
+        BundleFile { path: "keyed.rs".to_owned(), text: read("keyed.rs")? },
+        BundleFile { path: "bearer.rs".to_owned(), text: read("bearer.rs")? },
+    ];
+    let ceilings = Ceilings { destination_deadline: DESTINATION_DEADLINE_CEILING.value() };
+    let app = load(&files, &ceilings).map_err(|why| format!("the one loader refused the keyed app: {why:?}"))?.ir;
+    let record = VerdictRecord::read(&read("keyed.verdict")?).ok_or("keyed.verdict is no record")?;
+    let mut artefacts = Vec::new();
+    for line in &record.modules {
+        let (module, hash) = line.split_once(' ').ok_or("a verdict's module line names no hash")?;
+        let named: [u8; 32] = hex_bytes(hash).and_then(|bytes| bytes.try_into().ok()).ok_or("a module's hash")?;
+        let bytes = hex_bytes(&read(&format!("{module}.artefact"))?).ok_or("an artefact is no hex")?;
+        artefacts.push(NamedArtefact { module: name(module), named, bytes });
+    }
+    let host = ModuleHost::new().map_err(|why| format!("no module host: {why:?}"))?;
+    let modules = AppModules::load(&host, &app, &artefacts).map_err(|why| format!("the keyed modules: {why:?}"))?;
+    Ok((app, modules))
+}
+
+/// A key's value that each common encoding writes differently, and none of whose forms is short.
+const VALUE: &str = "s3cret/va\"lue+=&~ key";
+
+fn ok_with(headers: &[(&str, &str)], body: &str) -> String {
+    let lines: String = headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    format!("HTTP/1.1 200 OK\r\n{lines}content-length: {}\r\n\r\n{body}", body.len())
+}
+
+/// What the far side sends back when it echoes the key in every form a door scrubs, each with what of it must not come
+/// back: the whole of it, or for a key base64 writes inside a longer text, all but the letters that also hold the bytes
+/// around it.
+fn echoes() -> Vec<(String, String)> {
+    let escaped = |upper: bool| -> String {
+        VALUE
+            .bytes()
+            .map(|byte| match (byte.is_ascii_alphanumeric() || b"-._~".contains(&byte), upper) {
+                (true, _) => char::from(byte).to_string(),
+                (false, false) => format!("%{byte:02x}"),
+                (false, true) => format!("%{byte:02X}"),
+            })
+            .collect()
+    };
+    let mut forms: Vec<String> = vec![
+        VALUE.to_owned(),
+        b64(VALUE.as_bytes(), false),
+        b64(VALUE.as_bytes(), true),
+        VALUE.bytes().map(|byte| format!("{byte:02x}")).collect(),
+        VALUE.bytes().map(|byte| format!("{byte:02X}")).collect(),
+        VALUE.bytes().map(|byte| format!("%{byte:02x}")).collect(),
+        VALUE.bytes().map(|byte| format!("%{byte:02X}")).collect(),
+        escaped(false),
+        escaped(true),
+    ];
+    let mut echoed: Vec<(String, String)> = forms.drain(..).map(|form| (form.clone(), form)).collect();
+    // The key one and two bytes into what base64 writes: its letters then fall on other boundaries.
+    for lead in [&b"x"[..], b"xy"] {
+        for url in [false, true] {
+            let written = b64(&[lead, VALUE.as_bytes()].concat(), url);
+            let inner = written[lead.len() + 1..written.len() - 2].to_owned();
+            echoed.push((written, inner));
+        }
+    }
+    echoed
+}
+
+fn b64(bytes: &[u8], url: bool) -> String {
+    let letters: &[u8] = if url {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    } else {
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    };
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (at, byte)| n | (u32::from(*byte) << (16 - 8 * at)));
+        for at in 0..=chunk.len() {
+            out.push(char::from(letters[((n >> (18 - 6 * at)) & 63) as usize]));
+        }
+    }
+    out
+}
+
+/// A world to call through: the keyed app's doors and contracts, edited, and its signer.
+struct Setup {
+    doors: Vec<Door>,
+    contracts: Vec<temper_ir::kinds::module::ModuleContract>,
+    signer: Signer,
+}
+
+/// One call to `api` through the production door, signed by `signer` with these keys if `signed`, what it came to, and
+/// each request as the far side read it.
+fn call(setup: &Setup, signed: bool, keys: &[(&str, &[u8])], answers: &[String]) -> (Outcome, Vec<String>) {
+    call_at(setup, signed, keys, answers, (1_764_000_000_000, &[7; 32]))
+}
+
+/// The same, sent at this time with these random bytes.
+fn call_at(
+    setup: &Setup,
+    signed: bool,
+    keys: &[(&str, &[u8])],
+    answers: &[String],
+    (now, random): (i128, &[u8]),
+) -> (Outcome, Vec<String>) {
+    let boundary = Boundary::new();
+    boundary.answers.lock().unwrap().extend(answers.iter().cloned());
+    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), (&setup.doors, &setup.contracts), &[]);
+    let destination = name("api");
+    let secrets: Vec<Secret> = keys.iter().map(|(handle, value)| presented(name(handle), value.to_vec())).collect();
+    let held: Vec<&Secret> = secrets.iter().collect();
+    let descriptor = EffectDescriptor {
+        destination: &destination,
+        method: Method::Post,
+        path_and_query: "there",
+        headers: &[("x-asked", "plain")],
+        body: b"the body",
+    };
+    let signed_by = SignedBy { signer: &setup.signer, keys: &held, now, random };
+    let outcome = ended(door.call_signed(&descriptor, signed.then_some(&signed_by)));
+    let heard = boundary.heard.lock().unwrap();
+    (outcome, heard.iter().map(|one| String::from_utf8_lossy(one).into_owned()).collect())
+}
+
+fn refused(outcome: &Outcome) -> Option<(u32, RefusedFor)> {
+    match outcome {
+        Outcome::Refused(refused) => Some((refused.hop, refused.cause)),
+        Outcome::Answered(_) | Outcome::Failed(_) | Outcome::Unknown(_) => None,
+    }
+}
+
+/// The api destination of these doors, edited.
+fn with_api(doors: &[Door], edit: impl Fn(&mut Destination)) -> Vec<Door> {
+    doors
+        .iter()
+        .cloned()
+        .map(|door| match door {
+            Door::Destination(mut destination) if destination.name == name("api") => {
+                edit(&mut destination);
+                Door::Destination(destination)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+fn main() -> ExitCode {
+    let apps = std::env::args().nth(1).unwrap_or_default();
+    let (app, modules) = match keyed(Path::new(&apps)) {
+        Ok(loaded) => loaded,
+        Err(why) => {
+            eprintln!("44-signed-calls: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let Some(signer) = modules.signer(&name("bearer")) else {
+        eprintln!("44-signed-calls: the keyed app has no loaded signing module named bearer");
+        return ExitCode::from(2);
+    };
+    let api_is_signed = app.doors.iter().any(|door| {
+        matches!(door, Door::Destination(d) if d.name == name("api") && d.middleware == Some(name("bearer"))
+            && d.keys == vec![name("api_key")] && matches!(&d.reach, Reach::Endpoint(at) if at.host.as_str() == API_HOST))
+    });
+    if !api_is_signed {
+        eprintln!("44-signed-calls: the keyed app's api is not signed by bearer with api_key at {API_HOST}");
+        return ExitCode::from(2);
+    }
+    let base = Setup { doors: app.doors.clone(), contracts: app.module_contracts.clone(), signer: signer.clone() };
+
+    let mut broken: Vec<String> = Vec::new();
+    let mut holds = |holds: bool, said: &str| {
+        if !holds {
+            broken.push(said.to_owned());
+        }
+    };
+    let key: &[(&str, &[u8])] = &[("api_key", VALUE.as_bytes())];
+
+    // Signed: the module's header with the key behind its prefix, the call's own parts as it made them, the key nowhere
+    // else.
+    let (outcome, heard) = call(&base, true, key, &[]);
+    holds(matches!(&outcome, Outcome::Answered(reply) if reply.status == 200), "a signed call was not answered");
+    let one = heard.first().cloned().unwrap_or_default();
+    holds(heard.len() == 1, "a signed call was not one request");
+    holds(one.contains(&format!("authorization: Bearer {VALUE}\r\n")), "a signed call does not carry the module's header");
+    holds(one.contains("x-asked: plain\r\n") && one.ends_with("the body"), "a signed call lost what its call made");
+    holds(one.matches(VALUE).count() == 1, "a signed call carries its key somewhere besides the module's header");
+
+    // Each send signs afresh, in an instance of its own: the far side hears the time and random bytes that send was
+    // handed, and a second send through the same signer signs too, though bearer writes into room for more than half the
+    // memory its bundle gives it, which a second call into one instance would run out of.
+    let mut sends = Vec::new();
+    for (now, fill) in [(1_764_000_000_000_i128, 7_u8), (1_764_000_000_001, 9)] {
+        sends.push((now, fill, call_at(&base, true, key, &[], (now, &[fill; 32]))));
+    }
+    for (now, fill, (outcome, heard)) in &sends {
+        holds(matches!(outcome, Outcome::Answered(reply) if reply.status == 200), "a send through a signer that signed before was not signed");
+        let nonce = format!("{fill:02x}").repeat(32);
+        holds(
+            heard.first().is_some_and(|one| one.contains(&format!("x-signed-at: {now}\r\n")) && one.contains(&format!("x-nonce: {nonce}\r\n"))),
+            "a send was not signed with the time and random bytes it was handed",
+        );
+    }
+
+    // A far side that echoes the key, in every form the door scrubs, in a header and in the body.
+    let forms = echoes();
+    let echo_headers: Vec<(String, String)> =
+        forms.iter().enumerate().map(|(at, (form, _))| (format!("x-echo-{at}"), form.clone())).collect();
+    let header_refs: Vec<(&str, &str)> = echo_headers.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+    let body = forms.iter().map(|(form, _)| format!("[{form}]")).collect::<Vec<_>>().join(" ");
+    let (outcome, _) = call(&base, true, key, &[ok_with(&header_refs, &body)]);
+    match &outcome {
+        Outcome::Answered(reply) => {
+            let mut back = String::from_utf8_lossy(&reply.body).into_owned();
+            for (name, value) in &reply.headers {
+                back.push_str(&format!("\n{name}: {value}"));
+            }
+            for (_, kept_out) in &forms {
+                holds(!back.contains(kept_out.as_str()), "a key the far side echoed came back in one of its forms");
+            }
+            holds(back.contains("api_key"), "a key the far side echoed does not read as its handle");
+        }
+        Outcome::Refused(_) | Outcome::Failed(_) | Outcome::Unknown(_) => holds(false, "an echoing far side was not answered"),
+    }
+
+    // A redirect: on the destination's own host it goes on, signed as before; to another host nothing more is sent.
+    let (outcome, heard) = call(&base, true, key, &[moved_to("/v1/next"), plain("fine")]);
+    holds(matches!(&outcome, Outcome::Answered(reply) if reply.status == 200), "a redirect on its own host was not followed");
+    holds(
+        heard.get(1).is_some_and(|two| two.starts_with("GET /v1/next ") && two.contains(&format!("authorization: Bearer {VALUE}\r\n"))),
+        "a redirect on its own host did not resend the signed request",
+    );
+    let (outcome, heard) = call(&base, true, key, &[moved_to(&format!("https://{ELSEWHERE}/v1/there")), plain("fine")]);
+    holds(refused(&outcome) == Some((1, RefusedFor::LeavesDestination)), "a redirect to another host was not refused");
+    holds(heard.len() == 1, "a redirect to another host was sent the signed request");
+
+    // A signing module that makes nothing: one cause, nothing sent, and nothing else said.
+    let unsigned_params = Setup {
+        doors: with_api(&base.doors, |api| {
+            api.params = Default::default();
+        }),
+        contracts: base.contracts.clone(),
+        signer: signer.clone(),
+    };
+    for (setup, keys, said) in [
+        (&unsigned_params, key, "a signing module with no header to write"),
+        (&base, &[("api_key", &[0xff_u8, 0xfe][..])][..], "a signing module handed a key that is no text"),
+    ] {
+        let (outcome, heard) = call(setup, true, keys, &[]);
+        holds(refused(&outcome) == Some((0, RefusedFor::Signing)), &format!("{said} was not refused as signing"));
+        holds(heard.is_empty(), &format!("{said} sent something"));
+        let paths = OutcomePaths { refused: Some(name("refused")), ..OutcomePaths::default() };
+        let input = match &outcome {
+            Outcome::Refused(refused) => refused.next_move(&paths).map(|next| next.input),
+            Outcome::Answered(_) | Outcome::Failed(_) | Outcome::Unknown(_) => None,
+        };
+        let expected = vec![
+            ("cause".to_owned(), Value::Text("signing".into())),
+            ("hop".to_owned(), Value::Int(temper_ir::values::Int::from_i128(0))),
+        ];
+        holds(input == Some(expected), &format!("{said} says more than the one cause"));
+    }
+
+    // A signer the bundle does not name at this hash, or none, or one for a destination that names none.
+    let other_hash = Setup {
+        doors: base.doors.clone(),
+        contracts: base
+            .contracts
+            .iter()
+            .cloned()
+            .map(|mut contract| {
+                if contract.name == name("bearer") {
+                    if let Some(first) = contract.source_hash.first_mut() {
+                        *first ^= 1;
+                    }
+                }
+                contract
+            })
+            .collect(),
+        signer: signer.clone(),
+    };
+    let (outcome, heard) = call(&other_hash, true, key, &[]);
+    holds(refused(&outcome) == Some((0, RefusedFor::NotItsSigner)), "a signer at another source hash was handed the key");
+    holds(heard.is_empty(), "a signer at another source hash sent something");
+    let (outcome, heard) = call(&base, false, &[], &[]);
+    holds(refused(&outcome) == Some((0, RefusedFor::NotItsSigner)), "a call to a signed destination went unsigned");
+    holds(heard.is_empty(), "an unsigned call to a signed destination sent something");
+    let unsigned_api = Setup {
+        doors: with_api(&base.doors, |api| {
+            api.middleware = None;
+            api.params = Default::default();
+            api.keys = Vec::new();
+        }),
+        contracts: base.contracts.clone(),
+        signer: signer.clone(),
+    };
+    let (outcome, heard) = call(&unsigned_api, true, key, &[]);
+    holds(refused(&outcome) == Some((0, RefusedFor::NotItsSigner)), "a signer was handed keys for a destination that names none");
+    holds(heard.is_empty(), "a signer for a destination that names none sent something");
+    let (outcome, heard) = call(&unsigned_api, false, &[], &[]);
+    holds(matches!(&outcome, Outcome::Answered(_)), "a call to a destination that names no signer did not go as made");
+    holds(heard.first().is_some_and(|one| !one.contains("authorization")), "an unsigned call carries a signer's header");
+
+    // The keys handed are exactly the destination's.
+    let (outcome, heard) = call(&base, true, &[("api_key", VALUE.as_bytes()), ("stray", b"x")], &[]);
+    holds(refused(&outcome) == Some((0, RefusedFor::KeyNotBound)), "a key the destination does not list was handed on");
+    holds(heard.is_empty(), "a call with a key the destination does not list sent something");
+    let (outcome, heard) = call(&base, true, &[], &[]);
+    holds(refused(&outcome) == Some((0, RefusedFor::NoKey)), "a call missing its destination's key was signed");
+    holds(heard.is_empty(), "a call missing its destination's key sent something");
+
+    if broken.is_empty() {
+        println!("44-signed-calls: holds");
+        ExitCode::SUCCESS
+    } else {
+        for one in &broken {
+            eprintln!("44-signed-calls: {one}");
+        }
+        ExitCode::FAILURE
+    }
+}

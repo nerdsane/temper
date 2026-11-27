@@ -275,7 +275,7 @@ pub fn value_of(json: &Json, ty: &Type) -> Option<Value> {
             id: OpaqueId::new(tag(json)?.1.as_str()?.to_owned()),
         },
         Type::User => Value::User(OpaqueId::new(tag(json)?.1.as_str()?.to_owned())),
-        Type::Blob | Type::Principal => return None,
+        Type::Blob | Type::Bytes | Type::Principal => return None,
     })
 }
 

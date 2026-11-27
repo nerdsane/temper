@@ -3,8 +3,9 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::hash::hex_of;
 use temper_ir::kinds::action::{Action, Sources};
-use temper_ir::kinds::door::{Destination, Door, HookMove, KeyPlace, Part, Reach, Scheme, VerifierKind};
+use temper_ir::kinds::door::{Destination, Door, HookMove, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
 use temper_ir::kinds::module::{ModuleContract, ModuleForm};
 use temper_ir::kinds::policy::{Decision, Grantable, GroupRef, ReadFields, RoleRef, Statement, What, Who};
@@ -226,6 +227,7 @@ fn type_words(ty: &Type, depth: DepthLeft) -> String {
         Type::Time => "time".to_string(),
         Type::Milliseconds => "milliseconds".to_string(),
         Type::Blob => "blob".to_string(),
+        Type::Bytes => "bytes".to_string(),
         Type::User => "user".to_string(),
         Type::Principal => "principal".to_string(),
         Type::Id(record) => format!("id of {}", record.as_str()),
@@ -259,10 +261,6 @@ fn type_shown(ty: &Type) -> String {
 
 fn sentence_text(sentence: &Sentence) -> String {
     sentence.0.to_string()
-}
-
-fn hex_of(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn from_states(sources: &Sources) -> Vec<FromState> {
@@ -590,6 +588,7 @@ fn module_shown(contract: &ModuleContract, record: &VerdictRecord) -> ModuleShow
     let mut leaves_unchecked = vec!["anything else of what it computes".to_string()];
     let form = match &contract.form {
         ModuleForm::Pure => "pure".to_string(),
+        ModuleForm::Signing => "signing middleware".to_string(),
         ModuleForm::Calling { destinations } => {
             leaves_unchecked.push(
                 "how many calls it makes, which is enforced at run time and not proved (S-MODULE-09)".to_string(),
@@ -640,10 +639,22 @@ fn resends_words(destination: &Destination) -> String {
     }
 }
 
-fn door_shown(destination: &Destination) -> DoorShown {
+fn door_shown(app: &App, destination: &Destination) -> DoorShown {
+    let mut reach = reach_words(&destination.reach);
+    if let Some(module) = &destination.middleware {
+        reach.push_str(&format!(", signed by {}", middleware_words(app, module)));
+        let params: Vec<String> = destination
+            .params
+            .iter()
+            .map(|(name, value)| format!("{} = {:?}", name.as_str(), value.as_str()))
+            .collect();
+        if !params.is_empty() {
+            reach.push_str(&format!(" with {}", params.join(", ")));
+        }
+    }
     DoorShown {
         name: destination.name.as_str().to_string(),
-        reach: reach_words(&destination.reach),
+        reach,
         may_repeat: destination.may_repeat(),
         may_carry_personal_data: destination.may_carry_personal_data,
         resends: resends_words(destination),
@@ -652,10 +663,7 @@ fn door_shown(destination: &Destination) -> DoorShown {
 }
 
 fn destinations_of(app: &App) -> impl Iterator<Item = &Destination> {
-    app.doors.iter().filter_map(|door| match door {
-        Door::Destination(destination) => Some(destination),
-        Door::Route(_) | Door::KeyHandle(_) | Door::Mark(_) => None,
-    })
+    app.doors.iter().filter_map(Door::destination)
 }
 
 fn flows_shown(app: &App) -> Vec<FlowShown> {
@@ -673,28 +681,51 @@ fn flows_shown(app: &App) -> Vec<FlowShown> {
         .collect()
 }
 
+/// A middleware module as the sheet names it: its name and the hash of its source, so a new version of it is a line that
+/// changes, and each key use is shown under the hash it is decided for (S-DOOR-10).
+fn middleware_words(app: &App, module: &Name) -> String {
+    let hash = app
+        .module_contracts
+        .iter()
+        .find(|contract| contract.name == *module)
+        .map_or_else(String::new, |contract| hex_of(&contract.source_hash));
+    format!("{} (source {hash})", module.as_str())
+}
+
 fn secrets_shown(app: &App) -> Vec<SecretShown> {
+    // Where a key may go: the middleware of each destination that lists it, by that module's hash, and each route whose
+    // verifier reads it.
+    let reaches = |key: &Name| {
+        let calls = destinations_of(app).filter_map(|destination| {
+            let module = destination
+                .middleware
+                .as_ref()
+                .filter(|_| destination.keys.contains(key))?;
+            Some(format!(
+                "calls to {} through {}",
+                destination.name.as_str(),
+                middleware_words(app, module)
+            ))
+        });
+        let routes = app.doors.iter().filter_map(|door| match door {
+            Door::Route(route) if route.verifier.key == *key => Some(format!(
+                "route {} from header {}",
+                route.name.as_str(),
+                route.verifier.header
+            )),
+            Door::Route(_) | Door::KeyHandle(_) | Door::Destination(_) | Door::Mark(_) => None,
+        });
+        let all: Vec<String> = calls.chain(routes).collect();
+        if all.is_empty() {
+            "nothing".to_string()
+        } else {
+            all.join(", ")
+        }
+    };
     let handle = |door: &Door| match door {
         Door::KeyHandle(handle) => Some(SecretShown {
             handle: handle.name.as_str().to_string(),
-            place: match &handle.place {
-                KeyPlace::Header(header) => format!("header {header}"),
-                KeyPlace::QueryParameter(parameter) => format!("query parameter {parameter}"),
-                KeyPlace::HeaderOf {
-                    destination,
-                    header,
-                    prefix,
-                } => format!("header {header} of {}, behind \"{prefix}\"", destination.as_str()),
-                KeyPlace::BasicPasswordOf { destination, user } => {
-                    format!("basic-auth password of {}, as {user}", destination.as_str())
-                }
-                KeyPlace::JsonFieldOf { destination, field } => {
-                    format!("JSON field {field} of {}", destination.as_str())
-                }
-                KeyPlace::FormFieldOf { destination, field } => {
-                    format!("form field {field} of {}", destination.as_str())
-                }
-            },
+            place: reaches(&handle.name),
         }),
         Door::Route(_) | Door::Destination(_) | Door::Mark(_) => None,
     };
@@ -814,7 +845,7 @@ fn basis_shown(record: &VerdictRecord) -> Vec<(&'static str, Vec<String>)> {
 
 pub fn policy_sheet(facts: &SheetFacts<'_>) -> PolicySheet {
     let app = facts.app;
-    let doors: Vec<DoorShown> = destinations_of(app).map(door_shown).collect();
+    let doors: Vec<DoorShown> = destinations_of(app).map(|one| door_shown(app, one)).collect();
     let published = app.actions.iter().filter(|action| action.published);
     PolicySheet {
         bundle: facts.record.key.bundle.clone(),

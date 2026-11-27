@@ -264,7 +264,7 @@ fn calling_hosts(seen: &dyn Sees, actor: &str) -> Vec<String> {
         .iter()
         .filter_map(|contract| match &contract.form {
             ModuleForm::Calling { destinations } => Some(destinations.iter().map(Name::as_str)),
-            ModuleForm::Pure => None,
+            ModuleForm::Pure | ModuleForm::Signing => None,
         })
         .flatten()
         .collect();

@@ -14,7 +14,7 @@ use crate::kinds::action::{
 };
 use crate::kinds::converter::Converter;
 use crate::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, PartIs, Reach, Route, Scheme,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, PartIs, Reach, Route, Scheme,
     StatusQuery, StreamDecoder, Verifier, VerifierKind,
 };
 use crate::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, UnaryOp};
@@ -965,34 +965,40 @@ impl Canonical for AppMessage {
     }
 }
 
-impl Parts2 for Verifier {
+impl Parts3 for Verifier {
     type A = VerifierKind;
     type B = Name;
+    type C = Text;
     //@ open spec fn a(&self) -> VerifierKind { self.kind }
     //@ open spec fn b(&self) -> Name { self.key }
+    //@ open spec fn c(&self) -> Text { self.header }
 
-    fn parts(&self) -> (&VerifierKind, &Name) {
-        (&self.kind, &self.key)
+    fn parts(&self) -> (&VerifierKind, &Name, &Text) {
+        (&self.kind, &self.key, &self.header)
     }
 
-    fn of(a: VerifierKind, b: Name) -> Self {
-        Self { kind: a, key: b }
+    fn of(a: VerifierKind, b: Name, c: Text) -> Self {
+        Self {
+            kind: a,
+            key: b,
+            header: c,
+        }
     }
 }
 
 impl Canonical for Verifier {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.kind, self.key) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields3(self.kind, self.key, self.header) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.kind.is_value((levels - 2) as nat) && self.key.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.kind.is_value((levels - 2) as nat) && self.key.is_value((levels - 2) as nat) && self.header.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.kind.same_as(&other.kind) && self.key.same_as(&other.key) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.kind.same_as(&other.kind) && self.key.same_as(&other.key) && self.header.same_as(&other.header) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts2(self, out, spent(depth.deeper())?.child())
+        write_parts3(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts2(input, at, spent(depth.deeper())?.child())
+        read_parts3(input, at, spent(depth.deeper())?.child())
     }
 }
 
@@ -1242,55 +1248,61 @@ impl Canonical for VerifierKind {
     }
 }
 
-impl Parts2 for KeyHandle {
+impl Parts1 for KeyHandle {
     type A = Name;
-    type B = KeyPlace;
     //@ open spec fn a(&self) -> Name { self.name }
-    //@ open spec fn b(&self) -> KeyPlace { self.place }
 
-    fn parts(&self) -> (&Name, &KeyPlace) {
-        (&self.name, &self.place)
+    fn part(&self) -> &Name {
+        &self.name
     }
 
-    fn of(a: Name, b: KeyPlace) -> Self {
-        Self { name: a, place: b }
+    fn of(a: Name) -> Self {
+        Self { name: a }
     }
 }
 
 impl Canonical for KeyHandle {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields2(self.name, self.place) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.name) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.place.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.place.same_as(&other.place) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
-        write_parts2(self, out, spent(depth.deeper())?.child())
+        write_parts1(self, out, spent(depth.deeper())?.child())
     }
 
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
-        read_parts2(input, at, spent(depth.deeper())?.child())
+        read_parts1(input, at, spent(depth.deeper())?.child())
+    }
+}
+
+impl Parts1 for StatusQuery {
+    type A = Text;
+    //@ open spec fn a(&self) -> Text { self.path }
+
+    fn part(&self) -> &Text {
+        &self.path
+    }
+
+    fn of(a: Text) -> Self {
+        Self { path: a }
     }
 }
 
 impl Canonical for StatusQuery {
-    //@ open spec fn encoded(&self) -> Seq<u8> { self.path.encoded() }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields1(self.path) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 0 && self.path.is_value((levels - 1) as nat)
+    //@     levels > 1 && self.path.is_value((levels - 2) as nat)
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool { self.path.same_as(&other.path) }
 
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        self.path.encode(out, below.child())
+    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Wrote {
+        write_parts1(self, out, spent(depth.deeper())?.child())
     }
 
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        let below = spent(depth.deeper())?;
-        //@ assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded())
-        //@     implies holds_at(input@, at as int, value.path.encoded()) by {}
-        let (got_path, next) = Text::decode(input, at, below.child())?;
-        Ok((StatusQuery { path: got_path }, next))
+    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Reads<Self> {
+        read_parts1(input, at, spent(depth.deeper())?.child())
     }
 }
 
@@ -1332,30 +1344,25 @@ impl Canonical for Endpoint {
 }
 
 impl Canonical for Destination {
-    //@ open spec fn encoded(&self) -> Seq<u8> { fields4(self.name, self.deadline, self.honours_keys, self.may_carry_personal_data) + fields4(self.keeps_keys_for, self.status_query, self.at_most_once, self.reach) }
+    //@ open spec fn encoded(&self) -> Seq<u8> { fields5(self.name, self.deadline, self.honours_keys, self.may_carry_personal_data, self.keeps_keys_for) + fields3(self.status_query, self.at_most_once, self.reach) + fields3(self.middleware, self.params, self.keys) }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat)
+    //@     levels > 1 && self.name.is_value((levels - 2) as nat) && self.deadline.is_value((levels - 2) as nat) && self.honours_keys.is_value((levels - 2) as nat) && self.may_carry_personal_data.is_value((levels - 2) as nat) && self.keeps_keys_for.is_value((levels - 2) as nat) && self.status_query.is_value((levels - 2) as nat) && self.at_most_once.is_value((levels - 2) as nat) && self.reach.is_value((levels - 2) as nat) && self.middleware.is_value((levels - 2) as nat) && self.params.is_value((levels - 2) as nat) && self.keys.is_value((levels - 2) as nat)
     //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.deadline.same_as(&other.deadline) && self.honours_keys.same_as(&other.honours_keys) && self.may_carry_personal_data.same_as(&other.may_carry_personal_data) && self.keeps_keys_for.same_as(&other.keeps_keys_for) && self.status_query.same_as(&other.status_query) && self.at_most_once.same_as(&other.at_most_once) && self.reach.same_as(&other.reach) }
+    //@ open spec fn same_as(&self, other: &Self) -> bool { self.name.same_as(&other.name) && self.deadline.same_as(&other.deadline) && self.honours_keys.same_as(&other.honours_keys) && self.may_carry_personal_data.same_as(&other.may_carry_personal_data) && self.keeps_keys_for.same_as(&other.keeps_keys_for) && self.status_query.same_as(&other.status_query) && self.at_most_once.same_as(&other.at_most_once) && self.reach.same_as(&other.reach) && self.middleware.same_as(&other.middleware) && self.params.same_as(&other.params) && self.keys.same_as(&other.keys) }
 
     fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
         let below = spent(depth.deeper())?;
-        write4(
+        write5(
             &self.name,
             &self.deadline,
             &self.honours_keys,
             &self.may_carry_personal_data,
-            out,
-            below.child(),
-        )?;
-        write4(
             &self.keeps_keys_for,
-            &self.status_query,
-            &self.at_most_once,
-            &self.reach,
             out,
             below.child(),
         )?;
+        write3(&self.status_query, &self.at_most_once, &self.reach, out, below.child())?;
+        write3(&self.middleware, &self.params, &self.keys, out, below.child())?;
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
         Ok(())
     }
@@ -1363,11 +1370,13 @@ impl Canonical for Destination {
     fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
         //@ broadcast use lemma_holds_at_both;
         let below = spent(depth.deeper())?;
-        let ((got_name, got_deadline, got_honours_keys, got_may_carry_personal_data), n1) =
-            read4::<Name, Milliseconds, bool, bool>(input, at, below.child())?;
-        let ((got_keeps_keys_for, got_status_query, got_at_most_once, got_reach), next) =
-            read4::<Option<Milliseconds>, Option<StatusQuery>, bool, Reach>(input, n1, below.child())?;
-        //@ proof { lemma_subrange_join(input@, at as int, n1 as int, next as int); }
+        let ((got_name, got_deadline, got_honours_keys, got_may_carry_personal_data, got_keeps_keys_for), n1) =
+            read5::<Name, Milliseconds, bool, bool, Option<Milliseconds>>(input, at, below.child())?;
+        let ((got_status_query, got_at_most_once, got_reach), n2) =
+            read3::<Option<StatusQuery>, bool, Reach>(input, n1, below.child())?;
+        let ((got_middleware, got_params, got_keys), next) =
+            read3::<Option<Name>, SortedMap<Name, Text>, Vec<Name>>(input, n2, below.child())?;
+        //@ proof { lemma_subrange_join(input@, at as int, n1 as int, n2 as int); lemma_subrange_join(input@, at as int, n2 as int, next as int); }
         Ok((
             Destination {
                 name: got_name,
@@ -1378,6 +1387,9 @@ impl Canonical for Destination {
                 status_query: got_status_query,
                 at_most_once: got_at_most_once,
                 reach: got_reach,
+                middleware: got_middleware,
+                params: got_params,
+                keys: got_keys,
             },
             next,
         ))
@@ -2940,160 +2952,6 @@ impl Canonical for Door {
     }
 }
 
-impl Canonical for KeyPlace {
-    //@ open spec fn encoded(&self) -> Seq<u8> {
-    //@     match *self {
-    //@         KeyPlace::Header(p0) => seq![0u8] + fields1(p0),
-    //@         KeyPlace::QueryParameter(p0) => seq![1u8] + fields1(p0),
-    //@         KeyPlace::HeaderOf { destination, header, prefix } => seq![2u8] + fields3(destination, header, prefix),
-    //@         KeyPlace::BasicPasswordOf { destination, user } => seq![3u8] + fields2(destination, user),
-    //@         KeyPlace::JsonFieldOf { destination, field } => seq![4u8] + fields2(destination, field),
-    //@         KeyPlace::FormFieldOf { destination, field } => seq![5u8] + fields2(destination, field),
-    //@     }
-    //@ }
-    //@ open spec fn is_value(&self, levels: nat) -> bool {
-    //@     levels > 0 && match *self {
-    //@         KeyPlace::Header(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
-    //@         KeyPlace::QueryParameter(p0) => levels > 0 && p0.is_value((levels - 1) as nat),
-    //@         KeyPlace::HeaderOf { destination, header, prefix } => levels > 1 && destination.is_value((levels - 2) as nat) && header.is_value((levels - 2) as nat) && prefix.is_value((levels - 2) as nat),
-    //@         KeyPlace::BasicPasswordOf { destination, user } => levels > 1 && destination.is_value((levels - 2) as nat) && user.is_value((levels - 2) as nat),
-    //@         KeyPlace::JsonFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
-    //@         KeyPlace::FormFieldOf { destination, field } => levels > 1 && destination.is_value((levels - 2) as nat) && field.is_value((levels - 2) as nat),
-    //@     }
-    //@ }
-    //@ open spec fn same_as(&self, other: &Self) -> bool {
-    //@     match (*self, *other) {
-    //@         (KeyPlace::Header(p0), KeyPlace::Header(p0_b)) => p0.same_as(&p0_b),
-    //@         (KeyPlace::QueryParameter(p0), KeyPlace::QueryParameter(p0_b)) => p0.same_as(&p0_b),
-    //@         (KeyPlace::HeaderOf { destination, header, prefix }, KeyPlace::HeaderOf { destination: destination_b, header: header_b, prefix: prefix_b }) => destination.same_as(&destination_b) && header.same_as(&header_b) && prefix.same_as(&prefix_b),
-    //@         (KeyPlace::BasicPasswordOf { destination, user }, KeyPlace::BasicPasswordOf { destination: destination_b, user: user_b }) => destination.same_as(&destination_b) && user.same_as(&user_b),
-    //@         (KeyPlace::JsonFieldOf { destination, field }, KeyPlace::JsonFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b),
-    //@         (KeyPlace::FormFieldOf { destination, field }, KeyPlace::FormFieldOf { destination: destination_b, field: field_b }) => destination.same_as(&destination_b) && field.same_as(&field_b),
-    //@         _ => false,
-    //@     }
-    //@ }
-
-    fn encode(&self, out: &mut Vec<u8>, depth: DepthLeft) -> Result<(), InputError> {
-        let below = spent(depth.deeper())?;
-        match self {
-            KeyPlace::Header(p0) => {
-                out.push(b'\x00');
-                //@ proof { lemma_fields1(*p0); }
-                p0.encode(out, below.child())?;
-            }
-            KeyPlace::QueryParameter(p0) => {
-                out.push(b'\x01');
-                //@ proof { lemma_fields1(*p0); }
-                p0.encode(out, below.child())?;
-            }
-            KeyPlace::HeaderOf {
-                destination,
-                header,
-                prefix,
-            } => {
-                out.push(b'\x02');
-                write3(destination, header, prefix, out, below.child())?;
-            }
-            KeyPlace::BasicPasswordOf { destination, user } => {
-                out.push(b'\x03');
-                write2(destination, user, out, below.child())?;
-            }
-            KeyPlace::JsonFieldOf { destination, field } => {
-                out.push(b'\x04');
-                write2(destination, field, out, below.child())?;
-            }
-            KeyPlace::FormFieldOf { destination, field } => {
-                out.push(b'\x05');
-                write2(destination, field, out, below.child())?;
-            }
-        }
-        //@ assert(final(out)@ =~= old(out)@ + self.encoded());
-        Ok(())
-    }
-
-    fn decode(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Self, usize), InputError> {
-        //@ broadcast use lemma_holds_at_both, lemma_holds_at_tag;
-        let below = spent(depth.deeper())?;
-        let (tag, n0) = read_byte(input, at)?;
-        //@ proof { lemma_byte_form(input@, at as int); }
-        match tag {
-            b'\x00' => {
-                //@ proof {
-                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is Header
-                //@         implies holds_at(input@, n0 as int, value->Header_0.encoded())
-                //@             && fields1(value->Header_0) == value->Header_0.encoded() by {
-                //@         lemma_fields1(value->Header_0);
-                //@     }
-                //@ }
-                let (got_p0, next) = Text::decode(input, n0, below.child())?;
-                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((KeyPlace::Header(got_p0), next))
-            }
-            b'\x01' => {
-                //@ proof {
-                //@     assert forall|value: Self| #[trigger] holds_at(input@, at as int, value.encoded()) && value is QueryParameter
-                //@         implies holds_at(input@, n0 as int, value->QueryParameter_0.encoded())
-                //@             && fields1(value->QueryParameter_0) == value->QueryParameter_0.encoded() by {
-                //@         lemma_fields1(value->QueryParameter_0);
-                //@     }
-                //@ }
-                let (got_p0, next) = Text::decode(input, n0, below.child())?;
-                //@ proof { lemma_fields1(got_p0); lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((KeyPlace::QueryParameter(got_p0), next))
-            }
-            b'\x02' => {
-                let ((got_destination, got_header, got_prefix), next) =
-                    read3::<Name, Text, Text>(input, n0, below.child())?;
-                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((
-                    KeyPlace::HeaderOf {
-                        destination: got_destination,
-                        header: got_header,
-                        prefix: got_prefix,
-                    },
-                    next,
-                ))
-            }
-            b'\x03' => {
-                let ((got_destination, got_user), next) = read2::<Name, Text>(input, n0, below.child())?;
-                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((
-                    KeyPlace::BasicPasswordOf {
-                        destination: got_destination,
-                        user: got_user,
-                    },
-                    next,
-                ))
-            }
-            b'\x04' => {
-                let ((got_destination, got_field), next) = read2::<Name, Text>(input, n0, below.child())?;
-                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((
-                    KeyPlace::JsonFieldOf {
-                        destination: got_destination,
-                        field: got_field,
-                    },
-                    next,
-                ))
-            }
-            b'\x05' => {
-                let ((got_destination, got_field), next) = read2::<Name, Text>(input, n0, below.child())?;
-                //@ proof { lemma_subrange_join(input@, at as int, n0 as int, next as int); }
-                Ok((
-                    KeyPlace::FormFieldOf {
-                        destination: got_destination,
-                        field: got_field,
-                    },
-                    next,
-                ))
-            }
-            _ => Err(InputError::Malformed {
-                reading: "a key's place",
-            }),
-        }
-    }
-}
-
 impl Canonical for Reach {
     //@ open spec fn encoded(&self) -> Seq<u8> {
     //@     match *self {
@@ -3173,18 +3031,21 @@ impl Canonical for ModuleForm {
     //@     match *self {
     //@         ModuleForm::Pure => seq![0u8],
     //@         ModuleForm::Calling { destinations } => seq![1u8] + fields1(destinations),
+    //@         ModuleForm::Signing => seq![2u8],
     //@     }
     //@ }
     //@ open spec fn is_value(&self, levels: nat) -> bool {
     //@     levels > 0 && match *self {
     //@         ModuleForm::Pure => true,
     //@         ModuleForm::Calling { destinations } => levels > 0 && destinations.is_value((levels - 1) as nat),
+    //@         ModuleForm::Signing => true,
     //@     }
     //@ }
     //@ open spec fn same_as(&self, other: &Self) -> bool {
     //@     match (*self, *other) {
     //@         (ModuleForm::Pure, ModuleForm::Pure) => true,
     //@         (ModuleForm::Calling { destinations }, ModuleForm::Calling { destinations: destinations_b }) => destinations.same_as(&destinations_b),
+    //@         (ModuleForm::Signing, ModuleForm::Signing) => true,
     //@         _ => false,
     //@     }
     //@ }
@@ -3199,6 +3060,9 @@ impl Canonical for ModuleForm {
                 out.push(b'\x01');
                 //@ proof { lemma_fields1(*destinations); }
                 destinations.encode(out, below.child())?;
+            }
+            ModuleForm::Signing => {
+                out.push(b'\x02');
             }
         }
         //@ assert(final(out)@ =~= old(out)@ + self.encoded());
@@ -3229,6 +3093,7 @@ impl Canonical for ModuleForm {
                     next,
                 ))
             }
+            b'\x02' => Ok((ModuleForm::Signing, n0)),
             _ => Err(InputError::Malformed {
                 reading: "a module's form",
             }),

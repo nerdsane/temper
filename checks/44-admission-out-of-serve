@@ -2,7 +2,8 @@
 # Admission stays out of serve. From the crate graph: admission is a program of its own, the crates serve
 # is built from link no solver, verifier, Verus, module compiler or admission and share its one IR crate, and
 # nothing else links admission. From the compiler, once the serving binary's crate exists: it is a program,
-# its code can read the store and can't write it or run a program, and it names the production load decision.
+# its code can read the store and can't write it or run a program but the simulation program at its path beside
+# it, at the SHA-256 its release names, and it names the production load decision.
 # Through the production journal and load decision on fixture verdicts: each record keeps its whole key,
 # each outcome a rule can have and its basis, the pinned solver set included; the production install checks' record
 # holds this release's whole trusted base and what is not yet proven, comes back as written and goes in under this

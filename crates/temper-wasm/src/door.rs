@@ -8,22 +8,24 @@
 //   variant door-destination { <each destination its contract declares, in order> }
 //   variant door-method { get, head, post, put, patch, delete }
 //   record door-request { destination: door-destination, method: door-method, path: string,
-//                         headers: list<tuple<string, string>>, body: string, keys: list<string> }
-//   record door-answer { status: u64, body: string }
+//                         headers: list<tuple<string, string>>, body: list<u8> }
+//   record door-answer { status: u64, headers: list<tuple<string, string>>, body: list<u8> }
 //   record door-too-large { status: u64, bytes: u64 }
 //   variant door-reply { answered(door-answer), failed(u64), refused, unknown, too-large(door-too-large) }
 //   import door-call: func(request: door-request) -> door-reply;
 //
-// A module built before `too-large` was a case has the four cases before it, and is handed a reply too large to hand over
-// as `failed` under its status, as it was when it was admitted ([`ReplyForm`]).
-//
-// A module built before a call could ask for more than one key ends its request with `key: option<string>` in place of
-// `keys`, and is read as asking for that one key or none. That form stays loadable only because a node runs a deployed
-// module's stored wasm as it was admitted and never builds it again, so a module admitted under it would not load
-// otherwise; when no deployed module is of that form, the reading goes (task t-v2-drop-old-key-abi).
+// An answer is any status the far side sent, with its headers and its body as bytes. A module built before bodies were
+// bytes (IR 18 and before) has a request whose body is a string and that ends with `keys: list<string>`, or before that
+// `key: option<string>`, and an answer of a status and a string body, a 2xx alone: it is handed any other status as
+// `failed`, and a body that is not text as `failed` too, as it was when it was admitted ([`ReplyForm`]), and a call of
+// its that names a key is refused, since only a signing module is handed one now. A module built before `too-large` was
+// a case has the four cases before it, and is handed a reply too large to hand over as `failed` under its status. Those
+// forms stay loadable only because a node runs a deployed module's stored wasm as it was admitted and never builds it
+// again (task t-v2-drop-old-key-abi).
 
 use temper_ir::kinds::module::ModuleForm;
 use temper_ir::values::Name;
+use temper_kernel::effects::AttemptHeard;
 use temper_kernel::module_call::{DoorMethod, DoorReply, DoorRequest};
 use wasmtime::Engine;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, List, Record, Tuple, Type, Variant};
@@ -37,9 +39,9 @@ const METHOD: &str = "method";
 const PATH: &str = "path";
 const HEADERS: &str = "headers";
 const BODY: &str = "body";
-/// The keys a call goes with, by their handles, none if it asks for none (decision 173).
+/// The keys a module built before bodies were bytes asked to go with (task t-v2-drop-old-key-abi).
 const KEYS: &str = "keys";
-/// The one key, or none, of a module built before a call could ask for more (task t-v2-drop-old-key-abi).
+/// The one key, or none, of a module built before a call could ask for more.
 const KEY: &str = "key";
 const STATUS: &str = "status";
 const ANSWERED: &str = "answered";
@@ -49,14 +51,17 @@ const UNKNOWN: &str = "unknown";
 const TOO_LARGE: &str = "too-large";
 const BYTES: &str = "bytes";
 
-/// Which form of the door's reply a calling module was built against. Both stay loadable, so a module admitted before
-/// `too-large` was a case runs as it was admitted.
+/// Which form of the door's reply a calling module was built against. Each stays loadable, so a module admitted before
+/// a form changed runs as it was admitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReplyForm {
-    /// Answered, failed, refused and unknown: a reply too large to hand over is `failed` under its status.
+    /// Answered (a 2xx with a text body), failed, refused and unknown: a reply too large to hand over is `failed` under
+    /// its status.
     FourCases,
     /// Those and `too-large`, with the reply's status and how many bytes its body was.
     WithTooLarge,
+    /// Answered with any status, its headers and its body as bytes, and the other four.
+    Bytes,
 }
 
 /// What a component imports of the door, as its form reads.
@@ -79,6 +84,7 @@ fn method_label(method: DoorMethod) -> String {
 /// Each of the engine's cases is named, so one it gains is no part of the form until this names it.
 enum Part<'a> {
     Text,
+    Byte,
     Unsigned,
     List(&'a List),
     Record(&'a Record),
@@ -90,6 +96,7 @@ enum Part<'a> {
 fn part_of(ty: &Type) -> Part<'_> {
     match ty {
         Type::String => Part::Text,
+        Type::U8 => Part::Byte,
         Type::U64 => Part::Unsigned,
         Type::List(list) => Part::List(list),
         Type::Record(record) => Part::Record(record),
@@ -97,7 +104,6 @@ fn part_of(ty: &Type) -> Part<'_> {
         Type::Variant(variant) => Part::Variant(variant),
         Type::Bool
         | Type::S8
-        | Type::U8
         | Type::S16
         | Type::U16
         | Type::S32
@@ -120,6 +126,10 @@ fn part_of(ty: &Type) -> Part<'_> {
 
 fn is_text(ty: &Type) -> bool {
     matches!(part_of(ty), Part::Text)
+}
+
+fn is_bytes(ty: &Type) -> bool {
+    matches!(part_of(ty), Part::List(list) if matches!(part_of(&list.ty()), Part::Byte))
 }
 
 fn is_unsigned(ty: &Type) -> bool {
@@ -167,17 +177,22 @@ fn is_string_pairs(ty: &Type) -> bool {
 
 fn is_request(ty: &Type, destinations: &[String]) -> bool {
     let methods: Vec<String> = DoorMethod::ALL.into_iter().map(method_label).collect();
-    let of = |name: &str, field: &Type| match name {
-        DESTINATION => is_named_cases(field, destinations),
-        METHOD => is_named_cases(field, &methods),
-        HEADERS => is_string_pairs(field),
-        KEYS => matches!(part_of(field), Part::List(list) if is_text(&list.ty())),
-        KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
-        _ => is_text(field),
+    let of = |bytes: bool| {
+        let methods = &methods;
+        move |name: &str, field: &Type| match name {
+            DESTINATION => is_named_cases(field, destinations),
+            METHOD => is_named_cases(field, methods),
+            HEADERS => is_string_pairs(field),
+            KEYS => matches!(part_of(field), Part::List(list) if is_text(&list.ty())),
+            KEY => matches!(field, Type::Option(optional) if is_text(&optional.ty())),
+            BODY if bytes => is_bytes(field),
+            _ => is_text(field),
+        }
     };
-    [KEYS, KEY]
-        .into_iter()
-        .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], of))
+    is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY], of(true))
+        || [KEYS, KEY]
+            .into_iter()
+            .any(|keys| is_record(ty, &[DESTINATION, METHOD, PATH, HEADERS, BODY, keys], of(false)))
 }
 
 fn is_reply(ty: &Type) -> Option<ReplyForm> {
@@ -186,30 +201,37 @@ fn is_reply(ty: &Type) -> Option<ReplyForm> {
     };
     let mut cases = variant.cases();
     let mut next = || cases.next();
-    let answered = next().is_some_and(|case| {
-        case.name == ANSWERED
-            && case.ty.as_ref().is_some_and(|answer| {
-                is_record(answer, &[STATUS, BODY], |name, field| match name {
-                    STATUS => is_unsigned(field),
-                    _ => is_text(field),
-                })
-            })
+    let answered = next().and_then(|case| {
+        let answer = case.ty.as_ref().filter(|_| case.name == ANSWERED)?;
+        let bytes = is_record(answer, &[STATUS, HEADERS, BODY], |name, field| match name {
+            STATUS => is_unsigned(field),
+            HEADERS => is_string_pairs(field),
+            _ => is_bytes(field),
+        });
+        let text = is_record(answer, &[STATUS, BODY], |name, field| match name {
+            STATUS => is_unsigned(field),
+            _ => is_text(field),
+        });
+        (bytes || text).then_some(bytes)
     });
     let failed = next().is_some_and(|case| case.name == FAILED && case.ty.as_ref().is_some_and(is_unsigned));
     let refused = next().is_some_and(|case| case.name == REFUSED && case.ty.is_none());
     let unknown = next().is_some_and(|case| case.name == UNKNOWN && case.ty.is_none());
-    if !(answered && failed && refused && unknown) {
-        return None;
-    }
+    let bytes = answered.filter(|_| failed && refused && unknown)?;
     let Some(fifth) = next() else {
-        return Some(ReplyForm::FourCases);
+        return (!bytes).then_some(ReplyForm::FourCases);
     };
     let too_large = fifth.name == TOO_LARGE
         && fifth
             .ty
             .as_ref()
             .is_some_and(|payload| is_record(payload, &[STATUS, BYTES], |_, field| is_unsigned(field)));
-    (too_large && next().is_none()).then_some(ReplyForm::WithTooLarge)
+    let form = if bytes {
+        ReplyForm::Bytes
+    } else {
+        ReplyForm::WithTooLarge
+    };
+    (too_large && next().is_none()).then_some(form)
 }
 
 fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
@@ -227,7 +249,7 @@ fn door_of(function: &ComponentFunc, destinations: &[String]) -> DoorImport {
 pub fn destination_labels(form: &ModuleForm) -> Vec<String> {
     match form {
         ModuleForm::Calling { destinations } => destinations.iter().map(label_of).collect(),
-        ModuleForm::Pure => Vec::new(),
+        ModuleForm::Pure | ModuleForm::Signing => Vec::new(),
     }
 }
 
@@ -259,9 +281,20 @@ fn text_of(value: &Val) -> Option<String> {
     Some(text.clone())
 }
 
-/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and its keys by
-/// the handles it names. What the form checked at load makes this always read but for a key's text that
-/// is no handle's name, and a value it does not read is no request, which is refused with nothing sent.
+fn bytes_of(value: &Val) -> Option<Vec<u8>> {
+    let Val::List(items) = value else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| if let Val::U8(byte) = item { Some(*byte) } else { None })
+        .collect()
+}
+
+/// The request a module made, as the kernel takes it, its destination named by the contract's own name, and, from a
+/// module of a form before bodies were bytes, the keys it asks by the handles it names. What the form checked at load
+/// makes this always read but for a key's text that is no handle's name, and a value it does not read is no request,
+/// which is refused with nothing sent.
 pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
     let Val::Record(fields) = value else {
         return None;
@@ -288,11 +321,12 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         };
         headers.push((text_of(name)?, text_of(value)?));
     }
-    // The key handles a list of text names, or, from a module of the form before, the one an option names, if it names
-    // one; text that is no handle's name is no request.
-    let handles: Vec<&Val> = match (field(KEYS), field(KEY)) {
-        (Some(Val::List(keys)), None) => keys.iter().collect(),
-        (None, Some(Val::Option(key))) => key.as_deref().into_iter().collect(),
+    // An old form's key handles: a list of text names, or the one an option names, if it names one; text that is no
+    // handle's name is no request. The form now names none, and its body is bytes.
+    let (handles, body): (Vec<&Val>, Vec<u8>) = match (field(KEYS), field(KEY), field(BODY)?) {
+        (None, None, body) => (Vec::new(), bytes_of(body)?),
+        (Some(Val::List(keys)), None, body) => (keys.iter().collect(), text_of(body)?.into_bytes()),
+        (None, Some(Val::Option(key)), body) => (key.as_deref().into_iter().collect(), text_of(body)?.into_bytes()),
         _ => return None,
     };
     let keys = handles
@@ -304,8 +338,8 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
         method,
         path: text_of(field(PATH)?)?,
         headers,
-        body: text_of(field(BODY)?)?,
-        keys,
+        body,
+        old_form_keys: keys,
     })
 }
 
@@ -313,26 +347,41 @@ pub fn request_of(value: &Val, destinations: &[Name]) -> Option<DoorRequest> {
 /// form, and `failed` under its status to one built before the case was there.
 pub fn reply_to_val(reply: &DoorReply, form: ReplyForm) -> Val {
     let case = |name: &str, payload: Option<Val>| Val::Variant(name.to_owned(), payload.map(Box::new));
+    let failed = |status: &u16| case(FAILED, Some(Val::U64(u64::from(*status))));
+    // A case whose payload is a record of the status and these fields after it.
+    let of_status = |name: &str, status: &u16, rest: Vec<(&str, Val)>| {
+        let fields = core::iter::once((STATUS, Val::U64(u64::from(*status)))).chain(rest);
+        let fields: Vec<(String, Val)> = fields.map(|(field, val)| (field.to_owned(), val)).collect();
+        case(name, Some(Val::Record(fields)))
+    };
+    let pairs = |headers: &[(String, String)]| {
+        let pair =
+            |(name, value): &(String, String)| Val::Tuple(vec![Val::String(name.clone()), Val::String(value.clone())]);
+        Val::List(headers.iter().map(pair).collect())
+    };
     match reply {
-        DoorReply::Answered { status, body } => case(
-            ANSWERED,
-            Some(Val::Record(vec![
-                (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                (BODY.to_owned(), Val::String(body.clone())),
-            ])),
-        ),
-        DoorReply::Failed { status } => case(FAILED, Some(Val::U64(u64::from(*status)))),
-        DoorReply::Refused => case(REFUSED, None),
+        DoorReply::Answered { status, headers, body } => match form {
+            ReplyForm::Bytes => {
+                let body = Val::List(body.iter().copied().map(Val::U8).collect());
+                of_status(ANSWERED, status, vec![(HEADERS, pairs(headers)), (BODY, body)])
+            }
+            // A form before bodies were bytes was answered only a 2xx with a text body, was unknown where an attempt is
+            // (AttemptHeard::of_status), and failed under its status else.
+            ReplyForm::FourCases | ReplyForm::WithTooLarge => match AttemptHeard::of_status(*status, body.clone()) {
+                AttemptHeard::Answered(body) => match String::from_utf8(body) {
+                    Ok(text) => of_status(ANSWERED, status, vec![(BODY, Val::String(text))]),
+                    Err(_) => failed(status),
+                },
+                AttemptHeard::Unknown => case(UNKNOWN, None),
+                AttemptHeard::Transient | AttemptHeard::Failed | AttemptHeard::Refused(_) => failed(status),
+            },
+        },
+        DoorReply::Failed { status } => failed(status),
+        DoorReply::Refused | DoorReply::KeyWithoutMiddleware => case(REFUSED, None),
         DoorReply::Unknown => case(UNKNOWN, None),
         DoorReply::TooLarge { status, bytes } => match form {
-            ReplyForm::WithTooLarge => case(
-                TOO_LARGE,
-                Some(Val::Record(vec![
-                    (STATUS.to_owned(), Val::U64(u64::from(*status))),
-                    (BYTES.to_owned(), Val::U64(*bytes)),
-                ])),
-            ),
-            ReplyForm::FourCases => case(FAILED, Some(Val::U64(u64::from(*status)))),
+            ReplyForm::WithTooLarge | ReplyForm::Bytes => of_status(TOO_LARGE, status, vec![(BYTES, Val::U64(*bytes))]),
+            ReplyForm::FourCases => failed(status),
         },
     }
 }

@@ -135,17 +135,17 @@ module contacts {
     { alias: "partner", app: "app-partner", published: [] },
   ]
   pure val doors: List[DoorDecl] = [
-    KeyDoor({ name: "crm_key", place: InHeader("x-crm-key") }),
-    RouteDoor({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
+    KeyDoor({ name: "crm_key" }),
+    RouteDoor({ name: "crm_hook", path: "/hooks/crm", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "crm_key", header: "x-crm-key", event_id: None, moves: [{ when: [], move: "pause", id: FromBody("/id"), inputs: [] }] }),
     DestinationDoor({
       name: "crm", deadline: seconds(5), honours_keys: false, may_carry_personal_data: true,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "crm.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "crm.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
     DestinationDoor({
       name: "ledger", deadline: seconds(2), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: Some(whole_days(1)), status_query: Some("/v1/status"), at_most_once: false,
-      reach: ReachEndpoint({ scheme: SecureHttp, host: "ledger.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: SecureHttp, host: "ledger.example.com", port: 443, path_prefix: "/v1/", streamed: None }),
     }),
   ]
   pure val modules: List[ModuleDecl] = [

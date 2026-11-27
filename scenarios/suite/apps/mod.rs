@@ -48,15 +48,19 @@ const PAGER_SOURCE: &str = include_str!("pager.rs");
 const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
-/// The keyed app's text: a calling module that calls its one destination once with the key its bundle binds there and
-/// once with none (S-DOOR-10, decision 173).
+/// The keyed app's text: a calling module that calls its one destination twice naming no key, and the signing module
+/// that destination names, which signs each call at send time with the destination's one key (S-DOOR-10).
 const KEYED: &str = include_str!("keyed.qnt");
-/// The keyed app's module's source.
+/// The keyed app's calling module's source.
 const KEYED_SOURCE: &str = include_str!("keyed.rs");
+/// The keyed app's signing module's source.
+const BEARER_SOURCE: &str = include_str!("bearer.rs");
 /// What admission journals on the keyed app.
 const KEYED_VERDICT: &str = include_str!("keyed.verdict");
-/// What admission compiles of the keyed app's module.
+/// What admission compiles of the keyed app's calling module.
 const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
+/// What admission compiles of the keyed app's signing module.
+const BEARER_ARTEFACT: &str = include_str!("bearer.artefact");
 /// The teller's text: moves that each ask one plain outside effect of one of five destinations, each declaring what a
 /// destination may of its target (S-WORK-07, S-DOOR-12).
 const TELLER: &str = include_str!("teller.qnt");
@@ -80,6 +84,10 @@ const WAITS_VERDICT: &str = include_str!("waits.verdict");
 const HELD_FIRST: &str = include_str!("held-first.qnt");
 /// What the production admission program journals on the first version's bundle.
 const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
+/// A tower and its four bells, each arming the same timer on itself (scenarios/simulate, S-WORK-01).
+const BELFRY: &str = include_str!("belfry.qnt");
+/// What the production admission program journals on the belfry's bundle.
+const BELFRY_VERDICT: &str = include_str!("belfry.verdict");
 /// The cards a V1 app's records come in as through its import action (scenarios/migrate, S-EVOLVE-05).
 const CARRIED: &str = include_str!("carried.qnt");
 /// What the production admission program journals on the cards' bundle.
@@ -120,6 +128,11 @@ pub fn carried() -> Result<Loaded, String> {
 /// The relay, through the one generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
+}
+
+/// The belfry, through the one generator and the one loader.
+pub fn belfry() -> Result<Loaded, String> {
+    loaded(("belfry.qnt", BELFRY), &[], (BELFRY_VERDICT, &[]))
 }
 
 /// The waits, through the one generator and the one loader.
@@ -186,12 +199,12 @@ pub fn pager() -> Result<Loaded, String> {
     )
 }
 
-/// The keyed app and its module's source, one bundle, through the one generator and the one loader.
+/// The keyed app and its two modules' sources, one bundle, through the one generator and the one loader.
 pub fn keyed() -> Result<Loaded, String> {
     loaded(
         ("keyed.qnt", KEYED),
-        &[("keyed.rs", KEYED_SOURCE)],
-        (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT)]),
+        &[("keyed.rs", KEYED_SOURCE), ("bearer.rs", BEARER_SOURCE)],
+        (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT), ("bearer", BEARER_ARTEFACT)]),
     )
 }
 
@@ -384,6 +397,12 @@ pub struct FoundIn(pub String);
 impl FindsBundles for FoundIn {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
         verdicts_among(bundle, &journaled(&self.0, actors, bundle))
+    }
+
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        let held = journaled(&self.0, actors, bundle);
+        held.into_iter()
+            .find_map(|(name, text)| (name == file).then(|| text.into_bytes()))
     }
 }
 

@@ -144,6 +144,7 @@ impl Record {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::Record(_)
             | Type::List(_)
             | Type::Set(_)

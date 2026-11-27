@@ -7,8 +7,10 @@
 
 use std::env;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::exit;
+use std::time::Duration;
 
 use temper_admission::gate::{STEPS, bundle_hash, verdict_on};
 use temper_admission::store::{journal, record_text};
@@ -17,7 +19,9 @@ use temper_check::checker::basis::{NOT_YET_PROVEN, TRUSTED_BASE};
 use temper_check::checker::hash::sha256;
 use temper_check::checker::table::this_checker;
 use temper_check::loader::generate_marked_part;
-use temper_io::{files_in, find_on_path, read_text, run_verus_driver, run_with_input};
+use temper_io::{
+    RELEASE_SUMS, SIMULATION_PROGRAM, SimulationProgram, files_in, find_on_path, read_text, run_verus_driver, run_with_input,
+};
 use temper_ir::encoding::{IR_VERSION, to_ir_bytes};
 use temper_ir::limits::{
     BYTES_PER_EXPLORED_STATE, CHECKER_STEPS_PER_RULE, CHECKER_STEPS_WHOLE_APP, CVC5_UNITS_PER_RULE, CVC5_UNITS_PER_START,
@@ -51,7 +55,7 @@ const BUDGET_RELEASES: [(u64, &str); 4] = [
     (3, "39a0561c18674dab6541966a42eaa3144628652ec6ef671c77078b458e4a93ad"),
     (4, "8fc18c4bef0932dd1767b00939396a606ca8222956f6077931377a470358ab6f"),
 ];
-const LIBRARY_RELEASES: [(u64, &str); 18] = [
+const LIBRARY_RELEASES: [(u64, &str); 19] = [
     (1, "348ffe7917708aef8232bca2f45c7cdf87d71738c945b33f88cb23d8d0848dda"),
     (2, "678d1ea8de980c313b0aa0e307b9db077892f20b41b9a06ff2ee0fd4ba0e7623"),
     (3, "1c39fdf0ef6a551c3d0e0e6dc046a788a456843acff44b1a3df1e21c8592c8a6"),
@@ -70,6 +74,7 @@ const LIBRARY_RELEASES: [(u64, &str); 18] = [
     (16, "ca8dd49368af5c5e429acea3d04c01aa9156086e758c6073b1d942994042200f"),
     (17, "4c6b4157afa4522f5f4014131e2031117c8667b4aa66683ad5ab6ff3c9c37a42"),
     (18, "12ecd0c6dded51ee67b5e3ebeee27b7279fec2aaf3d26a3d2a6785b9fbab605f"),
+    (19, "6cb7ee472a3c66938c368c5978f483bb17aa36867053f60116bf7e1113195d12"),
 ];
 
 /// An app the one loader takes, before the one generator writes its marked part.
@@ -738,6 +743,48 @@ fn the_gates_record_keeps_its_basis(top: &Path, findings: &mut Vec<String>) {
     }
 }
 
+/// Serve runs one program (C-15): the simulation program at its path beside serve, and, when the release's SHA256SUMS
+/// beside it names the program, only while its file is at that SHA-256. This program stands in for serve, as it runs
+/// from `built`: what the I/O crate's `SimulationProgram` finds beside it and runs is what serve finds beside itself. The
+/// program put there answers what it is asked behind a word of its own, so an answer tells which program ran.
+fn the_one_program_serve_runs(built: &Path, findings: &mut Vec<String>) {
+    let beside = built.join(SIMULATION_PROGRAM);
+    let listed = built.join(RELEASE_SUMS);
+    let answers = "#!/bin/sh\nprintf beside:\nexec /bin/cat\n";
+    let put = fs::write(&beside, answers)
+        .and_then(|()| fs::set_permissions(&beside, fs::Permissions::from_mode(0o755)));
+    if let Err(failure) = put {
+        findings.push(format!("putting a simulation program beside this one failed: {failure}"));
+        return;
+    }
+    let asked = || {
+        SimulationProgram::beside_this_one().and_then(|program| program.run(b"asked".to_vec(), Duration::from_secs(10)))
+    };
+    let answered = Some(b"beside:asked".to_vec());
+    if asked() != answered {
+        findings.push("serve's one program is not the simulation program beside it, or it did not run".to_string());
+    }
+    let its_sum = sha256(answers.as_bytes()).hex();
+    let another = "0".repeat(its_sum.len());
+    let named = [(its_sum.as_str(), true), (another.as_str(), false)];
+    for (sum, runs) in named {
+        if let Err(failure) = fs::write(&listed, format!("{sum}  ./other-program\n{sum}  {SIMULATION_PROGRAM}\n")) {
+            findings.push(format!("writing the release's sums failed: {failure}"));
+            return;
+        }
+        match (asked() == answered, runs) {
+            (false, true) => findings.push("serve did not run the simulation program at the SHA-256 its release names".to_string()),
+            (true, false) => findings.push("serve ran a simulation program at no SHA-256 its release names".to_string()),
+            _ => {}
+        }
+    }
+    drop(fs::remove_file(&listed));
+    drop(fs::remove_file(&beside));
+    if SimulationProgram::beside_this_one().is_some() {
+        findings.push("serve found a simulation program where none sits beside it".to_string());
+    }
+}
+
 fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     let top = built.join("stores");
     for (index, case) in cases().iter().enumerate() {
@@ -769,6 +816,7 @@ fn out_of_serve(built: &Path, findings: &mut Vec<String>) {
     }
 
     another_bundles_verdict(versions(3, 3, 3, 3, 3), findings);
+    the_one_program_serve_runs(built, findings);
     the_gate_admits_no_step_it_did_not_run(&top, findings);
     the_gates_record_keeps_its_basis(&top, findings);
 

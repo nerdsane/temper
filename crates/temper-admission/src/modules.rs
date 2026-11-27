@@ -332,6 +332,7 @@ fn shape_of(
         Type::Int | Type::Time => Shape::Signed,
         Type::Milliseconds => Shape::Unsigned,
         Type::Text | Type::Id(_) | Type::ForeignId(_) | Type::User => Shape::Text,
+        Type::Bytes => Shape::List(Box::new(Shape::Byte)),
         Type::Blob | Type::Principal if answer => {
             return Err(ModuleStepFailed::NoForm(
                 "its answer holds a blob or a principal, which only the kernel makes".to_string(),
@@ -520,21 +521,21 @@ fn door_types(destinations: &[Name]) -> Vec<Declared> {
                     "headers".to_string(),
                     Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
                 ),
-                ("body".to_string(), Shape::Text),
-                // The keys it goes with, by their handles, none if it asks for none (decision 173): the door attaches each
-                // only where the bundle binds that handle to the call's destination, no two in one place, and refuses
-                // the call otherwise (S-DOOR-10).
-                ("keys".to_string(), Shape::List(Box::new(Shape::Text))),
+                ("body".to_string(), Shape::List(Box::new(Shape::Byte))),
             ],
         },
         Declared::Record {
             name: "DoorAnswer".to_string(),
             fields: vec![
                 ("status".to_string(), Shape::Unsigned),
-                ("body".to_string(), Shape::Text),
+                (
+                    "headers".to_string(),
+                    Shape::List(Box::new(Shape::Pair(Box::new(Shape::Text), Box::new(Shape::Text)))),
+                ),
+                ("body".to_string(), Shape::List(Box::new(Shape::Byte))),
             ],
         },
-        // A 2xx whose body is text longer than a journal holds of one reply: its status and how many bytes it was.
+        // An answer whose headers and body are longer than a journal holds of one reply: its status and how many bytes.
         Declared::Record {
             name: "DoorTooLarge".to_string(),
             fields: vec![
@@ -564,7 +565,8 @@ impl Interface {
     fn of(contract: &ModuleContract) -> Result<Interface, ModuleStepFailed> {
         let mut declared = Vec::new();
         let calls = match &contract.form {
-            ModuleForm::Pure => false,
+            // Middleware is pure as a module: it calls nothing, and what it makes the kernel sends.
+            ModuleForm::Pure | ModuleForm::Signing => false,
             ModuleForm::Calling { destinations } => {
                 if destinations.is_empty() {
                     return Err(ModuleStepFailed::NoForm(
@@ -1036,8 +1038,8 @@ pub fn door_call(request: DoorRequest) -> (reply: DoorReply) { DoorReply::Unknow
 "#;
 
 /// What every built calling module holds besides, outside module source: the door's one call function, as the canonical
-/// ABI lowers its request flat, ten values, and lifts its reply from where the host wrote it. A variant of no payload
-/// crosses as its case's byte, and a list, the headers' and the keys', as where its items are and how many.
+/// ABI lowers its request flat, eight values, and lifts its reply from where the host wrote it. A variant of no payload
+/// crosses as its case's byte, and a list, the path's, the headers' and the body's, as where its items are and how many.
 const CALLING_RUNTIME: &str = r#"#[link(wasm_import_module = "$root")]
 unsafe extern "C" {
     #[link_name = "door-call"]
@@ -1050,8 +1052,6 @@ unsafe extern "C" {
         headers_length: usize,
         body: *const u8,
         body_length: usize,
-        keys: *const u8,
-        keys_length: usize,
         reply: *mut u8,
     );
 }
@@ -1060,14 +1060,12 @@ unsafe extern "C" {
 /// ends, and its reply as the run's journal holds it.
 pub fn door_call(request: DoorRequest) -> DoorReply {
     unsafe {
-        let DoorRequest { destination, method, path, headers, body, keys } = request;
+        let DoorRequest { destination, method, path, headers, body } = request;
         let case = take_room(2, 1);
         destination.store(case);
         method.store(case.add(1));
         let items = take_room(8, 4);
         headers.store(items);
-        let handles = take_room(8, 4);
-        keys.store(handles);
         let (path, body) = (core::mem::ManuallyDrop::new(path), core::mem::ManuallyDrop::new(body));
         let reply = take_room(<DoorReply as Crosses>::SIZE, <DoorReply as Crosses>::ALIGN);
         the_door_call(
@@ -1079,8 +1077,6 @@ pub fn door_call(request: DoorRequest) -> DoorReply {
             (items.add(4) as *const u32).read() as usize,
             body.as_ptr(),
             body.len(),
-            (handles as *const u32).read() as *const u8,
-            (handles.add(4) as *const u32).read() as usize,
             reply,
         );
         <DoorReply as Crosses>::load(reply)
@@ -1239,8 +1235,10 @@ fn verus_over(
     let args = [file.to_string(), "--crate-type=lib".to_string()];
     // Verus's driver, with what the launcher would give it and nothing else (Sesh, decision 120: "yes, let Verus have
     // those two settings"), each from the lock's paths.
+    let span = temper_io::telemetry::begin("admission.verus");
     let finished = run_verus_driver(&tools.rust_verify, &args, (&tools.toolchain_libraries, &tools.verus_z3))
         .map_err(|failure| could_not_run("verus", &failure))?;
+    drop(span);
     if finished.code == Some(0) && verus_proved_all(&finished.output) {
         return Ok(None);
     }
@@ -1349,7 +1347,9 @@ fn build(
     args.push(format!("-Clink-arg=--component-type={interface}"));
     args.push(format!("-o{out}"));
     args.push(file.to_string());
+    let span = temper_io::telemetry::begin("admission.rustc");
     let finished = run_with_input(&tools.rustc, &args, "").map_err(|failure| could_not_run("rustc", &failure))?;
+    drop(span);
     if finished.code == Some(0) {
         return Ok(());
     }
@@ -1389,6 +1389,7 @@ fn on_one_line(text: &str) -> String {
 
 impl ModuleTools for ModuleBuilder {
     fn prove_and_build(&mut self, contract: &ModuleContract, source: &str) -> Result<(), ModuleStepFailed> {
+        let _span = temper_io::telemetry::begin("admission.module");
         let tools = &self.tools;
         let built = build_file(contract, source)?;
         let interface = interface_file(contract)?;
@@ -1419,8 +1420,10 @@ impl ModuleTools for ModuleBuilder {
         let built = built_module_path(&self.store, contract);
         make_directories(&self.artefacts).map_err(|failure| could_not_run("admission", &failure))?;
         let (tools, args) = (&self.tools, ["artefact".to_string(), built, self.artefacts.clone()]);
+        let span = temper_io::telemetry::begin("admission.module_compile");
         let finished = run_with_input(&tools.module_compile, &args, "")
             .map_err(|failure| could_not_run("the module compiler", &failure))?;
+        drop(span);
         let mut printed = finished.output.lines();
         let hash = printed.next().unwrap_or_default().trim().to_string();
         let bytes = printed.next().and_then(|hex| bytes_of_hex(hex.trim()));

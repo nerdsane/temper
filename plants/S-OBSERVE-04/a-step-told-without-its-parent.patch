@@ -1,0 +1,16 @@
+check: a_chain_is_one_trace
+line: names no parent, so it is a root of its own
+why: S-OBSERVE-04: a step of a node's outside work (a module's run, a door call) is told with no parent span, so each is a root of its own beside the request's trace: the scattered, orphaned piece of a chain Rita ruled out (hub, 26 Nov 9:41 PM ET).
+
+diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
+index 9beac4d9c0..e310bc996f 100644
+--- a/crates/temper-host/src/told.rs
++++ b/crates/temper-host/src/told.rs
+@@ -92,7 +92,6 @@ impl StepSpan {
+         let mut fields = vec![
+             ("trace_id", Shown::Trace(self.trace)),
+             ("span_id", Shown::SpanId(self.own)),
+-            ("parent_span_id", Shown::SpanId(self.parent)),
+             ("start_unix_nano", Shown::Number(start)),
+             ("end_unix_nano", Shown::Number(end)),
+         ];

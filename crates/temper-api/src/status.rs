@@ -25,6 +25,9 @@ pub enum NodeAsk {
     Change,
     /// Whether a delivery to an inbound route carries what its key signs (`HookCheck`), which only the node can say.
     Verify,
+    /// The simulation program's answer to the ask's body (S-READ-10), which the node runs apart from every serving
+    /// process (`ShellsNode::simulate`).
+    Simulate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

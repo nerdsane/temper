@@ -258,6 +258,7 @@ fn literal_written(value: &Value) -> Option<Written> /*@ named made @*/
         | Value::List(_)
         | Value::Set(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Map(_)
         | Value::Id { .. }
         | Value::ForeignId { .. }
@@ -550,6 +551,7 @@ fn type_text(ty: &Type, depth: DepthLeft) -> Step<String> {
         Type::Time => "m".to_string(),
         Type::Milliseconds => "c".to_string(),
         Type::Blob => "l".to_string(),
+        Type::Bytes => "y".to_string(),
         Type::User => "u".to_string(),
         Type::Principal => "p".to_string(),
         Type::Id(_) => "d".to_string(),
@@ -835,6 +837,7 @@ impl<'a> OnSortedTerms<'a> {
             Type::Milliseconds => Sort::Count,
             Type::Text => self.sort_named("s_text"),
             Type::Blob => self.sort_named("s_blob"),
+            Type::Bytes => self.sort_named("s_bytes"),
             Type::User => self.sort_named("s_user"),
             Type::Principal => self.sort_named("s_principal"),
             Type::Id(_) => self.id_sort(),
@@ -1242,6 +1245,7 @@ impl<'a> OnSortedTerms<'a> {
                 Term::Items(made)
             }
             Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Map(_)
             | Value::Id { .. }
             | Value::ForeignId { .. }

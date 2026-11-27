@@ -1,0 +1,17 @@
+check: 49-one-log-schema
+line: one-log-schema: a commit row of this version, with its record moved, was read under schema version 5
+why: S-LOG-04: the reader of version 5 reads the record a move moved too, a field only version 6 writes, so a row under 5's number is read in 6's form, and a row version 5 really wrote no longer reads.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 68839b0..7b498cd 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -1266,7 +1266,7 @@ impl CommitRecord {
+         // Version 5's row ends here: the one thing version 6 adds is the record the move was on.
+         let moved = match version {
+             SchemaRead::Ours => reader.optional(|reader| Ok((reader.name()?, reader.id()?)))?,
+-            SchemaRead::Before => None,
++            SchemaRead::Before => reader.optional(|reader| Ok((reader.name()?, reader.id()?)))?,
+         };
+         reader.finished()?;
+         Ok(Self {

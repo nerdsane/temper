@@ -28,7 +28,7 @@ use temper_ir::json::{
 use temper_ir::kinds::action::{Action, Effect, FollowOn, GrantChange, ModulePaths, OutcomePaths, Require, Sources, Target};
 use temper_ir::kinds::converter::Converter;
 use temper_ir::kinds::door::{
-    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, KeyPlace, Part, Reach, Route, Scheme, StatusQuery,
+    Destination, Digest, Door, DoorMark, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, StatusQuery,
     StreamDecoder, Verifier, VerifierKind,
 };
 use temper_ir::kinds::expr::{BinaryOp, BindOp, CalendarPart, Context, Expr, ManyOp, MatchArm, UnaryOp};
@@ -263,6 +263,9 @@ fn stated_destination(destination_name: &str, reach: Reach) -> Destination {
             path: "/v1/status".to_string().into(),
         }),
         at_most_once: false,
+        middleware: None,
+        params: SortedMap::new(),
+        keys: Vec::new(),
         reach,
     }
 }
@@ -766,7 +769,6 @@ fn whole_app() -> App {
             Door::Route(signed_route("closing_hook", "/hooks/close", "Order", "Close")),
             Door::KeyHandle(KeyHandle {
                 name: name("hook_key"),
-                place: KeyPlace::Header("X-Signature".to_string().into()),
             }),
             destination("payments", Reach::Endpoint(endpoint())),
             Door::Destination(Destination {
@@ -4329,6 +4331,7 @@ fn type_places(ty: &Type) -> usize {
         | Type::Time
         | Type::Milliseconds
         | Type::Blob
+        | Type::Bytes
         | Type::Id(_)
         | Type::ForeignId(_)
         | Type::User
@@ -5752,6 +5755,7 @@ fn answers_write_one_form(broken: &mut Vec<String>) {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(_)
             | Type::Set(_)
             | Type::Map(..)
@@ -5891,7 +5895,7 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
         (
             "two routes on one path, running two actions",
             "RouteDoor({ name: \"paid_hook\",",
-            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    RouteDoor({ name: \"paid_hook\",",
+            "RouteDoor({ name: \"other_hook\", path: \"/hooks/paid\", verifier: SharedToken, key: \"hook_key\", header: \"x-signature\", event_id: None, moves: [{ when: [], move: \"close\", id: FromBody(\"/id\"), inputs: [] }] }),\n    RouteDoor({ name: \"paid_hook\",",
             Kind::Door,
             Problem::TwoRoutesOnOnePath(name("other_hook")),
         ),
@@ -5910,11 +5914,11 @@ fn through_the_skin(checks: &Path, broken: &mut Vec<String>) -> Result<(), Strin
             Problem::RouteMoveNeverRuns(name("close")),
         ),
         (
-            "a route whose key is not read from a header",
-            "key: \"hook_key\", event_id: None",
-            "key: \"query_key\", event_id: None",
+            "a route whose key is read from no header's name",
+            "header: \"x-signature\", event_id: None",
+            "header: \"x signature\", event_id: None",
             Kind::Door,
-            Problem::RouteKeyNotInAHeader(name("query_key")),
+            Problem::RouteHeaderNotAName,
         ),
         (
             "a superstate of an undeclared status",
@@ -6004,6 +6008,7 @@ fn signed_route(route: &str, path: &str, record: &str, action: &str) -> Route {
                 signed_time: None,
             },
             key: name("hook_key"),
+            header: "x-signature".into(),
         },
         event_id: None,
         moves: vec![HookMove {
@@ -6030,6 +6035,9 @@ fn stream_out() -> Destination {
         keeps_keys_for: None,
         status_query: None,
         at_most_once: true,
+        middleware: None,
+        params: SortedMap::new(),
+        keys: Vec::new(),
         reach: Reach::Endpoint(Endpoint {
             scheme: Scheme::Http,
             host: "local.example.com".into(),
@@ -6287,11 +6295,9 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
     let doors = [
         Door::KeyHandle(KeyHandle {
             name: name("hook_key"),
-            place: KeyPlace::Header("x-signature".into()),
         }),
         Door::KeyHandle(KeyHandle {
             name: name("query_key"),
-            place: KeyPlace::QueryParameter("key".into()),
         }),
         hook_door(),
         Door::Destination(Destination {
@@ -6304,6 +6310,9 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
                 path: "/v1/status".into(),
             }),
             at_most_once: false,
+            middleware: None,
+            params: SortedMap::new(),
+            keys: Vec::new(),
             reach: Reach::Endpoint(Endpoint {
                 scheme: Scheme::Https,
                 host: "pay.example.com".into(),
@@ -6321,6 +6330,9 @@ fn as_the_file_writes(ir: &App, broken: &mut Vec<String>) {
             keeps_keys_for: None,
             status_query: None,
             at_most_once: false,
+            middleware: None,
+            params: SortedMap::new(),
+            keys: Vec::new(),
             reach: Reach::ConnectionService {
                 service: name("google"),
                 tool: name("add_event"),

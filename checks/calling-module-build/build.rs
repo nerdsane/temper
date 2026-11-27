@@ -28,24 +28,24 @@ use temper_kernel::module_call::{DeclaredInputs, DoorHeard, DoorMethod, DoorRepl
 use temper_wasm::{LoadedModule, ModuleDoor, ModuleHost};
 
 /// A calling module of two calls at most: a POST with one header, and then, if its input names a path for it, a GET there,
-/// each to the one destination its contract declares. It answers what its last reply says, each arm of the reply's type
+/// each to the one destination its contract declares, its bodies bytes. It answers what its last reply says, each arm of the reply's type
 /// its own answer, so Verus proves it for any reply.
 const PAGES: &str = r#"
 pub fn call(input: Input) -> (answer: Option<Answer>) {
     let Input { body, header, path, then, then_body, value } = input;
     let mut headers: Vec<(String, String)> = Vec::new();
     headers.push((header, value));
-    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body, keys: Vec::new() });
+    let first = door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Post, path, headers, body });
     let reply = match then {
         Input_then::Again(again) => {
             let none: Vec<(String, String)> = Vec::new();
-            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body, keys: Vec::new() })
+            door_call(DoorRequest { destination: DoorDestination::keeper, method: DoorMethod::Get, path: again, headers: none, body: then_body })
         }
         Input_then::Once => first,
     };
     Some(match reply {
         DoorReply::Answered(heard) => {
-            let DoorAnswer { status, body } = heard;
+            let DoorAnswer { status, headers: _, body } = heard;
             Answer::Answered(Answer_Answered { body, status })
         }
         DoorReply::Failed(status) => Answer::Failed(status),
@@ -89,6 +89,9 @@ pub fn call(input: Input) -> (answer: Option<Answer>) {
 /// admitted then, which a node must still load and run, handing it a reply too large as `Failed`.
 const FOUR_CASE_COMPONENT: &str = include_str!("four_case_pages.component");
 
+/// The too-large arm of PAGES, as it is written there.
+const TOO_LARGE_ARM: &str = "        DoorReply::TooLarge(too) => {\n            let DoorTooLarge { status, bytes } = too;\n            Answer::TooLarge(Answer_TooLarge { bytes, status })\n        }\n";
+
 /// What admission's refusal of a source with no too-large arm says first.
 const TOO_LARGE_NOT_HANDLED: &str = "door-reply case too-large not handled";
 
@@ -107,10 +110,18 @@ fn sum(cases: Vec<(&str, Option<Type>)>) -> Type {
 fn contract() -> ModuleContract {
     let mut contract = four_case_contract();
     contract.source_hash = sha256(PAGES.as_bytes()).0.to_vec();
+    contract.input = record(vec![
+        ("body", Type::Bytes),
+        ("header", Type::Text),
+        ("path", Type::Text),
+        ("then", sum(vec![("Again", Some(Type::Text)), ("Once", None)])),
+        ("then_body", Type::Bytes),
+        ("value", Type::Text),
+    ]);
     contract.answer = sum(vec![
         (
             "Answered",
-            Some(record(vec![("body", Type::Text), ("status", Type::Milliseconds)])),
+            Some(record(vec![("body", Type::Bytes), ("status", Type::Milliseconds)])),
         ),
         ("Failed", Some(Type::Milliseconds)),
         ("Refused", None),
@@ -203,12 +214,15 @@ fn run_with(
             payload: None,
         },
     };
+    // A module built since bodies were bytes takes its bodies as bytes, and one admitted before as text.
+    let bytes_in = matches!(&contract.input, Type::Record(fields) if fields.get(&name("body")) == Some(&Type::Bytes));
+    let body_of = |said: &str| if bytes_in { Value::Bytes(said.as_bytes().to_vec()) } else { text(said) };
     let given: BTreeMap<Name, Given<'_>> = [
-        (name("body"), Given::Built(text("hello"))),
+        (name("body"), Given::Built(body_of("hello"))),
         (name("header"), Given::Built(text("x-one"))),
         (name("path"), Given::Built(text("ask"))),
         (name("then"), Given::Built(then)),
-        (name("then_body"), Given::Built(text(""))),
+        (name("then_body"), Given::Built(body_of(""))),
         (name("value"), Given::Built(text("1"))),
     ]
     .into();
@@ -224,9 +238,19 @@ fn run_with(
     Ok((ended, heard))
 }
 
+/// What a module built since bodies were bytes answers of a reply.
 fn answered(status: u64, body: &str) -> Value {
+    answered_with(status, Value::Bytes(body.as_bytes().to_vec()))
+}
+
+/// What a module admitted before bodies were bytes answers of a reply.
+fn answered_as_text(status: u64, body: &str) -> Value {
+    answered_with(status, text(body))
+}
+
+fn answered_with(status: u64, body: Value) -> Value {
     let fields: BTreeMap<Name, Value> = [
-        (name("body"), text(body)),
+        (name("body"), body),
         (name("status"), Value::Milliseconds(Int::from_i128(i128::from(status)))),
     ]
     .into();
@@ -242,8 +266,8 @@ fn request(method: DoorMethod, path: &str, headers: &[(&str, &str)], body: &str)
         method,
         path: path.to_owned(),
         headers: headers.iter().map(|(header, value)| ((*header).to_owned(), (*value).to_owned())).collect(),
-        body: body.to_owned(),
-        keys: Vec::new(),
+        body: body.as_bytes().to_vec(),
+        old_form_keys: Vec::new(),
     }
 }
 
@@ -282,7 +306,8 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
     let ok = |body: &str| {
         Ok(DoorReply::Answered {
             status: 200,
-            body: body.to_owned(),
+            headers: vec![("x-said".to_owned(), "it".to_owned())],
+            body: body.as_bytes().to_vec(),
         })
     };
     let (ended, heard) = run_with(&module, &contract, Some("again"), vec![ok("first"), ok("second")])?;
@@ -314,9 +339,19 @@ fn run(found: &Found, compiler: &Compiler, broken: &mut Vec<String>) -> Result<(
         (
             DoorReply::Answered {
                 status: 201,
-                body: "made".to_owned(),
+                headers: Vec::new(),
+                body: b"made".to_vec(),
             },
             answered(201, "made"),
+        ),
+        // Since bodies are bytes, any status is an answer, and a body need not be text.
+        (
+            DoorReply::Answered {
+                status: 500,
+                headers: Vec::new(),
+                body: vec![0xff, 0x00],
+            },
+            answered_with(500, Value::Bytes(vec![0xff, 0x00])),
         ),
     ] {
         let (ended, heard) = run_with(&module, &contract, None, vec![Ok(reply.clone())])?;
@@ -355,7 +390,14 @@ fn too_large(
     broken: &mut Vec<String>,
 ) -> Result<(), String> {
     const OVER: usize = 1_048_577;
-    let heard = |body: Vec<u8>| DoorHeard::Answered { status: 200, body }.as_the_module_reads_it();
+    let heard = |body: Vec<u8>| {
+        DoorHeard::Answered {
+            status: 200,
+            headers: Vec::new(),
+            body,
+        }
+        .as_the_module_reads_it()
+    };
     let too_big = heard(vec![b'a'; OVER]);
     let bytes = u64::try_from(OVER).map_err(|why| why.to_string())?;
     if too_big != (DoorReply::TooLarge { status: 200, bytes }) {
@@ -364,10 +406,6 @@ fn too_large(
     let at_the_limit = heard(vec![b'a'; OVER - 1]);
     if !matches!(at_the_limit, DoorReply::Answered { status: 200, .. }) {
         broken.push(format!("a 200 of {} bytes of text is handed over as {at_the_limit:?}, not answered", OVER - 1));
-    }
-    let not_text = heard(vec![0xff; OVER]);
-    if not_text != (DoorReply::Failed { status: 200 }) {
-        broken.push(format!("a 200 whose body is not text is handed over as {not_text:?}, not failed"));
     }
     let (ended, _) = run_with(module, &contract(), None, vec![Ok(too_big.clone())])?;
     let wanted = case("TooLarge", &[("bytes", milliseconds(bytes)), ("status", milliseconds(200))]);
@@ -392,12 +430,31 @@ fn too_large(
     if ended != Ok(Some(wanted.clone())) {
         broken.push(format!("a module admitted before the too-large case, handed {too_big:?}, answered {ended:?}, not {wanted:?}"));
     }
-    let (ended, _) = run_with(&old, &four, None, vec![Ok(DoorReply::Answered { status: 201, body: "made".to_owned() })])?;
-    if ended != Ok(Some(answered(201, "made"))) {
+    let reply = |status: u16, body: &[u8]| DoorReply::Answered { status, headers: Vec::new(), body: body.to_vec() };
+    let (ended, _) = run_with(&old, &four, None, vec![Ok(reply(201, b"made"))])?;
+    if ended != Ok(Some(answered_as_text(201, "made"))) {
         broken.push(format!("a module admitted before the too-large case, answered 201 made, answered {ended:?}"));
     }
+    // A module admitted before bodies were bytes is handed what it was then: a 2xx whose body is not text as failed under
+    // its status, a 5xx but a 503 as unknown, and any other status as failed.
+    for (status, body, wanted) in [
+        (200, &[0xff_u8][..], Value::Sum { variant: name("Failed"), payload: Some(Box::new(milliseconds(200))) }),
+        (500, &b"down"[..], Value::Sum { variant: name("Unknown"), payload: None }),
+        (503, &b"busy"[..], Value::Sum { variant: name("Failed"), payload: Some(Box::new(milliseconds(503))) }),
+        (404, &b"none"[..], Value::Sum { variant: name("Failed"), payload: Some(Box::new(milliseconds(404))) }),
+    ] {
+        let (ended, _) = run_with(&old, &four, None, vec![Ok(reply(status, body))])?;
+        if ended != Ok(Some(wanted.clone())) {
+            broken.push(format!("a module admitted before bodies were bytes, answered {status}, answered {ended:?}, not {wanted:?}"));
+        }
+    }
 
-    match found.builder("four").prove_and_build(&four, FOUR_CASE_PAGES) {
+    // The module of today with its too-large arm taken out.
+    let no_arm = PAGES.replace(TOO_LARGE_ARM, "");
+    if no_arm == PAGES {
+        broken.push("the module's source holds no too-large arm to take out".to_string());
+    }
+    match found.builder("four").prove_and_build(&contract(), &no_arm) {
         Ok(_) => broken.push("a source with no arm for the too-large case was built".to_string()),
         Err(why) if why.to_string().contains(TOO_LARGE_NOT_HANDLED) => {}
         Err(why) => broken.push(format!("a source with no arm for the too-large case is refused as {why}, not naming the case")),
