@@ -86,8 +86,8 @@ pub async fn send(
             .collect(),
         body: descriptor.body.to_vec(),
     };
-    let (made, handed) = match signing {
-        None => (as_made, &[] as &[&Secret]),
+    let (made, handed): (Made, &[&Secret]) = match signing {
+        None => (as_made, &[]),
         Some(signing) => {
             // What the call got wrong itself keeps its own cause; what its signing module made that can't go ends as
             // `signing` alone, which says nothing of the keys it was handed (S-DOOR-10).
