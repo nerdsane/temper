@@ -384,7 +384,7 @@ fn of_a_module(app: &App) -> BTreeSet<&Name> {
         .iter()
         .filter_map(|contract| match &contract.form {
             ModuleForm::Calling { destinations } => Some(destinations),
-            ModuleForm::Pure => None,
+            ModuleForm::Pure | ModuleForm::Signing => None,
         })
         .flatten()
         .collect()

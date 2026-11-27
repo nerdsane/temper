@@ -166,17 +166,17 @@ module notes {
     DestinationDoor({
       name: "public", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 80, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 80, path_prefix: "/", streamed: None }),
     }),
     DestinationDoor({
       name: "inside", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: PlainHttp, host: "localhost", port: 80, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "localhost", port: 80, path_prefix: "/", streamed: None }),
     }),
     DestinationDoor({
       name: "nowhere", deadline: seconds(3), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: true,
-      reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 81, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "example.com", port: 81, path_prefix: "/", streamed: None }),
     }),
   ]
   pure val roles: List[str] = ["owner"]

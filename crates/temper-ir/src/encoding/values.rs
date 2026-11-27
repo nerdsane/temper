@@ -45,6 +45,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::ForeignId(p0) => seq![12u8] + p0.encoded(),
 //@         Type::User => seq![13u8],
 //@         Type::Principal => seq![14u8],
+//@         Type::Bytes => seq![15u8],
 //@     }
 //@ }
 
@@ -78,6 +79,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(),
 //@         Value::User(p0) => seq![13u8] + p0.encoded(),
 //@         Value::Principal(p0) => seq![14u8] + p0.encoded(),
+//@         Value::Bytes(p0) => seq![15u8] + p0.encoded(),
 //@     }
 //@ }
 
@@ -195,6 +197,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::ForeignId(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::User => true,
 //@         Type::Principal => true,
+//@         Type::Bytes => true,
 //@     }
 //@ }
 
@@ -228,6 +231,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
 //@         Value::User(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Principal(p0) => p0.is_value((levels - 1) as nat),
+//@         Value::Bytes(p0) => p0.is_value((levels - 1) as nat),
 //@     }
 //@ }
 
@@ -351,6 +355,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::User, Type::User) => true,
 //@         (Type::Principal, Type::Principal) => true,
+//@         (Type::Bytes, Type::Bytes) => true,
 //@         _ => false,
 //@     }
 //@ }
@@ -386,6 +391,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same_as(&alias_b) && id.same_as(&id_b),
 //@         (Value::User(p0), Value::User(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Principal(p0), Value::Principal(p0_b)) => p0.same_as(&p0_b),
+//@         (Value::Bytes(p0), Value::Bytes(p0_b)) => p0.same_as(&p0_b),
 //@         _ => false,
 //@     }
 //@ }
@@ -489,6 +495,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::ForeignId(p0) => input[at] == 12u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && ty_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Type::User => input[at] == 13u8 && ty_form(v).len() == 1,
 //@         Type::Principal => input[at] == 14u8 && ty_form(v).len() == 1,
+//@         Type::Bytes => input[at] == 15u8 && ty_form(v).len() == 1,
 //@     }
 //@ }
 
@@ -552,6 +559,9 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::Principal => {
 //@             lemma_holds_at_tag(input, at, 14u8);
 //@         }
+//@         Type::Bytes => {
+//@             lemma_holds_at_tag(input, at, 15u8);
+//@         }
 //@     }
 //@ }
 
@@ -572,6 +582,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::ForeignId(p0) => seq![12u8] + p0.encoded(),
 //@         Type::User => seq![13u8],
 //@         Type::Principal => seq![14u8],
+//@         Type::Bytes => seq![15u8],
 //@     },
 //@ {
 //@     reveal(ty_form);
@@ -599,6 +610,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Type::ForeignId(p0) => p0.is_value((levels - 1) as nat),
 //@         Type::User => true,
 //@         Type::Principal => true,
+//@         Type::Bytes => true,
 //@     }),
 //@ {
 //@     reveal(ty_ok);
@@ -626,6 +638,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Type::ForeignId(p0), Type::ForeignId(p0_b)) => p0.same_as(&p0_b),
 //@         (Type::User, Type::User) => true,
 //@         (Type::Principal, Type::Principal) => true,
+//@         (Type::Bytes, Type::Bytes) => true,
 //@         _ => false,
 //@     },
 //@ {
@@ -723,6 +736,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::ForeignId { alias, id } => input[at] == 12u8 && holds_at(input, at + 1, alias.encoded()) && holds_at(input, at + 1 + (alias.encoded()).len(), id.encoded()) && alias.is_value(levels) && id.is_value(levels) && value_form(v).len() == 1 + (alias.encoded()).len() + (id.encoded()).len(),
 //@         Value::User(p0) => input[at] == 13u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
 //@         Value::Principal(p0) => input[at] == 14u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
+//@         Value::Bytes(p0) => input[at] == 15u8 && holds_at(input, at + 1, p0.encoded()) && p0.is_value(levels) && value_form(v).len() == 1 + (p0.encoded()).len(),
 //@     }
 //@ }
 
@@ -796,6 +810,10 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@             lemma_holds_at_both(input, at, seq![14u8], p0.encoded());
 //@             lemma_holds_at_tag(input, at, 14u8);
 //@         }
+//@         Value::Bytes(p0) => {
+//@             lemma_holds_at_both(input, at, seq![15u8], p0.encoded());
+//@             lemma_holds_at_tag(input, at, 15u8);
+//@         }
 //@     }
 //@ }
 
@@ -816,6 +834,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::ForeignId { alias, id } => seq![12u8] + alias.encoded() + id.encoded(),
 //@         Value::User(p0) => seq![13u8] + p0.encoded(),
 //@         Value::Principal(p0) => seq![14u8] + p0.encoded(),
+//@         Value::Bytes(p0) => seq![15u8] + p0.encoded(),
 //@     },
 //@ {
 //@     reveal(value_form);
@@ -847,6 +866,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         Value::ForeignId { alias, id } => alias.is_value((levels - 1) as nat) && id.is_value((levels - 1) as nat),
 //@         Value::User(p0) => p0.is_value((levels - 1) as nat),
 //@         Value::Principal(p0) => p0.is_value((levels - 1) as nat),
+//@         Value::Bytes(p0) => p0.is_value((levels - 1) as nat),
 //@     }),
 //@ {
 //@     reveal(value_ok);
@@ -876,6 +896,7 @@ pub(crate) type VariantEntry = (Name, Option<Type>);
 //@         (Value::ForeignId { alias, id }, Value::ForeignId { alias: alias_b, id: id_b }) => alias.same_as(&alias_b) && id.same_as(&id_b),
 //@         (Value::User(p0), Value::User(p0_b)) => p0.same_as(&p0_b),
 //@         (Value::Principal(p0), Value::Principal(p0_b)) => p0.same_as(&p0_b),
+//@         (Value::Bytes(p0), Value::Bytes(p0_b)) => p0.same_as(&p0_b),
 //@         _ => false,
 //@     },
 //@ {
@@ -1361,6 +1382,9 @@ pub(crate) fn encode_ty(value: &Type, out: &mut Vec<u8>, depth: DepthLeft) -> Re
         Type::Principal => {
             out.push(b'\x0e');
         }
+        Type::Bytes => {
+            out.push(b'\x0f');
+        }
     }
     //@ assert(final(out)@ =~= old(out)@ + ty_form(*value));
     Ok(())
@@ -1673,6 +1697,24 @@ pub(crate) fn decode_ty(input: &[u8], at: usize, depth: DepthLeft) -> Result<(Ty
             //@ }
             Ok((found, n0))
         }
+        b'\x0f' => {
+            //@ proof {
+            //@     assert forall|other: Type| ty_ok(other, levels) && #[trigger] holds_at(input@, at as int, ty_form(other))
+            //@         implies match other { Type::Bytes => ty_form(other).len() == 1, _ => false } by {
+            //@         lemma_ty_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let found = Type::Bytes;
+            //@ proof {
+            //@     lemma_ty_form(found);
+            //@     lemma_ty_ok(found, levels);
+            //@     assert forall|other: Type| ty_ok(other, levels) && #[trigger] holds_at(input@, at as int, ty_form(other))
+            //@         implies ty_same(found, other) by {
+            //@         lemma_ty_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n0))
+        }
         _ => {
             //@ proof {
             //@     assert forall|other: Type| ty_ok(other, levels) && #[trigger] holds_at(input@, at as int, ty_form(other))
@@ -1855,6 +1897,10 @@ pub(crate) fn encode_value(value: &Value, out: &mut Vec<u8>, depth: DepthLeft) -
         }
         Value::Principal(p0) => {
             out.push(b'\x0e');
+            p0.encode(out, below.child())?;
+        }
+        Value::Bytes(p0) => {
+            out.push(b'\x0f');
             p0.encode(out, below.child())?;
         }
     }
@@ -2187,6 +2233,26 @@ pub(crate) fn decode_value(input: &[u8], at: usize, depth: DepthLeft) -> Result<
             //@ }
             let (got_p0, n1) = Principal::decode(input, n0, below.child())?;
             let found = Value::Principal(got_p0);
+            //@ proof {
+            //@     lemma_value_form(found);
+            //@     lemma_value_ok(found, levels);
+            //@     lemma_subrange_join(input@, at as int, n0 as int, n1 as int);
+            //@     assert forall|other: Value| value_ok(other, levels) && #[trigger] holds_at(input@, at as int, value_form(other))
+            //@         implies value_same(found, other) by {
+            //@         lemma_value_same(found, other);
+            //@     }
+            //@ }
+            Ok((found, n1))
+        }
+        b'\x0f' => {
+            //@ proof {
+            //@     assert forall|other: Value| value_ok(other, levels) && #[trigger] holds_at(input@, at as int, value_form(other))
+            //@         implies match other { Value::Bytes(p0) => holds_at(input@, at + 1, p0.encoded()) && p0.is_value((levels - 1) as nat) && value_form(other).len() == 1 + (p0.encoded()).len(), _ => false } by {
+            //@         lemma_value_at(input@, at as int, other, levels);
+            //@     }
+            //@ }
+            let (got_p0, n1) = <Vec<u8>>::decode(input, n0, below.child())?;
+            let found = Value::Bytes(got_p0);
             //@ proof {
             //@     lemma_value_form(found);
             //@     lemma_value_ok(found, levels);

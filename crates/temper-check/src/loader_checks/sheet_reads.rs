@@ -185,7 +185,7 @@ pub fn personal_flows(app: &App) -> Vec<PersonalFlow<'_>> {
                     let contract = app.module_contracts.iter().find(|contract| contract.name == *module);
                     let destinations = contract.into_iter().flat_map(|contract| match &contract.form {
                         ModuleForm::Calling { destinations } => destinations.as_slice(),
-                        ModuleForm::Pure => &[],
+                        ModuleForm::Pure | ModuleForm::Signing => &[],
                     });
                     for destination in destinations {
                         for (record, field) in personal_reads(app, action, input) {

@@ -71,9 +71,9 @@ use reading::source::scan;
 use reading::{Result, finish, workspace};
 
 const DOOR_FILE: &str = "crates/temper-egress/src/door.rs";
-/// All that can be called on the door's types. Anything new here could take an address. `call_with_keys` walks the same
-/// hops as `call` with keys bound to its destination (S-DOOR-10; Sesh, decision 143, item 4).
-const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_with_keys", "new", "next_move", "word"];
+/// All that can be called on the door's types. Anything new here could take an address. `call_signed` walks the same
+/// hops as `call`, signed by the one signing module its destination names (S-DOOR-10; Sesh, decision 143, item 4).
+const DOOR_FUNCTIONS: [&str; 5] = ["call", "call_signed", "new", "next_move", "word"];
 
 /// Every probe has these in hand, as a crate of its own that links the production ones.
 const PROBE_HEAD: &str = r#"#![allow(unused)]
@@ -129,7 +129,7 @@ const MUST_COMPILE: &str = r#"
         tool: name.clone(),
     };
     let _: bool = destination.may_carry_personal_data;
-    let _ = EgressDoor::new(client, &[], &[written]);
+    let _ = EgressDoor::new(client, (&[], &[]), &[written]);
 "#;
 
 /// A descriptor with one field more, by each name an address might go under.
@@ -175,7 +175,7 @@ const MUST_NOT_COMPILE: [(&str, &str, &str); 25] = [
     ("a target is made past the parse", "let _ = Target { host: url, ..target };", "E0451"),
     ("a target's host is changed", "target.host = url;", "E0616"),
     ("a target's path is changed", "target.path_and_query = url;", "E0616"),
-    ("the door is made past its constructor", "let _ = EgressDoor { client, destinations: vec![], cluster_api_names: vec![] };", "E0451"),
+    ("the door is made past its constructor", "let _ = EgressDoor { client, destinations: vec![], contracts: vec![], cluster_api_names: vec![] };", "E0451"),
     ("the door's destinations are changed", "door.destinations = vec![];", "E0616"),
     ("the door's client is reached", "let _ = &door.client;", "E0616"),
 ];
@@ -196,7 +196,7 @@ use temper_egress::door::{EffectDescriptor, EgressDoor, Outcome, Refused, Refuse
 use temper_io::net::{Network, Pending, Stream};
 use temper_sim::outside::{FarConnection, FarSide, Outside};
 use temper_ir::kinds::door::{
-    Destination, Door, Endpoint, HookMove, KeyHandle, KeyPlace, Part, Reach, Route, Scheme, Verifier, VerifierKind,
+    Destination, Door, Endpoint, HookMove, KeyHandle, Part, Reach, Route, Scheme, Verifier, VerifierKind,
 };
 use temper_ir::sorted::SortedMap;
 use temper_ir::limits::Milliseconds;
@@ -315,6 +315,9 @@ fn destination(called: &str, reach: Reach) -> Door {
         status_query: None,
         at_most_once: false,
         reach,
+        middleware: None,
+        params: SortedMap::new(),
+        keys: Vec::new(),
     })
 }
 
@@ -349,6 +352,7 @@ fn doors() -> Vec<Door> {
             verifier: Verifier {
                 kind: VerifierKind::Token,
                 key: name("secret"),
+                header: "x-key".into(),
             },
             event_id: None,
             moves: vec![HookMove {
@@ -359,15 +363,12 @@ fn doors() -> Vec<Door> {
                 inputs: SortedMap::new(),
             }],
         }),
-        Door::KeyHandle(KeyHandle {
-            name: name("secret"),
-            place: KeyPlace::Header("x-key".into()),
-        }),
+        Door::KeyHandle(KeyHandle { name: name("secret") }),
     ]
 }
 
 fn call(boundary: &Boundary, called: &str, supplied: &str) -> Outcome {
-    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), &doors(), &[OWN_API]);
+    let door = EgressDoor::new(Client::over(Box::new(boundary.clone())), (&doors(), &[]), &[OWN_API]);
     let destination = name(called);
     ended(door.call(&EffectDescriptor {
         destination: &destination,

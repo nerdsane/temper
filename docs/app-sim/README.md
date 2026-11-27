@@ -8,10 +8,14 @@ is a program outside the node, as admission is (C-15): it runs on no serving nod
 A module call runs as a node runs it, by temper-wasm's own module runner on what admission compiled (the same engine,
 fuel and inputs), and its answer comes to the move its spec names for that outcome, the first whose guard holds.
 
-Nothing leaves but a calling module's door call to a destination the request names in `oracles`: the runner makes that
-call itself, at the oracle's `url` (by default where the app declares the destination) with the key in its `key_file`
-where the app's key handle places it, never a vault's, at most `budget` times, and hears it as a node's door tells a
-module. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
+Nothing leaves but a calling module's door call to a destination the request names in `oracles`, at the oracle's `url`
+(by default where the app declares the destination), at most `budget` times, heard as a node's door tells a module. To a
+destination that names no signing module the runner sends the call itself, as the module made it. To one that names a
+signing module the call goes as a node's does: signed at send time by the app's own signer, at the virtual clock's
+time, through the node's egress door over the bundle's own destinations, whose checks and reply scrub are the node's: it
+goes only to the declared endpoint and reaches no private address, so an oracle whose `url` is elsewhere is refused it,
+with nothing sent. The runner reads no vault and holds no key, so a signed destination that lists a key is refused `no_key`, with nothing
+sent. Each reply is journaled with the call's `request_digest`, so `replay` with the journal gives the same
 `trace_hash` and calls nothing, and refuses to go on where its journal holds no reply. Any other door call, and an outside
 call, is refused. `checks/44-app-sim-replay` holds this.
 
@@ -29,7 +33,7 @@ the same refusals.
   "moves": [{"action": "write", "record": "Note('first')", "input": {"says": "hi"},
              "principal": {"subject": "subject-ann"}, "at_ms": 1764000001000}],
   "run_until_ms": 1764000030000,
-  "oracles": {"<destination>": {"budget": 2, "url": "https://...", "key_file": "<a file holding the key>"}},
+  "oracles": {"<destination>": {"budget": 2, "url": "https://..."}},
   "limits": {"steps": 1000, "oracle_cost": 0}
 }
 ```

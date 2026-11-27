@@ -17,6 +17,7 @@ fn printed_value(value: &Value) -> String {
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
         Value::Time(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::List(_)
         | Value::Set(_)

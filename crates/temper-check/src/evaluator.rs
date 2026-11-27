@@ -56,6 +56,7 @@ fn items_of(over: &Value) -> Result<Vec<Value>, NotRead> {
         | Value::Time(_)
         | Value::Milliseconds(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::Map(_)
         | Value::Sum { .. }
@@ -72,6 +73,7 @@ fn as_number(value: &Value) -> Result<i128, NotRead> {
         Value::Bool(_)
         | Value::Text(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::List(_)
         | Value::Set(_)
@@ -94,6 +96,7 @@ fn in_a_format(value: &Value) -> String {
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
         Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.as_str().to_string(),
         Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::List(_)
         | Value::Set(_)
@@ -351,6 +354,7 @@ impl<'a> Evaluator<'a> {
             | Value::Time(_)
             | Value::Milliseconds(_)
             | Value::Blob(_)
+            | Value::Bytes(_)
             | Value::Record(_)
             | Value::List(_)
             | Value::Set(_)

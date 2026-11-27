@@ -1,4 +1,4 @@
-pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 18 of it, the IR encoding's version (S-IR-03).
+pub const TEXT: &str = r#"// temper.qnt: the Temper library for Quint, version 19 of it, the IR encoding's version (S-IR-03).
 //
 // An app is one file, importing this with `import temper.* from "./temper"` and nothing else but the modules of that file
 // (S-IR-01). It holds one module per record type, each declaring `record`, and last one module for the app's declarations and
@@ -142,6 +142,8 @@ module temper {
 
   /// What a blob field holds: the hash and size of its bytes, which the kernel computes.
   type Blob = BlobOf({ hash: str, size: int })
+  /// Bytes as they are, which need not be text: what crosses into a module as an HTTP body or a key.
+  type Bytes = BytesOf(List[int])
 
   // ---- Who acts, and why. Only the kernel builds these: a spec reads them through the operators below.
 
@@ -336,21 +338,18 @@ module temper {
   type PublishedDecl = { move: str, shape: str, personal: List[str] }
   type ImportDecl = { alias: str, app: str, published: List[PublishedDecl] }
 
-  type KeyPlace =
-    | InHeader(str)
-    | InQuery(str)
-    | HeaderOf({ destination: str, header: str, prefix: str })
-    | BasicPasswordOf({ destination: str, user: str })
-    | JsonFieldOf({ destination: str, field: str })
-    | FormFieldOf({ destination: str, field: str })
   type UrlScheme = PlainHttp | SecureHttp
   type StreamForm = DeltasInServerSentEvents | DeltasInNewlineJson
   type Reach =
     | ReachEndpoint({ scheme: UrlScheme, host: str, port: int, path_prefix: str, streamed: Opt[StreamForm] })
     | ReachService({ service: str, tool: str })
+  /// A door's plain parameters for its middleware, such as the header a key goes in: never a secret.
+  type DoorParam = { name: str, value: str }
+  /// `middleware` names a `SigningModule` every call here goes through at send time, `params` what it is handed in the
+  /// clear, and `keys` the `KeyDoor`s it alone is handed the values of; a destination with no middleware names neither.
   type DestinationDecl = {
     name: str, deadline: Millis, honours_keys: bool, may_carry_personal_data: bool, keeps_keys_for: Opt[Millis],
-    status_query: Opt[str], at_most_once: bool, reach: Reach,
+    status_query: Opt[str], at_most_once: bool, reach: Reach, middleware: Opt[str], params: List[DoorParam], keys: List[str],
   }
   /// Where a value sits in a webhook's delivery: a header by its name, or a value of its JSON body by its pointer.
   type HookPart = FromHeader(str) | FromBody(str)
@@ -364,15 +363,17 @@ module temper {
   type HookInput = { field: str, part: HookPart }
   /// `move` names a move of any record module, as a statement does. The first move whose `when` all hold runs.
   type HookMove = { when: List[HookIs], move: str, id: HookPart, inputs: List[HookInput] }
-  /// `key` names a `KeyDoor` in a header. `event_id` names one delivery, or the body's digest does when it is `None`.
+  /// `key` names a `KeyDoor`, which the verifier reads from the delivery's `header`. `event_id` names one delivery, or the
+  /// body's digest does when it is `None`.
   type DoorDecl =
-    | RouteDoor({ name: str, path: str, verifier: VerifierDecl, key: str, event_id: Opt[HookPart], moves: List[HookMove] })
-    | KeyDoor({ name: str, place: KeyPlace })
+    | RouteDoor({ name: str, path: str, verifier: VerifierDecl, key: str, header: str, event_id: Opt[HookPart], moves: List[HookMove] })
+    | KeyDoor({ name: str })
     | DestinationDoor(DestinationDecl)
 
   /// `input` and `answer` name types of the app module. A constraint names a pure def of one parameter, the answer.
   type ConstraintDecl = { holds: str, must_never_fail: bool }
-  type ModuleForm = PureModule | CallingModule(List[str])
+  /// A `SigningModule` is middleware, whose `input` and `answer` are the kernel's and left "".
+  type ModuleForm = PureModule | CallingModule(List[str]) | SigningModule
   type ModuleDecl = {
     name: str, source_hash: str, form: ModuleForm, input: str, answer: str, constraints: List[ConstraintDecl],
   }

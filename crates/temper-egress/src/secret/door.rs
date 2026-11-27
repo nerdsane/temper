@@ -1,296 +1,435 @@
-//! The egress door's crossing: where a key leaves in a call. No other code outbound opens a secret.
+//! The egress door's crossing: every call's hops, and the one place a key's value is handed to anything. No other code
+//! outbound opens a secret.
+//!
+//! A call to a destination that names a signing module is signed here at send time: the module is handed the request
+//! its call made, its destination's plain parameters, the values of its destination's keys, the time and fresh random
+//! bytes, and what it answers is the request that goes (S-DOOR-10). However it fails, the call ends with the one cause
+//! `signing`, which says nothing of why. Every hop is checked before anything leaves, signed or not: one to any other
+//! scheme, host or port than the destination's own, as a redirect may ask, is refused, so a signed request never leaves
+//! to another host. What comes back holds nothing of any key the module was handed, in any common encoding, whatever the
+//! far side chose to send: each such form reads as its key's handle (S-DOOR-02).
 
-use temper_ir::kinds::door::KeyPlace;
+use temper_ir::json::{BASE64, BASE64_URL, base64_in};
+use temper_ir::kinds::door::{self, Endpoint};
+use temper_ir::limits::{Count, DESTINATION_DEADLINE_CEILING, REDIRECTS_A_CALL_FOLLOWS, REPLY_THROUGH_THE_DOOR};
+use temper_ir::sorted::SortedMap;
+use temper_ir::values::{Int, Name, Text, Time, Value};
+use temper_wasm::Signer;
 
 use super::Secret;
-use crate::client::{Bounds, Client, ClientError, Reply, Request};
+use crate::client::{
+    Addresses, Bounds, Client, ClientError, ConnectRefused, Method, ParseRefused, Reply, Request, Scheme, Target,
+    may_carry,
+};
+use crate::door::{EffectDescriptor, Outcome, RefusedFor, refused};
 
 const HEX: &[u8] = b"0123456789abcdef";
-const BASE64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_URL: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 /// What URL escaping leaves as it is, besides letters and digits.
 const UNRESERVED: &[u8] = b"-._~";
 /// What can stand before a key inside a larger text, as `user:` does in `user:password`, for what base64 reads: none,
 /// one byte or two.
 const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
 
-/// Sends `request` with each key attached in the one place its handle declares, in place of anything the caller put
-/// there, and with nothing of it anywhere else: the keys in the order given, each into the request the one before it
-/// left, which the door has checked hold no two in one place. What comes back holds nothing of any key, in any common
-/// encoding, whatever the far side chose to send (S-DOOR-02): each such form reads as its key's handle.
-pub async fn send_with_keys(
-    client: &Client,
-    request: &Request<'_>,
-    keys: &[(&KeyPlace, &Secret)],
-    bounds: Bounds,
-) -> Result<Reply, ClientError> {
-    let mut headers: Vec<(String, String)> = request
-        .headers
-        .iter()
-        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-        .collect();
-    let mut body = request.body.to_vec();
-    for (place, key) in keys {
-        let plain = core::str::from_utf8(key.open()).map_err(|_| ClientError::Header)?;
-        let held: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .collect();
-        let so_far = Request {
-            headers: &held,
-            body: &body,
-            ..*request
-        };
-        let attached = attached(&so_far, place, plain)?;
-        headers.retain(|(name, _)| !attached.overrides.iter().any(|one| name.eq_ignore_ascii_case(one)));
-        headers.extend(
-            attached
-                .headers
-                .iter()
-                .map(|(name, value)| ((*name).to_owned(), value.clone())),
-        );
-        body = attached.body.unwrap_or(body);
-    }
-    let held: Vec<(&str, &str)> = headers
-        .iter()
-        .map(|(name, value)| (name.as_str(), value.as_str()))
-        .collect();
-    let sent = Request {
-        headers: &held,
-        body: &body,
-        ..*request
-    };
-    let reply = client.send(&sent, bounds).await?;
-    let keys: Vec<&Secret> = keys.iter().map(|(_, key)| *key).collect();
-    Ok(scrubbed(reply, &keys))
+/// What each hop of a call may cost and reach. Each step gets the most a destination may declare: holding a
+/// whole call to its own deadline is S-WORK-07's.
+const APP_BOUNDS: Bounds = Bounds {
+    reply: REPLY_THROUGH_THE_DOOR,
+    step: DESTINATION_DEADLINE_CEILING,
+    addresses: Addresses::PublicOnly,
+};
+/// The escapes a far side may read as a dot or a separator, decoded or decoded again.
+const READ_AS_PATH: &[(&str, &str)] = &[
+    ("%25", "%"),
+    ("%2e", "."),
+    ("%2E", "."),
+    ("%2f", "/"),
+    ("%2F", "/"),
+    ("%5c", "/"),
+    ("%5C", "/"),
+];
+
+/// What signs one call, as the door checked it may: the destination's own signing module, its plain parameters, the
+/// values of its keys, and the time and random bytes of the send.
+pub struct Signing<'a> {
+    pub signer: &'a Signer,
+    pub params: &'a SortedMap<Name, Text>,
+    pub keys: &'a [&'a Secret],
+    /// Milliseconds since the Unix epoch.
+    pub now: i128,
+    pub random: &'a [u8],
 }
 
-/// A request with a key in its place: the headers to add, the ones that replaces, and a new body if it has one.
-struct Attached<'a> {
-    headers: Vec<(&'a str, String)>,
-    overrides: Vec<&'a str>,
-    body: Option<Vec<u8>>,
+/// A request as it goes: as its call made it, or as its signing module made it of that.
+struct Made {
+    method: Method,
+    path_and_query: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
 }
 
-fn attached<'a>(request: &Request<'_>, place: &'a KeyPlace, plain: &str) -> Result<Attached<'a>, ClientError> {
-    let in_body = |body: Vec<u8>, kind: &'static str| {
-        let named = request
+/// Sends one call to the destination `endpoint` reaches, through `client`, hop by hop, each hop checked before anything
+/// leaves: as its call made it, or signed first when `signing` says so. A signing module that makes nothing the door can
+/// send sends nothing.
+pub async fn send(
+    (client, cluster_api_names): (&Client, &[String]),
+    endpoint: &Endpoint,
+    descriptor: &EffectDescriptor<'_>,
+    signing: Option<&Signing<'_>>,
+) -> Outcome {
+    let as_made = Made {
+        method: descriptor.method,
+        path_and_query: descriptor.path_and_query.to_owned(),
+        headers: descriptor
             .headers
             .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-        let headers = Vec::from_iter((!named).then(|| ("content-type", kind.to_owned())));
-        Attached {
-            headers,
-            overrides: vec![],
-            body: Some(body),
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        body: descriptor.body.to_vec(),
+    };
+    let (made, handed): (Made, &[&Secret]) = match signing {
+        None => (as_made, &[]),
+        Some(signing) => {
+            // What the call got wrong itself keeps its own cause; what its signing module made that can't go ends as
+            // `signing` alone, which says nothing of the keys it was handed (S-DOOR-10).
+            if let Err(cause) = sendable(cluster_api_names, endpoint, &as_made) {
+                return refused(0, cause);
+            }
+            match signed(&as_made, signing).filter(|made| sendable(cluster_api_names, endpoint, made).is_ok()) {
+                Some(made) => (made, signing.keys),
+                None => return refused(0, RefusedFor::Signing),
+            }
         }
     };
-    match place {
-        KeyPlace::HeaderOf { header, prefix, .. } => Ok(Attached {
-            headers: vec![(header.as_str(), format!("{prefix}{plain}"))],
-            overrides: vec![header.as_str()],
-            body: None,
-        }),
-        KeyPlace::BasicPasswordOf { user, .. } => {
-            let mut pair = base64(format!("{user}:{plain}").as_bytes(), BASE64);
-            while pair.len().checked_rem(4).is_some_and(|left| left != 0) {
-                pair.push(b'=');
-            }
-            let pair = String::from_utf8_lossy(&pair);
-            Ok(Attached {
-                headers: vec![("authorization", format!("Basic {pair}"))],
-                overrides: vec!["authorization"],
-                body: None,
-            })
-        }
-        KeyPlace::JsonFieldOf { field, .. } => {
-            let body = in_json_body(request.body, field.as_str(), plain).ok_or(ClientError::Header)?;
-            Ok(in_body(body, "application/json"))
-        }
-        KeyPlace::FormFieldOf { field, .. } => Ok(in_body(
-            in_form_body(request.body, field.as_str(), plain),
-            "application/x-www-form-urlencoded",
-        )),
-        KeyPlace::Header(_) | KeyPlace::QueryParameter(_) => Err(ClientError::Header),
-    }
-}
-
-/// This body with this field in its object: in place of the value it held, or first when it held none. A field written
-/// `a.b` is `b` in the object member `a` holds, that member made first in the body's object when the body has none, as a
-/// process's `env` takes one variable. A body that holds no object, or whose `a` holds something else, has nowhere to put
-/// it. The path is walked and written in loops, not by recursion, so its length bounds no stack. Each member after the
-/// one written is read once on the way back out, at every depth: one more of the same name, or one with an escape, would
-/// leave the far side to choose which it reads, so such a body sends nothing. So does a field named outside ASCII:
-/// [`folded`] reads names as a far side that ignores case does only for ASCII letters.
-fn in_json_body(body: &[u8], field: &str, plain: &str) -> Option<Vec<u8>> {
-    if !field.is_ascii() {
-        return None;
-    }
-    let path: Vec<&str> = field.split('.').collect();
-    let Some(mut open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
-        return Some(nested(&path, plain).into_bytes());
+    let own = match first_target(endpoint, &made.path_and_query) {
+        Ok(own) => own,
+        Err(parse) => return refused(0, RefusedFor::NoParse(parse)),
     };
-    for (depth, name) in path.iter().enumerate() {
-        if body.get(open) != Some(&b'{') {
-            return None;
-        }
-        let inner_at = open.saturating_add(1);
-        let rest = path.get(depth.saturating_add(1)..)?;
-        let (out, after) = match member_value(body, inner_at, name)? {
-            Ok(value) if !rest.is_empty() => {
-                open = value;
-                continue;
-            }
-            Ok(value) => {
-                let after = past_value(body, value)?;
-                let mut out = body.get(..value)?.to_vec();
-                out.extend_from_slice(json_text(plain).as_bytes());
-                out.extend_from_slice(body.get(after..)?);
-                (out, after)
-            }
-            Err(_) => {
-                let inner = body.get(inner_at..)?;
-                let empty = inner.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'}');
-                let mut out = body.get(..inner_at)?.to_vec();
-                out.extend_from_slice(format!("{}:{}", json_text(name), nested(rest, plain)).as_bytes());
-                if !empty {
-                    out.push(b',');
-                }
-                out.extend_from_slice(inner);
-                (out, inner_at)
-            }
-        };
-        let mut at = member_value(body, after, name)?.err()?;
-        for outer in path.get(..depth)?.iter().rev() {
-            at = member_value(body, at, outer)?.err()?;
-        }
-        return Some(out);
-    }
-    None
-}
-
-/// The value under these names, innermost last, as JSON: the value itself under none.
-fn nested(path: &[&str], plain: &str) -> String {
-    let mut out = String::new();
-    for name in path {
-        out.push('{');
-        out.push_str(&json_text(name));
-        out.push(':');
-    }
-    out.push_str(&json_text(plain));
-    out.extend(path.iter().map(|_| '}'));
-    out
-}
-
-/// Where the value of the object's member `name` starts, its members read from `at`: just past the object's `}` instead
-/// when it has no such member, and None when the object does not read as JSON up to it or names a member with an escape.
-fn member_value(body: &[u8], mut at: usize, name: &str) -> Option<Result<usize, usize>> {
+    // Only the client writes a `Host`, from the target, in any case and whatever the request holds (S-DOOR-08).
+    let headers: Vec<(&str, &str)> = made
+        .headers
+        .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("host"))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let (mut method, mut body) = (made.method, made.body.as_slice());
+    let mut target = own.clone();
+    let mut hop = 0_u32;
     loop {
-        at = past_blank(body, at);
-        match body.get(at)? {
-            b'}' => return Some(Err(at.saturating_add(1))),
-            b',' => at = at.saturating_add(1),
-            b'"' => {
-                let end = past_value(body, at)?;
-                let key = body.get(at.saturating_add(1)..end.saturating_sub(1))?;
-                // A name written with an escape can't be compared without decoding it, and a far side may match names
-                // without regard to case, so a body naming either here sends nothing.
-                if key.contains(&b'\\') || (key != name.as_bytes() && folded(key) == folded(name.as_bytes())) {
-                    return None;
-                }
-                at = past_blank(body, end);
-                if body.get(at) != Some(&b':') {
-                    return None;
-                }
-                let value = past_blank(body, at.saturating_add(1));
-                if key == name.as_bytes() {
-                    return Some(Ok(value));
-                }
-                at = past_value(body, value)?;
+        if let Err(cause) = check(cluster_api_names, &own, &endpoint.path_prefix, &target) {
+            return refused(hop, cause);
+        }
+        let request = Request {
+            method,
+            target: &target,
+            headers: &headers,
+            body,
+        };
+        let reply = match client.send(&request, APP_BOUNDS).await {
+            Ok(reply) => scrubbed(reply, handed),
+            Err(error) => return ended_by(hop, error),
+        };
+        let Some((redirect, location)) = location_to_follow(&reply) else {
+            return Outcome::Answered(reply);
+        };
+        hop = hop.saturating_add(1);
+        if REDIRECTS_A_CALL_FOLLOWS.within(Count(u64::from(hop))).is_err() {
+            return refused(hop, RefusedFor::TooManyRedirects);
+        }
+        (method, body) = after_redirect(redirect, method, body);
+        target = match next_target(&target, location) {
+            Ok(next) => next,
+            Err(parse) => return refused(hop, RefusedFor::NoParse(parse)),
+        };
+    }
+}
+
+/// The request this call's signing module makes of it, or none if it makes none the door can read.
+fn signed(made: &Made, signing: &Signing<'_>) -> Option<Made> {
+    let mut params = SortedMap::default();
+    for (name, value) in signing.params.iter() {
+        params.insert(Value::Text(name.as_str().into()), Value::Text(value.clone()));
+    }
+    let mut secrets = SortedMap::default();
+    for key in signing.keys {
+        secrets.insert(
+            Value::Text(key.handle().as_str().into()),
+            Value::Bytes(key.open().to_vec()),
+        );
+    }
+    let input = record(vec![
+        ("request", request_value(made)?),
+        ("params", Value::Map(params)),
+        ("secrets", Value::Map(secrets)),
+        ("now", Value::Time(Time(Int::from_i128(signing.now)))),
+        ("random", Value::Bytes(signing.random.to_vec())),
+    ])?;
+    let answer = signing.signer.sign(&input)?;
+    made_of(&answer)
+}
+
+/// A request as a signing module reads it (`temper_ir::kinds::module::http_request`).
+fn request_value(made: &Made) -> Option<Value> {
+    let mut headers = Vec::new();
+    for (name, value) in &made.headers {
+        headers.push(record(vec![
+            ("name", Value::Text(name.as_str().into())),
+            ("value", Value::Text(value.as_str().into())),
+        ])?);
+    }
+    record(vec![
+        ("method", Value::Text(made.method.word().into())),
+        ("path", Value::Text(made.path_and_query.as_str().into())),
+        ("headers", Value::List(headers)),
+        ("body", Value::Bytes(made.body.clone())),
+    ])
+}
+
+/// A record of these fields.
+fn record(fields: Vec<(&str, Value)>) -> Option<Value> {
+    let mut made = SortedMap::default();
+    for (name, value) in fields {
+        made.insert(Name::parse(name).ok()?, value);
+    }
+    Some(Value::Record(made))
+}
+
+/// A request a signing module answered, if it is one the door can send: a method the door knows, a path, headers of
+/// text and a body.
+fn made_of(answer: &Value) -> Option<Made> {
+    let Value::Record(fields) = answer else {
+        return None;
+    };
+    let field = |name: &str| fields.get(&Name::parse(name).ok()?);
+    let text = |value: Option<&Value>| match value {
+        Some(Value::Text(text)) => Some(text.as_str().to_owned()),
+        Some(_) | None => None,
+    };
+    let word = text(field("method"))?;
+    let method = Method::ALL.into_iter().find(|method| method.word() == word)?;
+    let Some(Value::List(listed)) = field("headers") else {
+        return None;
+    };
+    let mut headers = Vec::new();
+    for header in listed {
+        let Value::Record(header) = header else {
+            return None;
+        };
+        let part = |name: &str| text(header.get(&Name::parse(name).ok()?));
+        headers.push((part("name")?, part("value")?));
+    }
+    let Some(Value::Bytes(body)) = field("body") else {
+        return None;
+    };
+    Some(Made {
+        method,
+        path_and_query: text(field("path"))?,
+        headers,
+        body: body.clone(),
+    })
+}
+
+/// The door's policy check, the same on every hop, on the value the connection then uses: a hop to any other scheme,
+/// host or port than the destination's own is refused, so a key filled in for it never leaves to another.
+/// What the door refuses of a request before anything of it leaves: its target, what every hop is checked for, and its
+/// headers, but a `Host`, which only the client writes.
+fn sendable(cluster_api_names: &[String], endpoint: &Endpoint, made: &Made) -> Result<(), RefusedFor> {
+    let own = first_target(endpoint, &made.path_and_query).map_err(RefusedFor::NoParse)?;
+    check(cluster_api_names, &own, &endpoint.path_prefix, &own)?;
+    let carried = made
+        .headers
+        .iter()
+        .filter(|(name, _)| !name.eq_ignore_ascii_case("host"))
+        .all(|(name, value)| may_carry(name, value));
+    if carried { Ok(()) } else { Err(RefusedFor::Header) }
+}
+
+fn check(cluster_api_names: &[String], own: &Target, prefix: &str, target: &Target) -> Result<(), RefusedFor> {
+    if cluster_api_names.iter().any(|name| name == target.host()) {
+        return Err(RefusedFor::ClusterApi);
+    }
+    let same_place = target.scheme() == own.scheme() && target.host() == own.host() && target.port() == own.port();
+    if !same_place {
+        return Err(RefusedFor::LeavesDestination);
+    }
+    if !stays_under(target, prefix) {
+        return Err(RefusedFor::LeavesPrefix);
+    }
+    Ok(())
+}
+
+fn ended_by(hop: u32, error: ClientError) -> Outcome {
+    match error {
+        ClientError::Header => refused(hop, RefusedFor::Header),
+        ClientError::Connect(ConnectRefused::Private(address)) => refused(hop, RefusedFor::PrivateAddress(address)),
+        ClientError::Connect(connect) => refused(hop, RefusedFor::Connect(connect)),
+        ClientError::NotConnected(_) => Outcome::Failed(error),
+        ClientError::Lost(_) | ClientError::Reply(_) => Outcome::Unknown(error),
+    }
+}
+
+/// The destination's fixed scheme, host and port, with what was supplied joined under its prefix with one
+/// slash between, normalised once, the whole through the one parse.
+fn first_target(endpoint: &Endpoint, supplied: &str) -> Result<Target, ParseRefused> {
+    let scheme = match endpoint.scheme {
+        door::Scheme::Http => Scheme::Http,
+        door::Scheme::Https => Scheme::Https,
+    };
+    let prefix = endpoint.path_prefix.as_str();
+    let path = if supplied.is_empty() || supplied.starts_with('?') {
+        format!("{prefix}{supplied}")
+    } else {
+        let (prefix, rest) = (prefix.trim_end_matches('/'), supplied.trim_start_matches('/'));
+        format!("{prefix}/{rest}")
+    };
+    Target::parse(&written(scheme, &endpoint.host, endpoint.port, &normalised(&path)))
+}
+
+/// Where a `Location` points from here, through the one parse. Only text that names no place of its own is
+/// read against this target. The rest names its own, and the door's check then reads what that is.
+fn next_target(from: &Target, location: &str) -> Result<Target, ParseRefused> {
+    let whole = if let Some(rest) = location.strip_prefix("//") {
+        format!("{}://{rest}", scheme_word(from.scheme()))
+    } else if names_a_scheme(location) {
+        location.to_owned()
+    } else {
+        let path = against(from.path_and_query(), location);
+        return Target::parse(&written(from.scheme(), from.host(), from.port(), &normalised(&path)));
+    };
+    let place = Target::parse(&whole)?;
+    let path = normalised(place.path_and_query());
+    Target::parse(&written(place.scheme(), place.host(), place.port(), &path))
+}
+
+/// Does this say a scheme, before any path or query can start? What reads that way goes to the parse whole,
+/// so a form it refuses is not read as a path.
+fn names_a_scheme(location: &str) -> bool {
+    let first = location.split(['/', '?']).next().unwrap_or_default();
+    first.contains(':')
+}
+
+/// A path that names no place of its own, read against the path of the target it came from.
+fn against(from: &str, location: &str) -> String {
+    let (path, _) = in_two(from);
+    if location.starts_with('/') {
+        return location.to_owned();
+    }
+    if location.starts_with('?') {
+        return format!("{path}{location}");
+    }
+    let directory = path.trim_end_matches(|letter| letter != '/');
+    format!("{directory}{location}")
+}
+
+fn written(scheme: Scheme, host: &str, port: u16, path_and_query: &str) -> String {
+    let scheme = scheme_word(scheme);
+    if host.contains(':') {
+        format!("{scheme}://[{host}]:{port}{path_and_query}")
+    } else {
+        format!("{scheme}://{host}:{port}{path_and_query}")
+    }
+}
+
+fn scheme_word(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::Http => "http",
+        Scheme::Https => "https",
+    }
+}
+
+/// The path, and the query with its mark if there is one.
+fn in_two(path_and_query: &str) -> (&str, &str) {
+    let end = path_and_query.find('?').unwrap_or(path_and_query.len());
+    path_and_query.split_at_checked(end).unwrap_or((path_and_query, ""))
+}
+
+/// The one normalising: the path with its dot segments gone. The query stays as it was written.
+fn normalised(path_and_query: &str) -> String {
+    let (path, query) = in_two(path_and_query);
+    format!("{}{query}", without_dots(path))
+}
+
+/// Removes `.` and `..`, however a dot is written, as a far side would. Going up from the root stays there,
+/// so what that leaves is what the prefix check reads.
+fn without_dots(path: &str) -> String {
+    let mut kept: Vec<&str> = Vec::new();
+    let mut segments = path.strip_prefix('/').unwrap_or(path).split('/').peekable();
+    while let Some(segment) = segments.next() {
+        let plain = segment.replace("%2e", ".").replace("%2E", ".");
+        if plain == ".." {
+            kept.pop();
+        }
+        if plain == "." || plain == ".." {
+            if segments.peek().is_none() {
+                kept.push("");
             }
-            _ => return None,
+        } else {
+            kept.push(segment);
         }
+    }
+    format!("/{}", kept.join("/"))
+}
+
+/// Is this target's path under the prefix, whole segments of it, however its far side reads an escape? A
+/// prefix of `/v1` holds `/v1/x` and not `/v10/x`, and `/v1/..%2fadmin` is read as `/admin` by some.
+fn stays_under(target: &Target, prefix: &str) -> bool {
+    let prefix = prefix.trim_end_matches('/');
+    let holds = |path: &str| {
+        path.strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let (path, _) = in_two(target.path_and_query());
+    holds(path) && holds(&without_dots(&as_far_as_it_decodes(path)))
+}
+
+fn as_far_as_it_decodes(path: &str) -> String {
+    let mut read = path.to_owned();
+    loop {
+        let once = READ_AS_PATH
+            .iter()
+            .fold(read.clone(), |text, (from, to)| text.replace(from, to));
+        if once == read {
+            return read;
+        }
+        read = once;
     }
 }
 
-/// A name as a far side that matches names without regard to case reads it (Go's encoding/json): ASCII letters lower, and
-/// the two other letters whose simple folding reaches them, a long s and the Kelvin sign.
-fn folded(name: &[u8]) -> String {
-    String::from_utf8_lossy(name)
-        .replace('\u{17f}', "s")
-        .replace('\u{212a}', "k")
-        .to_ascii_lowercase()
+/// What a redirect's status asks of the next hop.
+#[derive(Clone, Copy)]
+enum Redirect {
+    /// 301 and 302, which read as a 303 after a POST.
+    Moved,
+    /// 303: the answer is elsewhere.
+    SeeOther,
+    /// 307 and 308: the same again, there.
+    SameAgain,
 }
 
-fn past_blank(body: &[u8], at: usize) -> usize {
-    let blank = body.get(at..).map_or(0, |rest| {
-        rest.iter().take_while(|byte| byte.is_ascii_whitespace()).count()
-    });
-    at.saturating_add(blank)
+/// A redirect and its `Location`, if this reply is one to follow.
+fn location_to_follow(reply: &Reply) -> Option<(Redirect, &str)> {
+    let redirect = match reply.status {
+        301 | 302 => Redirect::Moved,
+        303 => Redirect::SeeOther,
+        307 | 308 => Redirect::SameAgain,
+        _ => return None,
+    };
+    let location = reply.headers.iter().find(|(name, _)| name == "location")?;
+    Some((redirect, location.1.as_str()))
 }
 
-/// Just past the one JSON value that starts at `at`: a string, an object or array with what it holds, or a bare word or
-/// number, which ends at the first byte that can close or part one.
-fn past_value(body: &[u8], at: usize) -> Option<usize> {
-    let mut depth: usize = 0;
-    let mut in_text = false;
-    let mut escaped = false;
-    for (offset, byte) in body.get(at..)?.iter().enumerate() {
-        let here = at.saturating_add(offset);
-        if in_text {
-            match (escaped, byte) {
-                (true, _) => escaped = false,
-                (false, b'\\') => escaped = true,
-                (false, b'"') => {
-                    in_text = false;
-                    if depth == 0 {
-                        return Some(here.saturating_add(1));
-                    }
-                }
-                (false, _) => {}
-            }
-            continue;
-        }
-        match byte {
-            b'"' => in_text = true,
-            b'{' | b'[' => depth = depth.saturating_add(1),
-            b'}' | b']' if depth > 0 => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return Some(here.saturating_add(1));
-                }
-            }
-            b',' | b'}' | b']' if depth == 0 => return Some(here),
-            byte if depth == 0 && byte.is_ascii_whitespace() && offset > 0 => return Some(here),
-            _ => {}
-        }
+/// What the next hop asks. A 303 asks for the answer elsewhere, and a 301 or a 302 reads that way after a POST,
+/// so those go on as a GET with no body.
+fn after_redirect(redirect: Redirect, method: Method, body: &[u8]) -> (Method, &[u8]) {
+    let becomes_get = match redirect {
+        Redirect::SeeOther => method != Method::Head,
+        Redirect::Moved => method == Method::Post,
+        Redirect::SameAgain => false,
+    };
+    if becomes_get {
+        (Method::Get, &[])
+    } else {
+        (method, body)
     }
-    None
-}
-
-fn json_text(text: &str) -> String {
-    let mut out = String::from("\"");
-    for letter in text.chars() {
-        match letter {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            control if control.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(control))),
-            other => out.push(other),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn in_form_body(body: &[u8], field: &str, plain: &str) -> Vec<u8> {
-    let mut out = url_escaped(field.as_bytes(), false);
-    out.push(b'=');
-    out.extend(url_escaped(plain.as_bytes(), false));
-    if !body.is_empty() {
-        out.push(b'&');
-        out.extend_from_slice(body);
-    }
-    out
 }
 
 /// These bytes with whatever a URL may not hold escaped, or with every byte escaped, in lower case.
@@ -313,34 +452,6 @@ fn hex(bytes: &[u8]) -> Vec<u8> {
         .iter()
         .flat_map(|byte| [digit(byte >> 4), digit(byte & 0x0f)])
         .collect()
-}
-
-/// These bytes in base64 under these letters, with nothing for what a shorter tail would need.
-fn base64(bytes: &[u8], letters: &[u8]) -> Vec<u8> {
-    // A set of one letter or none carries no bits, and no text can be written in it.
-    let Some(bits_a_letter) = letters.len().checked_ilog2().filter(|bits| *bits > 0) else {
-        return Vec::new();
-    };
-    let letter = |bits: u32| {
-        let at = usize::try_from(bits).unwrap_or(0) & letters.len().saturating_sub(1);
-        letters.get(at).copied().unwrap_or_default()
-    };
-    let mut out = Vec::new();
-    let (mut held, mut count) = (0_u32, 0_u32);
-    for byte in bytes {
-        held = (held << u8::BITS) | u32::from(*byte);
-        count = count.saturating_add(u8::BITS);
-        while count >= bits_a_letter {
-            count = count.saturating_sub(bits_a_letter);
-            out.push(letter(held.checked_shr(count).unwrap_or(0)));
-        }
-        held &= 1_u32.checked_shl(count).map_or(0, |bit| bit.saturating_sub(1));
-    }
-    if count > 0 {
-        let last = held.checked_shl(bits_a_letter.saturating_sub(count)).unwrap_or(0);
-        out.push(letter(last));
-    }
-    out
 }
 
 /// One way a key can be written, and whether its letters' case says anything: a hex digit's doesn't.
@@ -373,7 +484,7 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
     for lead in LEADS {
         let aligned = [lead, plain].concat();
         for letters in [BASE64, BASE64_URL] {
-            let written = base64(&aligned, letters);
+            let written = base64_in(&aligned, letters).into_bytes();
             // The last two letters can hold what comes after it, and each byte before it reads into one more.
             let end = written.len().saturating_sub(1).saturating_sub(1);
             let inner = written.get(lead.len().saturating_add(1)..end).unwrap_or_default();
@@ -385,24 +496,30 @@ fn forms_of(plain: &[u8]) -> Vec<Form> {
     forms
 }
 
-/// This text with each of these forms read as the handle.
-fn without(text: &[u8], forms: &[Form], handle: &[u8]) -> Vec<u8> {
-    let mut left = text.to_vec();
-    for form in forms {
-        let mut out = Vec::new();
-        let mut rest = left.as_slice();
-        while let Some((first, after)) = rest.split_first() {
-            if form.starts(rest) {
-                out.extend_from_slice(handle);
-                rest = rest.get(form.bytes.len()..).unwrap_or_default();
-            } else {
-                out.push(*first);
-                rest = after;
-            }
+/// This text in pieces, each start of this form in it read as the handle.
+fn without<'a>(text: &[u8], form: &Form, handle: &'a [u8]) -> Vec<Piece<'a>> {
+    let mut pieces = Vec::new();
+    let mut run = Vec::new();
+    let mut rest = text;
+    while let Some((first, after)) = rest.split_first() {
+        if form.starts(rest) {
+            pieces.push(Piece::Left(core::mem::take(&mut run)));
+            pieces.push(Piece::Read(handle));
+            rest = rest.get(form.bytes.len()..).unwrap_or_default();
+        } else {
+            run.push(*first);
+            rest = after;
         }
-        left = out;
     }
-    left
+    pieces.push(Piece::Left(run));
+    pieces
+}
+
+/// A reply's text as the scrub reads it: what is left of what came back, or a handle a form of a key was read as, which
+/// no later form reads again, so a handle that holds a short key's bytes never grows the text pass by pass.
+enum Piece<'a> {
+    Left(Vec<u8>),
+    Read(&'a [u8]),
 }
 
 /// A reply with nothing of these keys in it: every form of every key, longest first across them all, so a key whose
@@ -417,10 +534,24 @@ fn scrubbed(reply: Reply, keys: &[&Secret]) -> Reply {
         })
         .collect();
     forms.sort_by_key(|(form, _)| core::cmp::Reverse(form.bytes.len()));
-    let without_all = |text: &[u8]| {
-        forms.iter().fold(text.to_vec(), |left, (form, handle)| {
-            without(&left, core::slice::from_ref(form), handle)
-        })
+    let without_all = |text: &[u8]| -> Vec<u8> {
+        let read = forms
+            .iter()
+            .fold(vec![Piece::Left(text.to_vec())], |pieces, (form, handle)| {
+                pieces
+                    .into_iter()
+                    .flat_map(|piece| match piece {
+                        Piece::Left(left) => without(&left, form, handle),
+                        Piece::Read(handle) => vec![Piece::Read(handle)],
+                    })
+                    .collect()
+            });
+        read.into_iter()
+            .flat_map(|piece| match piece {
+                Piece::Left(left) => left,
+                Piece::Read(handle) => handle.to_vec(),
+            })
+            .collect()
     };
     let clean = |text: &str| String::from_utf8_lossy(&without_all(text.as_bytes())).into_owned();
     Reply {

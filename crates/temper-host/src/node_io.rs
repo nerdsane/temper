@@ -11,6 +11,7 @@ use temper_api::shell::AskEnded;
 use temper_egress::door::Outcome;
 use temper_egress::effects::DoorCall;
 use temper_ir::kinds::door::Door;
+use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::Count;
 use temper_ir::values::Name;
 use temper_ir::views::View;
@@ -56,9 +57,9 @@ pub trait OutsideIo: NodeIo {
     /// The scope the node's runtime holds this actor under, as the door (`mint_running`) reads the runtime's name for it:
     /// what is minted is the node's to do, where `checks/48-scope` lets it, and nothing here mints.
     fn running(&self, actor: &str) -> Result<RunningScope, InputError>;
-    /// Runs this call through an egress door over these destinations, refusing these names on every hop (S-DOOR-07),
-    /// made for the call over the node's network: `temper_egress::door::EgressDoor`.
-    fn send(&self, doors: (&[Door], &[&str]), call: DoorCall) -> Going<Outcome>;
+    /// Runs this call through an egress door over these destinations and the module contracts of their bundle, refusing
+    /// these names on every hop (S-DOOR-07), made for the call over the node's network: `temper_egress::door::EgressDoor`.
+    fn send(&self, bundle: (&[Door], &[ModuleContract]), refused: &[&str], call: DoorCall) -> Going<Outcome>;
     /// Reads this key's value at this version off the node's vault into the call (`temper_egress::vault::Vault::key`); the
     /// call as it is if the node keeps no vault.
     fn read_key(&self, key: &VaultKey, version: u64, call: DoorCall) -> Going<Option<DoorCall>>;

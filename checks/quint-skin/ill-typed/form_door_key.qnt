@@ -33,5 +33,5 @@ module thing_record {
 module app {
   import temper.* from "./temper"
   import thing_record as thing_record
-  pure val doors: List[DoorDecl] = [KeyDoor({ name: "k", place: InHeader(1) })]
+  pure val doors: List[DoorDecl] = [KeyDoor({ name: 1 })]
 }
