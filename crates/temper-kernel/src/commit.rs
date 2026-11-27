@@ -119,7 +119,7 @@ use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
     decided_read_of_nothing, guard_may_read, read_of_nothing,
 };
-use crate::read_models::{latest_checkpoint, store_rows_of, tail_from, taken_out_before};
+use crate::read_models::{latest_checkpoint, store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
@@ -4279,7 +4279,7 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
         return Ok(None);
     }
     let checkpoint = log.checkpoint_row(&commit.commit_time)?;
-    taken_out_before(commit.position, txn)?;
+    index::taken_out_before(commit.position, txn)?;
     Ok(Some(checkpoint))
 }
 

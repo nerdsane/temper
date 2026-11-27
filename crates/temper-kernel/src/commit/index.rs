@@ -54,12 +54,12 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    Reader, SinceCheckpoint, checkpoint_due, commit_row_at, commit_rows_from, put_bytes, put_count, put_list,
-    put_option, put_position, put_text, read_position, read_value, write, write_value,
+    LOG_PREFIX, Reader, SinceCheckpoint, checkpoint_due, commit_row_at, commit_rows_from, log_key, put_bytes, put_count,
+    put_list, put_option, put_position, put_text, read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
-use crate::read_models::taken_out_before;
+use crate::read_models::{CHECKPOINT_PREFIX, checkpoint_key};
 use crate::scope::RunningScope;
 use crate::{MachineError, Txn};
 use temper_ir::encoding::write_u64;
@@ -1687,6 +1687,27 @@ fn copied_out(
 /// A commit row's length, as the bytes a checkpoint is due by.
 fn row_bytes(row: &[u8]) -> u64 {
     u64::try_from(row.len()).unwrap_or(u64::MAX)
+}
+
+/// Every commit of this actor's log before this position, and every checkpoint before it, taken out, one row at a time
+/// from the first, so no more than one row is read at once however long the log has grown: what a commit that is a
+/// checkpoint does before its own row goes in, so the rows it takes out give it their room in a database at its cap. With
+/// nothing before the position, as at most commits, it costs one ask of the store for each prefix's first row, never a
+/// scan. It takes out a record actor's log and checkpoint rows, and an app's index, whose checkpoints are its commits.
+pub(super) fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
+    for (prefix, end) in [
+        (LOG_PREFIX, log_key(position)),
+        (CHECKPOINT_PREFIX, checkpoint_key(position)),
+    ] {
+        loop {
+            let first = txn.list(prefix, b"", 1)?.into_iter().next();
+            let Some((key, _)) = first.filter(|(key, _)| *key < end) else {
+                break;
+            };
+            txn.delete(&key)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a feed holds: each actor's answer, read as its rows if it is any, and, from a pass, that actor and where its files

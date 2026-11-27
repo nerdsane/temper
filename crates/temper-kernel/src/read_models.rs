@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 
 use temper_ir::limits::{LOG_TAIL_COMMITS, POSITION_DIGITS};
 
-use crate::log::{LOG_PREFIX, Reader, key_under, log_key};
+use crate::log::{Reader, key_under};
 use crate::{MachineError, Row, Txn};
 
 /// The row that says from which position of the log a read of its end starts.
@@ -62,27 +62,6 @@ pub(crate) fn latest_checkpoint(txn: &mut impl Txn) -> Result<Option<(u64, Vec<u
         .and_then(|digits| digits.parse::<u64>().ok())
         .ok_or_else(|| MachineError(alloc::string::String::from("a checkpoint's key names no position")))?;
     Ok(Some((position, row)))
-}
-
-/// Every commit of this actor's log before this position, and every checkpoint before it, taken out, one row at a time
-/// from the first, so no more than one row is read at once however long the log has grown: what a commit that is a
-/// checkpoint does before its own row goes in, so the rows it takes out give it their room in a database at its cap. With
-/// nothing before the position, as at most commits, it costs one ask of the store for each prefix's first row, never a
-/// scan. An app's index, whose checkpoints are commits of its log, takes its log out the same way (`index`).
-pub(crate) fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
-    for (prefix, end) in [
-        (LOG_PREFIX, log_key(position)),
-        (CHECKPOINT_PREFIX, checkpoint_key(position)),
-    ] {
-        loop {
-            let first = txn.list(prefix, b"", 1)?.into_iter().next();
-            let Some((key, _)) = first.filter(|(key, _)| *key < end) else {
-                break;
-            };
-            txn.delete(&key)?;
-        }
-    }
-    Ok(())
 }
 
 /// The position a read of the log's end starts from: at most [`LOG_TAIL_COMMITS`] commits before the end.
