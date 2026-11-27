@@ -30,14 +30,16 @@ use temper_kernel::commit::index::{
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
-use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorMethod, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{
+    DoorGoAhead, DoorHeard, DoorMethod, DoorReply, DoorRequest, FailedCall, InputRefusedFor, ModuleEnded, RunStopped,
+};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
 use temper_wasm::Signer;
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
-use crate::told::{DOOR_CALLED, DOOR_FAILED, MODULE_RAN, StepSpan};
+use crate::told::{DOOR_CALLED, DOOR_FAILED, MODULE_FAILED, MODULE_RAN, StepSpan};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1136,13 +1138,8 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     let started = seam.now_ms();
     let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
     let ran = seam.run_module(actor, &module, &input, door).await;
-    if let Some(step) = &step {
-        let fields = [
-            ("name", Shown::Name(&module)),
-            ("temper.module", Shown::Name(&module)),
-            ("success", Shown::Flag(matches!(ran, Ok((ModuleEnded::Answered(_), _))))),
-        ];
-        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    if let Ok((ended, instructions)) = &ran {
+        tell_module(&seam, step.as_ref(), (&module, started), (ended, *instructions));
     }
     let Ok((ended, instructions)) = ran else {
         return Ok(Vec::new());
@@ -1154,6 +1151,64 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
         instructions,
     };
     ask_again(&seam, actor, &asked).await
+}
+
+/// How a module's run ended, as its span shows it, a child of its step's: `wasm <module> <how>`, where `how` is
+/// `answered` or the kind of its failure or refusal, with how it ended, that kind and the instructions it ran as
+/// attributes, and any ending but an answer marked an error (S-OBSERVE-04). One that did not answer is also a line of the
+/// node's log, in a trace or not. A run told to stop is neither: what it came to is its journal's.
+fn tell_module(
+    seam: &dyn NodeSeam,
+    step: Option<&StepSpan>,
+    (module, started): (&Name, u64),
+    (ended, Count(instructions)): (&ModuleEnded, Count),
+) {
+    let (how, kind) = match ended {
+        ModuleEnded::Answered(_) => ("answered", None),
+        ModuleEnded::Failed(failed) => (
+            "failed",
+            Some(match failed {
+                FailedCall::Trapped => "trapped",
+                FailedCall::OutOfInstructions => "out_of_instructions",
+                FailedCall::OverMemory => "over_memory",
+                FailedCall::PastDeadline => "past_deadline",
+                FailedCall::AnswerDidNotDecode => "answer_did_not_decode",
+                FailedCall::CouldNotCall => "could_not_call",
+                FailedCall::PastMostCalls => "past_most_calls",
+                FailedCall::RequestDiffered => "request_differed",
+            }),
+        ),
+        ModuleEnded::Refused(refused) => (
+            "refused",
+            Some(match refused.why {
+                InputRefusedFor::NoValue => "no_value",
+                InputRefusedFor::ReadRefused => "read_refused",
+                InputRefusedFor::ResponseDidNotDecode => "response_did_not_decode",
+                InputRefusedFor::NotItsType => "not_its_type",
+                InputRefusedFor::OverInputLimit(_) => "over_input_limit",
+            }),
+        ),
+    };
+    let how = Name::parse(how).ok();
+    let kind = kind.and_then(|kind| Name::parse(kind).ok());
+    let mut fields = vec![("name", Shown::Name(module))];
+    fields.extend(kind.as_ref().or(how.as_ref()).map(|said| ("name", Shown::Name(said))));
+    fields.push(("temper.module", Shown::Name(module)));
+    fields.extend(how.as_ref().map(|how| ("temper.module.ended", Shown::Name(how))));
+    fields.extend(kind.as_ref().map(|kind| ("error.type", Shown::Name(kind))));
+    fields.push(("temper.module.instructions", Shown::Number(instructions)));
+    let answered = matches!(ended, ModuleEnded::Answered(_));
+    fields.push(("success", Shown::Flag(answered)));
+    if !answered {
+        fields.push(("error", Shown::Flag(true)));
+        seam.tell(&View {
+            what: MODULE_FAILED,
+            fields: &fields,
+        });
+    }
+    if let Some(step) = step {
+        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
 }
 
 /// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.

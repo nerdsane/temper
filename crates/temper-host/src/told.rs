@@ -23,6 +23,8 @@ use crate::node_task::named_app;
 pub const MOVED: &str = "move";
 /// What a module call's run is called, as a view.
 pub const MODULE_RAN: &str = "wasm";
+/// What the node's log line of a module run that did not answer is called, as a view.
+pub const MODULE_FAILED: &str = "module failed";
 /// What a call through the node's door is called, as a view.
 pub const DOOR_CALLED: &str = "door";
 /// What the node's log line of a door call that ended with no 2xx answer is called, as a view.
