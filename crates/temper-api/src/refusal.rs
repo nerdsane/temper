@@ -153,7 +153,6 @@ pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
         CallerRefusal::TenantHeadersDisagree => (Status::Malformed, "tenant_headers_disagree"),
         CallerRefusal::BoundToAnotherApp => (Status::NotAllowed, "bound_to_another_app"),
         CallerRefusal::NoDeclaredRoute => (Status::NotVerified, "no_credential"),
-        CallerRefusal::NoPermitForKind => (Status::NotAllowed, "not_allowed"),
     };
     refused(status, code)
 }

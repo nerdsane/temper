@@ -1128,12 +1128,6 @@ pub const IDEMPOTENCY_KEY: Limit<Bytes> = Limit::new(
     Reason::Attack("a key long enough to bloat every commit and dedup entry that keeps it"),
 );
 
-/// How long a key the kernel makes is, whatever went into it: a SHA-256 digest's length.
-pub const KERNEL_DIGEST: Limit<Bytes> = Limit::new(
-    "a key the kernel makes",
-    Bytes(32),
-    Reason::Spec("S-COMMIT-03: follow-on keys are fixed-size digests"),
-);
 
 /// The one window dedup and history reads share.
 pub const HISTORY_WINDOW: Limit<Milliseconds> = Limit::new(

@@ -3,6 +3,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
+use temper_ir::hash::hex_of;
 use temper_ir::kinds::action::{Action, Sources};
 use temper_ir::kinds::door::{Destination, Door, HookMove, KeyPlace, Part, Reach, Scheme, VerifierKind};
 use temper_ir::kinds::message::{Import, PublishedKey};
@@ -259,10 +260,6 @@ fn type_shown(ty: &Type) -> String {
 
 fn sentence_text(sentence: &Sentence) -> String {
     sentence.0.to_string()
-}
-
-fn hex_of(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn from_states(sources: &Sources) -> Vec<FromState> {
