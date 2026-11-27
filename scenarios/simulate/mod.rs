@@ -16,7 +16,8 @@
 //! 2. A simulation of three moves of it: two bumps and a stop. It must be answered a forecast.
 //! 3. The counter is read again, and its log must stand where it stood: a simulation appends nothing to any log.
 //! 4. The same three moves are made for real, under keys of their own. Each must end as the forecast said: applied, or
-//!    refused with the status and code the forecast names. The counter is read, and its fields must be the forecast's.
+//!    refused with the status and code the forecast names. The counter is read, and its fields must be the forecast's,
+//!    all but `created` and `updated`: those are commit times, which a forecast on its virtual clock can't know.
 //! 5. A simulation of a bump whose amount is drawn, run for three seeds, is asked twice. Each answer must hold one run
 //!    per seed in the order asked, each run's drawn amount within the draw's ends, and the two answers must agree run
 //!    for run: the same seed on the same snapshot gives the same draw and the same trace.
@@ -53,9 +54,9 @@ pub const SCENARIOS: &[Entry] = &[Entry {
 }];
 
 /// How many times a request is asked under its key, a lease apart, while none of its tries was told an end.
-const ASKS: usize = 8;
+const ASKS: usize = 16;
 /// How many fresh counters, and then entries, are tried at most for one that comes through the faults.
-const TRIES: usize = 6;
+const TRIES: usize = 12;
 /// The counter's record type, and the ledger's.
 const COUNTER: &str = "Counter";
 const ENTRY: &str = "Entry";
@@ -215,8 +216,11 @@ fn counter_try(run: &mut Run, person: &Person, counter: Installed, id: &str) -> 
     let Some((_, fields)) = read(run, person, counter, (COUNTER, id))? else {
         return Ok(Tried::Stopped("its last read was told no end".to_owned()));
     };
-    let foreseen = record_in(forecast, &record).and_then(|said| member(said, "fields"));
-    if foreseen != fields.as_ref() {
+    let foreseen = record_in(forecast, &record)
+        .and_then(|said| member(said, "fields"))
+        .map(without_stamps);
+    let fields = fields.as_ref().map(without_stamps);
+    if foreseen != fields {
         return Err(failed(
             run,
             format!(
@@ -450,6 +454,20 @@ fn record_in<'a>(forecast: &'a Json, record: &str) -> Option<&'a Json> {
     records
         .iter()
         .find(|said| member(said, "record") == Some(&Json::Text(record.to_owned())))
+}
+
+/// A record's fields without the stamps of its commits' times, `created` and `updated`.
+fn without_stamps(fields: &Json) -> Json {
+    match fields {
+        Json::Object(fields) => Json::Object(
+            fields
+                .iter()
+                .filter(|(name, _)| name != "created" && name != "updated")
+                .cloned()
+                .collect(),
+        ),
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) | Json::Array(_) => fields.clone(),
+    }
 }
 
 fn member<'a>(json: &'a Json, key: &str) -> Option<&'a Json> {
