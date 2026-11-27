@@ -166,7 +166,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/migrate/before_the_epoch.rs",
                                                  "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
                                                 # The simulation's (S-READ-10, task t-v2-sim-anywhere, Rita via hub
-                                                # 26 Nov 3:34 PM ET: sim-anywhere in full).
+                                                # 26 Nov 3:34 PM ET: sim-anywhere in full): its two apps are installed
+                                                # before the faults, as its subject is forecasting, not installing.
                                                 ("scenarios/simulate/mod.rs", "a_forecast_is_what_the_moves_then_do"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
