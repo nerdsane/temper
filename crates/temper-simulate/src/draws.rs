@@ -46,11 +46,7 @@ impl Draws {
         fed.extend_from_slice(&self.drawn.to_be_bytes());
         self.drawn = self.drawn.saturating_add(1);
         let hash = sha256(&fed);
-        let mut first = [0u8; 8];
-        for (to, from) in first.iter_mut().zip(hash.0.iter()) {
-            *to = *from;
-        }
-        u64::from_be_bytes(first)
+        u64::from_be_bytes(hash.0.first_chunk().copied().unwrap_or_default())
     }
 
     /// This value with each draw in it filled, and each `{"literal": ...}` taken as what it holds; or why a draw in it

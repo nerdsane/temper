@@ -379,6 +379,13 @@ pub const SIMULATION_RUNS_WITHIN: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a run holds one CPU of the node and its caller's connection thread until it ends"),
 );
 
+/// The steps one simulation request's runs take in all, which its `steps` divides among its seeds (S-READ-10).
+pub const STEPS_ONE_SIMULATION_RUNS: Limit<Count> = Limit::new(
+    "steps one simulation request's runs take in all",
+    Count(100_000),
+    Reason::Resource("its runs hold one CPU of the node until they end, and a count, not the clock, stops them alike"),
+);
+
 /// How often a node looks whether a program it runs has exited.
 pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
     "time between a node's looks at whether a program it runs has exited",

@@ -14,12 +14,13 @@ mod world;
 use std::collections::BTreeMap;
 
 use temper_api::json::{as_value, parse, written};
+use temper_api::refusal::Status;
 use temper_ir::encoding::read_stored;
 use temper_ir::hash::{Hash, bytes_of_hex, hex_of, sha256};
 use temper_ir::json::Json;
 use temper_ir::kinds::App;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::limits::{DepthLeft, POLICY_WORK, RECURSION};
+use temper_ir::limits::{Count, DepthLeft, POLICY_WORK, RECURSION, STEPS_ONE_SIMULATION_RUNS};
 use temper_ir::values::{Name, OpaqueId};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
 use temper_kernel::admitted::serving_verdict;
@@ -36,12 +37,6 @@ use temper_wasm::{AppModules, ModuleHost, NamedArtefact};
 
 use crate::draws::{Draws, GENERATOR};
 use crate::world::{Held, Shared, World, member, number, record_name, request_of, said, texts};
-
-/// The steps one request's runs take in all, which `steps` divides among its seeds. Its reason: a request's runs hold
-/// one simulation slot's core until they end, and a count, not the clock, says where a run stops, so its answer is the
-/// same every time. Owed: the step cost measured on the reference machine within the shell's time budget, and this as a
-/// typed limit in `temper_ir::limits`.
-const STEPS_ONE_REQUEST_RUNS: u64 = 100_000;
 
 /// The fields a caller's body may hold.
 const ASKED_FIELDS: [&str; 8] = [
@@ -62,10 +57,10 @@ enum Said {
     /// The run reached these actors, which the request did not carry.
     Needs(Vec<String>),
     /// The route answers this status and body as they are.
-    Answer(u16, Json),
+    Answer(Status, Json),
 }
 
-fn refusal(status: u16, code: &str, more: Vec<(&str, Json)>) -> Said {
+fn refusal(status: Status, code: &str, more: Vec<(&str, Json)>) -> Said {
     let mut body = vec![("code", said(code))];
     body.extend(more);
     Said::Answer(status, texts(body))
@@ -74,12 +69,12 @@ fn refusal(status: u16, code: &str, more: Vec<(&str, Json)>) -> Said {
 fn bad(why: &str, at: Option<usize>) -> Said {
     let mut more = vec![("why", said(why))];
     more.extend(at.map(|at| ("move", place(at))));
-    refusal(400, "bad_request", more)
+    refusal(Status::Malformed, "bad_request", more)
 }
 
 /// A request the route built that this can't read: a node's fault, not the caller's, and it changes nothing.
 fn unavailable() -> Said {
-    refusal(503, "unavailable", Vec::new())
+    refusal(Status::Unavailable, "unavailable", Vec::new())
 }
 
 fn place(at: usize) -> Json {
@@ -108,10 +103,16 @@ pub fn answer(request: &[u8]) -> Vec<u8> {
             "needs",
             Json::Array(actors.iter().map(|one| said(one)).collect()),
         )]),
-        Said::Answer(status, body) => texts(vec![("status", number(u64::from(status))), ("body", body)]),
+        Said::Answer(status, body) => texts(vec![
+            ("status", number(u64::from(status.http_status()))),
+            ("body", body),
+        ]),
     };
     written(&json, DepthLeft::of(RECURSION))
-        .unwrap_or_else(|| "{\"status\":413,\"body\":{\"code\":\"too_much\",\"what\":\"answer\"}}".to_owned())
+        .unwrap_or_else(|| {
+            let status = Status::BodyTooLong.http_status();
+            format!("{{\"status\":{status},\"body\":{{\"code\":\"too_much\",\"what\":\"answer\"}}}}")
+        })
         .into_bytes()
 }
 
@@ -461,23 +462,29 @@ fn answered(request: &[u8]) -> Said {
         Ok(body) => body,
         Err(said) => return said,
     };
-    // Another person's moves are simulated only for a caller who may read the app's grants.
+    // Another person's moves are simulated only for a caller who may read the app's grants. The route refuses a move
+    // whose `as.person` is not the caller before it reads a snapshot; this also holds an agent caller to itself, which
+    // the route's gate does not see.
     if let Some(at) = body
         .moves
         .iter()
         .position(|one| matches!(one.runs, Runs::Other(_)))
         .filter(|_| !read.reads_grants)
     {
-        return refusal(403, "not_your_move", vec![("move", place(at))]);
+        return refusal(Status::NotAllowed, "not_your_move", vec![("move", place(at))]);
     }
-    let budget = STEPS_ONE_REQUEST_RUNS;
+    let Count(budget) = STEPS_ONE_SIMULATION_RUNS.value();
     let runs = u64::try_from(body.seeds.len()).unwrap_or(u64::MAX);
     let per_run = match body.steps {
         Some(steps) => Some(steps).filter(|steps| steps.saturating_mul(runs) <= budget),
         None => budget.checked_div(runs).filter(|steps| *steps > 0),
     };
     let Some(per_run) = per_run else {
-        return refusal(413, "too_much", vec![("what", said("steps")), ("most", number(budget))]);
+        return refusal(
+            Status::BodyTooLong,
+            "too_much",
+            vec![("what", said("steps")), ("most", number(budget))],
+        );
     };
     // The actors the moves name are read before any run; the rest as the runs reach them.
     let mut needs: Vec<String> = body
@@ -541,7 +548,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             && world.unreached.is_empty()
             && !world.reads_all_it_read(&read.principal)
         {
-            return refusal(403, "not_your_move", vec![("move", place(at))]);
+            return refusal(Status::NotAllowed, "not_your_move", vec![("move", place(at))]);
         }
         for (root, position) in world.positions() {
             as_of.insert(root, position.map_or(Json::Null, number));
@@ -566,7 +573,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
             ("outcomes", Json::Array(outcomes.clone())),
         ]);
         let Some(traced) = written(&traced, DepthLeft::of(RECURSION)) else {
-            return refusal(413, "too_much", vec![("what", said("answer"))]);
+            return refusal(Status::BodyTooLong, "too_much", vec![("what", said("answer"))]);
         };
         answered_runs.push(texts(vec![
             ("seed", number(*seed)),
@@ -578,7 +585,7 @@ fn simulated(read: &Read, asked: &Json, body: &Body, per_run: u64) -> Said {
     }
     let summary = summary(body.moves.len(), &answered_runs);
     Said::Answer(
-        200,
+        Status::Done,
         texts(vec![
             ("code", said("forecast")),
             ("bundle", said(&read.bundle)),

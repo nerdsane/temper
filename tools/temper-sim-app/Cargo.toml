@@ -1,7 +1,7 @@
 [package]
 name = "temper-sim-app"
 version = "0.1.0"
-description = "A simulation request on standard input, run by temper-simulate, its answer on standard output"
+description = "One app's moves run in memory over the one step and the app's policy, and a node's simulation requests"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -11,8 +11,16 @@ name = "temper-sim-app"
 path = "src/bin/temper-sim-app.rs"
 
 [dependencies]
+temper-api = { path = "../../crates/temper-api" }
+temper-egress = { path = "../../crates/temper-egress" }
+temper-host = { path = "../../crates/temper-host" }
 temper-io = { path = "../../crates/temper-io" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temper-policy = { path = "../../crates/temper-policy" }
 temper-simulate = { path = "../../crates/temper-simulate" }
+temper-step = { path = "../../crates/temper-step" }
+temper-wasm = { path = "../../crates/temper-wasm" }
 
 [lints]
 workspace = true

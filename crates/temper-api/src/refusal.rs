@@ -34,7 +34,9 @@ pub enum Status {
 }
 
 impl Status {
-    fn http_status(self) -> u16 {
+    /// The HTTP status this answers under.
+    #[must_use]
+    pub fn http_status(self) -> u16 {
         let word = match self {
             Self::Done => "200",
             Self::Accepted => "202",
