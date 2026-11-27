@@ -2782,3 +2782,11 @@ Each entry's row is in audit G.
 - **Wrong:** the door. A provider reads the outcome of what it delivered, and that answer could not be parsed.
 - **Fixed:** both values are quoted.
 - **Gate:** box 6i26pvwahg9a1r297t1it, the red above; the fix's seeds in the hooks-ring-6 gate.
+
+## 295. A node ran an evolved app's module calls on the work of the version it first took the app up under
+
+- **Scenario:** `an_evolved_apps_module_answers_on_a_running_node` (S-EVOLVE-10), seed 5 at d7d0a3f0cb (scenarios/lists/RED.md), seed 7 too: an app deployed as held-first's counter, with 16 counters started under it, then evolved to the pager with its calling module; every page ended `Failed`, where the module's answer moves it to `Answered`.
+- **Cause:** `OutsideWork::heard` pushed an app's outside work only while the node had none for it, loading the doors and modules of the bundle it found then. A node that took the app up under the first version kept that work for its life, so the second version's module calls found no module loaded (`CouldNotCall`). Production: a production node, 27 November 2026, every module call of TemperPaw after its evolves.
+- **Wrong:** the host. A move runs under the bundle its app serves, and so do the module calls it asks.
+- **Fixed:** each node's outside work follows the bundle its board's adopted Pointer row names (`OutsideWork::pointed`, `follow_the_pointer`), loading that bundle's doors and modules before an actor's commit is heard; a bundle a deploy refused is never pointed at, so it never runs. Plant `plants/S-EVOLVE-10/outside-work-keeps-the-first-bundle.patch`.
+- **Gate:** the red above; the fix green on seeds 0 to 15 (warm-pool trial on the same code, evolve-green-try a98da5e664).
