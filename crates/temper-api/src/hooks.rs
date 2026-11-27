@@ -70,9 +70,9 @@ pub(crate) enum HookAt {
 pub(crate) struct Checking {
     hooking: Box<Hooking>,
     actors: String,
-    bundle: String,
-    /// The position of its app's control log the pointer was read at, which its move is built under.
-    under: u64,
+    /// The app's deployed bundle and the position of its control log the pointer was read at, which its move is built
+    /// under.
+    pointer: (String, u64),
     route: Route,
     check: HookCheck,
     version: u64,
@@ -255,8 +255,7 @@ impl Api {
         let checking = Box::new(Checking {
             hooking,
             actors,
-            bundle,
-            under,
+            pointer: (bundle, under),
             route,
             check,
             version: 0,
@@ -329,8 +328,7 @@ impl Api {
             },
             made: false,
         });
-        let pointer = (checking.bundle.clone(), checking.under);
-        self.move_under(&checking.actors, pointer, moving, hooking.now_ms)
+        self.move_under(&checking.actors, checking.pointer.clone(), moving, hooking.now_ms)
     }
 }
 

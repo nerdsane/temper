@@ -205,12 +205,7 @@ impl MoveRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'm' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a move request's kind",
-            }
-            .into());
-        };
+        reader.kind(b'm', "a move request's kind")?;
         let action = reader.name()?;
         let record = reader.id()?;
         let input = read_input(&mut reader)?;
@@ -280,12 +275,7 @@ impl AskedOfASet {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'j' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a route asks of a set",
-            }
-            .into());
-        };
+        reader.kind(b'j', "what a route asks of a set")?;
         let set = reader.name()?;
         let asked = reader.bytes()?;
         reader.finished()?;
@@ -354,12 +344,7 @@ impl Conditional {
     /// What comes before its move: what it depends on and the position it was built under, with the reader at its move.
     fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, Option<u64>, Option<String>, u64), MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'c' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a conditional write's kind",
-            }
-            .into());
-        };
+        reader.kind(b'c', "a conditional write's kind")?;
         let if_match = reader.optional(Reader::number)?;
         let pinned = reader.optional(Reader::text)?;
         let under = reader.number()?;
@@ -473,12 +458,7 @@ impl KernelMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'k' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a kernel move",
-            }
-            .into());
-        };
+        reader.kind(b'k', "a kernel move")?;
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })
@@ -2735,29 +2715,23 @@ impl MoveMachine {
     /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
     /// depends on, if anything.
     fn run_asked_write(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if names_an_invalid_id(request) {
-            return MoveReply::Refused {
-                reason: RefusedFor::InvalidId,
+        // A conditional write's id is read by its decoder, which refuses one no record can have.
+        let (asked, if_match) = match request.first() {
+            Some(b'c') => Conditional::from_bytes(request).map(|asked| (asked.request, asked.if_match))?,
+            _ if names_an_invalid_id(request) => {
+                return MoveReply::Refused {
+                    reason: RefusedFor::InvalidId,
+                }
+                .to_bytes(None);
             }
-            .to_bytes(None);
-        }
-        if request.first() == Some(&b'c') {
-            let asked = Conditional::from_bytes(request)?;
-            let log = match LogSoFar::read(self.table.app(), txn) {
-                Ok(log) => log,
-                Err(why) => return Self::before_its_key(request, why),
-            };
-            let log = self.converted_first(log.next_position, log, txn)?;
-            let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-            return self.replying(&asked.request, reply, txn);
-        }
-        let asked = MoveRequest::from_bytes(request)?;
+            _ => (MoveRequest::from_bytes(request)?, None),
+        };
         let log = match LogSoFar::read(self.table.app(), txn) {
             Ok(log) => log,
             Err(why) => return Self::before_its_key(request, why),
         };
         let log = self.converted_first(log.next_position, log, txn)?;
-        let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
+        let reply = self.run_write(log.next_position, log, &asked, if_match, txn)?;
         self.replying(&asked, reply, txn)
     }
 
@@ -4294,10 +4268,6 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
 /// Does this request, a move's or a read's, name an id no record can have? Both say after their kind and a name
 /// the text of the id they act on. Bytes that are no request at all are for the decoders to refuse.
 fn names_an_invalid_id(request: &[u8]) -> bool {
-    if request.first() == Some(&b'c') {
-        return Conditional::from_bytes(request)
-            .is_ok_and(|asked| OpaqueId::parse(asked.request.record.as_str()).is_err());
-    }
     let mut reader = Reader::over(request);
     let text = reader
         .byte()

@@ -3396,11 +3396,10 @@ impl Api {
         actors: &str,
         now_ms: u64,
     ) -> Turn {
-        let pointer = match deployed_pointer(reply) {
-            Ok(pointer) => pointer,
-            Err(turn) => return turn,
-        };
-        self.move_under(actors, pointer, moving, now_ms)
+        match deployed_pointer(reply) {
+            Ok(pointer) => self.move_under(actors, pointer, moving, now_ms),
+            Err(turn) => turn,
+        }
     }
 
     /// A move under the app's deployed bundle, at the position of its control log the pointer was read at, by the actors'

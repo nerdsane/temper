@@ -581,12 +581,7 @@ impl WhoClaimed {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'l' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a question of who holds a value's kind",
-            }
-            .into());
-        };
+        reader.kind(b'l', "a question of who holds a value's kind")?;
         let asked = Self {
             holder: reader.text()?,
             slot: Slot(reader.bytes()?),
@@ -644,12 +639,7 @@ impl WhoHolds {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'n' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a conflict asks's kind",
-            }
-            .into());
-        };
+        reader.kind(b'n', "what a conflict asks's kind")?;
         let asked = Self {
             record: reader.name()?,
             id: reader.id()?,
@@ -715,12 +705,7 @@ impl ClaimRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'u' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim's kind",
-            }
-            .into());
-        };
+        reader.kind(b'u', "a claim's kind")?;
         let asked = Self {
             claim: ClaimId::of_digest(reader.text()?),
             claiming: reader.text()?,
@@ -817,12 +802,7 @@ impl GrantedMove {
     /// What comes before its move, with the reader at its move.
     pub(crate) fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, u64), MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'g' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a granted move's kind",
-            }
-            .into());
-        };
+        reader.kind(b'g', "a granted move's kind")?;
         let under = reader.number()?;
         Ok((reader, under))
     }
@@ -847,12 +827,7 @@ impl ClaimCheck {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'q' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim check's kind",
-            }
-            .into());
-        };
+        reader.kind(b'q', "a claim check's kind")?;
         let asked = Self {
             claim: ClaimId::of_digest(reader.text()?),
             holder: reader.text()?,
@@ -880,12 +855,7 @@ impl ClaimRuling {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'v' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim ruling's kind",
-            }
-            .into());
-        };
+        reader.kind(b'v', "a claim ruling's kind")?;
         let ruled = Self {
             claim: ClaimId::of_digest(reader.text()?),
             bound: reader.present()?,
@@ -1430,8 +1400,8 @@ enum Asked {
 pub struct ClaimedMove {
     actor: String,
     request: MoveRequest,
-    /// What it asks its actor under, if it said (S-READ-03): the position it saw and the bundle it was built for.
-    conditions: Option<(Option<u64>, Option<String>)>,
+    /// What it asks its actor under, of what it said (S-READ-03): the position it saw and the bundle it was built for.
+    conditions: (Option<u64>, Option<String>),
     /// The position of its app's control log a route's move was built under (`Conditional::under`): zero for none.
     under: u64,
     /// The set its route's path names, which its actor holds to the record its action moves.
@@ -1448,7 +1418,7 @@ impl ClaimedMove {
     /// A task of this move on this actor, whose first attempt has this number, as its node counts them, and what
     /// it does first.
     pub fn start(actor: &str, request: MoveRequest, attempt: u64) -> Result<(Self, TaskStep), MachineError> {
-        Self::under(actor, request, None, 0, None, attempt)
+        Self::under(actor, request, (None, None), 0, None, attempt)
     }
 
     /// The same, of a move a route heard, under the set its path names, and with what its caller made it depend on, if
@@ -1459,15 +1429,14 @@ impl ClaimedMove {
         asked: Conditional,
         attempt: u64,
     ) -> Result<(Self, TaskStep), MachineError> {
-        let said = asked.if_match.is_some() || asked.pinned.is_some();
-        let conditions = said.then_some((asked.if_match, asked.pinned));
+        let conditions = (asked.if_match, asked.pinned);
         Self::under(actor, asked.request, conditions, asked.under, Some(set), attempt)
     }
 
     fn under(
         actor: &str,
         request: MoveRequest,
-        conditions: Option<(Option<u64>, Option<String>)>,
+        conditions: (Option<u64>, Option<String>),
         under: u64,
         set: Option<Name>,
         attempt: u64,
@@ -1490,17 +1459,14 @@ impl ClaimedMove {
     fn ask_actor(&mut self, asked: Asked, after_ms: u64) -> Result<TaskStep, MachineError> {
         self.asked = asked;
         let body = match (&self.conditions, self.under) {
-            (None, 0) => self.request.to_bytes()?,
-            (conditions, under) => {
-                let (if_match, pinned) = conditions.clone().unwrap_or_default();
-                Conditional {
-                    request: self.request.clone(),
-                    if_match,
-                    pinned,
-                    under,
-                }
-                .to_bytes()?
+            ((None, None), 0) => self.request.to_bytes()?,
+            ((if_match, pinned), under) => Conditional {
+                request: self.request.clone(),
+                if_match: *if_match,
+                pinned: pinned.clone(),
+                under,
             }
+            .to_bytes()?,
         };
         let body = match &self.set {
             Some(set) => AskedOfASet {
