@@ -44,18 +44,23 @@ const RUNTIME_ROW_WRITE: &str = "temperd_execution::actor::Ctx::put";
 const RUNTIME_TRANSACTION: &str = "temperd_execution::actor::Ctx::with";
 const DURABLE_FILE: &str = "temper_io::write_durably";
 const PLAIN_FILE: &str = "temper_io::write_text";
-/// How the I/O crate writes a file, each with how many places may: what `write_text` and `write_durably` are.
+/// How the I/O crate writes a file, each with how many places may: what `write_text`, `write_durably` and `open`
+/// (`Lines::open`) are.
 const IO_WRITERS: [(&str, usize); 7] = [
     ("std::fs::write", 1),
     ("std::fs::File::create", 1),
     ("std::fs::rename", 1),
-    ("std::fs::OpenOptions::open", 0),
+    // `Lines::open` alone: serve's span file, which lines are only ever added to the end of and which the node's
+    // collector reads from its checkpoint, so spans added while it is down still go out (S-OBSERVE-03). One place,
+    // so a second file opened to add to is refused. Rita via hub, 27 Nov 2026 19:34Z (a Forum post): "allow
+    // temper-io's Lines::open (append-only, one place) as the I/O crate's third writer".
+    ("std::fs::OpenOptions::open", 1),
     ("std::fs::copy", 0),
     ("std::fs::File::create_new", 0),
     ("std::fs::hard_link", 0),
 ];
 /// The functions of the I/O crate's own file that every call in `IO_WRITERS` must sit in.
-const IO_WRITER_FUNCTIONS: [&str; 2] = ["write_text", "write_durably"];
+const IO_WRITER_FUNCTIONS: [&str; 3] = ["write_text", "write_durably", "open"];
 /// The paths that must have a caller, beside the commit line. A path the settings name and nothing resolves to
 /// says nothing, so without this a writer renamed and called from anywhere would pass.
 const MUST_BE_FOUND: [&str; 3] = [PLAIN_FILE, DURABLE_FILE, RUNTIME_ROW_WRITE];
@@ -190,7 +195,7 @@ fn check() -> Result<Vec<String>> {
         let count = io_writes.get(path).copied().unwrap_or_default();
         if count != most {
             broken.push(format!(
-                "{IO_FILE}: {path} in {count} places, and the I/O crate's two writers take {most}: another way to \
+                "{IO_FILE}: {path} in {count} places, and the I/O crate's writers take {most}: another way to \
                  write a file is another store"
             ));
         }
