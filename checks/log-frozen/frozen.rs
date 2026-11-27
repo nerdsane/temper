@@ -23,7 +23,9 @@
 //!
 //! `frozen --freeze <file>` writes the rows the cluster log's moves below leave, as this build's version's: the build
 //! that defines a version runs it once. `frozen --freeze-refusals <file>` writes one row of each refusal a kernel move can
-//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's. The script builds this file against v2's crates and runs it from the
+//! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's.
+//! `frozen --freeze-moved <file>` writes the cluster log's first commit with a record moved, and this build's version has
+//! such a row, so the record's form is frozen too. The script builds this file against v2's crates and runs it from the
 //! repository's root. Exit 1 is a broken rule.
 
 use std::collections::BTreeMap;
@@ -171,6 +173,7 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
     let before = String::from_utf8_lossy(LOG_SCHEMA_BEFORE).into_owned();
     let mut of_ours = 0_usize;
     let mut of_before = 0_usize;
+    let mut moved_of_ours = 0_usize;
     for (file, version, rows) in frozen_files(broken) {
         for (key, value) in rows {
             let shown = format!("{file}: {}", String::from_utf8_lossy(&key));
@@ -212,6 +215,7 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
                 continue;
             }
             of_ours += 1;
+            moved_of_ours += usize::from(read.as_ref().is_ok_and(|commit| commit.moved.is_some()));
             let commit = match read {
                 Ok(commit) => commit,
                 Err(why) => {
@@ -241,6 +245,11 @@ fn frozen_rows_read_as_they_were_written(broken: &mut Vec<String>) {
         broken.push(format!(
             "{FROZEN} keeps no frozen row of this build's schema version {ours}: the build that defines a version freezes its \
              rows with --freeze"
+        ));
+    }
+    if of_ours > 0 && moved_of_ours == 0 {
+        broken.push(format!(
+            "{FROZEN} keeps no frozen row of this build's schema version {ours} with a record moved: --freeze-moved writes one"
         ));
     }
     if of_before == 0 {
@@ -424,6 +433,44 @@ fn freeze(path: &str) -> ExitCode {
 
 /// One row of each refusal, from the cluster log's first commit with its writes left out and that refusal in, each at its
 /// own position after the log's.
+/// One row of the cluster log's first commit with a record moved, so the record's form in a row is frozen too (S-WORK-01).
+fn freeze_moved(path: &str) -> ExitCode {
+    let first = cluster_log_rows().and_then(|rows| {
+        let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
+        CommitRecord::from_row(value).map_err(|why| why.0)
+    });
+    let mut first = match first {
+        Ok(first) => first,
+        Err(why) => {
+            println!("one-log-schema-frozen: the production cluster log could not go on: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    first.position = 200;
+    first.moved = Some((name("Bell"), OpaqueId::new("t.a".to_owned())));
+    let version = String::from_utf8_lossy(LOG_SCHEMA_VERSION);
+    let row = match first.to_row() {
+        Ok(row) => row,
+        Err(why) => {
+            println!("one-log-schema-frozen: a row with a record moved does not write: {}", why.0);
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = format!(
+        "# Commit rows of log schema version {version}: the real cluster log's first commit with a record moved, frozen by \
+         checks/log-frozen/frozen.rs --freeze-moved.\n{} {}\n",
+        hex(&log_key(200)),
+        hex(&row)
+    );
+    match fs::write(path, text) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            println!("one-log-schema-frozen: {path} could not be written: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn freeze_refusals(path: &str) -> ExitCode {
     let first = cluster_log_rows().and_then(|rows| {
         let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
@@ -471,6 +518,9 @@ fn main() -> ExitCode {
         }
         if flag == "--freeze-refusals" {
             return freeze_refusals(path);
+        }
+        if flag == "--freeze-moved" {
+            return freeze_moved(path);
         }
     }
     let mut broken = Vec::new();

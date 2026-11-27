@@ -1083,7 +1083,8 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         asked_modules: Vec::new(),
         module_journal: module_journal.into_iter().collect(),
         door_journal: Vec::new(),
-        moved: None,
+        // A journaled move names the record it moved, so that a timer it arms is that record's (S-WORK-01).
+        moved: Some((request.set.clone(), request.record.clone())),
     }
 }
 
