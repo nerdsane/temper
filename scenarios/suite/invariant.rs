@@ -23,6 +23,21 @@ use temper_sim::{
 /// A SPEC promise, by its id.
 pub type SpecId = &'static str;
 
+/// What every key of a record actor's checkpoint row starts with, its position following as a log key's does
+/// (S-LOG-10): the kernel's `read_models::CHECKPOINT_PREFIX`, spelled here so the judges that read it hold on a tree
+/// whose kernel keeps no checkpoint yet, where no row is under it. Added for t-v2-actor-db-cap: a record actor's log
+/// may start past 0 at its one checkpoint.
+pub const CHECKPOINT_ROWS: &[u8] = b"checkpoint/";
+
+/// The key a record actor's checkpoint at this position is under: [`CHECKPOINT_ROWS`] and the position's digits as
+/// production's `log_key` writes them.
+#[must_use]
+pub fn checkpoint_key(position: u64) -> Vec<u8> {
+    let mut key = CHECKPOINT_ROWS.to_vec();
+    key.extend_from_slice(log_key(position).get(LOG_PREFIX.len()..).unwrap_or_default());
+    key
+}
+
 /// A node's log of one actor as it serves it: each row's key, and the commit the row holds.
 pub type ServedLog = Vec<(Vec<u8>, CommitRecord)>;
 
@@ -235,6 +250,10 @@ pub trait Sees {
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
     /// the read failed if it failed (`Observed::log_rows`).
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread>;
+    /// The keys of the checkpoint rows this node's database of this actor holds beside its log (under
+    /// [`CHECKPOINT_ROWS`]), read as `log_rows` reads the log: `None` if the node holds no such database now, and how the
+    /// read failed if it failed. Added for t-v2-actor-db-cap: a judge of where a record actor's log starts needs them.
+    fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread>;
     /// This node's last copy of this actor is gone for good, and it has opened none since (`World::let_go_for_good`):
     /// no read of that copy there is to come.
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
@@ -839,6 +858,27 @@ impl<'a> Observed<'a> {
         })
     }
 
+    /// The keys of this node's checkpoint rows of this actor (`Sees::checkpoints`), read from its disk's files as its log
+    /// is (`NodeView::rows_or_failure`), and a failed read said as `log_rows` says one. Added for t-v2-actor-db-cap.
+    pub fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        let read = match self.view(node) {
+            Some(view) => view.rows_or_failure(actor, CHECKPOINT_ROWS),
+            None => Ok(None),
+        };
+        let keys = |rows: Vec<temper_kernel::Row>| rows.into_iter().map(|(key, _)| key).collect();
+        read.map(|rows| rows.map(keys)).map_err(|failed| match failed {
+            ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
+                "{actor} on node {node}: its checkpoints do not read, its lock poisoned by a panic: {failure}"
+            )),
+            ReadFailure::Storage(failure) => {
+                LogUnread::Failed(format!("{actor} on node {node}: its checkpoints do not read: {failure}"))
+            }
+            ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
+                "{actor} on node {node}: its checkpoints read back what that node never wrote: {failure}"
+            )),
+        })
+    }
+
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
     /// [`Self::served_log`] gives them, read as main read it before the suite's invariants deferred their failed reads:
     /// `None` if the node holds no such log now, and `None` too if the read failed for a cause the run's record says is
@@ -930,6 +970,9 @@ impl Sees for Observed<'_> {
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         Observed::log_rows(self, node, actor)
     }
+    fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        Observed::checkpoints(self, node, actor)
+    }
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
         self.world.let_go_for_good(node, actor)
     }
@@ -1000,6 +1043,8 @@ struct NodeSeen {
     served: BTreeMap<String, ServedRows>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
+    /// The keys of each such actor's checkpoint rows, as `Observed::checkpoints` read them (t-v2-actor-db-cap).
+    checkpoints: BTreeMap<String, Result<Option<Vec<Vec<u8>>>, LogUnread>>,
 }
 
 /// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
@@ -1157,6 +1202,14 @@ impl Snapshot {
                         (name, rows)
                     })
                     .collect();
+                let checkpoints = seen
+                    .held(id)
+                    .into_iter()
+                    .map(|name| {
+                        let keys = seen.checkpoints(id, &name);
+                        (name, keys)
+                    })
+                    .collect();
                 // Each log read once, as `served_log` reads it, and decoded as it decodes it.
                 let served: BTreeMap<String, ServedRows> = named(id)
                     .into_iter()
@@ -1181,6 +1234,7 @@ impl Snapshot {
                     logs,
                     served,
                     rows,
+                    checkpoints,
                 }
             })
             .collect();
@@ -1292,6 +1346,11 @@ impl Sees for Snapshot {
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         self.node(node)
             .and_then(|seen| seen.rows.get(actor).cloned())
+            .unwrap_or(Ok(None))
+    }
+    fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread> {
+        self.node(node)
+            .and_then(|seen| seen.checkpoints.get(actor).cloned())
             .unwrap_or(Ok(None))
     }
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
