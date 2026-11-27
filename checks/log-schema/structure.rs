@@ -61,6 +61,13 @@ const IO_WRITERS: [(&str, usize); 7] = [
 ];
 /// The functions of the I/O crate's own file that every call in `IO_WRITERS` must sit in.
 const IO_WRITER_FUNCTIONS: [&str; 3] = ["write_text", "write_durably", "open"];
+/// `Lines::open`'s whole body, token for token: the file made if it is missing and only ever added to the end of. The
+/// exemption above is for this form alone, so a truncate, a `set_len`, a `write(true)` or a second statement in it is
+/// refused, wherever in the body it stands (rv-54c65da32e).
+const LINES_OPEN: &str = r#"{
+    let file = fs::OpenOptions::new().create(true).append(true).open(path);
+    Ok(Self(file.map_err(failed("opening a file to add lines to"))?.into()))
+}"#;
 /// The paths that must have a caller, beside the commit line. A path the settings name and nothing resolves to
 /// says nothing, so without this a writer renamed and called from anywhere would pass.
 const MUST_BE_FOUND: [&str; 3] = [PLAIN_FILE, DURABLE_FILE, RUNTIME_ROW_WRITE];
@@ -199,6 +206,16 @@ fn check() -> Result<Vec<String>> {
                  write a file is another store"
             ));
         }
+    }
+    let io_text = fs::read_to_string(workspace.root.join(IO_FILE)).map_err(|e| format!("{IO_FILE}: {e}"))?;
+    let tokens = scan(&io_text).tokens;
+    let pinned = scan(&format!("fn open() {LINES_OPEN}")).tokens;
+    let body = |tokens: &[String]| body_of(tokens, "open").map(|range| tokens[range].to_vec());
+    if body(&tokens).is_none() || body(&tokens) != body(&pinned) {
+        broken.push(format!(
+            "{IO_FILE}: `Lines::open` is not `{LINES_OPEN}`: the I/O crate may open one file to add to, made if it \
+             is missing and never cut, and any other form could truncate the span file the collector reads"
+        ));
     }
     Ok(broken)
 }
