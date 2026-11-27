@@ -60,7 +60,7 @@ use temper_kernel::policy::Authority;
 use temper_kernel::refusal::{Asked, TypedRefusal};
 use temper_kernel::seal::{KeyMaterial, Nonce, NonceBytes};
 use temper_kernel::served::{LoadedBundle, share_app};
-use temper_kernel::snapshot::SnapshotAsk;
+use temper_kernel::snapshot::{SnapshotAsk, SnapshotReply};
 use temper_kernel::status::NodeReport;
 
 use crate::clients::client_from;
@@ -718,6 +718,9 @@ struct Simulating {
     app: AppId,
     principal: Principal,
     asked: Vec<u8>,
+    /// The first asked move whose `as` names a person other than the caller: a run that reads as someone else, which
+    /// needs the policy to let the caller read the app's grants and every record the run reads, whole.
+    as_another: Option<usize>,
     actors: String,
     grants: Vec<u8>,
     reads_grants: bool,
@@ -755,6 +758,47 @@ impl Simulating {
     fn control(&self) -> String {
         format!("{}{CONTROL_ACTOR}", self.actors)
     }
+
+    /// Who each snapshot is read for: the caller, when a move is simulated as another person, so the actor's machine
+    /// answers it only if the caller may read every record of it whole; otherwise the program alone, whose answer
+    /// passes the door (S-READ-10).
+    fn snapshot_ask(&self) -> SnapshotAsk {
+        SnapshotAsk {
+            reader: self.as_another.map(|_| self.principal.clone()),
+        }
+    }
+
+    /// The refusal of a run as another person this caller may not see as: which move, and why.
+    fn not_your_move(&self, why: &str) -> ApiAnswer {
+        let at = self.as_another.unwrap_or_default();
+        answer(
+            Status::NotAllowed,
+            &[("code", quoted("not_your_move")), ("move", at.to_string()), ("why", quoted(why))],
+        )
+    }
+}
+
+/// The first move of a simulation's body whose `as` names a person other than this caller (S-READ-10). A body
+/// `read_of` did not find an object, or a move with no `as.person`, names none: the program refuses what is malformed.
+fn as_another(asked: &[u8], caller: &Principal) -> Option<usize> {
+    let Some(Json::Object(fields)) = parse(asked) else {
+        return None;
+    };
+    let caller = caller
+        .person()
+        .and_then(|person| to_json(&Value::User(person.clone()), DepthLeft::of(RECURSION)).ok());
+    let moves = fields.iter().find(|(key, _)| key == "moves").map(|(_, moves)| moves);
+    let Some(Json::Array(moves)) = moves else {
+        return None;
+    };
+    moves.iter().position(|one| {
+        let Json::Object(one) = one else { return false };
+        let Some((_, Json::Object(as_who))) = one.iter().find(|(key, _)| key == "as") else {
+            return false;
+        };
+        let person = as_who.iter().find(|(key, _)| key == "person").map(|(_, person)| person);
+        person.is_some_and(|person| caller.as_ref() != Some(person))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2073,6 +2117,7 @@ impl Api {
                 let simulating = Simulating {
                     app,
                     principal: caller.principal.clone(),
+                    as_another: as_another(&asked, &caller.principal),
                     asked,
                     actors: String::new(),
                     grants: Vec::new(),
@@ -4133,6 +4178,11 @@ impl Api {
             Some(ControlReply::Refused { .. }) => false,
             Some(_) | None => return done(unavailable()),
         };
+        if simulating.as_another.is_some() && !simulating.reads_grants {
+            return done(simulating.not_your_move(
+                "a move as another person needs the app's policy to let you read its grants, and it does not",
+            ));
+        }
         let control = simulating.control();
         Self::ask_control(&control, &ControlRequest::Pointer, At::PointerToSimulate { simulating })
     }
@@ -4167,9 +4217,12 @@ impl Api {
             return Self::ask_the_program(simulating);
         };
         let named = format!("{}{actor}", simulating.actors);
+        let Ok(ask) = simulating.snapshot_ask().to_bytes() else {
+            return done(unavailable());
+        };
         asking(
             named,
-            SnapshotAsk.to_bytes(),
+            ask,
             At::SnapshotToSimulate {
                 simulating,
                 actor,
@@ -4184,8 +4237,15 @@ impl Api {
         actor: String,
         wanted: Vec<String>,
     ) -> Turn {
-        let Some(snapshot) = reply else {
-            return done(unavailable());
+        let snapshot = match reply.map(SnapshotReply::snapshot_bytes) {
+            Some(Ok(Some(snapshot))) => snapshot,
+            Some(Ok(None)) => {
+                return done(simulating.not_your_move(
+                    "a move as another person needs the app's policy to let you read every record the run reads, \
+                     whole, and it does not",
+                ));
+            }
+            Some(Err(_)) | None => return done(unavailable()),
         };
         simulating.snapshots.insert(actor, snapshot.to_vec());
         Self::ask_snapshot_to_simulate(simulating, wanted)
