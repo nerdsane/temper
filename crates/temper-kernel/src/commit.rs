@@ -1598,7 +1598,9 @@ impl LogSoFar {
     fn counted(&mut self, commit: &CommitRecord, row: &[u8]) {
         let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
         let since = &mut self.since_checkpoint;
-        since.entries = since.entries.saturating_add(wide(commit.written.len()).saturating_add(1));
+        since.entries = since
+            .entries
+            .saturating_add(wide(commit.written.len()).saturating_add(1));
         since.bytes = since.bytes.saturating_add(wide(row.len()));
     }
 
@@ -4010,8 +4012,9 @@ impl MoveMachine {
 
     /// The bundle this actor's commits keep their checkpoint under (S-LOG-10): every actor this machine runs but its
     /// app's index, which keeps its own (`index`).
-    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's keeps its
-    /// checkpoint (S-LOG-10), and an app's index keeps its own.
+    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's applied commit
+    /// keeps its checkpoint (S-LOG-10), and an app's index keeps its own. A refused move only journals its outcome, so it
+    /// takes no checkpoint and takes nothing out; the next applied commit counts its bytes.
     fn append_own(
         &self,
         request: &MoveRequest,
@@ -4020,7 +4023,7 @@ impl MoveMachine {
         stored: Stored,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
-        let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+        let checkpoints = (!self.runs_the_index() && stored.refused.is_none()).then(|| self.table.app());
         Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
     }
 
