@@ -204,7 +204,8 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 ("scenarios/hooks/deliveries.rs", "judged"),
                                                 # A delivery's left-out optional part is None (task hook-optional,
                                                 # focus-temper-v2, Forum a Forum post; Rita's ruling of 26
-                                                # November 14:37 ET).
+                                                # November 14:37 ET; Approved: Rita via hub 26 Nov 11:20 PM ET
+                                                # overnight mandate, Forum a Forum post).
                                                 ("scenarios/hooks/optional.rs", "an_absent_optional_part_is_none"),
                                                 # An agent's kinds as its binding lists them now (task
                                                 # t-v2-set-agent-kinds, focus-temper-v2, Forum a Forum post,
