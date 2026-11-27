@@ -207,3 +207,16 @@ by its pokes; a door that answered `contains(pokes, '0')` with anything but that
 it.
 
 scenario=a_search_of_every_field_reads_only_text_fields seed=0 commit=106bd77ad7aa4e21c863fa65427ee09e22e58cd5 assertion=transition 17494: the list contains(*, 'Word') and status eq 'Settled' answered 400: {"code":"unknown_property","names":"*"}
+
+## An evolved app's module answers on a node that took the app up before it had one (S-EVOLVE-10, task t-v2-evolve-free, 27 November 2026)
+
+On a production node, 27 November 2026, every module call of TemperPaw after its evolves ended `CouldNotCall` with nothing run: a
+node loaded an app's doors and modules once in its life, the first time a commit of one of the app's actors was
+confirmed there, and never those of a bundle the app served after (`OutsideWork::heard`, which pushed an app's work only
+while it had none). The scenario deploys held-first's counter, starts 16 counters under it, so the nodes their moves run
+on take the app up under that version, waits for it to be adopted, deploys the pager over it with its calling module,
+waits for that adoption, and asks 16 pages. On the red commit, seed 5, every page ends `Failed` (the module call found
+no module loaded on the node's held-first work); seed 7 reads the same. With the fix (the app's work follows the bundle
+its adopted pointer names, the board's Pointer row) all 16 pages answer on seeds 0 to 15.
+
+scenario=an_evolved_apps_module_answers_on_a_running_node seed=5 commit=d7d0a3f0cba9ff739ee522ae386d796d633d724e assertion=the module the second version added did not answer on a node that took the app up under the first: page 0 reads "Failed"
