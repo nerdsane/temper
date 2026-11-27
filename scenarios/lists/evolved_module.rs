@@ -83,10 +83,13 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
         ));
     };
     let (first, second) = apps::evolved_pager_versions().map_err(|why| failed(run, why))?;
-    let place = Place { tenant, app }.actor("");
+    let place = Place { tenant, app };
     // The operator's runs of admission on both left their records in the app's place in the storm's store.
-    apps::admit(&run.front.store, &place, &first);
-    apps::admit(&run.front.store, &place, &second);
+    apps::admit(&run.front.store, &place.actor(""), &first);
+    apps::admit(&run.front.store, &place.actor(""), &second);
+    // The judge holds every commit to the app its bundle is, as the storm loaded it: these two are this run's too.
+    run.judge.apps.push((first.hash.clone(), first.app.clone()));
+    run.judge.apps.push((second.hash.clone(), second.app.clone()));
     let bundles = format!("/apps/{id}/bundles");
     deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
     deployed(
@@ -95,6 +98,8 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
         (&bundles, "pager-over-held"),
         (&second.written, &second.hash),
     )?;
+    // Every page is of the second version, which the app serves from here on.
+    run.judge.served.push((place.control(), second.hash.clone()));
     for page in 0..PAGES {
         let asking = apps::json_of(&[("path".to_owned(), apps::text(&format!("evolved-{page}")))]).unwrap_or_default();
         let ask = apps::move_path(&id, "Page", &format!("evolved-{page}"), "ask");
