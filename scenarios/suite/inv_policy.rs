@@ -1524,6 +1524,165 @@ const TEXTS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The noted waits' moves: the waits', and `note`, a first move only its route makes.
+const NOTED_MOVES: &[&str] = &["open", "note", "poke", "settle", "reopen", "close", "lapse"];
+/// The moves the noted waits' routes make, and the waits' third statement with `note` added, which lets them.
+const NOTED_HOOK_MOVES: &[&str] = &["open", "poke", "settle", "note"];
+const NOTED_HOOK_STATEMENT: &str =
+    "the noted waits' third statement: Permit CallerHook MovesOf Wait [open, poke, settle, note] when Always";
+/// The noted waits' move its person may not make: no statement names `note` for a person.
+const NOTED_PERSON_REFUSED: &[&str] = &["note"];
+const NO_PERSON_NOTE: &str = "no statement permits a person this move (S-POLICY-01's default deny)";
+
+/// The noted waits (scenarios/hooks' an_absent_optional_part_is_none): the waits with a route, `noted`, whose first
+/// move, `note`, takes a required `label` and an optional `tag` from the delivery's body. Its loader makes the same
+/// bundle that scenario installs, by the same edit of the waits' text, as the notes' loader does.
+fn noted_waits() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
+    const ASKS: &str = "type Ask = NoAsks";
+    const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;
+    const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
+    const POKE: &str = "pure def poke_guard";
+    const HOOKS: &str = r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle"] })"#;
+    const DOORS: &str = "pure val doors: List[DoorDecl] = [";
+    apps::waits_edited(|text| {
+        if ![ROW, ASKS, OPEN, OPENED, POKE, HOOKS, DOORS]
+            .iter()
+            .all(|line| text.contains(line))
+        {
+            return None;
+        }
+        let note = format!(
+            "pure def note_guard(i: NoteIn, c: Ctx): bool = true\n  pure def note_apply(i: NoteIn, c: Ctx): Move[Row, \
+             Do, Msg, Ask] = {{\n    next: {{ status: Settled, pokes: 0, lapses: 0, label: i.label, tag: \
+             or_else(i.tag, \"untagged\") }},\n    follow: [],\n  }}\n  {POKE}"
+        );
+        let route = format!(
+            "{DOORS}\n    RouteDoor({{\n      name: \"noted\",\n      path: \"/noted\",\n      verifier: SharedToken,\n      \
+             key: \"token_key\",\n      event_id: Some(FromBody(\"/event\")),\n      moves: [{{ when: [], move: \"note\", \
+             id: FromBody(\"/id\"), inputs: [{{ field: \"label\", part: FromBody(\"/label\") }}, {{ field: \"tag\", \
+             part: FromBody(\"/tag\") }}] }}],\n    }}),"
+        );
+        Some(
+            text.replacen(
+                ROW,
+                "type Row = { status: WaitStatus, pokes: int, lapses: int, label: str, tag: str }",
+                1,
+            )
+            .replacen(
+                ASKS,
+                &format!("{ASKS}\n  type NoteIn = {{ label: str, tag: Opt[str] }}"),
+                1,
+            )
+            .replacen(OPEN, &format!("{OPEN}\n    {{ name: \"note\", from: FirstMove }},"), 1)
+            .replacen(
+                OPENED,
+                r#"next: { status: Waiting, pokes: 0, lapses: 0, label: "", tag: "" },"#,
+                1,
+            )
+            .replacen(POKE, &note, 1)
+            .replacen(
+                HOOKS,
+                r#"who: CallerHook, what: MovesOf({ record: "Wait", moves: ["open", "poke", "settle", "note"] })"#,
+                1,
+            )
+            .replacen(DOORS, &route, 1),
+        )
+    })
+}
+
+const NOTED: Table = Table {
+    name: "noted",
+    loaded: noted_waits,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: NOTED_PERSON_REFUSED,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PERSON_NOTE,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: NOTED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: NOTED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: NOTED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: NOTED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: NOTED_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: NOTED_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: WAIT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: NOTED_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// The filer's moves: a doc's, and a note's.
 const ATTACH: &[&str] = &["attach"];
 const KEEP: &[&str] = &["keep"];
@@ -1857,8 +2016,9 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 13] = [
+const TABLES: [&Table; 14] = [
     &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
+    &NOTED,
 ];
 
 /// A table, with the bundle the storm loads it as.
