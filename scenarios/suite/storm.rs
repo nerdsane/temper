@@ -289,6 +289,14 @@ pub struct Storm {
     /// steps are under them, and the quiet phase holds what of the path the faults left to go through once they stop.
     /// Every other storm, and every written schedule, sets up before its faults (decision 207).
     sets_up_under_its_faults: bool,
+    /// Whether a caller's move is drawn as an app first, each installed app as likely, then a move of that app, rather
+    /// than as one of all its apps' moves, each as likely. An app with one move is then drawn as often as an app with
+    /// five: a storm whose subject is one small app asks it as often as the rest. The outside-work storm does, so its
+    /// keyed app's one move (a job) is a third of its callers' asks, not a fifth: with each call signed at send time,
+    /// the key's judge under faults met fewer jobs than its floor asks over the seed set (checks/62-storm-reach, 4 of
+    /// 64 against 5, 26 Nov), and more steps fell outside the faults. Every other storm keeps the flat draw, so their
+    /// seeds draw what they drew.
+    draws_an_app_first: bool,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -305,6 +313,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
+    draws_an_app_first: false,
 };
 
 /// The storm a written schedule's run is shaped by: the storm of every invariant's apps, tenants, records, step mix and
@@ -340,6 +349,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: true,
     sets_up_under_its_faults: false,
+    draws_an_app_first: false,
 };
 /// The follow-ons storm (decision 208, the design's storm 2: run/audit-13-nov/H-temperd-way-design.md in the records):
 /// one tenant's relay and waits, a few records of each, its callers' moves at the nodes' fronts, time passing so the
@@ -363,6 +373,7 @@ pub const FOLLOW_ONS: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
+    draws_an_app_first: false,
 };
 /// The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md in the
 /// records): in each of two or three tenants, with two or three people each, the relay, whose runners now and then
@@ -391,6 +402,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
+    draws_an_app_first: false,
 };
 /// How many steps the tenants storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
@@ -438,6 +450,7 @@ pub const OUTSIDE_WORK: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
+    draws_an_app_first: true,
 };
 /// The installs storm (the design's landing 7e; decision 207 put the install path asked under faults here, once every
 /// written schedule sets up before its faults): its subject is the install path itself, the platform making each
@@ -460,6 +473,7 @@ pub const INSTALLS: Storm = Storm {
     asks_again_in_the_quiet: true,
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: true,
+    draws_an_app_first: false,
 };
 /// The record of each tenant's counter a storm's quiet phase makes (`Run::ask_each_counter_a_write`): a name no caller
 /// of the storm names (theirs are `r<n>`), not a bound.
@@ -3353,7 +3367,7 @@ impl Run {
             person,
         );
         // A caller asks a move of an app its tenant has installed.
-        let moves: Vec<usize> = [
+        let installed = [
             (tenant.counter, [0, 1, 2].as_slice()),
             (tenant.relay, [3, 4].as_slice()),
             (tenant.pager, [5, 6].as_slice()),
@@ -3361,12 +3375,24 @@ impl Run {
             (tenant.keyed, [12].as_slice()),
             (tenant.teller, [13, 14].as_slice()),
             (tenant.ledger, [15, 16, 17, 18].as_slice()),
-        ]
-        .iter()
-        .filter(|(app, _)| app.is_some())
-        .flat_map(|(_, moves)| moves.iter().copied())
-        .collect();
-        let drawn = moves.get(self.draw.choose(moves.len().max(1))).copied()?;
+        ];
+        let moves: Vec<usize> = installed
+            .iter()
+            .filter(|(app, _)| app.is_some())
+            .flat_map(|(_, moves)| moves.iter().copied())
+            .collect();
+        let drawn = if self.shape.draws_an_app_first {
+            // `Storm::draws_an_app_first`: one installed app, each as likely, then one of its moves.
+            let apps = installed
+                .iter()
+                .filter(|(app, _)| app.is_some())
+                .map(|(_, moves)| *moves)
+                .collect::<Vec<_>>();
+            let of_one = apps.get(self.draw.choose(apps.len().max(1)))?;
+            of_one.get(self.draw.choose(of_one.len().max(1))).copied()?
+        } else {
+            moves.get(self.draw.choose(moves.len().max(1))).copied()?
+        };
         // A move but a make names, as likely as each record of its type its tenant's callers made (one the client heard a
         // move of commit), one more: a record of the type they asked of and heard no commit on, which may be one whose make
         // is still in flight or was told nothing, or the fresh id when there is none, so a move racing its record's make,
