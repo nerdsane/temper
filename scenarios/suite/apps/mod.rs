@@ -217,10 +217,16 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
+/// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
+/// the one generator and the one loader.
+pub fn held_first() -> Result<Loaded, String> {
+    loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
+}
+
 /// A person's own app's two versions, each through the one generator and the one loader: the first, and the second,
 /// whose bundle names the first as the version it replaces, as its author proposes it over that one (S-EVOLVE-06).
 pub fn held_versions() -> Result<(Loaded, Loaded), String> {
-    let first = loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))?;
+    let first = held_first()?;
     let second = loaded_over(
         Some(&first.hash),
         ("held-second.qnt", HELD_SECOND),
@@ -234,7 +240,7 @@ pub fn held_versions() -> Result<(Loaded, Loaded), String> {
 /// counter, with no door and no module, and the second, the pager with its door and its calling module pager.rs, whose
 /// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10).
 pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
-    let first = loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))?;
+    let first = held_first()?;
     let second = loaded_over(
         Some(&first.hash),
         ("pager.qnt", PAGER),

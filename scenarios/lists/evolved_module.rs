@@ -6,9 +6,10 @@
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
 //! held, and the faults then begin (`Run::start_set_up_before_the_faults`, decision 207). Its person then makes an app
-//! of their own and deploys its first version, held-first.qnt's counter, with no door and no module: the deploy commits
-//! on the node holding the app's control actor, which takes the app up there under that version. Then the person
-//! deploys the second version over the first, the suite's pager with the keeper's door and the calling module pager.rs
+//! of their own and deploys its first version, held-first.qnt's counter, with no door and no module, and starts
+//! `COUNTERS` counters under it: each node that runs one of their moves takes the app up under that version, as a node
+//! takes up an app it finds in its store as it runs. (A deploy alone takes no node's app up: its commit is of the app's
+//! control actor, which runs no move of a record.) Then the person deploys the second version over the first, the suite's pager with the keeper's door and the calling module pager.rs
 //! (pager.qnt, which admission admitted given the first's files, as pager-over-held.verdict says), and asks `PAGES`
 //! pages under it, each running the module, so some land on the node that took the app up under the first.
 //!
@@ -42,6 +43,9 @@ const READS: usize = 16;
 /// How many pages are asked under the second version: so many that some land on the node holding the app's control
 /// actor, whatever the seed places where.
 const PAGES: usize = 16;
+/// How many counters are started under the first version: so many that the nodes their moves run on are most of the
+/// run's, whatever the seed places where.
+const COUNTERS: usize = 16;
 
 pub fn an_evolved_apps_module_answers_on_a_running_node(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -92,6 +96,20 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
     run.judge.apps.push((second.hash.clone(), second.app.clone()));
     let bundles = format!("/apps/{id}/bundles");
     deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
+    for counter in 0..COUNTERS {
+        let start = apps::move_path(&id, "Counter", &format!("evolved-{counter}"), "start");
+        let key = format!("evolved-start-{counter}");
+        let started = to_an_end(run, &person, ("POST", &start, &key), r#"{"from_count":0}"#)?;
+        if !started.as_ref().is_some_and(front::done) {
+            return Err(failed(
+                run,
+                format!(
+                    "counter {counter} was not started under the first version: {}",
+                    told(started.as_ref())
+                ),
+            ));
+        }
+    }
     deployed(
         run,
         &person,
