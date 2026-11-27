@@ -28,7 +28,9 @@
 //! and a node that crashes between the two never tells it (exactly once is not held, S-OBSERVE-03), which would read
 //! here as an orphan of what it parents. What the nodes say under the faults is moves_are_told_once_as_typed_views's.
 //!
+//! check = "a_chain_is_one_trace"
 //! covers = ["S-OBSERVE-04"]
+//! route = "dst"
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::client::To;
