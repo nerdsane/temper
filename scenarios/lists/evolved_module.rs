@@ -6,17 +6,17 @@
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
 //! held, and the faults then begin (`Run::start_set_up_before_the_faults`, decision 207). Its person then makes an app
-//! of their own, deploys its first version, a pager with no door and no module (scenarios/suite/apps/paged-first.qnt),
-//! and asks a page under it, so the node holding that page hears a commit of the app before its second version exists.
-//! Then the person deploys the second version over the first, pager.qnt's page with the keeper's door and the calling
-//! module pager.rs (evolved-pager.qnt, which admission admitted given the first's files, as its verdict says), and asks
-//! the same page again: its ask_again runs the module on that page's own actor.
+//! of their own and deploys its first version, held-first.qnt's counter, with no door and no module: the deploy commits
+//! on the node holding the app's control actor, which takes the app up there under that version. Then the person
+//! deploys the second version over the first, the suite's pager with the keeper's door and the calling module pager.rs
+//! (pager.qnt, which admission admitted given the first's files, as pager-over-held.verdict says), and asks `PAGES`
+//! pages under it, each running the module, so some land on the node that took the app up under the first.
 //!
-//! It holds the run to: each version deploys; and the page asked again ends `Answered`, the module's own answer, never
-//! `Failed`, which is where a module call that found no module loaded (`CouldNotCall`) ends. Each request is asked
-//! under its one key, a lease apart while no try was told an end, `ASKS` times under the faults and `ASKS` more once
-//! quiet; the page is read a lease apart until it leaves `Asked`, `READS` times under the faults and `READS` more once
-//! quiet, since a module's answer under the faults may wait for liveness (t-v2-dst-liveness).
+//! It holds the run to: each version deploys; and every page ends `Answered`, the module's own answer, never `Failed`,
+//! which is where a module call that found no module loaded (`CouldNotCall`) ends. Each request is asked under its one
+//! key, a lease apart while no try was told an end, `ASKS` times under the faults and `ASKS` more once quiet; the
+//! pages are read a lease apart until none is `Asked`, `READS` rounds under the faults and `READS` more once quiet,
+//! since a module's answer under the faults may wait for liveness (t-v2-dst-liveness).
 //!
 //! check = "an_evolved_apps_module_answers_on_a_running_node"
 //! covers = ["S-EVOLVE-10"]
@@ -39,8 +39,9 @@ const ASKS: usize = 8;
 /// How many times the page is read, a lease apart, while it waits for the module's answer: so many under the faults,
 /// and so many again once the run is quiet.
 const READS: usize = 16;
-/// The page asked under both versions.
-const PAGE: &str = "evolved-page";
+/// How many pages are asked under the second version: so many that some land on the node holding the app's control
+/// actor, whatever the seed places where.
+const PAGES: usize = 16;
 
 pub fn an_evolved_apps_module_answers_on_a_running_node(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -87,61 +88,58 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
     apps::admit(&run.front.store, &place, &first);
     apps::admit(&run.front.store, &place, &second);
     let bundles = format!("/apps/{id}/bundles");
-    deployed(run, &person, (&bundles, "paged-first"), (&first.written, &first.hash))?;
-    let asking = apps::json_of(&[("path".to_owned(), apps::text("evolved"))]).unwrap_or_default();
-    let ask = apps::move_path(&id, "Page", PAGE, "ask");
-    let asked = to_an_end(run, &person, ("POST", &ask, "evolved-ask"), &asking)?;
-    if !asked.as_ref().is_some_and(front::done) {
-        return Err(failed(
-            run,
-            format!(
-                "the page was not asked under the first version: {}",
-                told(asked.as_ref())
-            ),
-        ));
-    }
+    deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
     deployed(
         run,
         &person,
-        (&bundles, "evolved-pager"),
+        (&bundles, "pager-over-held"),
         (&second.written, &second.hash),
     )?;
-    let again = apps::move_path(&id, "Page", PAGE, "ask_again");
-    let none = apps::json_of(&[]).unwrap_or_default();
-    let asked_again = to_an_end(run, &person, ("POST", &again, "evolved-ask-again"), &none)?;
-    if !asked_again.as_ref().is_some_and(front::done) {
-        return Err(failed(
-            run,
-            format!(
-                "the page was not asked again under the second version: {}",
-                told(asked_again.as_ref())
-            ),
-        ));
+    for page in 0..PAGES {
+        let asking = apps::json_of(&[("path".to_owned(), apps::text(&format!("evolved-{page}")))]).unwrap_or_default();
+        let ask = apps::move_path(&id, "Page", &format!("evolved-{page}"), "ask");
+        let asked = to_an_end(run, &person, ("POST", &ask, &format!("evolved-ask-{page}")), &asking)?;
+        if !asked.as_ref().is_some_and(front::done) {
+            return Err(failed(
+                run,
+                format!(
+                    "page {page} was not asked under the second version: {}",
+                    told(asked.as_ref())
+                ),
+            ));
+        }
     }
-    let read = format!("/apps/{id}/tdata/Page('{PAGE}')");
-    let mut phase = String::new();
-    for at in 0..2 * READS {
-        if at == READS {
+    let mut phases: Vec<String> = vec![String::new(); PAGES];
+    for round in 0..2 * READS {
+        if round == READS {
             run.sim.quiet(&mut run.judge)?;
         }
-        if let Some(answer) = once(run, &person, ("GET", &read, ""), "", at)?.filter(|answer| front::done(answer)) {
-            let text = String::from_utf8_lossy(&answer.body).into_owned();
-            phase = value_after(&text, "fields")
-                .and_then(|fields| value_after(&fields, "phase"))
-                .map(|phase| phase.trim_matches('"').to_owned())
-                .unwrap_or_default();
+        for (page, phase) in phases.iter_mut().enumerate() {
             if phase != "Asked" && !phase.is_empty() {
-                break;
+                continue;
+            }
+            let read = format!("/apps/{id}/tdata/Page('evolved-{page}')");
+            if let Some(answer) =
+                once(run, &person, ("GET", &read, ""), "", round)?.filter(|answer| front::done(answer))
+            {
+                let text = String::from_utf8_lossy(&answer.body).into_owned();
+                *phase = value_after(&text, "fields")
+                    .and_then(|fields| value_after(&fields, "phase"))
+                    .map(|phase| phase.trim_matches('"').to_owned())
+                    .unwrap_or_default();
             }
         }
+        if phases.iter().all(|phase| phase != "Asked" && !phase.is_empty()) {
+            break;
+        }
     }
-    if phase != "Answered" {
+    if let Some((page, phase)) = phases.iter().enumerate().find(|(_, phase)| *phase != "Answered") {
         return Err(failed(
             run,
             format!(
-                "the module the second version added did not answer on the node that took the app up under the first: \
-                 the page reads {phase:?} after its ask_again, where the module's answer moves it to Answered and a \
-                 call that found no module loaded (CouldNotCall) to Failed"
+                "the module the second version added did not answer on a node that took the app up under the first: \
+                 page {page} reads {phase:?}, where the module's answer moves it to Answered and a call that found no \
+                 module loaded (CouldNotCall) to Failed; the pages read {phases:?}"
             ),
         ));
     }

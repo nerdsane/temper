@@ -27,8 +27,8 @@
 # admission writes of it now. A module is no sample
 # admission's stand-in reviewer knows, so the stand-in is handed its source's hash (`--stand-in-passes`), and the record
 # names a stand-in, not a review, as it names that for every module today. A version over another app here (the
-# approver scenario's second, held-second.qnt over held-first.qnt, and the evolved module scenario's, evolved-pager.qnt
-# and its module over paged-first.qnt) is its spec, its modules' sources if any, and a `parent` file naming that version's hash,
+# approver scenario's second, held-second.qnt over held-first.qnt, and the evolved module scenario's, pager.qnt and its
+# module over held-first.qnt) is its spec, its modules' sources if any, and a `parent` file naming that version's hash,
 # one bundle as its author proposes it, and admission is given that version's files under `parent/`, as an
 # operator gives them, so whether the evolution step holds it for the app's approver is admission's to say. A held
 # record or artefact no app here names fails too.
@@ -45,7 +45,7 @@ dir=scenarios/suite/apps
 # the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the two versions of the approver
 # scenario's own app (scenarios/lists/approver.rs), by the name its held record goes by, its author's file and its
 # modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "paged-first $dir/paged-first.qnt" "evolved-pager $dir/evolved-pager.qnt $dir/pager.rs over=paged-first")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "pager-over-held $dir/pager.qnt $dir/pager.rs over=held-first")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
