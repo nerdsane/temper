@@ -917,7 +917,9 @@ impl ProgramSeam for ServeSeam {
             .node
             .run_off_handlers(move |commit: Option<Confirmed>, turn: &mut core::task::Context<'_>| {
                 let _started = ticking.as_mut().poll(turn).is_ready();
-                let served = apps_served_here(&io.node.board_rows(), &started_with);
+                let board = io.node.board_rows();
+                works.pointed(&board);
+                let served = apps_served_here(&board, &started_with);
                 works.serves(served.iter().cloned());
                 let indexes: Vec<_> = served.iter().filter_map(|prefix| actor_of(&index_of(prefix))).collect();
                 for (actor, epoch) in taken_up.heard(turn, &indexes) {
@@ -1418,6 +1420,7 @@ mod startup {
                     Ok(modules) => outside_work.push(AppHeld {
                         prefix: app.prefix.clone(),
                         app: control.app(),
+                        bundle: Some(app.bundle.clone()),
                         doors: decoded.doors.clone(),
                         modules,
                     }),

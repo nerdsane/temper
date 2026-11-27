@@ -111,6 +111,12 @@ impl Scoped for HeldBundle {
 }
 
 impl HeldBundle {
+    /// The bundle this is, and the position of its app's control log it serves under.
+    #[must_use]
+    pub fn serving(&self) -> &Serving {
+        &self.serving
+    }
+
     /// What the one loader returned, as this bundle under this position of the app's control log.
     pub fn of(app: App, serving: Serving) -> Self {
         Self {
