@@ -1,0 +1,18 @@
+check: a_forecast_is_what_the_moves_then_do
+line: not a forecast
+by: v2-sim-anywhere
+why: S-READ-10: a simulation runs an app's moves as the node runs them, so a module runs on what admission compiled of it, as serving loads it. The patch has the route hand the program every artefact empty (as a production node served on 27 Nov), so every module loads from empty bytes and a simulation of the pager's ask, whose move asks its calling module's run, is answered 503 modules_not_loaded, not a forecast.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 71c933b618..875d336c5e 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -756,7 +756,7 @@ impl Simulating {
+         let artefacts: Vec<(&str, String)> = self
+             .artefacts
+             .iter()
+-            .map(|(file, hex)| (file.as_str(), quoted(hex)))
++            .map(|(file, _)| (file.as_str(), quoted("")))
+             .collect();
+         let fields = [
+             ("asked", String::from_utf8(self.asked.clone()).ok()?),

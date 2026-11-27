@@ -176,7 +176,10 @@ pub struct World<'a, R> {
     door: Option<UnderPolicy>,
     /// Each actor the run reached, as it stands now.
     actors: BTreeMap<String, Held>,
-    timers: BTreeMap<(String, Name), Armed>,
+    /// Each arming, by its actor, the record that armed it and the timer's name: a timer is "fire action A on record R
+    /// at time T" (S-WORK-01), so a child's arming never takes the place of a sibling's of the same timer. A timer is
+    /// declared on one record type, so the id and the name say which record.
+    timers: BTreeMap<(String, OpaqueId, Name), Armed>,
     work: VecDeque<Work>,
     left: Vec<Left>,
     pub replies: R,
@@ -573,11 +576,14 @@ impl<'a, R: DoorReplies> World<'a, R> {
                         typed(input),
                         principal,
                     );
-                    self.timers
-                        .insert((actor.clone(), timer.clone()), Armed { due_ms, request: fires });
+                    self.timers.insert(
+                        (actor.clone(), request.record.clone(), timer.clone()),
+                        Armed { due_ms, request: fires },
+                    );
                 }
                 Planned::CancelTimer { timer } => {
-                    self.timers.remove(&(actor.clone(), timer.clone()));
+                    self.timers
+                        .remove(&(actor.clone(), request.record.clone(), timer.clone()));
                 }
                 Planned::OutsideCall { destination, paths, .. } => {
                     // Nothing leaves (S-DOOR-12). A call with no stated reply, or one stated refused, is refused by the
@@ -794,7 +800,7 @@ impl<'a, R: DoorReplies> World<'a, R> {
         let mut pending: Vec<Left> = self
             .timers
             .iter()
-            .map(|((_, timer), armed)| Left {
+            .map(|((_, _, timer), armed)| Left {
                 line: texts(vec![
                     ("timer", said(timer.as_str())),
                     ("record", said(&record_name(&armed.request.set, &armed.request.record))),

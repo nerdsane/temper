@@ -57,9 +57,9 @@ use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
     REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_ir::views::{View, ViewWriter};
+use temper_ir::views::{Shown, SpanId, TraceId, View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -509,6 +509,8 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
+    /// How many requests started a trace here (`Shell::trace_unless_traced`), which makes each one's its own.
+    traces: AtomicU64,
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
     claims: Latest<NodeClaims>,
@@ -551,6 +553,31 @@ impl Simulations {
 }
 
 impl Shell {
+    /// The trace this request starts here, if it came with no one traceparent that Trace Context reads, as one sent
+    /// straight to the node, not through its proxy, does: the request then carries that trace's traceparent, so all it
+    /// causes is in it, and this edge's span is that trace's root (S-OBSERVE-04). One that came in a trace is left as it
+    /// came, and the span that sent it is its parent.
+    fn trace_unless_traced(&self, request: &mut ApiRequest) -> Option<(TraceId, SpanId)> {
+        let mut sent = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT));
+        if let (Some((_, one)), None) = (sent.next(), sent.next())
+            && TraceId::of_traceparent(one.trim().as_bytes()).is_some()
+        {
+            return None;
+        }
+        let count = self.traces.fetch_add(1, Ordering::Relaxed);
+        let (trace, span) = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
+        request
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT));
+        request
+            .headers
+            .push((TRACEPARENT.to_owned(), format!("00-{trace}-{span}-01")));
+        Some((trace, span))
+    }
+
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node
     /// blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is polled, on this
     /// connection's own thread, as it always ran here.
@@ -1092,6 +1119,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         node_number,
         boot,
         requests: AtomicU64::new(0),
+        traces: AtomicU64::new(0),
         claims: Latest::<NodeClaims>::default(),
         simulations: Simulations::found(),
     };
@@ -1114,14 +1142,19 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         Framing::Refused(answer) => Reading::Answer(framed(&answer)),
     };
-    let answering = move |request: ApiRequest| {
+    let answering = move |mut request: ApiRequest| {
         if probe_of(&request.path) == Some(Probe::Ready) {
             // A name no actor has, so the node keeps no answer of it and each probe asks the bucket.
             let listed = shell.io.node.has_files("readyz-probe");
             return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
         }
+        let started = Node::<Hosted<PlatformMachine>>::now_ms();
+        let started_here = shell.trace_unless_traced(&mut request);
         let answer = shell.answer(&request);
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
+        if let Some(trace) = started_here {
+            tell_a_request(&shell.io, trace, (started, &request, answer.status));
+        }
         framed(&answer)
     };
     let ready = Ready::not_yet();
@@ -1198,6 +1231,36 @@ struct ServeIo {
     moves: Option<Lines>,
 }
 
+/// The header a request's W3C trace context comes in.
+const TRACEPARENT: &str = "traceparent";
+
+/// Tells the span of a request whose trace started at this edge, the root of all it caused (S-OBSERVE-04): from when it
+/// came to when it was answered, with its method and its answer's status. Its path is not told: it can hold a record's
+/// id, which a move's span tells only as that move's.
+fn tell_a_request(io: &ServeIo, (trace, span): (TraceId, SpanId), (started, request, status): (u64, &ApiRequest, u16)) {
+    let start = started.saturating_mul(1_000_000);
+    let end = Node::<Hosted<PlatformMachine>>::now_ms()
+        .saturating_mul(1_000_000)
+        .max(start);
+    let method = OpaqueId::new(request.method.clone());
+    let fields = [
+        ("trace_id", Shown::Trace(trace)),
+        ("span_id", Shown::SpanId(span)),
+        ("start_unix_nano", Shown::Number(start)),
+        ("end_unix_nano", Shown::Number(end)),
+        ("http.method", Shown::Id(&method)),
+        ("http.status_code", Shown::Number(u64::from(status))),
+        ("success", Shown::Flag(status < 500)),
+    ];
+    io.tell(&View {
+        what: REQUEST,
+        fields: &fields,
+    });
+}
+
+/// What a request a trace started at this edge is called, as a view.
+const REQUEST: &str = "request";
+
 /// Adds, to the file the node's collector reads, each move this confirmed commit noted, written as a typed view
 /// (S-DOOR-09) in one OTLP JSON line, so no field's value or secret can be in it. The collector sends it on, so one that
 /// is slow or gone delays no move and fails none (S-OBSERVE-03).
@@ -1207,7 +1270,7 @@ fn tell_the_collector(io: &ServeIo, commit: &Confirmed) {
     };
     let mut writer = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line));
     let now_ms = Node::<Hosted<PlatformMachine>>::now_ms();
-    temper_host::told::tell_moves(&commit.actor, &commit.notes, now_ms, |view| {
+    temper_host::told::tell_moves(&commit.actor, &commit.notes, (commit.times, now_ms), |view| {
         let Ok(()) = writer.write(view);
     });
 }
@@ -1239,9 +1302,20 @@ impl NodeIo for ServeIo {
         Box::pin(on_a_thread(move || run_here(work)))
     }
     /// A typed view of the node's own work, said in its own text, `what label=value…`, the one form a view takes in
-    /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it.
+    /// serve's log (S-OBSERVE-01, S-DOOR-09). Serve names no I/O beyond its declared inputs, so it says it. A view in a
+    /// request's trace is a span of that trace (S-OBSERVE-04), which goes to the collector's file with the moves and is
+    /// said nowhere else, so each step is in its trace once.
     fn tell(&self, view: &View<'_>) {
-        say(&view.to_string());
+        let traced = view
+            .fields
+            .iter()
+            .any(|(label, shown)| *label == "trace_id" && matches!(shown, Shown::Trace(_)));
+        match &self.moves {
+            Some(moves) if traced => {
+                let Ok(()) = TelemetryWriter::to(|line: Vec<u8>| moves.add(&line)).write(view);
+            }
+            _ => say(&view.to_string()),
+        }
     }
 }
 

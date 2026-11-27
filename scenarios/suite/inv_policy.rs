@@ -1292,6 +1292,126 @@ const WAITS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The belfry's tower's moves and its bells' (`scenarios/suite/apps/belfry.qnt`); a bell's `ring` is its toll's fire.
+const TOWER_MOVES: &[&str] = &["found", "hang"];
+const BELL_MOVES: &[&str] = &["arm", "ring"];
+/// The belfry's two statements of moves, in its module `belfry` (its others are of reads, which no move is).
+const BELFRY_TOWER_STATEMENT: &str =
+    "belfry's first statement: Permit CallerPerson MovesOf Tower [found, hang] when Always";
+const BELFRY_BELL_STATEMENT: &str =
+    "belfry's second statement: Permit CallerPerson MovesOf Bell [arm, ring] when Always";
+
+/// The belfry (`scenarios/suite/apps/belfry.qnt`).
+const BELFRY: Table = Table {
+    name: "belfry",
+    loaded: apps::belfry,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: TOWER_MOVES,
+            record: "Tower",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: BELFRY_TOWER_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: TOWER_MOVES,
+            record: "Tower",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: TOWER_MOVES,
+            record: "Tower",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: TOWER_MOVES,
+            record: "Tower",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: TOWER_MOVES,
+            record: "Tower",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: BELL_MOVES,
+            record: "Bell",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: BELFRY_BELL_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: BELL_MOVES,
+            record: "Bell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: BELL_MOVES,
+            record: "Bell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: BELL_MOVES,
+            record: "Bell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: BELL_MOVES,
+            record: "Bell",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: TOWER_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: BELL_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+    ],
+    guards: &[("ring", "Only its toll rings a bell.")],
+};
+
 /// The notes' moves: the waits', and `write`, which the edit adds to the waits' first statement.
 const NOTE_MOVES: &[&str] = &["open", "write", "poke", "settle", "reopen", "close", "lapse"];
 const NOTES_STATEMENT: &str = "the notes' first statement: Permit CallerPerson MovesOf Wait [open, write, poke, settle, \
@@ -1924,7 +2044,7 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 14] = [
+const TABLES: [&Table; 15] = [
     &COUNTER,
     &RELAY,
     &PAGER,
@@ -1939,6 +2059,7 @@ const TABLES: [&Table; 14] = [
     &NOTES,
     &TEXTS,
     &HELD_FIRST,
+    &BELFRY,
 ];
 
 /// A table, with the bundle the storm loads it as.

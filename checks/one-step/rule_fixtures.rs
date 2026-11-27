@@ -851,6 +851,7 @@ fn rows_holding(held: &Held) -> Result<Rows, MachineError> {
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
         door_journal: Vec::new(),
+        moved: None,
     };
     rows.store(&seed)?;
     Ok(rows)
@@ -914,6 +915,7 @@ fn arm_a_fire(rows: &mut Rows) -> Result<u64, MachineError> {
         asked_modules: Vec::new(),
         module_journal: Vec::new(),
         door_journal: Vec::new(),
+        moved: None,
     };
     rows.store(&arming)?;
     Ok(position)
@@ -1081,6 +1083,8 @@ fn refusal_row(cause: Cause, at: u64, request: &MoveRequest, wanted: &RefusedFor
         asked_modules: Vec::new(),
         module_journal: module_journal.into_iter().collect(),
         door_journal: Vec::new(),
+        // A journaled move names the record it moved, so that a timer it arms is that record's (S-WORK-01).
+        moved: Some((request.set.clone(), request.record.clone())),
     }
 }
 
