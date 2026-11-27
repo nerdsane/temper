@@ -66,16 +66,18 @@ fn sent_trace(seed: u64) -> (String, String) {
     named.extend_from_slice(&seed.to_be_bytes());
     let digest = sha256(&named).0;
     let hex = |bytes: &[u8]| bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    (hex(digest.get(..16).unwrap_or_default()), hex(digest.get(24..).unwrap_or_default()))
+    (
+        hex(digest.get(..16).unwrap_or_default()),
+        hex(digest.get(24..).unwrap_or_default()),
+    )
 }
 
 fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let Some((pager, relay)) = run
-        .places
-        .iter()
-        .find_map(|tenant| tenant.pager.zip(tenant.relay))
-    else {
-        return Err(failed(run, "nothing tested: no tenant holds both the pager and the relay".to_owned()));
+    let Some((pager, relay)) = run.places.iter().find_map(|tenant| tenant.pager.zip(tenant.relay)) else {
+        return Err(failed(
+            run,
+            "nothing tested: no tenant holds both the pager and the relay".to_owned(),
+        ));
     };
     run.sim.quiet(&mut run.judge)?;
     run.drain()?;
@@ -113,15 +115,27 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let Some(onward) = heard.last().cloned() else {
         return Err(failed(run, format!("the keeper heard no call of the page {path}")));
     };
-    let desk = apps::id(DESK, &relay.record(DESK, &id))
-        .ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
-    asked(run, relay, (RUNNER, &id, "send_run"), (vec![("desk".to_owned(), desk)], Some(&onward)))?;
+    let desk =
+        apps::id(DESK, &relay.record(DESK, &id)).ok_or_else(|| failed(run, format!("{id} is no id of a desk")))?;
+    asked(
+        run,
+        relay,
+        (RUNNER, &id, "send_run"),
+        (vec![("desk".to_owned(), desk)], Some(&onward)),
+    )?;
     let run_ended = |run: &Run| {
         let lines = said_of(run, from, relay);
-        let of = |set: &str| lines.iter().any(|line| line.fields.get("entity_type").copied() == Some(set));
+        let of = |set: &str| {
+            lines
+                .iter()
+                .any(|line| line.fields.get("entity_type").copied() == Some(set))
+        };
         of(DESK)
             && lines.iter().any(|line| {
-                matches!(line.fields.get("temper.action").copied(), Some("run_landed" | "run_turned"))
+                matches!(
+                    line.fields.get("temper.action").copied(),
+                    Some("run_landed" | "run_turned")
+                )
             })
     };
     until(run, run_ended, "the runner's message ended and the runner moved on how")?;
@@ -147,7 +161,10 @@ fn asked(
         .collect();
     let told = run.ask_with(To::Any, &request, &headers)?.told;
     if told != Some(200) {
-        return Err(failed(run, format!("{set} {id} {action} was told {told:?} once quiet, not 200")));
+        return Err(failed(
+            run,
+            format!("{set} {id} {action} was told {told:?} once quiet, not 200"),
+        ));
     }
     Ok(())
 }
@@ -163,7 +180,10 @@ fn until(run: &mut Run, holds: impl Fn(&Run) -> bool, what: &str) -> Result<(), 
     if holds(run) {
         return Ok(());
     }
-    Err(failed(run, format!("not live: once quiet, within {STRETCHES} looks, not so: {what}")))
+    Err(failed(
+        run,
+        format!("not live: once quiet, within {STRETCHES} looks, not so: {what}"),
+    ))
 }
 
 /// One span line: its view and its fields by label.
@@ -199,7 +219,10 @@ fn judged(
     (trace, root): (&str, &str),
     (heard, onward): (&[String], &str),
 ) -> Result<(), String> {
-    let traces: BTreeSet<&str> = lines.iter().filter_map(|line| line.fields.get("trace_id").copied()).collect();
+    let traces: BTreeSet<&str> = lines
+        .iter()
+        .filter_map(|line| line.fields.get("trace_id").copied())
+        .collect();
     if traces.len() != 1 || !traces.contains(trace) {
         return Err(format!(
             "the chain's {} span lines name {} traces, not the one its request sent, {trace}: {traces:?}",
@@ -207,10 +230,18 @@ fn judged(
             traces.len()
         ));
     }
-    let spans: BTreeSet<&str> = lines.iter().filter_map(|line| line.fields.get("span_id").copied()).collect();
+    let spans: BTreeSet<&str> = lines
+        .iter()
+        .filter_map(|line| line.fields.get("span_id").copied())
+        .collect();
     for line in lines {
         match line.fields.get("parent_span_id").copied() {
-            None => return Err(format!("a span line names no parent, so it is a root of its own: {}", line.whole)),
+            None => {
+                return Err(format!(
+                    "a span line names no parent, so it is a root of its own: {}",
+                    line.whole
+                ));
+            }
             Some(parent) if parent != root && !spans.contains(parent) => {
                 return Err(format!(
                     "a span line's parent {parent} is neither the request's span {root} nor any line's, so it is \
@@ -238,15 +269,18 @@ fn judged(
     }
     let onward_parent = onward.split('-').nth(2).unwrap_or_default();
     let far = lines.get(onward_at..).unwrap_or_default();
-    if !far.iter().any(|line| line.fields.get("parent_span_id").copied() == Some(onward_parent)) {
+    if !far
+        .iter()
+        .any(|line| line.fields.get("parent_span_id").copied() == Some(onward_parent))
+    {
         return Err(format!(
             "no move of the relay is parented on the door call {onward_parent} its request came under"
         ));
     }
     let any = |what: &str, set: Option<&str>| {
-        lines.iter().any(|line| {
-            line.what == what && set.is_none_or(|set| line.fields.get("entity_type").copied() == Some(set))
-        })
+        lines
+            .iter()
+            .any(|line| line.what == what && set.is_none_or(|set| line.fields.get("entity_type").copied() == Some(set)))
     };
     let parts = [
         ("the page's move", any("move", Some(PAGE))),
@@ -256,7 +290,10 @@ fn judged(
         ("the desk's move", any("move", Some(DESK))),
     ];
     if let Some((missing, _)) = parts.iter().find(|(_, there)| !there) {
-        return Err(format!("nothing tested: no line of {missing} among the chain's {} span lines", lines.len()));
+        return Err(format!(
+            "nothing tested: no line of {missing} among the chain's {} span lines",
+            lines.len()
+        ));
     }
     eprintln!(
         "note: one trace {trace}: {} span lines ({} the pager's, {} the relay's), {} calls heard by the keeper",
