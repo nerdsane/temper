@@ -4,6 +4,7 @@
 use crate::Entry;
 
 mod deliveries;
+mod optional;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -17,5 +18,9 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_delivery_no_move_takes_is_ignored",
         run: deliveries::a_delivery_no_move_takes_is_ignored,
+    },
+    Entry {
+        name: "an_absent_optional_part_is_none",
+        run: optional::an_absent_optional_part_is_none,
     },
 ];
