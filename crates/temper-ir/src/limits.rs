@@ -1235,12 +1235,31 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
 /// the latest checkpoint, the log holds at most about 11 checkpoints and its last commit (DST-FINDINGS 255, 295). Bytes
 /// are counted since entries alone let the log run past `ACTOR_DATABASE` when the records that move are the largest
 /// (an index on 27 November: a 13.4 MB checkpoint and 240 MB after it). A checkpoint larger than about
-/// `ACTOR_DATABASE` / 11, 24.4 MB, can still fill the database; past that the answer is incremental checkpoints.
+/// `ACTOR_DATABASE` / 11, 24.4 MB, is due sooner, at `CHECKPOINT_ROOM`, so its log stays inside the cap at the cost of
+/// more checkpoints a move; a checkpoint near `CHECKPOINT_ROOM` itself is written on nearly every commit, and one past
+/// it, whose transaction holds it and the one before, is what incremental checkpoints would answer.
 pub const INDEX_CHECKPOINT_AFTER: Limit<Count> = Limit::new(
     "times a checkpoint, in entries and in bytes, that an actor's commits write before its next checkpoint",
     Count(10),
     Reason::Resource("an actor's database holds its log of about 1 + 10 checkpoints within an actor's cap"),
 );
+
+/// How much of an actor's database its latest checkpoint and the commits after it hold before its next checkpoint is due,
+/// whatever that checkpoint's size (S-LOG-10, `checkpoint_due`): half of `ACTOR_DATABASE`. A commit that is not due one
+/// goes in while they hold less, and a commit is far smaller than the other half (an index's is one feed, at most
+/// `ASK_BODY`), which leaves the rest of it for SQLite's own pages. A commit that is due one takes every row before the
+/// commit it follows out first, in its own transaction, and it and its checkpoint reuse their pages.
+pub const CHECKPOINT_ROOM: Limit<Bytes> = Limit::new(
+    "an actor's latest checkpoint and the commits after it, before its next checkpoint is due",
+    Bytes(134_217_728),
+    Reason::Resource("half of an actor's database leaves the other half for one commit and SQLite's pages"),
+);
+
+const _: [(); 1] = [(); if CHECKPOINT_ROOM.value().0.saturating_mul(2) == ACTOR_DATABASE.value().0 {
+    1
+} else {
+    0
+}];
 
 /// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a
 /// pass that takes an actor up takes that snapshot for where its files stand, so the next pass does not take the actor
