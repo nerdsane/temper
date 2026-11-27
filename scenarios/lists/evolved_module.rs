@@ -96,6 +96,9 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
     run.judge.apps.push((second.hash.clone(), second.app.clone()));
     let bundles = format!("/apps/{id}/bundles");
     deployed(run, &person, (&bundles, "held-first"), (&first.written, &first.hash))?;
+    // The judge reads which app an actor's moves are of off the bundle its app's control actor serves: the counters'
+    // are of the first version.
+    run.judge.served.push((place.control(), first.hash.clone()));
     for counter in 0..COUNTERS {
         let start = apps::move_path(&id, "Counter", &format!("evolved-{counter}"), "start");
         let key = format!("evolved-start-{counter}");
@@ -117,7 +120,9 @@ fn evolved(run: &mut Run) -> Result<(), Failure> {
         (&second.written, &second.hash),
     )?;
     // Every page is of the second version, which the app serves from here on.
-    run.judge.served.push((place.control(), second.hash.clone()));
+    let control = place.control();
+    run.judge.served.retain(|(served, _)| *served != control);
+    run.judge.served.push((control, second.hash.clone()));
     for page in 0..PAGES {
         let asking = apps::json_of(&[("path".to_owned(), apps::text(&format!("evolved-{page}")))]).unwrap_or_default();
         let ask = apps::move_path(&id, "Page", &format!("evolved-{page}"), "ask");

@@ -1925,7 +1925,19 @@ const KINDS: Table = Table {
 
 /// Every fixture bundle's table.
 const TABLES: [&Table; 14] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
+    &COUNTER,
+    &RELAY,
+    &PAGER,
+    &LEDGER,
+    &GUARDED,
+    &WAITS,
+    &KEYED,
+    &TELLER,
+    &FILER,
+    &CARRIED,
+    &KINDS,
+    &NOTES,
+    &TEXTS,
     &HELD_FIRST,
 ];
 
