@@ -1008,7 +1008,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             .keeping_what_it_finds_in(found.clone());
         api.find_others_in(Box::new(StoreBundles::new(
             found.clone(),
-            (store.clone(), modules),
+            (store.clone(), artefact_in),
             app_of_actors,
         )));
         finding = Some((found, FoundIn { store, modules }));
