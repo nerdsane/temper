@@ -155,6 +155,14 @@ def answers(path):
 def compare(directory, n):
     new_reds, still_red, unanswered, slow, passed = [], [], [], [], 0
     base = {}  # a check's share can differ between the trees, so the base's answers are taken from every share
+    # Why the gate gave a check no run (deploy/gate.sh writes it: no docker for its user), as {name: why}.
+    here = {}
+    try:
+        for line in open(os.path.join(directory, "unanswered-here.txt"), encoding="utf-8"):
+            name, _, why = line.rstrip("\n").partition("\t")
+            here[name] = why
+    except OSError:
+        pass
     for i in range(1, n + 1):
         base.update(answers(os.path.join(directory, f"checks-base-{i}.txt"))[0] or {})
     for i in range(1, n + 1):
@@ -165,7 +173,7 @@ def compare(directory, n):
             continue
         for name in given:
             if name not in head:
-                unanswered.append((name, f"share {i} exited {code}"))
+                unanswered.append((name, here.get(name) or f"share {i} exited {code}"))
         for name, (ok, why) in sorted(head.items()):
             took = TOOK.search(why)
             if took and float(took.group(1)) >= FAST_S:
