@@ -1,0 +1,18 @@
+check: an_actor_s_log_stays_within_its_checkpoints
+line: a row moved or vanished once written
+by: v2-actor-db-cap-judges
+why: S-COMMIT-03 and S-LOG-10, a committed move stays in its actor's log: a record actor's commit that is due a checkpoint stores checkpoint/P and takes out the commits before P, as it should, and then takes out its own commit at P too, a commit at its checkpoint and already confirmed. The checkpoint row still holds the fold through P, so the next fold reads on from there and every move and read goes on; only the log shows it, a held log whose rows at and past its one checkpoint went. every_move_checked_at_its_position lets a record actor's log lose only the positions before its one checkpoint row, so it breaks on the look after the commit, where a_log_has_no_gap sees a log with no row and so no gap (t-v2-actor-db-cap).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4043,6 +4043,9 @@
+         };
+         txn.put(&log_key(position), &commit.to_row()?)?;
+         store_rows_of(position, checkpoint.as_deref(), txn)?;
++        if checkpoint.is_some() {
++            txn.delete(&log_key(position))?;
++        }
+         Ok(reply)
+     }
+ 
