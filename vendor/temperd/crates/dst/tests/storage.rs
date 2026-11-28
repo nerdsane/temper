@@ -4,6 +4,7 @@ use temperd_dst::scenarios::{activate, call, leave};
 use temperd_dst::{Cluster, IoId, Notice, Schedule, Step, Tuning};
 use temperd_ownership::store::Operation;
 use temperd_ownership::{Effect, LEASE_MS, REQUEST_MS};
+use temperd_storage::failure::FailureKind;
 
 type Result<T = ()> = std::result::Result<T, String>;
 const A: &str = "account-42";
@@ -556,6 +557,43 @@ fn another_owner_since_the_eviction_forces_a_restore() -> Result {
     assert_eq!(c.activation(1, A).unwrap().epoch, 3);
     assert_eq!(reuses(&c), 0);
     assert_eq!(c.view(1, A), Some([1, 2].as_slice()));
+    Ok(())
+}
+
+/// A kept local file whose schema changed where it lay is damage when the reuse opens it, as a read that meets it is
+/// (v2's own patch, decision 188): the reuse fails as the disk's, which says nothing of what the actor holds, and the
+/// next claim restores the actor from the bucket and serves it.
+#[test]
+fn a_reused_file_whose_schema_reads_corrupt_is_damage_and_restores_from_the_bucket() -> Result {
+    let mut c = Cluster::new();
+    let mut r = Schedule::seeded(1);
+    evicted(&mut c, &mut r)?;
+    // The kept file's schema loses the bracket that opens its table's columns, so SQLite reads it as malformed.
+    c.step(Step::CorruptDiskBytes(1, b"_temperd_kv(".to_vec()))?;
+    assert!(
+        c.disk_changed(1),
+        "the flip landed in the kept database file"
+    );
+    c.step(Step::Claim(1, A.into()))?;
+    c.drain(&mut r)?;
+    let failed: Vec<(FailureKind, String)> = c
+        .stored
+        .iter()
+        .filter_map(|(_, n)| match n {
+            Notice::Failed { reason, .. } => Some((reason.kind, reason.said.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reuses(&c), 0, "the kept file did not open");
+    assert!(
+        matches!(failed.as_slice(), [(FailureKind::DiskRefused, _)]),
+        "the reuse failed once, as damage: {failed:?}"
+    );
+    activate(&mut c, 1, A, &mut r)?;
+    assert_eq!(c.view(1, A), Some([1].as_slice()));
+    call(&mut c, 1, A, 2, true)?;
+    c.drain(&mut r)?;
+    assert_eq!(reply(&c, 2), Some(vec![1, 2]));
     Ok(())
 }
 
