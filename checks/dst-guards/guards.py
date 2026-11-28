@@ -240,6 +240,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-observability, focus-temper-v2, Forum a Forum post,
                                                 # 27 November).
                                                 ("scenarios/wake_once/lists_once.rs", "a_wake_lists_and_claims_once"),
+                                                # A wake waited on by reads at once, told once (S-OBSERVE-04, task
+                                                # t-v2-observability, Forum a Forum post, 28 November).
+                                                ("scenarios/wake_once/told_once.rs", "a_wake_is_told_once"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
