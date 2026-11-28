@@ -38,11 +38,8 @@ pub fn split(input: &[u8]) -> Split {
             return alone();
         };
         let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
-        match of_the_replaced(&file.path) {
-            Some(path) => replaced.push(BundleFile {
-                path: path.to_string(),
-                text: file.text,
-            }),
+        match of_the_replaced(&file.path).map(str::to_string) {
+            Some(path) => replaced.push(BundleFile { path, ..file }),
             None => bundle.push_str(entry),
         }
         rest = after;
