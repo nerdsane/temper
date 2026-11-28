@@ -687,6 +687,22 @@ impl ActorMachine for ServedMachine {
         self.moves()?.told_on_nothing(running, request, now_ms)
     }
 
+    /// Only under grants its node holds within their window, as on no files: a node that has heard none, or heard them
+    /// longer ago than that, refuses nothing here, and the request goes on to the actor, which waits for them. A control
+    /// actor's requests are its log's, under no grant, and go on.
+    fn refused_before_it_wakes(
+        &mut self,
+        running: Option<&RunningScope>,
+        request: &[u8],
+        now_ms: u64,
+    ) -> Result<Option<Vec<u8>>, MachineError> {
+        if is_control_actor(running) || matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
+            return Ok(None);
+        }
+        self.decide_under_the_grants(now_ms)?;
+        self.moves()?.refused_before_it_wakes(running, request, now_ms)
+    }
+
     /// A caller's write that stops here, on grants its node hasn't heard, or last heard past their window (DST-FINDINGS
     /// 209), or a bundle it doesn't hold, stopped before its key was looked up, and is answered so (DST findings 185).
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

@@ -126,13 +126,14 @@ impl ToldStep {
     }
 
     /// Tells this ask, from when the door took it to when it ended, as a `read` named by what it reads (a record or a
-    /// list) or an `actor.ask` of anything else, with each stage of the wake of its actor it waited on inside it, however
-    /// short: `woke`, its actor's latest here.
+    /// list) or an `actor.ask` of anything else, with each stage of the wake of its actor it set off inside it, however
+    /// short: `woke`, its actor's latest here, if its claim was asked while this ask was. An ask that came to an actor
+    /// already awake, or already waking, tells none of that wake, so each wake is told once, by the ask it began in (B-06).
     pub fn tell_the_ask(&self, body: &[u8], at: (u64, u64), woke: Option<WakeTimes>, mut tell: impl FnMut(&View<'_>)) {
         let read = read_of(body).and_then(|which| Name::parse(which).ok());
         let named: Vec<_> = read.iter().map(|which| ("name", Shown::Name(which))).collect();
         self.tell(if read.is_some() { "read" } else { "actor.ask" }, at, &named, &mut tell);
-        if let Some(woke) = woke.filter(|woke| woke.ready_ms >= at.0 && woke.claim_ms <= at.1) {
+        if let Some(woke) = woke.filter(|woke| woke.claim_ms >= at.0 && woke.claim_ms <= at.1) {
             let edges = [woke.claim_ms, woke.claimed_ms, woke.restored_ms, woke.ready_ms];
             self.tell_stages((&edges, 0), &WAKE_STAGES, tell);
         }

@@ -3520,6 +3520,8 @@ impl<M: MakesMachine> Sim<M> {
             self.shells_grants.get(&from).map(Arc::clone).unwrap_or_default(),
         );
         let (io, name) = (CallIo::default(), runtime_name(actor));
+        let process = self.cluster.engine(from).map(|engine| engine.node().process());
+        io.knows_files_of_it(process.is_some_and(|process| self.seen_files_of(process, &name)));
         let running = (name.as_str(), mint_running(&name));
         let door = ask_at_the_door::<M, _>(&io, (given.as_ref(), &*grants), running, (body, request));
         let through = self.through_the_door(from, door, &io, scenario)?;

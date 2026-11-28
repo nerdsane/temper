@@ -169,6 +169,9 @@ impl PolicyDoor for CachedDoor {
             |d| d.change_permitted(request),
         )
     }
+    fn of_any_record(&self) -> Option<&dyn PolicyDoor> {
+        self.door().and_then(PolicyDoor::of_any_record)
+    }
     fn of_nothing(&self) -> DoorOfNothing<'_> {
         self.door()
             .map_or_else(|| DoorOfNothing::new(self), PolicyDoor::of_nothing)

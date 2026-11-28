@@ -36,6 +36,8 @@ struct Desk {
     told: Vec<String>,
     /// When the door took the ask, on the node's wall clock: what it first read of it.
     took_ms: Option<u64>,
+    /// Whether the node's life had seen a file of the actor asked when the door took the ask.
+    knows_files: bool,
 }
 
 /// One request's door I/O on one node.
@@ -60,6 +62,11 @@ impl CallIo {
     /// What the door waits on, once: the run does it.
     pub(crate) fn wants(&self) -> Option<Wants> {
         self.desk().wants.take()
+    }
+
+    /// The node's life has seen a file of the actor this asks, or not, as production's `Node::knows_files` reads it.
+    pub(crate) fn knows_files_of_it(&self, knows: bool) {
+        self.desk().knows_files = knows;
     }
 
     pub(crate) fn listed(&self, listed: Option<bool>) {
@@ -159,6 +166,10 @@ impl NodeIo for CallIo {
 impl DoorIo for CallIo {
     fn has_files(&self, actor: &str) -> Going<Option<bool>> {
         self.waiting(Some(Wants::Listing(actor.to_owned())), |desk| desk.listed.take())
+    }
+
+    fn knows_files(&self, _actor: &str) -> bool {
+        self.desk().knows_files
     }
 
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {

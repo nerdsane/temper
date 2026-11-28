@@ -1336,6 +1336,9 @@ impl DoorIo for ServeIo {
         let (node, actor) = (self.node.clone(), actor.to_owned());
         Box::pin(async move { node.has_files(&actor) })
     }
+    fn knows_files(&self, actor: &str) -> bool {
+        self.node.knows_files(actor)
+    }
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.node.board_get(key)
     }

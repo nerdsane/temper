@@ -11,6 +11,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_sim::{Failure, NodeView, Step};
 
 mod lists_once;
+mod no_permit;
 mod refused_alike;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -22,6 +23,7 @@ pub const SCENARIOS: &[Entry] = &[
         name: "a_wake_lists_and_claims_once",
         run: lists_once::a_wake_lists_and_claims_once,
     },
+    no_permit::SCENARIO,
 ];
 
 /// The record type every ask here is of.

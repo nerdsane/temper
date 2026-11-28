@@ -527,6 +527,12 @@ impl<A: Actor> Node<A> {
         &self.0.given
     }
 
+    /// Whether this node has seen a file of this actor in its life, so [`Self::has_files`] would ask the store nothing.
+    #[must_use]
+    pub fn knows_files(&self, actor: &str) -> bool {
+        held(&self.0.with_files).seen(actor)
+    }
+
     /// Whether the store holds any file of this actor, read-only, for a door to ask before anything claims it, or
     /// nothing if the listing failed, which says nothing of what is there. A page the store failed to answer is asked
     /// again after the listing's wait, on this thread, which waits for it anyway.

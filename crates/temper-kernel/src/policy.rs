@@ -19,7 +19,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 use temper_step::{ActorRecords, Move, Moved};
 
-use crate::commit::DoorOfNothing;
+use crate::commit::{DoorOfNothing, MoveRequest};
 use crate::scope::{AppScope, ScopeHandle};
 
 /// Who a move acts for, always there: a person, or a value that says there is none.
@@ -171,6 +171,25 @@ impl PolicyRequest {
         authority: &Authority,
     ) -> Self {
         Self::on_fields(one, action, fields, authority)
+    }
+
+    /// The request for this caller's move of this action, on a record of its type it knows nothing of, with no input:
+    /// what a door asked of any record (`PolicyDoor::of_any_record`) reads, whose statements read neither.
+    pub fn of_any_record(asked: &MoveRequest, action: &Action, now: Time, authority: &Authority) -> Self {
+        Self {
+            principal: authority.principal(&asked.principal),
+            acting_for: acting_for(&asked.principal),
+            cause: Cause::Request,
+            now,
+            set: asked.set.clone(),
+            action: ActionRef(asked.action.clone()),
+            resource: RequestResource {
+                record: action.record.clone(),
+                id: asked.record.clone(),
+                fields: BTreeMap::new(),
+            },
+            input: BTreeMap::new(),
+        }
     }
 
     fn on_fields(one: &Move, action: &Action, fields: Option<&BTreeMap<Name, Value>>, authority: &Authority) -> Self {
@@ -351,6 +370,11 @@ pub trait PolicyDoor: Debug + Send {
     /// the record's type declares. This door can write nothing: a move's records go through the door itself (S-AUTH-04).
     /// It comes as a machine holds its door, in `commit.rs` (decision 99).
     fn of_nothing(&self) -> DoorOfNothing<'_>;
+    /// This policy as it is asked of any record of a type, the record unknown: every permit holds whatever its condition
+    /// reads, and every forbid with a condition stops no one, so what it refuses no record of that type could let this
+    /// caller do, under these grants (S-CLUSTER-02). Only refusals are taken from it, before an actor wakes, and it writes
+    /// nothing, so no permit comes of it (S-AUTH-04). `None` if this door can't say, and then everything goes to the actor.
+    fn of_any_record(&self) -> Option<&dyn PolicyDoor>;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no

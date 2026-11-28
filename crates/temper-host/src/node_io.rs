@@ -82,6 +82,9 @@ pub trait DoorIo: NodeIo {
     /// Whether the bucket holds any file of this actor, read-only, as the node's door lists it: `None` if the listing
     /// failed.
     fn has_files(&self, actor: &str) -> Going<Option<bool>>;
+    /// Whether this life of the node has seen a file of this actor already, so [`Self::has_files`] would ask the bucket
+    /// nothing: its door lists it once in a life.
+    fn knows_files(&self, actor: &str) -> bool;
     /// What this life of the node has on its board under this key.
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>>;
     /// The caller's ask, handed on to its actor through the node.
