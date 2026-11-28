@@ -350,6 +350,10 @@ fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
     })
 }
 
+/// The armings a log holds live, by record (none for a record-less arming of log schema 5) and timer: the position of
+/// the commit that armed each, and when it is due.
+type LiveArmings<'a> = BTreeMap<(Option<&'a (Name, OpaqueId)>, &'a Name), (u64, u64)>;
+
 /// When each arming this log holds live is due, and when each arming it holds is, live or not: an applied commit that
 /// arms a timer replaces its arming before, one that cancels it ends it, and a fire or a give-up that names an arming
 /// (`fired` and `caused_by`) ends that arming, refused or not. A due time that does not read as milliseconds is due at
@@ -359,7 +363,7 @@ fn every_due_passed(seen: &Observed<'_>, due_by: u64, past: u64) -> bool {
 // loosened: by name alone a sibling's arming hid another's still live.
 fn armings_due(log: &ServedLog) -> (Vec<u64>, Vec<u64>) {
     let mut every = vec![];
-    let mut live: BTreeMap<(Option<&(Name, OpaqueId)>, &Name), (u64, u64)> = BTreeMap::new();
+    let mut live: LiveArmings<'_> = BTreeMap::new();
     for (_, commit) in log {
         if let (Some(timer), Some(armed)) = (&commit.fired, commit.caused_by) {
             live.retain(|(_, named), (at, _)| !(*named == timer && *at == armed));
