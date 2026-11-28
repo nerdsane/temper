@@ -3,10 +3,10 @@
 //! is the same for a record that is there as for one that is not.
 //!
 //! The relay's policy lets a person open, move and read a desk and lets an agent do none of it. A person opens one desk,
-//! every node starts again, so no life of a node has seen that desk's files. Then, first at each node's front in turn,
-//! the person reads a desk of that node's own that was never opened, so the node has its app's grants and pointer and
-//! its control actor awake, as any node that has served the app has, and an agent acting for that person, in a trace of
-//! its own each time:
+//! every node starts again, so no life of a node has seen that desk's files. Then, at each node's front, the person reads
+//! a desk of that node's own that was never opened, so every node has its app's grants and pointer and its control
+//! actor awake, as any node that has served the app has. Then, at each node's front in turn, an agent acting for that
+//! person, in a trace of its own each time:
 //! - reads the desk that is there, and one that never was;
 //! - opens each of them again.
 //!
@@ -52,12 +52,12 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(|node| node.id()).collect();
     let mut answers = Vec::new();
     let mut traces = 0_u8;
-    for node in nodes {
-        // The person reads a desk of this node's own that was never opened, first at this node's front, so the node
-        // that takes the agent's asks there has its app's grants and pointer, and its control actor awake, as any node
-        // that has served the app has.
+    // First at each node's front, the person reads a desk of that node's own that was never opened, so whichever node
+    // takes the agent's asks, a first try or a later one, has its app's grants and pointer, and its control actor awake,
+    // as any node that has served the app has.
+    for node in &nodes {
         let first = run
-            .read_at(To::Prefer(node), (relay, DESK, &format!("{warm}-{node}")), false, &[])?
+            .read_at(To::Prefer(*node), (relay, DESK, &format!("{warm}-{node}")), false, &[])?
             .map(|answer| answer.status);
         if first != Some(404) {
             return Err(failed(
@@ -65,6 +65,8 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 format!("the person's read of {warm}-{node}, never opened, was told {first:?}, not 404"),
             ));
         }
+    }
+    for node in nodes {
         for id in [&here, &gone] {
             traces = traces.saturating_add(1);
             let headers = traced(seed, traces);
