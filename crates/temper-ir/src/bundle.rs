@@ -52,7 +52,7 @@ pub fn split(input: &[u8]) -> Split {
     }
     Split {
         bundle: bundle.into_bytes(),
-        replaced: Some(bundle_of_files(&replaced)),
+        replaced: Some(in_the_order_given(&replaced)),
     }
 }
 
@@ -70,13 +70,20 @@ pub fn one_file(text: &str) -> Option<(BundleFile, &str)> {
 }
 
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by(|one, other| one.path.cmp(&other.path));
+    in_the_order_given(&sorted)
+}
+
+/// Files in the one bundle form, in the order given. A replaced version's files under `parent/` keep the order it was
+/// proposed in, since a node hashed that version as it was posted: sorted, a version proposed out of path order could
+/// never be replaced (27 Nov 2026: Arni Ops V2's 18b44d65, its `parent` file first, as tools/first-run/evolve.sh writes).
+fn in_the_order_given(files: &[BundleFile]) -> Vec<u8> {
     if let [one] = files {
         return one.text.as_bytes().to_vec();
     }
-    let mut sorted: Vec<&BundleFile> = files.iter().collect();
-    sorted.sort_by(|one, other| one.path.cmp(&other.path));
     let mut bytes = Vec::new();
-    for file in sorted {
+    for file in files {
         bytes.extend_from_slice(format!("{} {}\n", file.text.len(), file.path).as_bytes());
         bytes.extend_from_slice(file.text.as_bytes());
         bytes.push(b'\n');
