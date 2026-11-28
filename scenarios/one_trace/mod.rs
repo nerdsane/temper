@@ -25,7 +25,8 @@
 //! - each request's stages are under it (S-OBSERVE-04): the page's move, and an ask of the page's actor with the door's
 //!   listing inside it and the claim and restore of that cold actor's wake; the read, a `read record` with the listing
 //!   inside it, and the claim and restore of the wake it waited on inside one of its asks (the record's, or one its
-//!   shell made first, of whatever app); and the refused read, a `read record` with the listing inside it, told 403;
+//!   shell made first, of whatever app); and the refused read, told 403, none of whose asks holds a listing, a claim or a
+//!   restore, since its refusal is decided before any of them (S-CLUSTER-02);
 //! - a step's span closes with its step: no module run's or door call's span of an app ends after a move of that app
 //!   that started after the span began (the move that asked for the step starts with it, at the same instant), so none
 //!   is left open across the move that takes what it came to;
@@ -217,12 +218,10 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     }
     let lines = said_of(run, read_from, pager);
     let requests = requests_of(run, read_from, &trace);
-    for (at, whose) in ["the read", "the refused read"].into_iter().enumerate() {
-        let request = requests.get(at).and_then(|line| line.fields.get("span_id").copied());
-        let mut reads = staged(&lines, (request.unwrap_or_default(), "read", &page));
-        reads.retain(|read| read.fields.get("name").copied() == Some("record"));
-        under(&lines, (reads, whose), &["door.listing"]).map_err(|why| failed(run, why))?;
-    }
+    let request = requests.first().and_then(|line| line.fields.get("span_id").copied());
+    let mut reads = staged(&lines, (request.unwrap_or_default(), "read", &page));
+    reads.retain(|read| read.fields.get("name").copied() == Some("record"));
+    under(&lines, (reads, "the read"), &["door.listing"]).map_err(|why| failed(run, why))?;
     // The read's request waits on a wake, of the record's actor or of one its shell asks first, of whatever app, and that
     // wake's claim and restore are inside the ask that waited on it.
     let every: Vec<Line<'_>> = run
