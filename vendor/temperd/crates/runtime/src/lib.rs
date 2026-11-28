@@ -20,7 +20,7 @@
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
 pub mod node;
-mod said;
+pub mod said;
 pub mod spawn;
 pub mod store_choice;
 mod take_up;
