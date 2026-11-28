@@ -38,10 +38,12 @@ pub struct Held {
     pub grants: NodeGrants,
 }
 
-/// What a node's outside work holds of one app: its key prefix and handle, its doors and its modules.
+/// What a node's outside work holds of one app: its key prefix and handle, the bundle it was started with, if one is
+/// named, its doors and its modules.
 pub struct AppHeld {
     pub prefix: String,
     pub app: ScopeHandle<AppScope>,
+    pub bundle: Option<String>,
     pub doors: Vec<Door>,
     pub modules: AppModules,
 }
@@ -241,8 +243,13 @@ impl<N: OutsideIo> NodeSeam for OnANode<N> {
         }
     }
 
-    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)> {
-        self.modules.found.as_ref()?.last_of(app)
+    fn found_bundle(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+        store: &crate::BundleStore,
+    ) -> Option<temper_kernel::served::LoadedBundle> {
+        self.modules.found.as_ref()?.peek_or_load(app, bundle, store)?.ok()
     }
 
     /// The node's store, listed as its own reads list it.
@@ -289,6 +296,7 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
         .iter()
         .map(|app| (app.prefix.clone(), app.doors.clone(), app.modules.contracts().to_vec()))
         .collect();
+    let started_under: Vec<Option<String>> = apps.iter().map(|app| app.bundle.clone()).collect();
     let mut modules = ScopedMap::new();
     for app in apps {
         modules.insert(&app.app, app.modules);
@@ -308,10 +316,12 @@ pub fn outside_work<N: OutsideIo>(io: &N, begins: OutsideBegins) -> (OutsideWork
     };
     // Each app's index is caught up from its records' logs by passes the node holding it makes, over every app this
     // node serves, doors or not (`OutsideWork::serves`, DST findings 238).
-    let mut works = OutsideWork::new(asking.into_iter().map(|(prefix, doors, contracts)| {
-        let seam = OnANode::of(io.clone(), (&doors, &contracts), here.clone(), made());
-        (prefix, seam)
-    }))
+    let mut works = OutsideWork::new(asking.into_iter().zip(started_under).map(
+        |((prefix, doors, contracts), bundle)| {
+            let seam = OnANode::of(io.clone(), (&doors, &contracts), here.clone(), made());
+            (prefix, bundle, seam)
+        },
+    ))
     .passing_over(OnANode::over_no_doors(io.clone(), none.clone(), made()));
     if let Some(found_in) = found_in {
         works = works.finding_others_by(found_in, OnANode::over_no_doors(io.clone(), none, made()));

@@ -27,8 +27,9 @@
 # admission writes of it now. A module is no sample
 # admission's stand-in reviewer knows, so the stand-in is handed its source's hash (`--stand-in-passes`), and the record
 # names a stand-in, not a review, as it names that for every module today. A version over another app here (the
-# approver scenario's second, held-second.qnt over held-first.qnt) is its spec and a `parent` file naming that version's
-# hash, one bundle as its author proposes it, and admission is given that version's files under `parent/`, as an
+# approver scenario's second, held-second.qnt over held-first.qnt, and the evolved module scenario's, pager.qnt and its
+# module over held-first.qnt) is its spec, its modules' sources if any, and a `parent` file naming that version's hash,
+# one bundle as its author proposes it, and admission is given that version's files under `parent/`, as an
 # operator gives them, so whether the evolution step holds it for the app's approver is admission's to say. A held
 # record or artefact no app here names fails too.
 #
@@ -44,7 +45,7 @@ dir=scenarios/suite/apps
 # the guarded counter a written schedule installs (scenarios/suite/grants_wait.rs), and the two versions of the approver
 # scenario's own app (scenarios/lists/approver.rs), by the name its held record goes by, its author's file and its
 # modules' sources, if any, or `over=<name>` for the app here whose version it replaces.
-apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "belfry $dir/belfry.qnt")
+apps=("counter checks/admission-binary/app.qnt" "relay $dir/relay.qnt" "pager $dir/pager.qnt $dir/pager.rs" "ledger $dir/ledger.qnt" "guarded $dir/guarded.qnt" "waits $dir/waits.qnt" "keyed $dir/keyed.qnt $dir/keyed.rs $dir/bearer.rs" "teller $dir/teller.qnt" "held-first $dir/held-first.qnt" "held-second $dir/held-second.qnt over=held-first" "filer $dir/filer.qnt" "carried $dir/carried.qnt" "belfry $dir/belfry.qnt" "pager-over-held $dir/pager.qnt $dir/pager.rs over=held-first")
 # Kept between runs, in a directory of this check's own, so that what is linked here is what was built here.
 target="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/85-suite-verdicts-are-admissions}"
 built="$target/suite-verdicts"
@@ -92,7 +93,8 @@ for app in "${apps[@]}"; do
     read -r name authored sources <<<"$app"
     names+=("$name.verdict")
     over=""
-    case "$sources" in over=*) over="${sources#over=}" sources="" ;; esac
+    # A version over another names it last, `over=<name>`, after its modules' sources, if it has any.
+    case "$sources" in *over=*) over="${sources##*over=}" sources="${sources%over=*}" sources="${sources% }" ;; esac
     if [ -n "$over" ]; then
         # Its spec and a `parent` file naming the version it replaces, the bundle its author proposes, and that version's
         # bundle after it under `parent/`, which admission compares it with and takes out of what it hashes.
@@ -101,7 +103,12 @@ for app in "${apps[@]}"; do
         parent="$("$built/bundle" "$dir/$over.qnt" "$replaced")" || exit 2
         printf %s "$parent" >"$scratch/$name/parent" || exit 2
         bundle="$scratch/$name.bundle"
-        "$built/bundle" "$authored" "$bundle" "$scratch/$name/parent" >/dev/null || exit 2
+        # shellcheck disable=SC2086
+        "$built/bundle" "$authored" "$bundle" $sources "$scratch/$name/parent" >/dev/null || exit 2
+        if [ -n "$sources" ]; then
+            # shellcheck disable=SC2086
+            sha256sum $sources | cut -d' ' -f1 >"$scratch/$name.passes" || exit 2
+        fi
         { printf '%s parent/%s\n' "$(wc -c <"$replaced" | tr -d ' ')" "$over.qnt" && cat "$replaced" && printf '\n'; } >>"$bundle" || exit 2
     elif [ -z "$sources" ]; then
         "$built/fill" "$authored" "$scratch/$name.qnt" "$scratch/$name.read" || exit 2

@@ -38,12 +38,7 @@ impl SnapshotAsk {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b's' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a snapshot ask's kind",
-            }
-            .into());
-        };
+        reader.kind(b's', "a snapshot ask's kind")?;
         let read_as = reader.read()?;
         reader.finished()?;
         Ok(Self { reader: read_as })

@@ -562,6 +562,8 @@ pub fn check_cmd() -> Result<bool> {
     broken.extend(broken_approvals);
     let (touched_cases, broken_touched) = crate::touched_cases();
     broken.extend(broken_touched);
+    let (kept_cases, broken_kept) = kept::cases();
+    broken.extend(broken_kept);
     broken.extend(findings_numbered_twice(&tree.read(&root, FINDINGS).unwrap_or_default()));
     let (number_cases, broken_numbers) = finding_number_cases();
     broken.extend(broken_numbers);
@@ -576,8 +578,8 @@ pub fn check_cmd() -> Result<bool> {
             "ledger-check: ok ({} IDs, {} covers lines, {} cases of the rules of red, {answer_cases} of how answers \
              count, {sample_cases} of a sample, {suite_cases} of the suite's invariants, {plant_cases} of the plant \
              runner's, {invariant_cases} of dst's lists, {list_cases} of push's lists, {approval_cases} of push's \
-             approvals, {touched_cases} of check's touched-by, {number_cases} of the findings' numbers, {code_cases} \
-             of a scenario's code)",
+             approvals, {touched_cases} of check's touched-by, {kept_cases} of a kept pass's key, {number_cases} of \
+             the findings' numbers, {code_cases} of a scenario's code)",
             ids.len(),
             decls.len(),
             red_cases.ran
