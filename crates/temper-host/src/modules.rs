@@ -179,7 +179,7 @@ impl PolicyDoor for CachedDoor {
 struct Found {
     last: Option<String>,
     bundles: Vec<(String, BundleOutcome)>,
-    doors: Vec<(String, CachedDoor)>,
+    cedar: Vec<(String, CachedDoor)>,
 }
 
 impl Scoped for Found {
@@ -286,16 +286,16 @@ impl FoundBundles {
         if let Some(hit) = self
             .locked()
             .get(app)
-            .and_then(|entry| entry.doors.iter().find(|(h, _)| h == bundle).map(|(_, d)| d.clone()))
+            .and_then(|entry| entry.cedar.iter().find(|(h, _)| h == bundle).map(|(_, d)| d.clone()))
         {
             return hit;
         }
         let door = cached_door(app, CedarDoor::serving(ir, POLICY_WORK.value(), app));
         self.with_app(app, |entry| {
-            if let Some((_, existing)) = entry.doors.iter().find(|(h, _)| h == bundle) {
+            if let Some((_, existing)) = entry.cedar.iter().find(|(h, _)| h == bundle) {
                 return existing.clone();
             }
-            entry.doors.push((bundle.to_owned(), door.clone()));
+            entry.cedar.push((bundle.to_owned(), door.clone()));
             door
         })
     }
