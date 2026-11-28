@@ -1,0 +1,34 @@
+check: a_refusal_says_nothing_of_existence
+by: v2-observability
+why: S-CLUSTER-02: the door lists the actor's files in the bucket before it asks whether any record could let the request through, so a request no record could let through still pays a listing on a cold node, and whether the record's files exist shows in its time.
+
+diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
+index 026c1bb24b..1fc9a0103d 100644
+--- a/crates/temper-host/src/door.rs
++++ b/crates/temper-host/src/door.rs
+@@ -154,12 +154,6 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+         stage("door.policy", now_ms);
+     }
+     let on_board = |key: &[u8]| io.board_get(key);
+-    if let Some(refused) = before_the_listing::<M>(given, &running, on_board, body, (now_ms, io.mono_ms())) {
+-        if let Some(step) = &step {
+-            step.tell_the_ask(body, (now_ms, io.now_ms()), None, |view| io.tell(view));
+-        }
+-        return AskEnded::Replied(refused);
+-    }
+     let listed = if io.knows_files(actor) {
+         Some(true)
+     } else {
+@@ -168,6 +162,12 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+         stage("door.listing", listing_ms);
+         listed
+     };
++    if let Some(refused) = before_the_listing::<M>(given, &running, on_board, body, (now_ms, io.mono_ms())) {
++        if let Some(step) = &step {
++            step.tell_the_ask(body, (now_ms, io.now_ms()), None, |view| io.tell(view));
++        }
++        return AskEnded::Replied(refused);
++    }
+     let named = scope_names(&running);
+     let ended = match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
+         AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,

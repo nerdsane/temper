@@ -3,14 +3,14 @@ line: Some("door.listing")
 why: S-OBSERVE-04: the door lists the actor's files in the bucket and tells no span of it, so a cold request's listing is time no span shows, and a slow listing reads as the actor's own latency.
 
 diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
-index 4c6e428a43..4242066018 100644
+index 026c1bb24b..ae0b6e8dff 100644
 --- a/crates/temper-host/src/door.rs
 +++ b/crates/temper-host/src/door.rs
-@@ -118,7 +118,6 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
-     }
-     let listing_ms = io.now_ms();
-     let listed = io.has_files(actor).await;
--    stage("door.listing", listing_ms);
+@@ -165,7 +165,6 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+     } else {
+         let listing_ms = io.now_ms();
+         let listed = io.has_files(actor).await;
+-        stage("door.listing", listing_ms);
+         listed
+     };
      let named = scope_names(&running);
-     let on_board = |key: &[u8]| io.board_get(key);
-     let ended = match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
