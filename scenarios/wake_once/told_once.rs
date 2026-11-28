@@ -229,6 +229,9 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A wake's stage, by its node, its actor, the stage and its start.
+type Wake<'a> = (u64, Option<&'a str>, &'a str, Option<u64>);
+
 /// Over the span lines said from `from` on: each stage of a wake, by its node and its start, told once, and each claim
 /// told under an ask that holds it, which, when it is a record's read, no read of a record there that began before it
 /// held too.
@@ -241,7 +244,7 @@ fn each_told_once(run: &Run, from: usize) -> Result<(), Failure> {
     let reads: Vec<(u64, &Line<'_>)> = record_reads(&lines);
     let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
     // A wake is its actor's, on its node, from its claim: two actors' stages may start in one millisecond.
-    let mut told_of: BTreeMap<(u64, Option<&str>, &str, Option<u64>), Vec<&str>> = BTreeMap::new();
+    let mut told_of: BTreeMap<Wake<'_>, Vec<&str>> = BTreeMap::new();
     for (node, stage) in lines.iter().filter(|(_, line)| WAKE_STAGES.contains(&line.what)) {
         let actor = parent_of(stage).and_then(|ask| run.sim.asked_of(*node, ask));
         told_of
