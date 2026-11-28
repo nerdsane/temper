@@ -1,10 +1,11 @@
 //! `checks/49-bundle-hash`, first half (S-EVOLVE-08): every power lives inside the admitted bundle.
 //!
-//! A route, a key handle, a destination, a policy, a statement, a module contract and an app's IR come from one
-//! place: the skin's lowering at admission, and the IR crate's decoder after it. So the compiler's dump of every
-//! target of each kernel crate, after name resolution and macro expansion, must show none of them built anywhere
-//! else, and no kernel code may add to what an app's IR holds: a route as an ordinary record, a label or a setting
-//! would be one of those. Reading them, as every door does, is what they are for.
+//! A route, a key handle, a destination, a policy, a statement, a module contract and an app's IR come from one place:
+//! the skin's lowering at admission, and the IR crate's decoder after it. The one other statements are the library's
+//! built-ins, which sit under every app's own (S-POLICY-09) and take no input. So the compiler's dump of every target
+//! of each kernel crate, after name resolution and macro expansion, must show none of them built anywhere else, and no
+//! kernel code may add to what an app's IR holds: a route as an ordinary record, a label or a setting would be one of
+//! those. Reading them, as every door does, is what they are for.
 //!
 //! Each of them must be seen built at least once, so one that is renamed can't go on being built unread. What this
 //! can't see: a second type that plays a route and is none. Whatever that serves is outside the IR's
@@ -13,7 +14,7 @@
 //!
 //! The compiler's tree names a type only where the code names it, so `Self { .. }`, `Self::Route(r)` and a call to a
 //! function of the type's own look like nothing there, and `route.path = ...` has no type at all. So this also reads
-//! the MIR of every body, where each of those is a value of its type: only the same two places build a power, or hold
+//! the MIR of every body, where each of those is a value of its type: only the same places build a power, or hold
 //! a mutable way to one, a list of one or a field of one. A power is read, or copied by what `derive` wrote.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,10 +43,13 @@ const POWERS: [&str; 8] = [
 ];
 /// What may build them: the crate, and the module of it.
 const MAY_BUILD: [(&str, &str); 2] = [("temper-ir", "encoding"), ("temper-quint", "lower_app")];
-/// The library's built-in statements, which sit under every app's own (S-POLICY-09, decision 191 (l)), and are built by
-/// this one function and its closures alone. It must take no input, so nothing a caller, a record or an app says
-/// reaches what it builds.
+/// The library's built-in statements, which sit under every app's own (S-POLICY-09, decision 191 (l)), are built by
+/// this one function and its closures alone, and they build statements and no other power. The function takes no
+/// parameter and gives only a list of statements, so no caller hands it an input or takes back a way to make one.
+/// What this can't see: a generic parameter, a static, the environment or another call's result read inside it.
 const THE_LIBRARYS: (&str, &str) = ("temper-policy", "statements::built_in_statements");
+/// What the library's built-ins give, as the MIR writes the return type, after `std::vec::` or `alloc::vec::`.
+const THE_LIBRARYS_GIVE: &str = "Vec<temper_ir::kinds::policy::Statement>";
 /// An app's lists that hold a power.
 const HELD_LISTS: [&str; 4] = ["doors", "statements", "module_contracts", "policy"];
 /// What adds to a list or replaces it.
@@ -104,7 +108,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
             let allowed = MAY_BUILD
                 .iter()
                 .any(|(name, module)| krate.name == *name && owner.starts_with(module))
-                || is_the_librarys(krate, owner)
+                || is_the_librarys(krate, owner, power)
                 || (krate.name == "temper-ir" && is_the_types_own(owner, path));
             if !allowed {
                 let finding = format!("{span}: {} builds {path}: it comes only from an admitted bundle", krate.name);
@@ -347,8 +351,13 @@ fn read_mir(
         let line = line.map_err(|e| format!("reading {}'s MIR: {e}", krate.name))?;
         if let Some((owner, params)) = opens_a_body(&line) {
             seen.bodies += 1;
-            if krate.name == THE_LIBRARYS.0 && owner == THE_LIBRARYS.1 && !params.is_empty() {
-                finding(krate, owner, "the library's built-in statements take an input".to_string(), broken);
+            if krate.name == THE_LIBRARYS.0 && owner == THE_LIBRARYS.1 {
+                let gives = line.rsplit_once(") -> ").map(|(_, ty)| ty.trim_end_matches(" {")).unwrap_or_default();
+                let gives = ["std::vec::", "alloc::vec::"].iter().find_map(|path| gives.strip_prefix(*path));
+                if !params.is_empty() || gives != Some(THE_LIBRARYS_GIVE) {
+                    let what = format!("the library's built-in statements take an input or give more: {line}");
+                    finding(krate, owner, what, broken);
+                }
             }
             for (_, ty) in &params {
                 read_local(krate, owner, ty, seen, broken);
@@ -381,13 +390,14 @@ fn read_mir(
 
 /// What in this body may build a power and hold a mutable way to one.
 fn may_build(krate: &Crate, owner: &str) -> bool {
-    MAY_BUILD.iter().any(|(name, module)| krate.name == *name && owner.starts_with(module)) || is_the_librarys(krate, owner)
+    MAY_BUILD.iter().any(|(name, module)| krate.name == *name && owner.starts_with(module))
 }
 
-/// The library's built-in statements, by their whole path, or a closure inside them.
-fn is_the_librarys(krate: &Crate, owner: &str) -> bool {
+/// A statement, in the library's built-in statements by their whole path or a closure inside them.
+fn is_the_librarys(krate: &Crate, owner: &str, power: &str) -> bool {
     let (name, place) = THE_LIBRARYS;
-    krate.name == name && (owner == place || owner.strip_prefix(place).is_some_and(|rest| rest.starts_with("::{closure")))
+    let inside = owner == place || owner.strip_prefix(place).is_some_and(|rest| rest.starts_with("::{closure"));
+    krate.name == name && inside && power == "kinds::policy::Statement"
 }
 
 fn finding(krate: &Crate, owner: &str, what: String, broken: &mut Vec<String>) {
@@ -404,7 +414,7 @@ fn read_local(krate: &Crate, owner: &str, ty: &str, seen: &mut InTheMir, broken:
     };
     if may_build(krate, owner) {
         seen.saw_a_mutable_way = true;
-    } else {
+    } else if !is_the_librarys(krate, owner, power) {
         finding(krate, owner, format!("holds a mutable way to {power}, as {ty}"), broken);
     }
 }
@@ -413,7 +423,7 @@ fn read_statement(ws: &Workspace, krate: &Crate, line: &str, body: &Body, seen: 
     let may = may_build(krate, &body.owner);
     if let Some(power) = builds_a_power(line) {
         seen.built.insert(power);
-        if !may && !is_the_compilers_own(ws, &body.owner) {
+        if !may && !is_the_compilers_own(ws, &body.owner) && !is_the_librarys(krate, &body.owner, power) {
             finding(krate, &body.owner, format!("builds {power}"), broken);
         }
     }
@@ -423,7 +433,9 @@ fn read_statement(ws: &Workspace, krate: &Crate, line: &str, body: &Body, seen: 
     let (left, right) = line.split_once(" = ").unwrap_or((line, ""));
     let borrowed = ["&mut ", "&two_phase mut ", "&raw mut "].iter().find_map(|word| right.strip_prefix(*word));
     for place in [left.starts_with('(').then_some(left), borrowed].into_iter().flatten() {
-        if let Some(power) = place_of_a_power(place, &body.locals) {
+        if let Some(power) = place_of_a_power(place, &body.locals)
+            && !is_the_librarys(krate, &body.owner, power)
+        {
             finding(krate, &body.owner, format!("writes {power}, at {place}"), broken);
         }
     }

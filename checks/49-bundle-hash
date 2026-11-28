@@ -2,7 +2,8 @@
 # A bundle's identity is the hash the kernel computes, and every power but a grant lives inside it. From the
 # compiler's own dump of every target of each kernel crate: only the skin's lowering, and the IR's decoder once it
 # lands, make a route, a key handle, a destination, a policy, a statement, a module contract or an app's IR, and no
-# kernel code adds one to an app. From its MIR too, where `Self { .. }`, `Self::Route(r)` and a function of the type's
+# kernel code adds one to an app; the library's built-in statements (S-POLICY-09), a function of no input, make
+# statements and nothing else. From its MIR too, where `Self { .. }`, `Self::Route(r)` and a function of the type's
 # own are values of their type: only those two build one, and only those two hold a mutable way to one, a list of one
 # or a field of one, so nothing changes or removes one at run time. Through the production loader, admission and load
 # decision: the hash moves with the spec's text, a comment included, with a module's named hash and with a parent; a
