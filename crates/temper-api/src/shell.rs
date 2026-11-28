@@ -75,6 +75,8 @@ pub trait ShellsNode {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
+    /// What this node alone says of these apps' actors it holds: a status read's `adopted_through` and `nodes` are of
+    /// these reports, so of the answering node, never the whole cluster's.
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     /// Holds until something the node hears may have moved what this wait reads, or until the longest a wait is held.
     /// For each app a status wait reads (`Asking::status_waits_on`), by the prefix of its actors' names, the node asks

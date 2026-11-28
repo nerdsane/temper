@@ -59,6 +59,9 @@ done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-app-source: the bucket did not come up"; exit 2; }
 
 FIRST_RUN_PORT=$listen tools/first-run/source.sh "$work/run" "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
 printed=$work/printed
 out=$work/run/out
 

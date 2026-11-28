@@ -4,16 +4,15 @@
 # deployed and a note is stored under it. Each later version names the version it replaces in its `parent` file, and
 # admission is given the files of that version beside it. An additive version, which admission compares with the version
 # it replaces (S-EVOLVE-02), is admitted, deployed and taken up: the app's status names it, and the stored note takes
-# the move only it has. A version whose stored note would strand is refused through the one set of install checks
-# (S-VERIFY-01), and the refusal names the record type, which clause of the strand definition it fails and the converter
-# or initial value that would fix it (S-EVOLVE-13), while the app keeps serving the version before it. So are a version
-# with a move off a status the one it replaces left final, a version whose evidence is another version's files and one
-# given no evidence:
-# none is ever admitted; one with two concerns is refused with "split it" (S-EVOLVE-07). A version admitted over the
-# first, proposed while the second is served, and one admitted as a first version,
-# naming no parent, are refused at their route, `new_version_not_checked_yet`, since each verdict is over another version.
-# A version that changes an action is not additive, so admission holds it for the app's approver, its verdict naming
-# the action, and its deploy waits there, `held_for_approval`, while the app serves the version before it (S-EVOLVE-06).
+# the move only it has. A version whose evidence is another version's files and one given no evidence are refused by
+# admission, and none is ever admitted. A version admitted over the first, proposed while the second is served, and one
+# admitted as a first version, naming no parent, are refused at their route, `new_version_not_checked_yet`, since each
+# verdict is over another version. What a version changes is not refused and not held: a version whose stored note would
+# strand, one with a move off a status the one it replaces left final and one that changes an action are each admitted
+# over the version served, deployed and taken up, and so is one with two concerns, over a first version in an app of its
+# own. The verdict of each says in its bound line what changed, and for the stranding one it names the record type, which
+# clause of the strand definition it fails and the converter or initial value that would fix it (S-EVOLVE-13).
+# Amended 27 Nov 2026 to Rita's decision ("edit freely like v1"): what a version changes is admitted and written in its verdict, never refused or held for it (S-EVOLVE-02, S-EVOLVE-06, S-EVOLVE-07).
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # It is a script, not agents using a live v2 as users, which is what SPEC's route for S-EVOLVE-13 and S-VERIFY-01,
@@ -65,6 +64,9 @@ done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-evolves: the bucket did not come up"; exit 2; }
 
 FIRST_RUN_PORT=$listen tools/first-run/evolve.sh "$work/run" "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
 printed=$work/printed
 grep -q '^first [0-9a-f]\{64\} ' "$printed" || { cut -c1-200 "$printed" | tail -n 30; echo "serve-evolves: the run did not get as far as its first deploy, so this can't judge"; exit 2; }
 
@@ -72,6 +74,43 @@ grep -q '^first [0-9a-f]\{64\} ' "$printed" || { cut -c1-200 "$printed" | tail -
 answer_to() { grep -A1 -F -- "$1" "$printed" | grep -E '^[0-9]{3} ' | sed -n "${2:-1}p"; }
 # What admission said last, after the line that ran it.
 admission_of() { grep -A1 -F -- "--bundle $1 " "$printed" | sed -n '2p'; }
+# The hash of a version evolve.sh printed as `<what it is called>: <hash> at <position>`.
+hash_of() { sed -n "s/^$1: \\([0-9a-f]*\\) at .*/\\1/p" "$printed"; }
+# A version that changes the one it replaces: admitted, its verdict's bound line says what changed, deployed over the
+# version served and taken up, and the app's status names it.
+admitted_as_changed() { # <what it is called> <the name admission shows it by> <the hash it replaces> <nth deploy> <words the change is told in>...
+    local label=$1 shown=$2 parent=$3 nth=$4 told hash verdict bound words deployed
+    shift 4
+    told=$(admission_of "$shown")
+    hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\): .*/\1/p' <<<"$told")
+    if [ -z "$hash" ]; then
+        wrong "admission did not admit the $label, though it only changes the version it replaces: ${told:0:300}"
+        return
+    fi
+    verdict=$(find "$work/run/stores" -path "*/$hash/*.verdict" | head -n 1)
+    if [ -z "$verdict" ]; then
+        wrong "admission wrote no verdict on the $label it admitted"
+    else
+        bound=$(grep -F "the evolution check against stored records: compared with the version of hash $parent: " "$verdict" | head -n 1)
+        case "$bound" in
+        *"admitted as it changes the version it replaces (Rita, 27 Nov 2026: agents edit apps freely, approval comes later), with what changed: "*) ;;
+        *) wrong "the $label's verdict does not say it was admitted as changing the version of hash $parent: ${bound:0:400}" ;;
+        esac
+        for words in "$@"; do
+            grep -qF -- "$words" <<<"$bound" || wrong "the $label's verdict does not say \"$words\": ${bound:0:600}"
+        done
+        ! grep -qF "held for the app's approver" "$verdict" || wrong "the $label's verdict holds it for the app's approver"
+    fi
+    deployed=$(answer_to "$deploys" "$nth")
+    case "$deployed" in
+    200\ *"\"bundle\":\"$hash\""*) ;;
+    *) wrong "the $label was not deployed with the bundle admission admitted: ${deployed:0:300}" ;;
+    esac
+    grep -qxF "\$ the status after the $label names $hash" "$printed" ||
+        wrong "after the $label was deployed, the app does not serve it: $(grep -F "the status after the $label" "$printed")"
+    sed -n "/^$label: /,/^\$ the status after the $label /p" "$printed" | grep -q '^adopted everywhere through ' ||
+        wrong "the app's status never said every node had adopted the $label"
+}
 
 first=$(sed -n 's/^first \([0-9a-f]*\) .*/\1/p' "$printed")
 deploys="/bundles  # as ann"
@@ -97,32 +136,14 @@ if [ -n "$second_hash" ] && [ -n "$verdict" ]; then
 elif [ -n "$second_hash" ]; then
     wrong "admission wrote no verdict on the additive version it admitted"
 fi
-grep -q '^adopted everywhere through ' <(sed -n '/^second version: /,$p' "$printed") ||
+grep -q '^adopted everywhere through ' <(sed -n '/^second version: /,/App\.sign  # as ann/p' "$printed") ||
     wrong "the app's status never said every node had adopted the additive version"
 case "$(answer_to "App.sign  # as ann" 2)" in 200\ *) ;; *) wrong "the stored note did not take the additive version's move: $(answer_to "App.sign  # as ann" 2 | cut -c1-200)" ;; esac
 grep -A1 -F "Note('kept')  # as ann" "$printed" | grep -q '"says":"signed under the second version"' ||
     wrong "the stored note did not read back as the additive version's move left it"
 
-# The stranding version: refused through the install checks, naming the type, the clause and the fix; the version before
-# it stays.
-told=$(admission_of notes-tagged.input)
-case "$told" in
-"admission: refused "*) ;;
-*) wrong "admission did not refuse a version whose stored note would strand: ${told:0:300}" ;;
-esac
-for words in "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note"; do
-    grep -qF -- "$words" <<<"$told" || wrong "the stranding version's refusal does not say \"$words\": ${told:0:400}"
-done
-refused=$(answer_to "$deploys" 3)
-case "$refused" in
-*'"code":"refused_by_admission"'*"Note's tag"*) ;;
-*) wrong "the stranding version's proposal was not refused by admission, naming the field: ${refused:0:300}" ;;
-esac
-grep -qxF "\$ the status after the stranding version names ${second_hash:-none}" "$printed" ||
-    wrong "after the stranding version was refused, the app does not serve the additive version: $(grep -F 'after the stranding version' "$printed")"
-
 # Evidence that is another version's files, and none at all: admission refuses each, and neither is ever admitted.
-for case in "evidence-of-another.input:4:another's evidence:hash to $first" "no-evidence.bundle:5:no evidence:none of that version's files"; do
+for case in "evidence-of-another.input:3:another's evidence:hash to $first" "no-evidence.bundle:4:no evidence:none of that version's files"; do
     IFS=: read -r shown nth said words <<<"$case"
     told=$(admission_of "$shown")
     case "$told" in
@@ -140,61 +161,34 @@ done
 
 # A version admitted over the first, proposed while the second is served: a verdict over another version admits nothing.
 case "$(admission_of over-the-first.input)" in "admission: admitted "*) ;; *) wrong "admission did not admit the version over the first: $(admission_of over-the-first.input | cut -c1-300)" ;; esac
-case "$(answer_to "$deploys" 6)" in
+case "$(answer_to "$deploys" 5)" in
 *'"code":"new_version_not_checked_yet"'*) ;;
-*) wrong "a verdict over the first version admitted a proposal while the second is served: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
+*) wrong "a verdict over the first version admitted a proposal while the second is served: $(answer_to "$deploys" 5 | cut -c1-300)" ;;
 esac
 grep -qxF "\$ the status after the version over the first names ${second_hash:-none}" "$printed" ||
     wrong "after the version over the first was refused, the app does not serve the additive version"
 
-# A move off a status the version it replaces left final: refused, naming the move and the status.
-told=$(admission_of notes-reopened.input)
-case "$told" in
-"admission: refused "*"the move reopen leaves Note in Closed"*) ;;
-*) wrong "admission did not refuse a move off a status left final, naming it: ${told:0:300}" ;;
-esac
-case "$(answer_to "$deploys" 7)" in
-*'"code":"refused_by_admission"'*) ;;
-*) wrong "the version with a move off a final status was not refused by admission: $(answer_to "$deploys" 7 | cut -c1-300)" ;;
-esac
-grep -qxF "\$ the status after the version off a final status names ${second_hash:-none}" "$printed" ||
-    wrong "after the version off a final status was refused, the app does not serve the additive version"
-
-# Two concerns in one version: refused, "split it", naming each group.
-told=$(admission_of notes-split.input)
-case "$told" in
-"admission: refused "*"split it: [the action sign, the permit for person callers on Note's sign] [the permit for the role owner to read Note]"*) ;;
-*) wrong "admission did not refuse two concerns with \"split it\", naming each: ${told:0:400}" ;;
-esac
-
 # The same additive version admitted as a first version, compared with nothing: not this proposal's verdict.
-case "$(answer_to "$deploys" 8)" in
+case "$(answer_to "$deploys" 6)" in
 *'"code":"new_version_not_checked_yet"'*) ;;
-*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 8 | cut -c1-300)" ;;
+*) wrong "a version whose verdict compared it with nothing was not refused at its route: $(answer_to "$deploys" 6 | cut -c1-300)" ;;
 esac
 grep -qxF "\$ the status after the version compared with nothing names ${second_hash:-none}" "$printed" ||
     wrong "after the version compared with nothing was refused, the app does not serve the additive version"
 
-# A version that changes an action: not additive, so held for the app's approver, naming the action; it waits there.
-told=$(admission_of notes-rewritten.input)
-held_hash=$(sed -n 's/^admission: admitted \([0-9a-f]*\): .*/\1/p' <<<"$told")
-held_verdict=$(find "$work/run/stores" -path "*/${held_hash:-none}/*.verdict" | head -n 1)
-if [ -z "$held_hash" ]; then
-    wrong "admission did not take a version that changes an action as one to hold: ${told:0:300}"
-elif [ -z "$held_verdict" ]; then
-    wrong "admission wrote no verdict on the version it held"
-else
-    for words in "this version is not additive: the action write changes" "held for the app's approver"; do
-        grep -qF -- "$words" "$held_verdict" ||
-            wrong "the held version's verdict does not say \"$words\": $(grep -F 'compared with the version' "$held_verdict" | head -n 1 | cut -c1-400)"
-    done
-fi
-case "$(answer_to "$deploys" 9)" in
-*'"code":"held_for_approval"'*) ;;
-*) wrong "a version that is not additive was not held for the app's approver at its route: $(answer_to "$deploys" 9 | cut -c1-300)" ;;
-esac
-grep -qxF "\$ the status after the held version names ${second_hash:-none}" "$printed" ||
-    wrong "while the version that changes an action waits for its approver, the app does not serve the additive version"
+# What a version changes is admitted (Rita, 27 Nov 2026), each over the version served.
+# A version whose stored note would strand: admitted, deployed and served; its verdict names the type, the clause and the fix.
+admitted_as_changed "stranding version" notes-tagged.input "${second_hash:-none}" 7 \
+    "Note's tag" "would not be of its type" "give the field an initial value, or add a converter on Note"
+# A move off a status the version it replaces left final: admitted, its verdict naming the move and the status.
+admitted_as_changed "version off a final status" notes-reopened.input "$(hash_of 'stranding version')" 8 \
+    "the move reopen leaves Note in Closed"
+# A version that changes an action: admitted, its verdict naming the action, not held for the approver.
+admitted_as_changed "version that changes an action" notes-rewritten.input "$(hash_of 'version off a final status')" 9 \
+    "the action write changes"
+# Two concerns in one version, over a first version in an app of its own: admitted, its verdict naming each group.
+admitted_as_changed "version with two concerns" notes-split.input "$first" 11 \
+    "it adds groups linked by no reference among them: [the action sign, the permit for person callers on Note's sign] [the permit for the role owner to read Note]"
 
 if [ "$broken" = 0 ]; then
     echo "serve-evolves: ok"

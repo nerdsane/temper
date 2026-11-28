@@ -29,7 +29,7 @@ use temper_ir::verdict_record::THIS_RELEASE;
 use temper_step::explore::ExploreStep;
 use temper_step::terms::Terms;
 
-use crate::budget::{compare_instructions, has_instruction_counter};
+use crate::budget::{compare_by_valgrind, compare_instructions, has_instruction_counter, has_valgrind};
 use crate::compare::Log;
 use crate::fixtures::approvals::Approvals;
 use crate::fixtures::calls::Calls;
@@ -919,13 +919,15 @@ pub fn run(solvers: &str, scratch: &str, log: &mut Log) -> Result<(), String> {
     a_state_costs_what_b04_allows(Seats, log);
     a_state_costs_what_b04_allows(Registry, log);
     a_state_costs_what_b04_allows(Wide, log);
+    // As checks/48-explorer-search does: the counter, else valgrind, else this part could not run here.
     if has_instruction_counter()? {
         compare_instructions(log)?;
+    } else if has_valgrind() {
+        compare_by_valgrind(scratch, log)?;
     } else {
-        println!(
-            "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter, so `checks/48-explorer-search` judges them by valgrind, where it is installed, and the \
-             laptop hourly, by `checks/48-explorer-search instructions`, whose result is in run/corpus-latest"
+        log.could_not_run(
+            "B-04's instructions per generated state beside Stateright's: this machine has no hardware counter and no \
+             valgrind (the laptop's hourly run is in no gate)",
         );
     }
     println!(
