@@ -13,6 +13,7 @@ use temper_sim::{Failure, NodeView, Step};
 mod lists_once;
 mod no_permit;
 mod refused_alike;
+mod told_once;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
@@ -24,6 +25,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: lists_once::a_wake_lists_and_claims_once,
     },
     no_permit::SCENARIO,
+    Entry {
+        name: "a_wake_is_told_once",
+        run: told_once::a_wake_is_told_once,
+    },
 ];
 
 /// The record type every ask here is of.
