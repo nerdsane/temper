@@ -47,7 +47,8 @@ pub fn rows_of(position: u64, checkpoint: Option<&[u8]>) -> Vec<Row> {
 }
 
 /// The keys of those rows, from the position and how many checkpoints the commit stores alone, so a key never holds
-/// what a commit holds and the checkpoint is only ever a row's value (C-03).
+/// what a commit holds and the checkpoint is only ever a row's value (C-03). The count is a number, not a `bool`,
+/// because 45-app-input takes only a number for a value that carries no text.
 fn keys_of(position: u64, checkpoints: usize) -> Vec<Vec<u8>> {
     let tail = position != 0 && position.checked_rem(LOG_TAIL_COMMITS.value().0) == Some(0);
     let tail = tail.then(|| TAIL_FROM.to_vec());
@@ -82,6 +83,9 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
 
 /// Stores what the commit at this position adds to its actor's read models, in the commit's own transaction.
 pub(crate) fn store_rows_of(at: u64, kept: Option<&[u8]>, txn: &mut impl Txn) -> Result<(), MachineError> {
-    let keys = keys_of(at, usize::from(kept.is_some()));
-    keys.iter().try_for_each(|key| txn.put(key, &row_at(at, key, kept)))
+    // A loop and not a closure: 45-app-input takes what a closure is handed to hold all it captures, `kept` among it.
+    for key in keys_of(at, usize::from(kept.is_some())) {
+        txn.put(&key, &row_at(at, &key, kept))?;
+    }
+    Ok(())
 }

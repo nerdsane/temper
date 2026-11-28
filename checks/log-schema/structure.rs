@@ -76,11 +76,14 @@ const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 /// commit's position. It takes both from the record, so it can write nothing else.
 const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
 const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
-/// The one line that may store a read model's rows, wherever in that file it stands: the rows `rows_of` gives this
-/// commit, with the checkpoint its commit folded, if it is due one (S-LOG-10), each key from `keys_of` and its row from
-/// `row_at`, as `rows_of` builds them, so it can write nothing else. Changed for t-v2-actor-db-cap: the keys come from
-/// the position alone, not from a pair with the checkpoint's row, so 45-app-input sees no text in a key (C-03).
-const READ_MODELS_LINE: &str = "keys.iter().try_for_each(|key| txn.put(key, &row_at(at, key, kept)))";
+/// The one line that may store a read model's rows, wherever in that file it stands, right inside
+/// [`READ_MODELS_KEYS`]: the rows `rows_of` gives this commit, with the checkpoint its commit folded, if it is due
+/// one (S-LOG-10), each key from `keys_of` and its row from `row_at`, as `rows_of` builds them, so it can write
+/// nothing else. Changed for t-v2-actor-db-cap: the keys come from the position alone, not from a pair with the
+/// checkpoint's row, so 45-app-input sees no text in a key (C-03).
+const READ_MODELS_LINE: &str = "txn.put(&key, &row_at(at, &key, kept))?;";
+/// The line the store line follows: the keys it stores are `keys_of`'s and no others. Added for t-v2-actor-db-cap.
+const READ_MODELS_KEYS: &str = "for key in keys_of(at, usize::from(kept.is_some())) {";
 /// What comes next after the commit line, so a commit's read-model rows go in its own transaction and no commit
 /// goes without them.
 const READ_MODELS_CALL: &str = "store_rows_of(position, checkpoint.as_deref(), txn)?;";
@@ -182,6 +185,16 @@ fn check() -> Result<Vec<String>> {
         broken.push(format!(
             "{READ_MODELS_FILE} has `{READ_MODELS_LINE}` {read_models_lines} times, and one line says what stores a \
              commit's read-model rows"
+        ));
+    }
+    // Added for t-v2-actor-db-cap: the store line takes its keys from `keys_of` alone, so it writes only `rows_of`'s.
+    let models_text =
+        fs::read_to_string(workspace.root.join(READ_MODELS_FILE)).map_err(|e| format!("{READ_MODELS_FILE}: {e}"))?;
+    let mut models_file = models_text.lines().map(str::trim);
+    if !models_file.any(|line| line == READ_MODELS_KEYS) || models_file.next() != Some(READ_MODELS_LINE) {
+        broken.push(format!(
+            "{READ_MODELS_FILE}: `{READ_MODELS_LINE}` does not follow `{READ_MODELS_KEYS}`, so it can store a key \
+             `rows_of` does not give"
         ));
     }
     let commit_text = fs::read_to_string(workspace.root.join(COMMIT_FILE)).map_err(|e| format!("{COMMIT_FILE}: {e}"))?;
