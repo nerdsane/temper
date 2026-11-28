@@ -3,9 +3,9 @@
 //! is the same for a record that is there as for one that is not.
 //!
 //! The relay's policy lets a person open, move and read a desk and lets an agent do none of it. A person opens one desk,
-//! every node starts again, so no life of a node has seen that desk's files, and the person reads a third desk that was
-//! never opened, so the node that takes the asks has its app's control actor awake and its files seen, as any node that
-//! has served the app has. Then an agent acting for that person, in a trace of its own each time:
+//! every node starts again, so no life of a node has seen that desk's files, and the person opens a desk of its own on
+//! each node, so each node has its app's grants and pointer and its control actor awake, as any node that has served the
+//! app has. Then an agent acting for that person, in a trace of its own each time:
 //! - reads the desk that is there, and one that never was;
 //! - opens each of them again.
 //!
@@ -47,15 +47,29 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
         format!("wo-{seed}-gone"),
         format!("wo-{seed}-warm"),
     );
-    let first = run
-        .read_with((relay, DESK, &warm), false, &[])?
-        .map(|answer| answer.status);
-    if first != Some(404) {
-        return Err(failed(
-            run,
-            format!("the person's read of {warm}, never opened, was told {first:?}, not 404"),
-        ));
+    // Each node opens a desk of its own for the person, so each has its app's grants and pointer, and its control
+    // actor awake, as any node that has served the app has.
+    let nodes: Vec<u64> = run.sim.world().nodes().iter().map(|node| node.id()).collect();
+    for node in nodes {
+        let warm = format!("{warm}-{node}");
+        let principal = apps::caller(relay.tenant, CallerKind::Person);
+        let request = apps::a_move(
+            relay,
+            (DESK, &warm),
+            ("open_desk", vec![]),
+            principal,
+            &format!("{warm}-open"),
+        )
+        .map_err(|why| failed(run, why))?;
+        let told = run.ask_with(To::Prefer(node), &request, &[])?.told;
+        if told != Some(200) {
+            return Err(failed(
+                run,
+                format!("the person's open_desk of {warm} on node {node} was told {told:?}, not 200"),
+            ));
+        }
     }
+    run.drain()?;
     let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
     let mut answers = Vec::new();
     for (at, id) in [&here, &gone].into_iter().enumerate() {
