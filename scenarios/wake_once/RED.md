@@ -36,3 +36,13 @@ code before this part, so they count for nothing by themselves now.
 
 scenario=a_wake_is_told_once seed=0 commit=524d6e9153ad09612dbc0bc91e7608516a894ff4 assertion=transition 15110: a wake's actor.restore on node 1 starting at Some(169476000000) ns was told 2 times, under the asks ["b96bed5bed39f63d", "693bef87071f1aab"]
 scenario=a_wake_is_told_once seed=1 commit=524d6e9153ad09612dbc0bc91e7608516a894ff4 assertion=transition 10289: a wake's actor.restore on node 1 starting at Some(133390000000) ns was told 2 times, under the asks ["9913eb88b615a3bc", "f4caf8c9374fdcdf"]
+
+## Not a red: the nine seeds of 352dbbbe01 (DST finding 301)
+
+The plant runner's clean run found `a_wake_is_told_once` failing at 352dbbbe01 on seeds 59, 73, 87, 137, 150, 160, 188
+and 197 ("told 2 times") and 117 ("nothing tested"), the same at ce66ccb0cb. None of them is a red of the code: the
+eight were two actors' wakes, one after the other in one request, whose stages began in the same millisecond, which
+the scenario's key took for one wake; 117 never set its case up. They are written here and not as red lines, since no
+code they show missing was built after them. The scenario changed at the commit after 352dbbbe01, so the lines above
+count for nothing by themselves; S-OBSERVE-04/a-handed-out-wake-kept and a-rebuild-tells-its-wake-again stand against it.
+
