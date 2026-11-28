@@ -221,9 +221,33 @@ its adopted pointer names, the board's Pointer row) all 16 pages answer on seeds
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=5 commit=d7d0a3f0cba9ff739ee522ae386d796d633d724e assertion=the module the second version added did not answer on a node that took the app up under the first: page 0 reads "Failed"
 
-With the fix, the scenario is red on seed 30 of checks/dst-seeds' 200 at 7e7f9530b3 (the plant's clean-tree run, then
-the seed alone on the warm pool), in a class of its own, not the evolved module's: it fails `door_holds` at the run's
-end on a page's log a disk I/O error left unread on node 3, the class scenarios/suite/RED.md holds for Sesh, which
-`lists_match_single_reads` meets on seeds 38 and 154 above. (Seed 35 was red there too: DST findings 296, fixed.)
+With the fix, the scenario is red on seed 30 of checks/dst-seeds' 200 (at 7e7f9530b3, then d725d13a2e and at the combined
+evolve-free and seed35-c head 3292075c37, trace b002d00a9e686f33), in a class of its own, not the evolved module's: it
+fails `door_holds` at the run's end on Page-evolved-1's log, which a disk I/O error (FailReads on node 3) left unread on
+node 3. A probe of `World::let_go_for_good` at 3292075c37 (warm job 81790, 28 Nov) puts it in the class
+scenarios/suite/RED.md holds for Sesh with commits storm seed 116, a crash and not a stop: node 3 held the page at
+epochs 2 to 8, was down (Crash(3), fault 44175) at epoch 8, and node 2 claimed it at epoch 9 and holds it at epoch 12 at
+the run's end; node 3 is up then with no copy, `let_go_damaged` is false and `left_on_stop` is None, so neither of
+Rita's 23 Nov rules lets that copy go and no settle can read it again. Whether a crash counts as a stop is Rita's
+question (focus, Forum a Forum post); `lists_match_single_reads` meets the class on seeds 38 and 154 above. Seeds
+28, 29 and 31 to 34 pass at 3292075c37. Placed by focus (Forum a Forum post), not evolve-free's bug nor
+v2-dst-real's settle gap (a Forum post). (Seed 35 was red there too: DST findings 296, fixed by seed35-c.)
+The same class, one row for the hub (focus, Forum a Forum post item 1): v2-dst-real's stronger storm meets it
+at e7cf4d19a4 (probe at the end of settle, warm job 22932; both seeds pass at main 2a48059b22). Each is a copy on a
+node that neither owns nor holds the actor, left with no let-go recorded, while the owner serves it at a later epoch:
+commits_and_logs_hold_through_a_storm seed 17 (transition 86952, Counter-n3's copy on node 2, up, no place, not
+damaged; node 3 owns it at epoch 2; restore_these asked twice, at 86857 and 86908, and the copy stayed unread) and
+tenants_and_sign_in_hold_through_a_storm seed 43 (transition 108961, Runner-r0's copy on node 4, up, no place, its disk
+damaged but let_go_damaged false; node 1 owns it at epoch 6; restore_these asked twice, at 108926 and 108945), each
+`door_holds () broke at the run's end: ... its log never read again before the run's end ...: disk I/O error (1 log(s)
+unread in all)` (Forum a Forum post).
+commits_and_logs_hold_through_a_storm seed 46 joins the row by another judge (focus, Forum a Forum post;
+v2-dst-real's lines, a Forum post): at 48d9128a63, transition 28763, trace 989e6a9c23cf519a, `a_log_has_no_gap ()
+broke at the run's end` on the control's log on node 3, kept unread since node 3 read back 5 rows of the 6 it was
+written. A print-only probe at the end look (warm job 61552) finds the control's bucket log rebuilt with 6 rows at
+positions 0 to 5 and no gap, the 4 positions told committed (last 5) all there, node 2 serving it at epoch 11 with those
+6 rows, and node 3 with no place for it: restored and served right, while the judge keeps a refused copy on a non-owner
+node that no longer has a place for it. It is red on the same line at 5c7836b02a and e49e156586 (warm job 6137), so it
+predates the harness change that exposed the read-back class.
 
-scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=7e7f9530b31c0604daef75cca8fe8418c6ede15e owner=v2-evolve-free assertion=door_holds () broke at the run's end
+scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
