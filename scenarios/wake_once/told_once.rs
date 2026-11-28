@@ -6,35 +6,46 @@
 //! together, and two more `APART_MS` later, while the first may still be at the door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
 //! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
+//! Then the person opens a wait and settles it, and every node starts again, so the wait sleeps too. At the front of the
+//! node its owner record names, the person closes it and reads it, begun together. Once the wait is built, that node's
+//! disk is full until the close's run has ended, so the close's commit fails, its run rolls back, and the wait is built
+//! again before what waits behind it runs: a second build of the one wake, with both asks' times holding its claim.
+//!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
-//! the asks of these reads and of their shells:
-//! - each stage of a wake, by its node and its start, is told once: an ask that only waited on a wake tells none of it;
-//! - the ask that tells a wake holds its claim, and when it is a read of the desk, no read of the desk at that node that
+//! the asks of these requests and of their shells:
+//! - each stage of a wake, by its node and its start, is told once: an ask that only waited on a wake tells none of it,
+//!   and a wake built again after a run rolled back is the same wake;
+//! - the ask that tells a wake holds its claim, and when it is a read of the record, no read of it at that node that
 //!   began before it held that claim too: the wake is told under the ask it began in, the first that waited on it;
-//! - some read of the desk told its claim: the desk was asleep, and its wake was told.
+//! - some read of the desk told its claim: the desk was asleep, and its wake was told;
+//! - the close was told a failure and the read 200, and both asks' times held the wait's claim, which one of them told:
+//!   the wait was asleep, its close rolled back, and its read waited on the same wake.
 //!
 //! check = "a_wake_is_told_once"
 //! covers = ["S-OBSERVE-04", "S-CLUSTER-02", "B-06"]
 //! route = "dst"
 use std::collections::BTreeMap;
 
-use super::{DESK, Line, failed, lines_from, parent_of, quiet_with_a_desk, record_reads, span_of, traced};
+use super::{
+    DESK, Line, every_node_starts_again, failed, lines_from, parent_of, quiet_with_a_desk, record_reads, span_of,
+    traced,
+};
 use crate::Ending;
 use crate::client::To;
+use crate::lists::{WAIT_SET, moved, waits_of};
 use crate::suite::apps::{self, Place};
 use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use temper_host::told::WAKE_STAGES;
-use temper_ir::kinds::principal::CallerKind;
-use temper_sim::Failure;
+use temper_sim::{Failure, Step};
 
 /// How many reads begin together, and how many begin `APART_MS` later, on the run's clock: less than a cold desk's
 /// listing and claim take, so the later ones reach the door while the first are still waiting.
 const TOGETHER: usize = 3;
 const LATER: usize = 2;
 const APART_MS: u64 = 5;
-/// How many steps the run may take, once quiet, before the node its desk's owner record names takes work again.
+/// How many steps the run may take, once quiet, before the node its record's owner record names takes work again.
 const TAKES_WORK_WITHIN: usize = 20_000;
 
 pub fn a_wake_is_told_once(seed: u64) -> Ending {
@@ -42,19 +53,21 @@ pub fn a_wake_is_told_once(seed: u64) -> Ending {
         Ok(run) => run,
         Err(ending) => return ending,
     };
-    let failure = told_once(&mut run, seed).err();
+    let failure = told_once(&mut run, seed)
+        .and_then(|()| told_once_past_a_rollback(&mut run, seed))
+        .err();
     run.ended(failure)
 }
 
 fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let id = format!("wt-{seed}");
     let relay = quiet_with_a_desk(run, &id)?;
-    let node = its_holder(run, (relay, &id))?;
+    let node = its_holder(run, &relay.record(DESK, &id))?;
     let said_from = run.sim.node_said().len();
     let mut callers = vec![];
     let mut at = 20;
     for _ in 0..TOGETHER {
-        callers.push(begun(run, (relay, &id), node, (seed, at))?);
+        callers.push(begun(run, (relay, DESK, &id), node, (seed, at))?);
         at = at.saturating_add(1);
     }
     let began_ms = run.sim.world().elapsed_ms();
@@ -63,7 +76,7 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
         driven(run, &callers, &mut answers)?;
     }
     for _ in 0..LATER {
-        callers.push(begun(run, (relay, &id), node, (seed, at))?);
+        callers.push(begun(run, (relay, DESK, &id), node, (seed, at))?);
         at = at.saturating_add(1);
     }
     while answers.len() < callers.len() {
@@ -79,7 +92,135 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
             format!("the person's reads of {id} begun together were told {told:?}, not 200 each"),
         ));
     }
+    each_told_once(run, said_from)?;
     let lines = lines_from(run, said_from);
+    let reads: Vec<(u64, Option<&str>)> = record_reads(&lines)
+        .iter()
+        .map(|(node, line)| (*node, span_of(line)))
+        .collect();
+    if !lines
+        .iter()
+        .any(|(node, line)| line.what == "owner.claim" && reads.contains(&(*node, parent_of(line))))
+    {
+        return Err(failed(
+            run,
+            format!("nothing tested: no read of the sleeping desk {id} told its wake's claim"),
+        ));
+    }
+    Ok(())
+}
+
+/// A sleeping wait's close and read, begun together at the front of the node that holds it, with that node's disk full
+/// from when the wait is built until the close's run has ended, so its commit fails and the wait is built again.
+fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
+    let Some(waits) = waits_of(run) else {
+        return Err(failed(run, "nothing tested: no tenant holds the waits".to_owned()));
+    };
+    let id = format!("wr-{seed}");
+    for action in ["open", "settle"] {
+        moved(run, &waits, (&id, action), &format!("{id}-{action}"))?;
+    }
+    every_node_starts_again(run)?;
+    let actor = waits.place.record(WAIT_SET, &id);
+    let node = its_holder(run, &actor)?;
+    let said_from = run.sim.node_said().len();
+    let (closing, reading) = (traced(seed, 40), traced(seed, 41));
+    let subject = person_of(0, &waits.made.tenant);
+    let credential = (waits.made.issuer).signed(&Claims::of(AUDIENCE, &subject, run.sim.world().elapsed_ms()));
+    let path = apps::move_path(&waits.app, WAIT_SET, &id, "close");
+    let mut close = front::post(&path, &format!("{id}-close"), Some(&credential), "{}");
+    close.headers.extend(closing.iter().cloned());
+    let failing = run.front.once_at(node, Some(&actor), close);
+    let read = begun(run, (waits.place, WAIT_SET, &id), node, (seed, 41))?;
+    let callers = [failing, read];
+    let mut answers = BTreeMap::new();
+    let (mut filled, mut ran, mut freed) = (false, false, false);
+    while answers.len() < callers.len() {
+        driven(run, &callers, &mut answers)?;
+        let (ready, open) = {
+            let world = run.sim.world();
+            let here = world.nodes().into_iter().find(|one| one.id() == node);
+            here.map_or((false, false), |one| (one.ready(&actor), one.run_open(&actor)))
+        };
+        if !filled && ready {
+            run.apply(Step::FillDisk(node, Some(0)))?;
+            filled = true;
+        } else if filled && !freed {
+            ran |= open;
+            if (ran && !open) || answers.contains_key(&failing) {
+                run.apply(Step::FreeDisk(node))?;
+                freed = true;
+            }
+        }
+    }
+    if filled && !freed {
+        run.apply(Step::FreeDisk(node))?;
+    }
+    let told = (
+        answers.get(&failing).copied().flatten(),
+        answers.get(&read).copied().flatten(),
+    );
+    if !matches!(told, (Some(500..), Some(200))) {
+        return Err(failed(
+            run,
+            format!(
+                "nothing tested: the close of the wait {id} and its read were told {told:?}, not a failure and 200"
+            ),
+        ));
+    }
+    each_told_once(run, said_from)?;
+    let lines = lines_from(run, said_from);
+    let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
+    let trace_of = |headers: &[(String, String)]| {
+        headers
+            .first()
+            .and_then(|(_, value)| value.split('-').nth(1))
+            .map(str::to_owned)
+    };
+    let of_trace = |headers: &[(String, String)], record: bool| -> Vec<&Line<'_>> {
+        let trace = trace_of(headers);
+        lines
+            .iter()
+            .filter(|(on, line)| {
+                *on == node
+                    && matches!(line.what, "read" | "actor.ask")
+                    && line.fields.get("trace_id").copied() == trace.as_deref()
+                    && (!record || (line.what == "read" && line.fields.get("name").copied() == Some("record")))
+            })
+            .map(|(_, line)| line)
+            .collect()
+    };
+    // The read's own ask of the wait begins once its shell has asked the control actor and the tenant, so a claim its
+    // time holds is the wait's, not theirs.
+    let (closed, read_it) = (of_trace(&closing, false), of_trace(&reading, true));
+    let held = lines.iter().any(|(on, claim)| {
+        let at = nanos(claim, "start_unix_nano");
+        let holds = |ask: &&Line<'_>| nanos(ask, "start_unix_nano") <= at && at <= nanos(ask, "end_unix_nano");
+        *on == node
+            && claim.what == "owner.claim"
+            && closed
+                .iter()
+                .chain(&read_it)
+                .any(|ask| span_of(ask) == parent_of(claim))
+            && closed.iter().any(holds)
+            && read_it.iter().any(holds)
+    });
+    if !held {
+        return Err(failed(
+            run,
+            format!(
+                "nothing tested: no claim the close and the read of the wait {id} both waited on was told under either"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Over the span lines said from `from` on: each stage of a wake, by its node and its start, told once, and each claim
+/// told under an ask that holds it, which, when it is a record's read, no read of a record there that began before it
+/// held too.
+fn each_told_once(run: &Run, from: usize) -> Result<(), Failure> {
+    let lines = lines_from(run, from);
     let asks: Vec<&(u64, Line<'_>)> = lines
         .iter()
         .filter(|(_, line)| matches!(line.what, "read" | "actor.ask"))
@@ -150,36 +291,16 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ));
         }
     }
-    let reads: Vec<(u64, Option<&str>)> = reads.iter().map(|(node, line)| (*node, span_of(line))).collect();
-    if !lines
-        .iter()
-        .any(|(node, line)| line.what == "owner.claim" && reads.contains(&(*node, parent_of(line))))
-    {
-        return Err(failed(
-            run,
-            format!("nothing tested: no read of the sleeping desk {id} told its wake's claim"),
-        ));
-    }
     Ok(())
 }
 
-/// The node the desk's owner record names, which claims it again when asked, once it takes work: every read begins at its
-/// front, so that its own door hands each on to the wake there, and tells it.
-fn its_holder(run: &mut Run, (relay, id): (Place, &str)) -> Result<u64, Failure> {
-    let principal = apps::caller(relay.tenant, CallerKind::Person);
-    let desk = apps::a_move(
-        relay,
-        (DESK, id),
-        ("open_desk", vec![]),
-        principal,
-        &format!("{id}-named"),
-    )
-    .map_err(|why| failed(run, why))?
-    .actor;
-    let Some((Some(node), _)) = run.sim.world().owner(&desk) else {
+/// The node this record's owner record names, which claims it again when asked, once it takes work: every request
+/// begins at its front, so that its own door hands each on to the wake there, and tells it.
+fn its_holder(run: &mut Run, actor: &str) -> Result<u64, Failure> {
+    let Some((Some(node), _)) = run.sim.world().owner(actor) else {
         return Err(failed(
             run,
-            format!("nothing tested: no node holds {desk}'s owner record"),
+            format!("nothing tested: no node holds {actor}'s owner record"),
         ));
     };
     let takes_work = |run: &Run| {
@@ -194,7 +315,7 @@ fn its_holder(run: &mut Run, (relay, id): (Place, &str)) -> Result<u64, Failure>
         if steps >= TAKES_WORK_WITHIN {
             return Err(failed(
                 run,
-                format!("nothing tested: node {node}, which holds {desk}, took no work in {steps} steps"),
+                format!("nothing tested: node {node}, which holds {actor}, took no work in {steps} steps"),
             ));
         }
         run.steps(1)?;
@@ -203,21 +324,26 @@ fn its_holder(run: &mut Run, (relay, id): (Place, &str)) -> Result<u64, Failure>
     Ok(node)
 }
 
-/// The person's read of this desk at this node's front, in a trace of its own, begun and left in flight: its caller.
-fn begun(run: &mut Run, (relay, id): (Place, &str), node: u64, (seed, at): (u64, u8)) -> Result<u64, Failure> {
+/// The person's read of this record at this node's front, in a trace of its own, begun and left in flight: its caller.
+fn begun(
+    run: &mut Run,
+    (place, set, id): (Place, &str, &str),
+    node: u64,
+    (seed, at): (u64, u8),
+) -> Result<u64, Failure> {
     let hex = |id: &str| u128::from_str_radix(id, 16).ok();
     let Some((made, app)) = run
         .made
         .iter()
-        .find(|made| hex(&made.tenant) == Some(relay.tenant))
+        .find(|made| hex(&made.tenant) == Some(place.tenant))
         .and_then(|made| {
-            let app = made.apps.iter().find(|(_, app)| hex(app) == Some(relay.app))?;
+            let app = made.apps.iter().find(|(_, app)| hex(app) == Some(place.app))?;
             Some((made.clone(), app.1.clone()))
         })
     else {
-        return Err(failed(run, format!("{DESK} {id} is of no app the install path made")));
+        return Err(failed(run, format!("{set} {id} is of no app the install path made")));
     };
-    let (path, headers) = (format!("/apps/{app}/tdata/{DESK}('{id}')"), traced(seed, at));
+    let (path, headers) = (format!("/apps/{app}/tdata/{set}('{id}')"), traced(seed, at));
     let subject = person_of(0, &made.tenant);
     let request = Box::new(move |now_ms: u64| {
         let credential = made.issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
