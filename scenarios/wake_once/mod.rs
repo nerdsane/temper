@@ -126,7 +126,7 @@ pub(super) fn record_reads<'a>(lines: &'a [(u64, Line<'a>)]) -> Vec<(u64, &'a Li
 }
 
 /// Each stage a door or a wake paid inside a record's own read of any request told from `from` on.
-pub(super) fn paid_by_record_reads(run: &Run, from: usize) -> Vec<String> {
+pub(super) fn paid_by_record_reads(run: &Run, from: usize) -> Vec<(u64, String)> {
     let lines = lines_from(run, from);
     let reads: Vec<Option<&str>> = record_reads(&lines)
         .into_iter()
@@ -135,7 +135,7 @@ pub(super) fn paid_by_record_reads(run: &Run, from: usize) -> Vec<String> {
     lines
         .iter()
         .filter(|(_, line)| PAID.contains(&line.what) && reads.contains(&parent_of(line)))
-        .map(|(node, line)| format!("{} on node {node}", line.what))
+        .map(|(node, line)| (*node, line.what.to_owned()))
         .collect()
 }
 
