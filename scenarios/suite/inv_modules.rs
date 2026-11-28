@@ -2,13 +2,7 @@
 //! each door call a run makes is journaled once before it is sent and ends at most once, a replay of the run never starts
 //! a call its log has already ended, each module call comes to at most one outcome, and the outside world hears each
 //! call's request at most once, and only one a log journaled as started. These name no SPEC promise in `covers` until a
-//! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md), but for
-//! `each_call_ends_once`, which names the two its plants show failing on outside_work_holds_through_a_storm's seeds 15,
-//! 35 and 39: S-WORK-09, for its clause that an outcome is journaled with its cause, since an end needs its ask
-//! (plants/S-WORK-09/an-end-journaled-under-a-key-never-asked.patch), and S-LOG-10, since a checkpoint that loses that a
-//! call ended makes it end twice across the checkpoint (plants/S-LOG-10/a-checkpoint-holds-an-ended-call-open.patch).
-//! It does not judge S-WORK-09's clause that every follow-on ends: `every_call_has_an_outcome` asks that in the quiet
-//! phase. Changed for t-v2-actor-db-cap.
+//! plant another hand writes shows each failing within the checks' seeds (run/unit-notes/suite-coverage.md).
 //!
 //! Each node's log of each actor it holds is read, as that node serves it (`Sees::held`), so a run's record that no
 //! client asked of is judged too: while the run goes on, after each transition that a commit or a restore changed it in
@@ -150,11 +144,8 @@ impl Invariant for EachCallEndsOnce {
     fn name(&self) -> &'static str {
         "each_call_ends_once"
     }
-    /// S-WORK-09's outcome journaled with its cause, and S-LOG-10's checkpoint that keeps a call's end, each with its
-    /// plant (above). Changed for t-v2-actor-db-cap: it named none before its judge read a log's history below its
-    /// checkpoint.
     fn covers(&self) -> &'static [SpecId] {
-        &["S-WORK-09", "S-LOG-10"]
+        &[]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
         self.look(Some(new), now)
