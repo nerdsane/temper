@@ -374,8 +374,14 @@ impl Pointers {
             match node_signal(key, value) {
                 None => continue,
                 Some(NodeSignal::Wants { app, position }) => {
-                    let on = self.apps.entry(app).or_default();
+                    let on = self.apps.entry(app.clone()).or_default();
                     on.wants = on.wants.max(Some(position));
+                    // What wants no more than this node has adopted was told before the adoption's row landed: a start
+                    // can look between a turn's read and its work, after the read and before the row (grants seed 30).
+                    // Its wait is taken off with its Wants row, so neither stands without the other.
+                    if on.adopted >= Some(position) {
+                        go_on_waiting(&app, board, &mut work);
+                    }
                 }
                 Some(NodeSignal::Counts { app }) => self.apps.entry(app).or_default().answer_asked = true,
                 Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
@@ -467,6 +473,20 @@ impl Pointers {
     }
 }
 
+/// Every start of this app the board says waits for its pointer goes on and looks again, once its node has adopted what
+/// it may want: each `Waiting` row read is taken off, which wakes it. A turn takes off only the rows it read (the adoption
+/// model's `a_turn_takes_off_only_the_rows_it_read`), so a start that looked after this turn's read is the next turn's,
+/// where its `Wants` row, told after its `Waiting` row, is read with it. A start that still wants more tells both again.
+fn go_on_waiting(app: &BoardApp, board: &[Row], work: &mut Vec<NodeWork>) {
+    let waiting = waiting_key(app.prefix());
+    for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
+        let remove = NodeWork::Remove { key: key.clone() };
+        if !work.contains(&remove) {
+            work.push(remove);
+        }
+    }
+}
+
 impl OnNode {
     /// The swap: from here on, every handler started runs under this. What may have decided under an older position
     /// is what is open on the app's actors once the row has moved, and hooks that waited for a first read can go on.
@@ -481,10 +501,7 @@ impl OnNode {
             value: body.to_vec(),
         });
         self.drain_unread |= swapped;
-        let waiting = waiting_key(app.prefix());
-        for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
-            work.push(NodeWork::Remove { key: key.clone() });
-        }
+        go_on_waiting(app, board, work);
     }
 
     /// What is open now, on a turn after the one that moved the row, may have read the old row. What starts from here on
