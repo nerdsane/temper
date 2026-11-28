@@ -10,7 +10,9 @@
 # commit holds its whole record, so a record read back says nothing of the rest: a release that took a log's earlier
 # commits out behind a checkpoint the release before doesn't read kept the record, and lost the key, so a repeat ran
 # again over a newer write and every answer was a 200 (28 Nov 2026). With all of it kept, the release before makes one
-# more move and this release, rolled forward again, must serve it and still answer the key. An app this release admits
+# more move and this release, rolled forward again, must serve it and still answer the key, which it says in its line
+# "this release, rolled forward, served the move made after the rollback and kept K". A run without that line is no pass:
+# with nothing broken and no roll forward it exits 2. An app this release admits
 # is in this release's IR. When the release before writes the same one, it must also serve an app this release
 # installed, its first version posted as one framed file, and admit and deploy a next version over it; when it
 # doesn't, a rollback serves only the apps admitted before the upgrade. The release before is a production node's (the p1
@@ -176,9 +178,10 @@ until_says() { # <record> <field> <value>
 # Whether an answer to K is its first receipt again: where that move landed and under what, said to be a repeat, and
 # never the whole answer, whose mark is not the first one's.
 is_first_receipt() { # <first answer> <this answer>
+    local field
     [ "$(said mark "$1")" = recorded ] && [ "$(said mark "$2")" = replayed ] || return 1
-    for part in actor position bundle; do
-        [ -n "$(said $part "$1")" ] && [ "$(said $part "$1")" = "$(said $part "$2")" ] || return 1
+    for field in actor position bundle; do
+        [ -n "$(said $field "$1")" ] && [ "$(said $field "$1")" = "$(said $field "$2")" ] || return 1
     done
 }
 # Sends K's move again, which must be answered with its first receipt and leave the record as the last move left it.
@@ -303,7 +306,7 @@ grep -q "$failed_start" "$work/before.log" &&
     wrong "the release before did not read what this release stored: $(grep -m 3 "$failed_start" "$work/before.log" | cut -c1-300 | tr '\n' ' ')"
 
 # ---- the state a log holds beside its record: the release before makes it, this one moves on it, and it must be kept ----
-part=0 kept=
+part=0 kept='' forward=0
 if [ "$rolled" = 1 ]; then
     # The app, admitted by the release before and deployed on its own node.
     until_done ann POST /apps '{"readable_name":"kept"}' rolls-back-kept-app || cant "the release before made no app"
@@ -397,6 +400,10 @@ if [ -n "$kept" ]; then
             [ "$(said says)" = "moved after the rollback" ] ||
                 wrong "this release, rolled forward, did not serve the move made after the rollback: $(head -c 300 "$work/said")"
             repeats_k "this release, rolled forward," "$at" "$kept-k" "$first" "moved after the rollback"
+            [ "$part" = 1 ] || {
+                forward=1
+                echo "serve-rolls-back: this release, rolled forward, served the move made after the rollback and kept K"
+            }
         else
             wrong "this release did not roll forward over what the release before wrote"
         fi
@@ -404,6 +411,7 @@ if [ -n "$kept" ]; then
 fi
 
 if [ "$broken" = 0 ]; then
+    [ "$forward" = 1 ] || cant "nothing broke and this release was not rolled forward"
     echo "serve-rolls-back: ok"
 else
     tail -n 20 "$work/before.log" | cut -c1-200
