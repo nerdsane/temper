@@ -260,11 +260,12 @@ impl Adoption {
         1 + self.size.members
     }
 
-    /// What every request of the control actor does first: it starts, if it is not started.
+    /// What every request of the control actor does first: it starts, if it is not started. A served machine's start hook
+    /// runs only once its first snapshot is in the bucket (`STARTS_ON_ITS_FIRST_SNAPSHOT`, crates/temper-kernel/src/served.rs:464;
+    /// `start_after_snapshot`, vendor/temperd/crates/execution/src/lib.rs:180-182), so a control actor that answers is stored.
     fn start_control(t: &mut State) {
-        if matches!(t.actors[0], Standing::Older | Standing::Clean) {
-            t.actors[0] = Standing::Claimed;
-        }
+        t.actors[0] = Standing::Stored;
+        t.stored_once[0] = true;
     }
 
     /// `run_control`'s tell: the board's pointer row is behind the head.
@@ -497,7 +498,7 @@ impl Model for Adoption {
             && s.handler.is_none()
             && s.handlers < self.size.handlers
             && s.board.pointer.is_some()
-            && matches!(s.actors[1], Standing::Claimed | Standing::Stored)
+            && s.actors[1] == Standing::Stored
         {
             steps.push(Step::HandlerBegins);
         }
