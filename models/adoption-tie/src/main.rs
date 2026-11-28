@@ -518,6 +518,10 @@ fn replay(size: &str, run: &[Step]) -> Result<(State, String), String> {
         s = step_both(&m, &s, *step, &mut real).map_err(|why| format!("step {}: {step:?}: {why}", at + 1))?;
     }
     let facts_state = s.clone();
+    // The code ends the turn the run left it in, as `keep_the_pointers` does before it begins the next.
+    while real.turns.is_turning() {
+        real.work(Ended::Done, s.head)?;
+    }
     let mut asks = 0;
     for _ in 0..TURNS_ON {
         real.now_ms += POINTER_ASK_AGAIN.value().0 + 1;

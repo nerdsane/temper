@@ -148,6 +148,8 @@ pub struct State {
     pub row_went_back: bool,
     pub answered_unsettled: bool,
     pub answered_over_drain: bool,
+    /// A turn read the store for the older life and then asked for or moved the row.
+    pub looked_before_a_swap: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -236,8 +238,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: FIX_SWAP_FIRST,
         entry: "S-EVOLVE-03",
-        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; no property here counts a look's cost, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
-        breaks: &[],
+        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; how many reads a look makes is not modelled, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
+        breaks: &["no_look_holds_a_swap"],
         size: "default",
     },
     Rule {
@@ -395,6 +397,8 @@ impl Adoption {
         }
         let mut t = s.clone();
         let mut used = false;
+        // The turn read the store for the older life.
+        let mut read = false;
         // read_what_is_open, on what is open now.
         if std::mem::take(&mut t.node.drain_unread) && t.handler.is_some() {
             t.node.older = true;
@@ -416,6 +420,7 @@ impl Adoption {
             if self.has(FIX_LOOKS_AGAIN) {
                 t.node.answer_asked = true;
             } else {
+                read = !t.node.settled;
                 used |= self.settle(&mut t, listing_fails);
             }
             t.node.work.push(Work::RemoveCounts);
@@ -429,10 +434,12 @@ impl Adoption {
             t.node.work.push(Work::Ask { wanted: t.node.wants });
         }
         let moves = t.node.work.iter().any(|one| matches!(one, Work::PutPointer(_)));
-        let behind = self.has(FIX_SWAP_FIRST) && (t.node.wants > t.node.adopted || moves);
-        if t.node.answer_asked && !t.node.settled && !t.node.look_armed && !behind {
+        let swaps = t.node.wants > t.node.adopted || moves;
+        if t.node.answer_asked && !t.node.settled && !t.node.look_armed && !(self.has(FIX_SWAP_FIRST) && swaps) {
+            read = true;
             used |= self.look(&mut t, listing_fails);
         }
+        t.looked_before_a_swap |= read && swaps;
         // give_the_answer
         if t.node.older && t.handler.is_none() {
             t.node.older = false;
@@ -552,6 +559,7 @@ impl Model for Adoption {
             row_went_back: false,
             answered_unsettled: false,
             answered_over_drain: false,
+            looked_before_a_swap: false,
         }]
     }
 
@@ -647,6 +655,9 @@ impl Model for Adoption {
                 t.pending[usize::from(at)] = false;
             }
             Step::Stores(at) => {
+                if s.actors[usize::from(at)] != Standing::Claimed {
+                    return None;
+                }
                 t.actors[usize::from(at)] = Standing::Stored;
                 t.stored_once[usize::from(at)] = true;
             }

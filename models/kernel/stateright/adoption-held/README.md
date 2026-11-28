@@ -37,8 +37,9 @@ since the restart is `Older` when the Counts turn looks, is loaded by that turn,
 
 Safety: `nothing_is_adopted_past_the_journal` (the row, what the node adopted and the barrier are at most the journal's head,
 and the barrier at most the row), `the_row_never_moves_back` (adoption follows the journal's order), `no_answer_while_an_older_life_can_write`
-(no answer in a life while an actor an older life named has had no first snapshot of this life stored), and
-`no_answer_while_an_old_handler_is_open`.
+(no answer in a life while an actor an older life named has had no first snapshot of this life stored),
+`no_answer_while_an_old_handler_is_open`, and `no_look_holds_a_swap` (no turn reads the store for the older life and then
+asks for or moves the row: main does, on its Counts turn, which is a production node's 6 minutes).
 
 Liveness, read where the node is at rest (`Adoption::at_rest`: every step fair scheduling must take, the node's turns and
 work, time, every actor's start and store and a handler's end, changes nothing once a second has passed, other than arming the

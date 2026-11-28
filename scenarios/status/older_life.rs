@@ -102,13 +102,21 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
         return Err(failed(run, "nothing tested: the run made no tenant".to_owned()));
     };
     let person = (made.issuer.clone(), person_of(0, &made.tenant));
-    let app = to_an_end(run, &person, ("/apps", "older-life-app"), r#"{"readable_name":"older-life"}"#)?;
+    let app = to_an_end(
+        run,
+        &person,
+        ("/apps", "older-life-app"),
+        r#"{"readable_name":"older-life"}"#,
+    )?;
     let Some(app_id) = app
         .as_ref()
         .filter(|app| front::done(app))
         .and_then(|app| front::said(app, "app"))
     else {
-        return Err(failed(run, format!("nothing tested: its app was told {}", told(app.as_ref()))));
+        return Err(failed(
+            run,
+            format!("nothing tested: its app was told {}", told(app.as_ref())),
+        ));
     };
     let (Ok(tenant), Ok(app)) = (
         u128::from_str_radix(&made.tenant, 16),
@@ -126,7 +134,10 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     if !deployed.as_ref().is_some_and(front::done) {
         return Err(failed(
             run,
-            format!("nothing tested: its first version's deploy was told {}", told(deployed.as_ref())),
+            format!(
+                "nothing tested: its first version's deploy was told {}",
+                told(deployed.as_ref())
+            ),
         ));
     }
     run.judge.served.push((place.control(), first.hash.clone()));
@@ -134,7 +145,12 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     let mut started: usize = 0;
     for at in 0..RECORDS {
         let path = apps::move_path(&app_id, "Counter", &format!("older-{at}"), "start");
-        let answer = to_an_end(run, &person, (&path, &format!("older-start-{at}")), r#"{"from_count":0}"#)?;
+        let answer = to_an_end(
+            run,
+            &person,
+            (&path, &format!("older-start-{at}")),
+            r#"{"from_count":0}"#,
+        )?;
         if answer.as_ref().is_some_and(front::done) {
             started = started.saturating_add(1);
         }
@@ -142,7 +158,9 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     if started <= LOADED {
         return Err(failed(
             run,
-            format!("nothing tested: only {started} of {RECORDS} counters started, no more than the {LOADED} a node keeps loaded"),
+            format!(
+                "nothing tested: only {started} of {RECORDS} counters started, no more than the {LOADED} a node keeps loaded"
+            ),
         ));
     }
 
@@ -160,7 +178,10 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     apps::admit(&run.front.store, &place.actor(""), &second);
     let key = "older-life-second";
     let Some(answer) = to_an_end(run, &person, (&bundles, key), &second.written)? else {
-        return Err(failed(run, format!("nothing tested: its second version's deploy was told no end in {ASKS} asks")));
+        return Err(failed(
+            run,
+            format!("nothing tested: its second version's deploy was told no end in {ASKS} asks"),
+        ));
     };
     let Some(position) = front::done(&answer)
         .then(|| front::number(&answer, "position"))
@@ -168,7 +189,10 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
     else {
         return Err(failed(
             run,
-            format!("nothing tested: its second version's deploy was told {}", told(Some(&answer))),
+            format!(
+                "nothing tested: its second version's deploy was told {}",
+                told(Some(&answer))
+            ),
         ));
     };
     run.judge.served.push((place.control(), second.hash.clone()));
@@ -207,7 +231,10 @@ fn adopted(run: &mut Run) -> Result<(), Failure> {
                 ),
             ));
         }
-        eprintln!("note: {waited_ms} ms after: adopted_through {through:?}; {}", seen(run, place));
+        eprintln!(
+            "note: {waited_ms} ms after: adopted_through {through:?}; {}",
+            seen(run, place)
+        );
         run.sim.pass(ASK_EVERY_MS, &every, &mut run.judge)?;
         let again = to_an_end(run, &person, (&bundles, key), &second.written)?;
         answers.push(again.as_ref().map_or_else(|| "none".to_owned(), confirmed));
@@ -229,7 +256,8 @@ fn read_status(run: &mut Run, path: &str) -> Result<Option<ApiAnswer>, Failure> 
 fn versions() -> Result<(Loaded, Loaded), String> {
     let (first, _) = apps::held_versions()?;
     let mut second = apps::edited(("held-first.qnt", HELD_FIRST, &first), |text| {
-        text.contains(FIRST_LINE).then(|| text.replacen(FIRST_LINE, SECOND_LINE, 1))
+        text.contains(FIRST_LINE)
+            .then(|| text.replacen(FIRST_LINE, SECOND_LINE, 1))
     })?;
     let mut record = VerdictRecord::read(&second.journaled.1).ok_or("the second version's verdict is no record")?;
     record.compared_with = Some(first.hash.clone());

@@ -1,45 +1,32 @@
 # adoption-tie: what ran
 
-At `40127bf9c0` (branch `v2-host/adoption-model`, from main `2a48059b22`, whose `temper-host` it builds), on warm-12, job
-`v2-models-proofs-1795856649-86072` (submit log `v2-models-proofs-20261128T090113Z-85952`).
+At `8be83d74cf` (branch `v2-host/adopt-fix`, the code with every fix), on warm-9, job `v2-kernel-1795861737-39518` (submit
+log `v2-kernel-20261128T102852Z-39509`). The reds ran in the same job on scratch branches that put this tie and model, and
+the limit they name, on older code: `e554c3937d` (the code at `2f70f8ad1e`) and `6dd4fbf68f` (the code at `58567a360c`).
 
-## `walk the_answer_waits_for_the_older_life the_answer_waits_for_the_drain`: exit 0
+## `long-look`: green at the head, red before it
 
 ```
-adoption-tie: at main (the fixes out of the model), 400 walks at each of 5 sizes agree with the code on each of 31669 steps
-adoption-tie: with the_older_life_is_looked_at_again_each_turn in the model, the code differs (the code lacks it), shortest:
-  fresh seed 110: Turn { listing_fails: false }: what the node keeps: the model's Kept { adopted: Some(2), wants: Some(2), passed: Some(2), drain_unread: false, settled: true }, the code's Kept { adopted: Some(2), wants: Some(2), passed: None, drain_unread: false, settled: false }
-adoption-tie: with a_turn_takes_off_only_the_rows_it_read in the model, the code differs (the code lacks it), shortest:
-  restart seed 30: Work(Done): the board (pointer, barrier, wants, counts): the model's (None, None, Some(2), false), the code's (None, None, None, false)
-  after [Request, Turn { listing_fails: false }, Deploy, Work(Done)]
-adoption-tie: with a_failed_listing_settles_nothing in the model, the code differs (the code lacks it), shortest:
-  default seed 118: Turn { listing_fails: true }: ... the model's ... settled: false }, the code's ... settled: true }
-  after [AskAnswer, Turn { listing_fails: true }]
-adoption-tie: with a_node_behind_takes_its_turn_on_an_empty_board in the model, the code differs (the code lacks it), shortest:
-  two-deploys seed 370: Turn { listing_fails: false }: the model's turn has [Ask { wanted: Some(2) }] left, and the code's is turning false
-  after [Starts(1), Deploy, Turn { listing_fails: false }, Work(Done), Stores(1), Work(NeverRan), Turn { listing_fails: false }, Tick, Turn { listing_fails: false }]
-adoption-tie: without the_answer_waits_for_the_older_life, shortest: fresh seed 110: ...
-adoption-tie: without the_answer_waits_for_the_drain, shortest: two-deploys seed 376: ...
+8be83d74cf: adoption-tie: long-look: 192 actors, 64 store reads in the turn a deploy was told during, its ask on the next turn, every actor loaded in 6 turns of at most 64 reads each
+e554c3937d (2f70f8ad1e's code): adoption-tie: long-look RED in the code: the turn a deploy was told during made 193 store reads for the older life, and its swap waited on each; at most 64
+6dd4fbf68f (58567a360c's code): the same, 193 reads
 ```
 
-So the model at main is the code on every walked step, the code lacks each of the four fixes, and it holds the two guards
-it has.
+Before the bound, the first look read the listing and every one of the 192 actors in the one turn, and the deploy told
+during it waited for all of them: on a production node, 24,000 actors and 6 minutes. At the head a turn reads at most
+`OLDER_LIFE_READS_PER_TURN` (64), the next turn goes on from where it stopped, and a turn that asks for or moves a pointer
+reads none.
 
-## `stalls`: exit 1, every counterexample red in the code
+## `walk` (check 79's row): exit 0
 
-Each is the model's shortest at main, replayed through `PointerTurns` with every step agreeing, then 200 more turns of the
-code alone, a second apart, every ask answered:
+The held model, 400 walks at each of 5 sizes, agrees with the code on each of 46,196 steps, and each of the 8 rules taken
+out is found apart; `a_look_loads_what_is_still_named` at `polls seed 308`, where the code loads an actor again and the model
+without the rule does not. At `6dd4fbf68f` (58567a360c's code, which loaded each actor once) the walks differ from the held
+model, and without that rule they agree with the code: the code then was the model without it.
 
-| Stall | Size, steps | The schedule | The code after 200 more turns |
-|---|---|---|---|
-| The known one: the older life is looked at once | `restart`, 10, no faults | `AskAnswer, Starts(1), Turn, Work x3, Turn, Work x2, Stores(1)`: the member is starting when the Counts turn looks | pointer `Some(1)`, barrier `None`, `settled: false`, 0 asks; the answer asked for `Some(1)` never comes |
-| A turn takes off a newer Wants row | `restart`, 10, no faults | `Request, Turn, Work x2, Turn, Work, Deploy, Work, Starts(1), Stores(1)`: the Deploy's Wants lands between the turn's read and its `Remove` | pointer `Some(1)`, wants `None`, 0 asks; told `Some(2)`, head 2 |
-| A failed first ask on an empty board | `default`, 8 | `Deploy, Turn, Work, Work(NeverRan), Turn, Tick, Starts(1), Stores(1)` | pointer `None`, node wants `Some(2)`, 0 asks in 200 turns |
-| A failed listing settles the older life | `default`, 6 | `Deploy, Turn, Work x2, AskAnswer, Turn { listing_fails: true }` | barrier passes `Some(2)` with the member `Older`, never stored this life |
+## `stalls`: exit 0
 
-`every_asked_deploy_is_answered` at `default` and `two-deploys` is shortest through the empty-board stall (9 steps).
-`no_answer_while_an_old_handler_is_open` holds at main at all three sizes.
-
-The `held but for` lines replay the held model with one fix out. Three of the four differ from the code at an earlier
-step, as they must: the held model keeps the other fixes and the code has none. The fourth (the empty board) agrees and is
-red, as above.
+Every property's shortest counterexample in the model at main (6 to 11 steps at `default`, `restart` and `two-deploys`),
+and each fix's own (`held but for`), replayed through the held model and the code: every step agreed, and the code gets
+there. `a_look_loads_what_is_still_named`'s own: `every_asked_deploy_is_answered` fails in 10 steps (1,120 states) when a load
+is turned away and the next look does not load again.

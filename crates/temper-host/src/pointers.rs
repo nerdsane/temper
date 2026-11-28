@@ -429,13 +429,9 @@ impl Pointers {
                 let on = self.apps.entry(app.clone()).or_default();
                 on.asking_since_ms = None;
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
-                // Kinds and positions only, never a body.
-                let kind = |shown: String| shown.split([' ', '(', '{']).next().unwrap_or_default().to_owned();
-                let ended = match &read {
-                    Some(ControlReply::Refused { reason }) => format!("a refusal, {}", kind(format!("{reason:?}"))),
-                    Some(other) => kind(format!("{other:?}")),
-                    None => String::from("no reply"),
-                };
+                let ended = read
+                    .as_ref()
+                    .map_or_else(|| String::from("no reply"), |reply| format!("{reply:?}"));
                 if let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, read) {
                     on.adopt(&app, body, position, board, work);
                     // A position ahead of a read begun after it was heard was never committed: nothing is owed.
@@ -445,14 +441,8 @@ impl Pointers {
                 } else {
                     on.ask_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
                 }
-                let behind = (on.wants > on.adopted).then(|| {
-                    format!(
-                        "pointers: an ask of {} ended with {ended}, leaving this node at {:?} of {:?}",
-                        app.control(),
-                        on.adopted,
-                        on.wants
-                    )
-                });
+                let (control, at, of) = (app.control(), on.adopted, on.wants);
+                let behind = (of > at).then(|| format!("pointers: {control} answered {ended}, at {at:?} of {of:?}"));
                 say_on_change(&mut on.ask_said, behind, &mut self.said);
             }
             Asked::Conversion { app } => {
@@ -549,7 +539,8 @@ impl OnNode {
         work: &mut Vec<NodeWork>,
     ) {
         let due = self.look_from.is_some() || facts.now_ms() >= self.look_again_ms;
-        if !self.answer_asked || self.older_life_settled() || !due || self.wants > self.adopted || *reads == 0 {
+        let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
+        if !self.answer_asked || settled || !due || self.wants > self.adopted || *reads == 0 {
             return;
         }
         if self.older_life.is_none() {
@@ -566,9 +557,11 @@ impl OnNode {
             return;
         };
         let from = self.look_from.take();
-        let after = from.as_ref().map_or(Bound::Unbounded, Bound::Excluded);
         let next: Vec<String> = left
-            .range::<String, _>((after, Bound::Unbounded))
+            .range::<String, _>((
+                from.as_ref().map_or(Bound::Unbounded, Bound::Excluded),
+                Bound::Unbounded,
+            ))
             .take(*reads)
             .cloned()
             .collect();
@@ -588,10 +581,6 @@ impl OnNode {
         }
     }
 
-    fn older_life_settled(&self) -> bool {
-        self.older_life.as_ref().is_some_and(BTreeSet::is_empty)
-    }
-
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
     fn give_the_answer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         self.older
@@ -601,7 +590,7 @@ impl OnNode {
         };
         if !self.drain_unread
             && self.older.is_empty()
-            && self.older_life_settled()
+            && self.older_life.as_ref().is_some_and(BTreeSet::is_empty)
             && self.passed.is_none_or(|passed| passed < adopted)
         {
             self.passed = Some(adopted);

@@ -1993,8 +1993,21 @@ fn held_first() -> Result<Loaded, String> {
 
 /// Every fixture bundle's table.
 const TABLES: [&Table; 15] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
-    &BELFRY, &HELD_FIRST,
+    &COUNTER,
+    &RELAY,
+    &PAGER,
+    &LEDGER,
+    &GUARDED,
+    &WAITS,
+    &KEYED,
+    &TELLER,
+    &FILER,
+    &CARRIED,
+    &KINDS,
+    &NOTES,
+    &TEXTS,
+    &BELFRY,
+    &HELD_FIRST,
 ];
 
 /// A table, with the bundle the storm loads it as.

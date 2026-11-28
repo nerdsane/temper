@@ -1,31 +1,28 @@
 # adoption-held: what ran
 
-At `40127bf9c0` (branch `v2-host/adoption-model`, from main `2a48059b22`), on warm-12, job `v2-models-proofs-1795856649-86072`
-(submit log `v2-models-proofs-20261128T090113Z-85952`), `--threads=8`. Each size is a complete search (BFS, exhaustive).
+At `8be83d74cf` (branch `v2-host/adopt-fix`), on warm-9, job `v2-kernel-1795861737-39518` (submit log
+`v2-kernel-20261128T102852Z-39509`), `--threads=8`. Each size is a complete search (BFS, exhaustive).
 
-| Size | At main (`--set AT_MAIN=1`) | Held (the four fixes in) |
+| Size | At main (`--set AT_MAIN=1`) | Held (the six fixes in) |
 |---|---|---|
-| `default` (MEMBERS 1, DEPLOYS 1, ASKS 1, REQUESTS 1, FAULTS 1, LISTING_FAULTS 1, STOPS 1, HANDLERS 1) | 25,085 states; FAILS `no_answer_while_an_older_life_can_write`, `every_deploy_this_life_heard_of_is_adopted`, `every_asked_deploy_is_answered` | 51,797 states; all 6 hold, all 5 witnesses reached |
-| `restart` (RESTARTS 1, ASKS 2, no faults) | 4,263; FAILS both liveness properties | 5,217; all 6 hold |
-| `polls` (ASKS 3, no faults) | 7,608; FAILS both liveness properties | 10,359; all 6 hold |
-| `two-deploys` (DEPLOYS 2, ASKS 2, FAULTS 1) | 35,792; FAILS both liveness properties | 44,528; all 6 hold, all witnesses reached |
-| `fresh` (OLDER_LIFE 0) | 4,361; FAILS both liveness properties | 6,666; all 6 hold |
+| `default` (MEMBERS 1, DEPLOYS 1, ASKS 1, REQUESTS 1, FAULTS 1, LISTING_FAULTS 1, STOPS 1, HANDLERS 1) | 8,578 states; FAILS `no_answer_while_an_older_life_can_write`, `every_deploy_this_life_heard_of_is_adopted`, `every_asked_deploy_is_answered` | 22,425 states; all 6 hold |
+| `restart` (RESTARTS 1, ASKS 2, no faults) | 2,911; FAILS both liveness properties | 2,821; all 6 hold |
+| `polls` (ASKS 3, no faults) | 6,186; FAILS both liveness properties | 7,933; all 6 hold |
+| `two-deploys` (DEPLOYS 2, ASKS 2, FAULTS 1) | 25,629; FAILS both liveness properties | 27,595; all 6 hold, every witness reached |
+| `fresh` (OLDER_LIFE 0) | 3,602; FAILS both liveness properties | 3,423; all 6 hold |
+
+`default` without `a_look_loads_what_is_still_named` (each actor loaded once, the code at `58567a360c`): 16,085 states,
+FAILS `every_asked_deploy_is_answered`: a load turned away leaves the actor `Older` with nothing pending, and no look loads
+it again.
+
+The counts are lower than at `40127bf9c0` because an actor an older life names now starts only on a load the node handed out
+(`Starts` needs one pending), and a load can be turned away (`Work(NeverRan)` on a `Load`). For the same reason
+`an_answer_waits_for_an_actor_still_starting` is not reached at `default`: its one ask comes while the node is behind, before
+any look has loaded an actor. It is reached at `polls` and `two-deploys`. `at_rest` is now read once a second has passed,
+with a step that only arms the next retry or look counting as no change, so a node that looks each second and loads nothing
+is at rest; before, the look's one-second cycle kept such a node from ever resting, and the once-only load held.
 
 At every size `nothing_is_adopted_past_the_journal`, `the_row_never_moves_back` and `no_answer_while_an_old_handler_is_open`
 hold at main too: what the code adopts is always in the journal and in its order; what goes wrong is that it stops.
-Sizes with no faults or no handler leave `a_failed_ask_waits_to_ask_again` or `an_answer_waits_for_a_drain` unreached there.
 
-`races`, the same job: 6 races, 0 not as required. Each rule out of the held model at `default`:
-
-| Rule out | Fails | Steps | States |
-|---|---|---|---|
-| `the_older_life_is_looked_at_again_each_turn` | `every_asked_deploy_is_answered` | 10 | 7,355 |
-| `a_turn_takes_off_only_the_rows_it_read` | `every_deploy_this_life_heard_of_is_adopted` | 11 | 15,682 |
-| `a_failed_listing_settles_nothing` | `no_answer_while_an_older_life_can_write` | 5 | 540 |
-| `a_node_behind_takes_its_turn_on_an_empty_board` | `every_deploy_this_life_heard_of_is_adopted` | 8 | 3,573 |
-| `the_answer_waits_for_the_older_life` | `no_answer_while_an_older_life_can_write` | 5 | 535 |
-| `the_answer_waits_for_the_drain` | `no_answer_while_an_old_handler_is_open` | 13 | 22,235 |
-
-The first run, at `bdaae3fd41` (job `v2-models-proofs-20261128T085245Z-6924`), had three fixes: the held model still failed
-both liveness properties at `default`, `two-deploys` and `fresh`, by a failed first ask on an empty board. That is the fourth
-fix, and `models/adoption-tie/RESULTS.md` replays it through the code.
+RACES
