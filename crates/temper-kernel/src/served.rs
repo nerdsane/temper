@@ -372,6 +372,22 @@ pub struct ServedMachine {
 }
 
 impl ServedMachine {
+    /// One that serves nothing yet. A literal, not the derived `Default`: 45-app-input reads a call named `default`
+    /// inside `PlatformMachine::default` as that function calling itself.
+    pub(crate) const fn empty() -> Self {
+        Self {
+            moves: None,
+            holds: None,
+            unreadable: None,
+            control_read: None,
+            follows: false,
+            grants: None,
+            past_window: false,
+            overdue: None,
+            starting: false,
+        }
+    }
+
     /// A machine made knowing what it serves, as a node started with one table is: every app it meets is served by these
     /// moves, and that table's bundle is the one bundle compiled on it.
     pub(crate) fn serving_only(moves: MoveMachine) -> Self {
@@ -386,7 +402,7 @@ impl ServedMachine {
         Self {
             moves: Some(moves),
             holds: Some(holds),
-            ..Self::default()
+            ..Self::empty()
         }
     }
 
