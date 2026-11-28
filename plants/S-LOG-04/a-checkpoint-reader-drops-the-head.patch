@@ -1,4 +1,4 @@
-Check: 49-one-log-schema
+check: 49-one-log-schema
 line: read and written again, is not the row it was
 by: v2-actor-db-cap
 why: S-LOG-10 and S-LOG-07, release 1 reads what release 2 writes: a checkpoint's reader reads each dedup entry's chain head and drops it, so a fold from that checkpoint, and the next checkpoint it writes, holds no head for a commit the log no longer has, and a repeat of its key could name none (t-v2-actor-db-cap, focus a Forum post).
