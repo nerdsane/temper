@@ -3,8 +3,8 @@
 //! is the same for a record that is there as for one that is not.
 //!
 //! The relay's policy lets a person open, move and read a desk and lets an agent do none of it. A person opens one desk,
-//! every node starts again, so no life of a node has seen that desk's files. Then, at each node's front, the person reads
-//! a desk of that node's own that was never opened, so every node has its app's grants and pointer and its control
+//! every node starts again, so no life of a node has seen that desk's files. Then the person reads desks that were never
+//! opened until every node's own door has served one, so every node has its app's grants and pointer and its control
 //! actor awake, as any node that has served the app has. Then, at each node's front in turn, an agent acting for that
 //! person, in a trace of its own each time:
 //! - reads the desk that is there, and one that never was;
@@ -32,6 +32,10 @@ use crate::suite::storm::Run;
 use temper_ir::kinds::principal::CallerKind;
 use temper_sim::Failure;
 
+/// How many reads of a desk never opened the person makes, at most, so that every node's door serves one: four nodes, and
+/// room for a front to hand several asks elsewhere, while a run whose fronts never reach a node fails rather than asks on.
+const WARM_ROUNDS: u64 = 32;
+
 pub fn a_refusal_says_nothing_of_existence(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
         Ok(run) => run,
@@ -52,19 +56,40 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(|node| node.id()).collect();
     let mut answers = Vec::new();
     let mut traces = 0_u8;
-    // First at each node's front, the person reads a desk of that node's own that was never opened, so whichever node
-    // takes the agent's asks, a first try or a later one, has its app's grants and pointer, and its control actor awake,
-    // as any node that has served the app has.
-    for node in &nodes {
+    // The person reads desks that were never opened until every node's own door has served one: a front may hand an ask
+    // to another node, so asking at each front once does not reach each node. A node's first desk ask in a life reads the
+    // app's grants and pointer, so from then on it has them, and its control actor awake, as any node that has served
+    // the app has.
+    let served = |run: &Run, node: u64| {
+        let world = run.sim.world();
+        let listed = world.doors_listed().get(listed_from..).unwrap_or_default();
+        listed.iter().any(|one| one.node == node && one.actor.contains(&warm))
+    };
+    for round in 0..WARM_ROUNDS {
+        let Some(node) = nodes.iter().copied().find(|node| !served(run, *node)) else {
+            break;
+        };
         let first = run
-            .read_at(To::Prefer(*node), (relay, DESK, &format!("{warm}-{node}")), false, &[])?
+            .read_at(
+                To::Prefer(node),
+                (relay, DESK, &format!("{warm}-{node}-{round}")),
+                false,
+                &[],
+            )?
             .map(|answer| answer.status);
         if first != Some(404) {
             return Err(failed(
                 run,
-                format!("the person's read of {warm}-{node}, never opened, was told {first:?}, not 404"),
+                format!("the person's read of {warm}-{node}-{round}, never opened, was told {first:?}, not 404"),
             ));
         }
+    }
+    let cold: Vec<u64> = nodes.iter().copied().filter(|node| !served(run, *node)).collect();
+    if !cold.is_empty() {
+        return Err(failed(
+            run,
+            format!("nodes {cold:?} served none of {WARM_ROUNDS} reads of desks never opened, each asked at its front"),
+        ));
     }
     for node in nodes {
         for id in [&here, &gone] {
