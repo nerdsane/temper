@@ -60,10 +60,18 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
     // to another node, so asking at each front once does not reach each node. A node's first desk ask in a life reads the
     // app's grants and pointer, so from then on it has them, and its control actor awake, as any node that has served
     // the app has.
+    // Served in the life the node is in now: a life that began since knows nothing of what an earlier one read.
     let served = |run: &Run, node: u64| {
         let world = run.sim.world();
+        let life = world
+            .nodes()
+            .iter()
+            .find(|view| view.id() == node)
+            .map(|view| view.boots());
         let listed = world.doors_listed().get(listed_from..).unwrap_or_default();
-        listed.iter().any(|one| one.node == node && one.actor.contains(&warm))
+        listed
+            .iter()
+            .any(|one| one.node == node && Some(one.life) == life && one.actor.contains(&warm))
     };
     for round in 0..WARM_ROUNDS {
         let Some(node) = nodes.iter().copied().find(|node| !served(run, *node)) else {

@@ -30,7 +30,9 @@ pub(super) const DESK: &str = "Desk";
 pub(super) const PAID: [&str; 3] = ["door.listing", "owner.claim", "actor.restore"];
 
 /// The run once its faults have stopped, with a desk of this id opened by a person, and every node started again after,
-/// so no life of a node has seen that desk's files or holds it: the relay's place.
+/// so no life of a node has seen that desk's files or holds it: the relay's place. Time passes again once they have all
+/// started, as the quiet phase passes it, so a start that fails on its own, its probe of the store or its deadline, has
+/// failed and been replaced by the supervisor before anything is judged.
 pub(super) fn quiet_with_a_desk(run: &mut Run, id: &str) -> Result<Place, Failure> {
     let Some(relay) = run.places.iter().find_map(|tenant| tenant.relay) else {
         return Err(failed(run, "nothing tested: no tenant holds the relay".to_owned()));
@@ -54,6 +56,8 @@ pub(super) fn quiet_with_a_desk(run: &mut Run, id: &str) -> Result<Place, Failur
         ));
     }
     every_node_starts_again(run)?;
+    run.sim.quiet(&mut run.judge)?;
+    run.drain()?;
     Ok(relay)
 }
 
