@@ -2199,7 +2199,8 @@ const OWNED: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 16] = [
+// Both sides of train 1b added a table (OWNED, JOTS); the count is 17.
+const TABLES: [&Table; 17] = [
     &COUNTER,
     &RELAY,
     &PAGER,
