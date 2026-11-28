@@ -1287,11 +1287,9 @@ impl<A: SimActor> Cluster<A> {
     /// reuse (a stop clears it), so its next claim restores from the bucket.
     #[must_use]
     pub fn next_claim_reuses(&self, node: u64, actor: &str) -> bool {
-        self.nodes.get(&node).is_some_and(|h| {
-            h.node
-                .storage()
-                .reuses(actor, self.next_claim_epoch(actor))
-        })
+        self.nodes
+            .get(&node)
+            .is_some_and(|h| h.node.storage().reuses(actor, self.next_claim_epoch(actor)))
     }
     /// This node's last copy of this actor (by its runtime name) is gone for good (v2's own patch, decision 188; hub
     /// for Rita, 28 November): the node holds no database of the actor open and is bringing none in, and its next claim
