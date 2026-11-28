@@ -54,8 +54,8 @@ use super::{
 use crate::chain::head_at;
 use crate::facts::Fact;
 use crate::log::{
-    LOG_PREFIX, Reader, SinceCheckpoint, checkpoint_due, commit_row_at, commit_rows_from, log_key, put_bytes, put_count,
-    put_list, put_option, put_position, put_text, read_position, read_value, write, write_value,
+    LOG_PREFIX, Reader, SinceCheckpoint, checkpoint_due, commit_row_at, commit_rows_from, log_key, put_bytes,
+    put_count, put_list, put_option, put_position, put_text, read_position, read_value, write, write_value,
 };
 use crate::platform::written as written_fact;
 use crate::read::{AuthorizedRead, Minted, ReadAt};
