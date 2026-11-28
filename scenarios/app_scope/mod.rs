@@ -46,7 +46,7 @@ use temper_ir::limits::GRANTS_ASK_AGAIN;
 use temper_sim::{Failure, Schedule, WIDEST_SKEW_MS};
 
 use crate::client::To;
-use crate::suite::apps::{self, Loaded, Place, move_path};
+use crate::suite::apps::{self, Place, move_path};
 use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
@@ -69,20 +69,10 @@ const ANOTHER_APP: &str = "bound_to_another_app";
 const CREDENTIAL_LIFE_S: u64 = 3_600;
 /// How many times a request is sent while it is not ended, under the faults and again once quiet.
 const ATTEMPTS: usize = 8;
-/// The guarded counter's text, which the kinds counter edits, as keys_follow_the_binding's does.
-const GUARDED: &str = include_str!("../suite/apps/guarded.qnt");
-const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
-const OWNED_ROLES: &str = r#"pure val roles: List[str] = ["stopper", "owner"]"#;
-const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
-const KINDS: &str = r#"
-  pure val agent_kinds: List[str] = ["fixer"]"#;
-const FIXER_STARTS: &str = r#"
-    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },
-    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },"#;
 
 pub fn a_pass_acts_only_in_its_app(seed: u64) -> Ending {
-    let mut run = match kinds_counter()
-        .and_then(|here| Ok((here, kinds_counter()?)))
+    let mut run = match apps::owned_kinds_counter()
+        .and_then(|here| Ok((here, apps::owned_kinds_counter()?)))
         .map_err(|why| Ending::failed(String::new(), why))
         .and_then(|(here, there)| Run::start_set_up_before_the_faults(seed, vec![("here", here), ("there", there)]))
     {
@@ -426,20 +416,6 @@ impl RunsIssuer {
         let signature: Signature = self.key.sign(signing_input.as_bytes());
         format!("{signing_input}.{}", base64url(signature.to_bytes().as_slice()))
     }
-}
-
-/// The guarded counter, its agent kind declared and its start permitted to a `fixer` too, and its role `owner` declared,
-/// which may give its grants. The policy judge holds its moves to this bundle (inv_policy.rs, `OWNED`).
-pub fn kinds_counter() -> Result<Loaded, String> {
-    apps::edited(("guarded.qnt", GUARDED, &apps::guarded()?), |text| {
-        (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
-            text.replacen(ROLES, &format!("{OWNED_ROLES}{KINDS}"), 1).replacen(
-                STOPPER,
-                &format!("{STOPPER}{FIXER_STARTS}"),
-                1,
-            )
-        })
-    })
 }
 
 /// Where a request is: under the faults, or once they stopped.

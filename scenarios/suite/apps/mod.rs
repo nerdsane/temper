@@ -222,6 +222,29 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
+/// The owned kinds counter: the guarded counter, its agent kind declared and its start permitted to a `fixer` too, and
+/// its role `owner` declared, which may give its grants. app_scope's a_pass_acts_only_in_its_app installs it, and the
+/// policy judge holds its moves to it (inv_policy.rs, `OWNED`), so it is here, where the suite may reach it.
+pub fn owned_kinds_counter() -> Result<Loaded, String> {
+    const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
+    const OWNED_ROLES: &str = r#"pure val roles: List[str] = ["stopper", "owner"]"#;
+    const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
+    const KINDS: &str = r#"
+  pure val agent_kinds: List[str] = ["fixer"]"#;
+    const FIXER_STARTS: &str = r#"
+    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },"#;
+    edited(("guarded.qnt", GUARDED, &guarded()?), |text| {
+        (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
+            text.replacen(ROLES, &format!("{OWNED_ROLES}{KINDS}"), 1).replacen(
+                STOPPER,
+                &format!("{STOPPER}{FIXER_STARTS}"),
+                1,
+            )
+        })
+    })
+}
+
 /// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
 /// the one generator and the one loader, which the evolved module's scenario deploys its second over.
 pub fn held_first() -> Result<Loaded, String> {
