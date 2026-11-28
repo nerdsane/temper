@@ -45,7 +45,7 @@ use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
-    Serving, WRITES_CHECKPOINTS, checkpoint_of, checkpoint_position, fire_key,
+    Serving, WRITES_CHECKPOINTS, checkpoint_again, checkpoint_of, checkpoint_position, fire_key,
 };
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
@@ -463,6 +463,14 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
                 folded.insert(key, row);
             }
             None => broken.push(format!("the log starts at {first} with no checkpoint there that folding it gives")),
+        }
+    }
+    // The log's checkpoint, read and written again, is the row it was: each part reads back whole, the chain heads of
+    // its dedup entries among them, so what the release that writes checkpoints stores reads here (S-LOG-10).
+    if starts == Some(0) {
+        let again = checkpoint_of(&app, &commits).and_then(|row| Ok(checkpoint_again(&app, &row)? == row));
+        if !matches!(again, Ok(true)) {
+            broken.push(format!("the log's checkpoint, read and written again, is not the row it was: {again:?}"));
         }
     }
     let beyond: BTreeMap<_, _> = rows.rows.iter().filter(|(key, _)| !key.starts_with(LOG_PREFIX)).collect();

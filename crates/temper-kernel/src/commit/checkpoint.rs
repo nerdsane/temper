@@ -25,6 +25,7 @@ use temper_ir::values::{Name, OpaqueId, Time, Value};
 
 use super::{ArmedTimer, CommitKey, CommitRecord, LogSoFar, RefusedFor, delivery::Pending, under_this_bundle_fields};
 use crate::MachineError;
+use crate::chain::chain_head;
 use crate::claims::ClaimsSoFar;
 use crate::dedup::{DedupEntry, Settled, window_opens};
 use crate::effects::EffectsSoFar;
@@ -42,7 +43,18 @@ pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, Mac
     let last = commits
         .last()
         .ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
-    log.checkpoint_row(&last.commit_time)
+    log.checkpoint_row(&last.commit_time, |position| {
+        let at = commits.iter().find(|commit| commit.position == position);
+        at.map_or(Ok(Vec::new()), |commit| Ok(chain_head(&commit.previous_hash, &commit.to_row()?)))
+    })
+}
+
+/// A checkpoint row read under this bundle and written again with no log beside it: the row itself, if each part of
+/// it reads back whole, the chain heads of its dedup entries among them, so the next release's rows read here.
+pub fn checkpoint_again(app: &App, row: &[u8]) -> Result<Vec<u8>, MachineError> {
+    let log = LogSoFar::from_checkpoint(app, row)?;
+    let now = log.last_time.clone().ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
+    log.checkpoint_row(&now, |_| Ok(Vec::new()))
 }
 
 /// The position a checkpoint row is the fold of the log at, read under this bundle, so a row of another form, or one
@@ -69,8 +81,13 @@ const fn checkpoint_form() -> u8 {
 
 impl LogSoFar {
     /// The checkpoint of the log as this fold holds it, at its last commit, whose time is `now`: what a fold of the log
-    /// from there needs, and of the dedup index only the entries that still answer then.
-    pub(super) fn checkpoint_row(&self, now: &Time) -> Result<Vec<u8>, MachineError> {
+    /// from there needs, and of the dedup index only the entries that still answer then, each with the chain head at
+    /// its commit, as the checkpoint this fold started from kept it or else as `head_of` reads it from the log.
+    pub(super) fn checkpoint_row(
+        &self,
+        now: &Time,
+        mut head_of: impl FnMut(u64) -> Result<Vec<u8>, MachineError>,
+    ) -> Result<Vec<u8>, MachineError> {
         let opens = window_opens(now)?;
         let mut out = alloc::vec![checkpoint_form()];
         write_u64(self.next_position, &mut out);
@@ -99,8 +116,13 @@ impl LogSoFar {
             write_u64(armed.armed_at, out);
             armed.key.put(out)
         })?;
-        let answering: Vec<&DedupEntry> = self.seen.values().filter(|entry| entry.time >= opens).collect();
-        put_list(answering, &mut out, |entry, out| {
+        let answering = self.seen.values().filter(|entry| entry.time >= opens);
+        let answering = answering.map(|entry| match self.heads.get(&entry.position) {
+            Some(head) => Ok((entry, head.clone())),
+            None => Ok((entry, head_of(entry.position)?)),
+        });
+        let answering: Vec<(&DedupEntry, Vec<u8>)> = answering.collect::<Result<_, MachineError>>()?;
+        put_list(answering, &mut out, |(entry, head), out| {
             entry.key.put(out)?;
             write_u64(entry.position, out);
             put_bytes(&entry.fingerprint, out)?;
@@ -114,7 +136,8 @@ impl LogSoFar {
                     out.push(1);
                     why.write(out)
                 }
-            }
+            }?;
+            put_bytes(&head, out)
         })?;
         self.claims.put(&mut out)?;
         put_list(self.pending.values(), &mut out, Pending::put)?;
@@ -186,6 +209,7 @@ impl LogSoFar {
                     Settled::Applied
                 },
             };
+            log.heads.insert(entry.position, reader.bytes()?);
             log.seen.insert(key, entry);
         }
         log.claims = ClaimsSoFar::read(&mut reader)?;

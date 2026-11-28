@@ -48,7 +48,7 @@
 //! keeps no count (S-WORK-09).
 
 mod checkpoint;
-pub use checkpoint::{WRITES_CHECKPOINTS, checkpoint_of, checkpoint_position};
+pub use checkpoint::{WRITES_CHECKPOINTS, checkpoint_again, checkpoint_of, checkpoint_position};
 mod delivery;
 pub mod index;
 
@@ -84,7 +84,7 @@ use temper_step::{ActorRecords, Move, Moved, Planned, Refusal, StepOutcome, Tran
 
 use crate::asked::{AskedAnswer, AskedMove};
 use crate::asks::is_a_callers_key;
-use crate::chain::{CommitRange, head_at, head_before, range_bytes};
+use crate::chain::{CommitRange, chain_head, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
@@ -1499,6 +1499,8 @@ struct LogSoFar {
     timers: BTreeMap<(Option<(Name, OpaqueId)>, Name), ArmedTimer>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
+    /// The chain head at each dedup entry's commit, as the checkpoint this fold started from kept it (S-LOG-07).
+    heads: BTreeMap<u64, Vec<u8>>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
     wrote: BTreeMap<(Name, OpaqueId), u64>,
     /// What its commits say of claims (S-COMMIT-04).
@@ -4267,7 +4269,12 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
     ) {
         return Ok(None);
     }
-    let checkpoint = log.checkpoint_row(&commit.commit_time)?;
+    let checkpoint = log.checkpoint_row(&commit.commit_time, |position| {
+        if position == commit.position {
+            return Ok(chain_head(&commit.previous_hash, &commit.to_row()?));
+        }
+        Ok(head_at(position, txn)?.unwrap_or_default())
+    })?;
     index::taken_out_before(commit.position, txn)?;
     Ok(Some(checkpoint))
 }
