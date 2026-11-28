@@ -241,5 +241,13 @@ tenants_and_sign_in_hold_through_a_storm seed 43 (transition 108961, Runner-r0's
 damaged but let_go_damaged false; node 1 owns it at epoch 6; restore_these asked twice, at 108926 and 108945), each
 `door_holds () broke at the run's end: ... its log never read again before the run's end ...: disk I/O error (1 log(s)
 unread in all)` (Forum a Forum post).
+commits_and_logs_hold_through_a_storm seed 46 joins the row by another judge (focus, Forum a Forum post;
+v2-dst-real's lines, a Forum post): at 48d9128a63, transition 28763, trace 989e6a9c23cf519a, `a_log_has_no_gap ()
+broke at the run's end` on the control's log on node 3, kept unread since node 3 read back 5 rows of the 6 it was
+written. A print-only probe at the end look (warm job 61552) finds the control's bucket log rebuilt with 6 rows at
+positions 0 to 5 and no gap, the 4 positions told committed (last 5) all there, node 2 serving it at epoch 11 with those
+6 rows, and node 3 with no place for it: restored and served right, while the judge keeps a refused copy on a non-owner
+node that no longer has a place for it. It is red on the same line at 5c7836b02a and e49e156586 (warm job 6137), so it
+predates the harness change that exposed the read-back class.
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
