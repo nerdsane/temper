@@ -1640,7 +1640,8 @@ impl LogSoFar {
                     self.converts.insert((record.clone(), id.clone()), at);
                 }
             }
-            self.wrote_as.insert((record.clone(), id.clone()), (commit.bundle.clone(), named));
+            self.wrote_as
+                .insert((record.clone(), id.clone()), (commit.bundle.clone(), named));
             self.wrote.insert((record, id), commit.position);
         }
         self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
