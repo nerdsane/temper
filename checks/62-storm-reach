@@ -47,6 +47,9 @@ fi
 # The binary is copied out, so a build beside this run changes nothing it runs; each run's stderr is kept under the
 # build directory, one directory a storm, until the next run of this check there.
 mkdir -p "$target" || exit 2
+for tool in timeout flock nproc; do
+  command -v "$tool" >/dev/null || { echo "storm reach: no $tool here, so the storms can't run" >&2; exit 2; }
+done
 exec 9> "$target/storm-reach.lock"
 flock 9
 kept=$target/storm-reach
