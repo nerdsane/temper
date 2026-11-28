@@ -143,7 +143,7 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
             here.map_or((false, false), |one| (one.ready(&actor), one.run_open(&actor)))
         };
         if !filled && ready {
-            run.apply(Step::FillDisk(node, Some(0)))?;
+            run.apply(Step::NoRoom(node, None))?;
             filled = true;
         } else if filled && !freed {
             ran |= open;
