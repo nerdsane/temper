@@ -23,6 +23,9 @@
 //! and the looks must still load every actor. Exit 1 if not.
 //! `pass-listing` (and `walk`): a conversion pass whose listing never comes back whole lists at most once a
 //! `POINTER_ASK_AGAIN`, not on each turn, since each listing pages the store and the turn's asks wait on it. Exit 1 if not.
+//! `two-apps` (and `walk`): two apps on one node, X's every pointer ask failing, Y adopted with its answer asked; Y's answer
+//! must come within ten `POINTER_ASK_AGAIN`s, since an app backing off after a failed ask holds no other app's look. Exit 1
+//! if not.
 #[path = "../../kernel/stateright/adoption-held/src/model.rs"]
 mod model;
 #[path = "../../kernel/stateright/adoption-held/src/props.rs"]
@@ -507,6 +510,74 @@ fn pass_listing() -> Result<String, String> {
     if listings == 1 { Ok(said) } else { Err(said) }
 }
 
+/// What a turn reads of a node holding two apps: each actor named is stored by this life, and nothing is open.
+struct TwoApps<'a> {
+    names: &'a [String],
+    now_ms: u64,
+}
+
+impl NodeFacts for TwoApps<'_> {
+    fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+    fn open_work(&self, _: &str) -> OpenWork {
+        OpenWork::default()
+    }
+    fn held_under(&self, _: &str) -> Vec<String> {
+        vec![]
+    }
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        Some(self.names.iter().filter(|name| name.starts_with(prefix)).cloned().collect())
+    }
+    fn standing(&self, _: &str) -> Stands {
+        Stands::Stored
+    }
+}
+
+/// App X's control actor fails every pointer ask, as one that fails for good does (NeverRan each time); app Y is told the
+/// same position, adopts it, and has its answer asked with an older life to look at. Y's answer must come within ten
+/// `POINTER_ASK_AGAIN`s of 50 ms turns, though X stays behind throughout.
+fn two_apps() -> Result<String, String> {
+    let control_of = |app: u128| -> Result<(RunningScope, BoardApp, String), String> {
+        let name = format!("t{TENANT:032x}-a{app:032x}-{CONTROL_ACTOR}");
+        let control = mint_running(&name).map_err(|why| format!("{name}: {why:?}"))?;
+        let RunningScope::Actor(handle) = &control else {
+            return Err(String::from("a control actor's name is no actor's"));
+        };
+        let app = BoardApp::of(&handle.app());
+        Ok((control, app, name))
+    };
+    let (x, _, x_name) = control_of(APP)?;
+    let (y, y_app, y_name) = control_of(APP + 1)?;
+    let mut names = vec![x_name, y_name.clone()];
+    names.extend((1..4).map(|at| format!("t{TENANT:032x}-a{:032x}-member-{at}", APP + 1)));
+    let board = NodeBoard::default();
+    let one = 1_u64.to_be_bytes();
+    for control in [&x, &y] {
+        board.put(&told_key(control, NodeRow::Wants, &one).ok_or("no key for a Wants row")?, &one);
+    }
+    board.put(&board_key(&y, NodeRow::Counts).ok_or("no key for a Counts row")?, &[]);
+    let reply = ControlReply::Pointer { bundle: bundle(1), position: 1 }.to_bytes().map_err(|why| format!("{why:?}"))?;
+    let (mut turns, mut now_ms, every_ms) = (PointerTurns::default(), 1_000_000, PointerTurns::every_ms());
+    let bound = 10 * POINTER_ASK_AGAIN.value().0 / every_ms;
+    for turn in 0..bound {
+        turns.begin(&board.rows(), &TwoApps { names: &names, now_ms }).map_err(|why| why.0)?;
+        while let Some(one) = turns.next_work() {
+            match one {
+                NodeWork::Put { key, value } => board.put(&key, &value),
+                NodeWork::Remove { key } => board.remove(&key),
+                NodeWork::Load { .. } => {}
+                NodeWork::Ask { actor, .. } => turns.heard((actor == y_name).then(|| reply.clone())),
+            }
+        }
+        if board.get(&barrier_key(&y_app)).is_some() {
+            return Ok(format!("app Y answered on turn {turn} of {bound} while app X's every pointer ask failed"));
+        }
+        now_ms += every_ms;
+    }
+    Err(format!("app Y unanswered after {bound} turns, {} ms, while app X's every pointer ask failed", bound * every_ms))
+}
+
 fn holds(name: &str, check: fn() -> Result<String, String>) -> bool {
     let held = check();
     match &held {
@@ -518,7 +589,8 @@ fn holds(name: &str, check: fn() -> Result<String, String>) -> bool {
 
 fn walk_command(named: &[String]) -> ExitCode {
     let looks = holds("long-look", long_look);
-    let mut failed = !holds("pass-listing", pass_listing) || !looks;
+    let passes = holds("pass-listing", pass_listing);
+    let mut failed = !holds("two-apps", two_apps) || !passes || !looks;
     match walks(&[]) {
         Ok(steps) => println!("adoption-tie: the held model, {} walks at each of {} sizes, agrees with the code on each of {steps} steps", WALKS, SIZES.len()),
         Err(why) => {
@@ -667,8 +739,9 @@ fn main() -> ExitCode {
         Some("stalls") => stalls_command(),
         Some(name @ "long-look") => ExitCode::from(u8::from(!holds(name, long_look))),
         Some(name @ "pass-listing") => ExitCode::from(u8::from(!holds(name, pass_listing))),
+        Some(name @ "two-apps") => ExitCode::from(u8::from(!holds(name, two_apps))),
         _ => {
-            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls | adoption-tie long-look | adoption-tie pass-listing");
+            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls | adoption-tie long-look | adoption-tie pass-listing | adoption-tie two-apps");
             ExitCode::from(2)
         }
     }

@@ -33,6 +33,9 @@ Since adopt-fix the code holds the model's six fixes, so the tie walks the held 
 - `walk.sh pass-listing`, which `walk` runs too: a conversion pass for an adopted deploy whose listing never comes back
   whole lists once over a `POINTER_ASK_AGAIN` of 50 ms turns, not on each turn (each listing pages the store, and the
   turn's asks wait on it).
+- `walk.sh two-apps`, which `walk` runs too: two apps on one node, X's control actor failing every pointer ask and Y
+  adopted with its answer asked. Y's answer must come within ten `POINTER_ASK_AGAIN`s, though X stays behind: an app backing
+  off after a failed ask holds no other app's look. The model holds one app, so this is the tie's alone.
 - `walk.sh stalls`: each liveness and answer property's shortest counterexample in the model at main, and each fix's own,
   replayed step by step through the held model and the code, which must agree at each step the held model can take; then
   the code alone takes 200 more turns, a retry's wait apart, and the tie prints what the code owes at the end. Exit 1 if any
