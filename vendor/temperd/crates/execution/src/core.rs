@@ -636,6 +636,15 @@ impl Execution {
     pub fn actors(&self) -> impl Iterator<Item = &str> {
         self.actors.keys().map(String::as_str)
     }
+    /// Every actor with a slot here and the ids its mailbox holds, in order: `view`'s `mailbox`, read in one walk
+    /// with no view built, for an observer that reads every actor on each step.
+    pub fn mailboxes(
+        &self,
+    ) -> impl Iterator<Item = (&str, impl ExactSizeIterator<Item = u64> + '_)> {
+        self.actors
+            .iter()
+            .map(|(actor, s)| (actor.as_str(), s.mailbox.iter().map(|m| m.id)))
+    }
     #[must_use]
     pub fn view(&self, actor: &str) -> Option<View> {
         let s = self.actors.get(actor)?;
