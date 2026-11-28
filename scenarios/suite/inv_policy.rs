@@ -1711,6 +1711,150 @@ const TEXTS: Table = Table {
     guards: &[("lapse", "A wait lapses only by its timer.")],
 };
 
+/// The jots' moves: the waits', and `jot`, which the edit adds to the waits' first statement.
+const JOT_MOVES: &[&str] = &["open", "jot", "poke", "settle", "reopen", "close", "lapse"];
+const JOTS_STATEMENT: &str = "the jots' first statement: Permit CallerPerson MovesOf Wait [open, jot, poke, settle, \
+                              reopen, close, lapse] when Always";
+/// The jots' moves no route makes.
+const JOT_UNHOOKED_MOVES: &[&str] = &["jot", "reopen", "close", "lapse"];
+
+/// The jots (scenarios/lists' an_index_checkpoints_by_bytes_too and an_actor_s_log_stays_within_its_checkpoints): the
+/// waits with an indexed text field `note` on its wait and a move `jot` from Settled to Settled that writes it. Its
+/// loader makes the same bundle those scenarios install, by the same edit of the waits' text, as the notes' loader does.
+fn jots_waits() -> Result<Loaded, String> {
+    const ROW: &str = "type Row = { status: WaitStatus, pokes: int, lapses: int }";
+    const ASKED: &str = "type Ask = NoAsks";
+    const OPEN: &str = r#"{ name: "open", from: FirstMove },"#;
+    const TIMERS: &str = "pure val status_timers";
+    const OPENED: &str = "next: { status: Waiting, pokes: 0, lapses: 0 },";
+    const POKE: &str = "pure def poke_guard";
+    const MOVES: &str = r#"moves: ["open", "poke", "settle", "reopen", "close", "lapse"] }"#;
+    apps::waits_edited(|text| {
+        if ![ROW, ASKED, OPEN, TIMERS, OPENED, POKE, MOVES]
+            .iter()
+            .all(|line| text.contains(line))
+        {
+            return None;
+        }
+        let jot = format!(
+            "pure def jot_guard(t: Row, i: JotIn, c: Ctx): bool = true\n  pure def jot_apply(t: Row, i: JotIn, c: Ctx): \
+             Move[Row, Do, Msg, Ask] = {{ next: {{ ...t, note: i.note }}, follow: [] }}\n  {POKE}"
+        );
+        Some(
+            text.replacen(
+                ROW,
+                "type Row = { status: WaitStatus, pokes: int, lapses: int, note: str }",
+                1,
+            )
+            .replacen(ASKED, &format!("{ASKED}\n  type JotIn = {{ note: str }}"), 1)
+            .replacen(
+                OPEN,
+                &format!("{OPEN}\n    {{ name: \"jot\", from: Statuses([Settled]) }},"),
+                1,
+            )
+            .replacen(
+                TIMERS,
+                &format!("pure val marks: List[Mark] = [Indexed(\"note\")]\n  {TIMERS}"),
+                1,
+            )
+            .replacen(
+                OPENED,
+                r#"next: { status: Waiting, pokes: 0, lapses: 0, note: "" },"#,
+                1,
+            )
+            .replacen(POKE, &jot, 1)
+            .replacen(
+                MOVES,
+                r#"moves: ["open", "jot", "poke", "settle", "reopen", "close", "lapse"] }"#,
+                1,
+            ),
+        )
+    })
+}
+
+const JOTS: Table = Table {
+    name: "jots",
+    loaded: jots_waits,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: JOTS_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: JOT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: WAIT_HOOK_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: WAITS_HOOK_STATEMENT,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: JOT_UNHOOKED_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: JOT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: WAIT_HOOK_MOVES,
+            by: PassBy::Kind(CallerKind::Hook),
+            on_condition: false,
+        },
+    ],
+    guards: &[("lapse", "A wait lapses only by its timer.")],
+};
+
 /// The noted waits' moves: the waits', and `note`, a first move only its route makes.
 const NOTED_MOVES: &[&str] = &["open", "note", "poke", "settle", "reopen", "close", "lapse"];
 /// The moves the noted waits' routes make, and the waits' third statement with `note` added, which lets them.
@@ -2202,9 +2346,20 @@ const KINDS: Table = Table {
     ],
 };
 
+/// The kinds counter app_scope's a_pass_acts_only_in_its_app installs, by apps' owned_kinds_counter: it declares the
+/// role `owner` and lets it give the app's grants, a change of the app no move reads, so the kinds counter's rows hold.
+/// Why it is here: that scenario's red for a pass bound to one app giving grants in it (t-v2-run-pass-grants, focus
+/// a Forum post) needs an owner who may give grants, and a bundle with no table breaks policy_holds on its first
+/// move; it holds that counter's moves to exactly the kinds counter's rows, and judges no grant change.
+const OWNED: Table = Table {
+    name: "owned kinds",
+    loaded: apps::owned_kinds_counter,
+    ..KINDS
+};
+
 /// Every fixture bundle's table.
-// Both sides added a table (main's HELD_FIRST, hook-optional's NOTED); the count is 16.
-const TABLES: [&Table; 16] = [
+// Train 1b added two tables (OWNED, JOTS) and hook-optional one (NOTED); the count is 18.
+const TABLES: [&Table; 18] = [
     &COUNTER,
     &RELAY,
     &PAGER,
@@ -2219,7 +2374,9 @@ const TABLES: [&Table; 16] = [
     &NOTES,
     &TEXTS,
     &HELD_FIRST,
+    &JOTS,
     &BELFRY,
+    &OWNED,
     &NOTED,
 ];
 

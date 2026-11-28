@@ -18,10 +18,6 @@ const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
 /// Where a caller asks the node to simulate moves (S-READ-10): `/apps/{app}/simulations`.
 const SIMULATIONS: &str = "simulations";
-/// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
-const ANSWERS: &str = "answers";
-/// Where an app's approver reads which of its proposals wait for an answer (S-EVOLVE-06): `/apps/{app}/holds`.
-const HOLDS: &str = "holds";
 const VAULT: &str = "vault";
 const HOOKS: &str = "hooks";
 const GRANTS: &str = "grants";
@@ -77,11 +73,6 @@ pub enum Route {
     AskDecision {
         app: AppId,
     },
-    /// An answer to a hold on the proposal at this position (S-EVOLVE-06, S-POLICY-10).
-    AnswerHold {
-        app: AppId,
-        proposal: u64,
-    },
     WriteVaultKey {
         app: AppId,
         handle: String,
@@ -95,9 +86,6 @@ pub enum Route {
     ProposalOf {
         app: AppId,
         proposal: u64,
-    },
-    Holds {
-        app: AppId,
     },
     Move {
         app: AppId,
@@ -186,11 +174,9 @@ impl Route {
         match self {
             Self::ProposeBundle { app }
             | Self::AskDecision { app }
-            | Self::AnswerHold { app, .. }
             | Self::WriteVaultKey { app, .. }
             | Self::ChangeGrant { app, .. }
             | Self::ProposalOf { app, .. }
-            | Self::Holds { app }
             | Self::Move { app, .. }
             | Self::Hook { app, .. }
             | Self::Create { app, .. }
@@ -322,7 +308,6 @@ fn get_route(segments: &[&str]) -> Option<Route> {
                     app,
                     proposal: proposal.parse().ok()?,
                 }),
-                [HOLDS] => Some(Route::Holds { app }),
                 [RECORDS, EVENTS] => Some(Route::Events { app }),
                 [RECORDS, one] => {
                     let one = decoded(one)?;
@@ -406,10 +391,6 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
         [APPS, id, SIMULATIONS] => Some(Route::Simulate { app: app_named(id)? }),
-        [APPS, id, BUNDLES, proposal, ANSWERS] => Some(Route::AnswerHold {
-            app: app_named(id)?,
-            proposal: proposal.parse().ok()?,
-        }),
         [APPS, id, VAULT, handle] => Some(Route::WriteVaultKey {
             app: app_named(id)?,
             handle: decoded(handle)?,

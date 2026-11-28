@@ -3,16 +3,15 @@ line: temper-kernel: store_rows_of drops a store failure by never reading it
 why: C-03: `let _ =` over the store's answer to the read-model row a commit adds, so a failed write is dropped and the commit goes on without it.
 
 diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs
-index 16e6411dc..5bc778aa9 100644
+index 42955d2213..7dde1ffb59 100644
 --- a/crates/temper-kernel/src/read_models.rs
 +++ b/crates/temper-kernel/src/read_models.rs
-@@ -47,5 +47,8 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
- 
- /// Stores what the commit at this position adds to its actor's read models, in the commit's own transaction.
- pub(crate) fn store_rows_of(at: u64, txn: &mut impl Txn) -> Result<(), MachineError> {
--    rows_of(at).iter().try_for_each(|(key, value)| txn.put(key, value))
-+    for (key, value) in rows_of(at) {
-+        let _ = txn.put(&key, &value);
-+    }
-+    Ok(())
+@@ -85,7 +85,7 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
+ pub(crate) fn store_rows_of(at: u64, kept: Option<&[u8]>, txn: &mut impl Txn) -> Result<(), MachineError> {
+     // A loop and not a closure: 45-app-input takes what a closure is handed to hold all it captures, `kept` among it.
+     for key in keys_of(at, usize::from(kept.is_some())) {
+-        txn.put(&key, &row_at(at, &key, kept))?;
++        let _ = txn.put(&key, &row_at(at, &key, kept));
+     }
+     Ok(())
  }

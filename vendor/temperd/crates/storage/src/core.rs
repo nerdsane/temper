@@ -228,6 +228,14 @@ impl Storage {
     pub fn actors(&self) -> impl Iterator<Item = &Activation> {
         self.actors.values().map(|a| &a.activation)
     }
+    /// Some actor here is not active: `status(&a.actor).active` is false for one of `actors()`, read in one walk.
+    /// Each is held under its own activation's name (`activate`), so no lookup is needed.
+    #[must_use]
+    pub fn any_inactive(&self) -> bool {
+        self.actors
+            .values()
+            .any(|a| !matches!(a.stage, Stage::Active))
+    }
     #[must_use]
     pub fn status(&self, actor: &str) -> Status {
         let Some(a) = self.actors.get(actor) else {

@@ -47,11 +47,13 @@
 //! What other units build on this: a refused kernel move takes no declared path of its own, is charged no budget and
 //! keeps no count (S-WORK-09).
 
+mod checkpoint;
+pub use checkpoint::{checkpoint_of, checkpoint_position};
 mod delivery;
 pub mod index;
 
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -99,9 +101,9 @@ use crate::effects::{
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, malformed, put_bytes, put_count, put_list,
-    put_option, put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value,
-    write, write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, SchemaRead, SinceCheckpoint, checkpoint_due, commit_rows, commit_rows_from, log_key, malformed,
+    put_bytes, put_count, put_list, put_option, put_position, put_schema_version, put_text, read_follow_on,
+    read_optional, read_position, read_value, write, write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -117,7 +119,7 @@ use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
     decided_read_of_nothing, guard_may_read, read_of_nothing,
 };
-use crate::read_models::{store_rows_of, tail_from};
+use crate::read_models::{latest_checkpoint, store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
@@ -1516,6 +1518,15 @@ struct LogSoFar {
     /// Each record a converter of this bundle takes, by the bundle it was last written under, and that converter's place
     /// among them.
     converts: BTreeMap<(Name, OpaqueId), usize>,
+    /// The bundle each record was last written under and the fields that commit wrote, which a checkpoint keeps, so a
+    /// fold from it sets `converts` again and a later bundle gives each field it never held its declared start (S-LOG-10).
+    wrote_as: BTreeMap<(Name, OpaqueId), (String, BTreeSet<Name>)>,
+    /// The position of the checkpoint this fold started from, if it started from one (S-LOG-10).
+    checkpoint: Option<u64>,
+    /// That checkpoint's row, in bytes.
+    checkpoint_bytes: u64,
+    /// What the commits this fold read after that checkpoint, or since the log's first commit, hold.
+    since_checkpoint: SinceCheckpoint,
 }
 
 /// A timer a commit left armed.
@@ -1531,11 +1542,13 @@ struct ArmedTimer {
 /// declares it starts (S-COMMIT-05, S-EVOLVE-02). A field declared with no such value stays missing, and what
 /// reads it stops, never reading it as some other value.
 fn under_this_bundle(app: &App, written: &WrittenRecord) -> BTreeMap<Name, Value> {
-    let mut fields = written.fields.clone();
-    let declared = app
-        .record(&written.record)
-        .into_iter()
-        .flat_map(|record| &record.fields);
+    under_this_bundle_fields(app, &written.record, written.fields.clone())
+}
+
+/// These fields of a record of this type, with each field it never held as the bundle declares it starts, as
+/// [`under_this_bundle`] reads a written record's.
+fn under_this_bundle_fields(app: &App, record: &Name, mut fields: BTreeMap<Name, Value>) -> BTreeMap<Name, Value> {
+    let declared = app.record(record).into_iter().flat_map(|record| &record.fields);
     for field in declared {
         if let (Some(initial), false) = (&field.initial, fields.contains_key(&field.name)) {
             fields.insert(field.name.clone(), initial.clone());
@@ -1548,14 +1561,39 @@ impl LogSoFar {
     /// Every row, in order, folded in this transaction. Nothing of an earlier run is read, so what comes
     /// back is the state at the position the next commit fills. A row that does not read stops it, and nothing
     /// is said from the rows before it.
+    ///
+    /// With a checkpoint, the fold starts from it and reads only the commits after it, which is the fold of every row,
+    /// since a checkpoint holds the fold as of its commit (S-LOG-10).
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
-        let mut log = Self::default();
-        for (_, row) in commit_rows(txn)? {
+        let (mut log, from) = match latest_checkpoint(txn)? {
+            Some(row) => {
+                let mut log = Self::from_checkpoint(app, &row)?;
+                // The row holds the fold through its commit, so its next position is the first commit after it.
+                log.checkpoint = log.next_position.checked_sub(1);
+                log.checkpoint_bytes = u64::try_from(row.len()).unwrap_or(u64::MAX);
+                let from = log.next_position;
+                (log, from)
+            }
+            None => (Self::default(), 0),
+        };
+        for (_, row) in commit_rows_from(from, txn)? {
             let commit = CommitRecord::from_row(&row)?;
             log.fold_commit(app, &commit)?;
+            log.counted(&commit, &row);
         }
         log.wake_due = log.next_outside_wake(app);
         Ok(log)
+    }
+
+    /// This commit, whose row is this, counted toward the next checkpoint: an entry for its dedup entry and one for each
+    /// record it wrote, and its row's bytes.
+    fn counted(&mut self, commit: &CommitRecord, row: &[u8]) {
+        let wide = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+        let since = &mut self.since_checkpoint;
+        since.entries = since
+            .entries
+            .saturating_add(wide(commit.written.len()).saturating_add(1));
+        since.bytes = since.bytes.saturating_add(wide(row.len()));
     }
 
     /// What the next commit of the log leaves of the log so far. This is the one fold: a read of every row and a read
@@ -1575,6 +1613,7 @@ impl LogSoFar {
         self.follow_timers(&changes, &commit.follow_ons, armed, &commit.follow_on_keys)?;
         let copies = matches!(commit.cause, CommitCause::Kernel(KernelCause::Index { .. }));
         for written in &commit.written {
+            let named: BTreeSet<Name> = written.fields.keys().cloned().collect();
             // An index's commit holds copies of other actors' records, each a record of the kernel's own, which the
             // fold holds as the record it copies (S-READ-04).
             let (record, id, fields) = match copies.then(|| index::copied(written)).flatten() {
@@ -1593,6 +1632,8 @@ impl LogSoFar {
                     self.converts.insert((record.clone(), id.clone()), at);
                 }
             }
+            self.wrote_as
+                .insert((record.clone(), id.clone()), (commit.bundle.clone(), named));
             self.wrote.insert((record, id), commit.position);
         }
         self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);
@@ -2429,7 +2470,7 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(KernelCause::Conversion { deploy });
         let mut stored = Stored::at(request.commit_key(cause)?, commit_time.clone(), log.next_due());
         stored.written = written.clone();
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(Self::with_converted(log, written, position, commit_time))
     }
 
@@ -3013,8 +3054,7 @@ impl MoveMachine {
                         self.told.push(told);
                     }
                     stored.refused = Some(reason);
-                    let reply =
-                        Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
+                    let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
                     if touches_effects {
                         set_wake(log.wake_after_commit(false, time_ms), txn)?;
                     }
@@ -3081,7 +3121,7 @@ impl MoveMachine {
         if let Some(told) = told {
             self.told.push(told);
         }
-        let reply = Self::append_commit(&self.serving, request, CommitCause::Move(cause), position, stored, txn)?;
+        let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
@@ -3337,7 +3377,7 @@ impl MoveMachine {
         stored.caused_by = Some(run.position);
         let cause = CommitCause::Kernel(KernelCause::Move { position: run.position });
         let request = kernel_request(run.trace_context.clone())?;
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -3431,7 +3471,7 @@ impl MoveMachine {
             position: call.position,
         });
         let request = kernel_request(call.trace_context.clone())?;
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -3656,7 +3696,7 @@ impl MoveMachine {
             position: effect.position,
         });
         let request = kernel_request(effect.trace_context.clone())?;
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         set_wake(log.wake_after_commit(false, time_ms), txn)
     }
 
@@ -3956,14 +3996,33 @@ impl MoveMachine {
         reply.to_bytes()
     }
 
+    /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's commit keeps its
+    /// checkpoint (S-LOG-10), a refused move's too, so an actor that only refuses stays bounded; an app's index keeps its
+    /// own.
+    fn append_own(
+        &self,
+        request: &MoveRequest,
+        cause: CommitCause,
+        position: u64,
+        stored: Stored,
+        txn: &mut impl Txn,
+    ) -> Result<MoveReply, MachineError> {
+        let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+        Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
+    }
+
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
     /// says what its caller hears.
+    ///
+    /// `checkpoints` is the bundle of a record actor, whose commits keep its checkpoint (S-LOG-10), and none for a log
+    /// that keeps none of its own kind: a platform log's, a control actor's and an app's index, which keeps its own.
     fn append_commit(
         serving: &Serving,
         request: &MoveRequest,
         cause: CommitCause,
         position: u64,
         stored: Stored,
+        checkpoints: Option<&App>,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
@@ -3984,8 +4043,12 @@ impl MoveMachine {
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
+        let checkpoint = match checkpoints {
+            Some(app) => checkpoint_due_at(app, &commit, txn)?,
+            None => None,
+        };
         txn.put(&log_key(position), &commit.to_row()?)?;
-        store_rows_of(position, txn)?;
+        store_rows_of(position, checkpoint.as_deref(), txn)?;
         Ok(reply)
     }
 
@@ -4007,7 +4070,7 @@ impl MoveMachine {
             return Ok(entry.receipt(Mark::Replayed));
         }
         let stored = Stored::at(key, commit_time, log.next_due());
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)
+        self.append_own(&request, cause, log.next_position, stored, txn)
     }
 
     /// One commit that says this of a claim, as the platform, under this key and cause.
@@ -4022,7 +4085,7 @@ impl MoveMachine {
         let request = kernel_request(Vec::new())?;
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.claims.push(fact);
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(())
     }
 
@@ -4133,14 +4196,7 @@ impl MoveMachine {
             .map(OutsideChange::to_written)
             .collect::<Result<Vec<_>, InputError>>()?;
         let journaled = journaled_in(log.next_position, &stored.written)?;
-        Self::append_commit(
-            &self.serving,
-            request,
-            CommitCause::Move(cause),
-            log.next_position,
-            stored,
-            txn,
-        )?;
+        self.append_own(request, CommitCause::Move(cause), log.next_position, stored, txn)?;
         Ok(journaled)
     }
 }
@@ -4192,6 +4248,27 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
     rows.iter().map(|(_, row)| CommitRecord::from_row(row)).collect()
 }
 
+/// The checkpoint this commit, about to be appended, is to store, if it is due one by every actor's one rule
+/// (`checkpoint_due`): the fold of the log so far with this commit on it. When it is due, every commit and checkpoint
+/// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
+/// and its checkpoint, and a crash keeps both or neither (S-LOG-10).
+fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+    let mut log = LogSoFar::read(app, txn)?;
+    log.fold_commit(app, commit)?;
+    log.counted(commit, &commit.to_row()?);
+    if !checkpoint_due(
+        log.checkpoint,
+        log.entries_held(),
+        log.checkpoint_bytes,
+        log.since_checkpoint,
+    ) {
+        return Ok(None);
+    }
+    let checkpoint = log.checkpoint_row(&commit.commit_time)?;
+    index::taken_out_before(commit.position, txn)?;
+    Ok(Some(checkpoint))
+}
+
 /// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which
 /// runs under no bundle and no control actor so its commits name neither, or a control actor's, under what its pointer
 /// names. All it holds is these facts, each of whose parts has been through its type (S-DOOR-09).
@@ -4207,7 +4284,7 @@ pub(crate) fn append_fact_move(
     let cause = CommitCause::Move(cause);
     let mut stored = Stored::at(request.commit_key(cause)?, commit_time, None);
     stored.written = facts.iter().map(written).collect::<Result<Vec<_>, InputError>>()?;
-    MoveMachine::append_commit(serving, request, cause, position, stored, txn)?;
+    MoveMachine::append_commit(serving, request, cause, position, stored, None, txn)?;
     Ok(())
 }
 
@@ -4522,7 +4599,7 @@ impl ActorMachine for MoveMachine {
         stored.moved = Some((delivered.set, delivered.record));
         let request = kernel_request(delivered.trace_context)?;
         let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
-        Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;
+        self.append_own(&request, cause, log.next_position, stored, txn)?;
         Ok(true)
     }
 }

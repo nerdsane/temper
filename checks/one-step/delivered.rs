@@ -38,10 +38,30 @@ pub const INSTRUCTIONS: u64 = 1;
 pub trait FixtureLog: Txn {
     /// The position the actor's next commit fills.
     fn next_position(&self) -> u64;
+    /// The position of the log's first commit these rows still hold: past 0 once the log is taken out behind a
+    /// checkpoint (S-LOG-10).
+    fn first_position(&self) -> u64;
     /// Stores this commit at its position, beside the machine, as a holder restoring the log would find it.
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError>;
     /// The commit at this position, read beside the machine.
     fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError>;
+    /// Every commit the log still holds, in order: what the fixture reads to name the records its moves wrote. Rows
+    /// that keep what a checkpoint took out (S-LOG-10) give those commits too; no check judges the log by them.
+    fn history(&self) -> Result<Vec<CommitRecord>, MachineError> {
+        (self.first_position()..self.next_position()).map(|position| self.commit_at(position)).collect()
+    }
+}
+
+/// Where an actor's log in these rows starts, and the position its next commit fills. A log may start past 0 at its
+/// checkpoint (S-LOG-10), so neither is the count of its rows.
+pub fn log_span(rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> (u64, u64) {
+    let mut positions = rows.keys().filter_map(|key| {
+        let digits = key.strip_prefix(LOG_PREFIX)?;
+        core::str::from_utf8(digits).ok()?.parse::<u64>().ok()
+    });
+    let first = positions.next();
+    let last = positions.last().or(first);
+    (first.unwrap_or(0), last.map_or(0, |last| last.saturating_add(1)))
 }
 
 /// What a follow-on's move under `cause` came to on the actor these rows hold, and the position it filled: a kernel move
@@ -180,8 +200,8 @@ fn wake_up(now: u64) -> DueTimer {
 /// A move writes its own record, so a move that left work for later rewrote it.
 fn own_record<R: FixtureLog>(rows: &R) -> Result<WrittenRecord, MachineError> {
     let mut own: Option<WrittenRecord> = None;
-    for position in 0..rows.next_position() {
-        for written in rows.commit_at(position)?.written {
+    for commit in rows.history()? {
+        for written in commit.written {
             match &own {
                 Some(held) if held.record != written.record || held.id != written.id => {}
                 _ => own = Some(written),
@@ -200,8 +220,8 @@ fn sender_of_a_call<R: FixtureLog>(rows: &R, asking: &Asking<'_>) -> Result<Writ
         return own_record(rows);
     };
     let mut moved = None;
-    for position in 0..rows.next_position() {
-        for written in rows.commit_at(position)?.written {
+    for commit in rows.history()? {
+        for written in commit.written {
             if written.record == record && written.id == asking.request.record {
                 moved = Some(written);
             }
@@ -343,7 +363,11 @@ struct Sending {
 
 impl FixtureLog for Sending {
     fn next_position(&self) -> u64 {
-        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+        log_span(&self.rows).1
+    }
+
+    fn first_position(&self) -> u64 {
+        log_span(&self.rows).0
     }
 
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {

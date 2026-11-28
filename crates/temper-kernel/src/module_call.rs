@@ -27,7 +27,10 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::effects::{effect_key_text, effect_step_key};
-use crate::log::{Reader, feed, malformed, put_bytes, put_count, put_list, put_text, read_value, write_value};
+use crate::log::{
+    Reader, feed, malformed, put_bytes, put_count, put_list, put_option, put_text, read_follow_on, read_value, write,
+    write_follow_on, write_value,
+};
 use crate::outcome::ReadOutcome;
 
 /// What one call of a module runs under: what its bundle declares, and never more than the operator's ceiling. A
@@ -758,6 +761,67 @@ pub(crate) struct DoorPlace {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CallsSoFar {
     waiting: Vec<WaitingCall>,
+}
+
+impl CallsSoFar {
+    /// What a checkpoint holds of these (S-LOG-10): every call with no outcome yet, whole, with its run's door calls,
+    /// in log order, so a log folded from the checkpoint goes on with each as one folded from its first commit does.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_list(&self.waiting, out, |one, out| {
+            put_text(&one.asked.key, out)?;
+            put_text(one.asked.record.as_str(), out)?;
+            put_text(one.set.as_str(), out)?;
+            let call = Planned::ModuleCall {
+                module: one.module.clone(),
+                input: one.input.clone(),
+                paths: one.paths.clone(),
+            };
+            write_follow_on(&call, out)?;
+            write(&one.principal, out)?;
+            put_bytes(&one.trace_context, out)?;
+            temper_ir::encoding::write_u64(one.position, out);
+            temper_ir::encoding::write_u64(one.moved_at, out);
+            put_list(&one.door, out, |place, out| {
+                put_bytes(&place.digest, out)?;
+                put_option(place.reply.as_ref(), out, |reply, out| reply.put(out))
+            })
+        })
+    }
+
+    /// Reads the form [`Self::put`] writes.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let waiting = reader.many(|reader| {
+            let asked = AskedModule {
+                key: reader.text()?,
+                record: reader.id()?,
+            };
+            let set = reader.name()?;
+            let Planned::ModuleCall { module, input, paths } = read_follow_on(reader)? else {
+                return Err(InputError::Malformed {
+                    reading: "a checkpoint's waiting module call",
+                });
+            };
+            // Each field is read in the order put writes it: a struct's fields are made in the order they are written.
+            Ok(WaitingCall {
+                asked,
+                set,
+                module,
+                input,
+                paths,
+                principal: reader.read()?,
+                trace_context: reader.bytes()?,
+                position: reader.number()?,
+                moved_at: reader.number()?,
+                door: reader.many(|reader| {
+                    Ok(DoorPlace {
+                        digest: reader.bytes()?,
+                        reply: reader.optional(DoorReply::read)?,
+                    })
+                })?,
+            })
+        })?;
+        Ok(Self { waiting })
+    }
 }
 
 impl CallsSoFar {

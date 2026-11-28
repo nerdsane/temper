@@ -3,23 +3,23 @@ line: hands text to the store, where two values can make one row or one timer
 why: C-03: a commit row's key is built from the caller's record id, so a record a/b and a record a can make one key.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index c06bda2b..ad8ef598 100644
+index d274eb18bb..3012f5671c 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -2893,7 +2893,7 @@ impl MoveMachine {
-         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
-         commit.previous_hash = head_before(position, txn)?;
-         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
+@@ -4060,7 +4060,7 @@ impl MoveMachine {
+             Some(app) => checkpoint_due_at(app, &commit, txn)?,
+             None => None,
+         };
 -        txn.put(&log_key(position), &commit.to_row()?)?;
 +        txn.put(&crate::log::record_log_key(request.record.as_str(), position), &commit.to_row()?)?;
-         store_rows_of(position, txn)?;
+         store_rows_of(position, checkpoint.as_deref(), txn)?;
          Ok(reply)
      }
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
-index 620113a7..97d567a2 100644
+index a2e55ed18a..fd339442c9 100644
 --- a/crates/temper-kernel/src/log.rs
 +++ b/crates/temper-kernel/src/log.rs
-@@ -269,6 +269,11 @@ pub fn log_key(position: u64) -> Vec<u8> {
+@@ -311,6 +311,11 @@ pub fn log_key(position: u64) -> Vec<u8> {
      key_under(LOG_PREFIX, position, POSITION_DIGITS.value().0)
  }
  

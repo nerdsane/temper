@@ -936,6 +936,54 @@ pub enum ClaimFact {
 
 /*@ } @*/
 
+impl ClaimsSoFar {
+    /// What a checkpoint holds of these (S-LOG-10): every set and every hold whole, so a log folded from the checkpoint
+    /// knows each claim it ever took, carried or abandoned, as one folded from its first commit does.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_list(&self.holds, out, |(slot, hold), out| {
+            put_bytes(&slot.0, out)?;
+            put_text(hold.claim.as_str(), out)?;
+            put_text(&hold.claiming, out)?;
+            write(&hold.id, out)?;
+            out.push(u8::from(hold.bound));
+            Ok::<(), InputError>(())
+        })?;
+        put_list(&self.slot_of, out, |(claim, slot), out| {
+            put_text(claim.as_str(), out)?;
+            put_bytes(&slot.0, out)
+        })?;
+        for set in [&self.taken, &self.carried, &self.abandoned] {
+            put_list(set, out, |claim, out| put_text(claim.as_str(), out))?;
+        }
+        Ok(())
+    }
+
+    /// Reads the form [`Self::put`] writes.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let holds = reader.many(|reader| {
+            let slot = Slot(reader.bytes()?);
+            // In the order put writes them: a struct's fields are made in the order they are written.
+            let hold = Hold {
+                claim: ClaimId::of_digest(reader.text()?),
+                claiming: reader.text()?,
+                id: reader.id()?,
+                bound: reader.present()?,
+            };
+            Ok((slot, hold))
+        })?;
+        let slot_of = reader.many(|reader| Ok((ClaimId::of_digest(reader.text()?), Slot(reader.bytes()?))))?;
+        let set = |reader: &mut Reader<'_>| reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)));
+        // Read in the order `put` wrote them: a struct's fields are set in the order they are written here.
+        Ok(Self {
+            holds: holds.into_iter().collect(),
+            slot_of: slot_of.into_iter().collect(),
+            taken: set(reader)?.into_iter().collect(),
+            carried: set(reader)?.into_iter().collect(),
+            abandoned: set(reader)?.into_iter().collect(),
+        })
+    }
+}
+
 impl ClaimFact {
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
