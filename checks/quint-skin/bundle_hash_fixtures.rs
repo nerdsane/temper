@@ -122,6 +122,25 @@ fn main() -> ExitCode {
     if temper_ir::hash::bundle_hash(&given) != temper_ir::hash::bundle_hash(proposed.as_bytes()) {
         broken.push("a replaced version's files out of path order do not hash as that version was proposed".to_string());
     }
+    // A version of one file may be posted as its text alone or framed as a bundle of that one file, the loader taking
+    // either; given under `parent/` it is that one file either way, so it must hash as it was proposed in each form.
+    for (form, proposed, path) in [
+        ("as its text alone", "hello", "spec.qnt"),
+        ("framed as spec.qnt", "5 spec.qnt\nhello\n", "spec.qnt"),
+        ("framed as another .qnt", "5 a.qnt\nhello\n", "a.qnt"),
+    ] {
+        let over = format!("5 b.qnt\nworld\n5 parent/{path}\nhello\n");
+        let given = temper_ir::bundle::split(over.as_bytes()).replaced.unwrap_or_default();
+        if temper_ir::hash::bundle_hash(&given) != temper_ir::hash::bundle_hash(proposed.as_bytes()) {
+            broken.push(format!("a replaced version of one file proposed {form} does not hash as it was proposed"));
+        }
+    }
+    // A length written in another form than the one form's is no bundle of files, so it is hashed as it was posted.
+    for posted in ["+5 a.qnt\nhello\n1 b.rs\nx\n", "05 a.qnt\nhello\n1 b.rs\nx\n"] {
+        if temper_ir::bundle::split(posted.as_bytes()).bundle != posted.as_bytes() {
+            broken.push(format!("a bundle whose length is written {:?} is framed again into other bytes", &posted[..2]));
+        }
+    }
 
     // The encoding's version is in what is hashed: the IR crate's bytes start with it, and this hash is over them.
     let hashed = temper_ir::encoding::to_ir_bytes(&spec.as_bytes().to_vec());
