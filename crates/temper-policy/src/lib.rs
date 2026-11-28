@@ -17,7 +17,7 @@ use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::{DoorOfNothing, MoveMachine, Serving};
+use temper_kernel::commit::{DoorOfAnyRecord, DoorOfNothing, MoveMachine, Serving};
 use temper_kernel::policy::{
     ActingFor, Authority, ChangeRequest, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest,
     ReadAnswer, ReadRequest, RequestPrincipal, RequestResource,
@@ -660,9 +660,9 @@ impl PolicyDoor for CedarDoor {
         })
     }
 
-    fn of_any_record(&self) -> Option<&dyn PolicyDoor> {
+    fn of_any_record(&self) -> Option<DoorOfAnyRecord<'_>> {
         let door: &dyn PolicyDoor = self.of_any.as_deref()?;
-        Some(door)
+        Some(DoorOfAnyRecord::new(door))
     }
 }
 

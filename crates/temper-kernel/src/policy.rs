@@ -19,7 +19,7 @@ use temper_ir::verdict_record::VerdictRecord;
 use temper_step::authorized::{Authorized, NotAuthorized, WriteAsked, WriteRecord};
 use temper_step::{ActorRecords, Move, Moved};
 
-use crate::commit::{DoorOfNothing, MoveRequest};
+use crate::commit::{DoorOfAnyRecord, DoorOfNothing, MoveRequest};
 use crate::scope::{AppScope, ScopeHandle};
 
 /// Who a move acts for, always there: a person, or a value that says there is none.
@@ -374,7 +374,7 @@ pub trait PolicyDoor: Debug + Send {
     /// reads, and every forbid with a condition stops no one, so what it refuses no record of that type could let this
     /// caller do, under these grants (S-CLUSTER-02). Only refusals are taken from it, before an actor wakes, and it writes
     /// nothing, so no permit comes of it (S-AUTH-04). `None` if this door can't say, and then everything goes to the actor.
-    fn of_any_record(&self) -> Option<&dyn PolicyDoor>;
+    fn of_any_record(&self) -> Option<DoorOfAnyRecord<'_>>;
 }
 
 /// What a host hands every machine it starts, so that each app's actors answer to that app's own policy and no

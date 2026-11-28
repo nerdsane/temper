@@ -20,7 +20,7 @@ use temper_ir::kinds::App;
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::values::Name;
 use temper_ir::verdict_record::VerdictRecord;
-use temper_kernel::commit::DoorOfNothing;
+use temper_kernel::commit::{DoorOfAnyRecord, DoorOfNothing};
 use temper_kernel::policy::{
     ChangeRequest, DecidedBy, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest, ReadAnswer, ReadRequest,
 };
@@ -169,7 +169,7 @@ impl PolicyDoor for CachedDoor {
             |d| d.change_permitted(request),
         )
     }
-    fn of_any_record(&self) -> Option<&dyn PolicyDoor> {
+    fn of_any_record(&self) -> Option<DoorOfAnyRecord<'_>> {
         self.door().and_then(PolicyDoor::of_any_record)
     }
     fn of_nothing(&self) -> DoorOfNothing<'_> {

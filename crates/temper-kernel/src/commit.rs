@@ -2221,6 +2221,25 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
+/// The app's policy as it is asked of any record of a type, the record unknown ([`PolicyDoor::of_any_record`]). It is a
+/// door, so it is held here, where a machine holds its door (decision 99).
+#[derive(Clone, Copy, Debug)]
+pub struct DoorOfAnyRecord<'a>(&'a dyn PolicyDoor);
+
+impl<'a> DoorOfAnyRecord<'a> {
+    /// This door, as the one that answers for any record of a type.
+    #[must_use]
+    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
+        Self(door)
+    }
+
+    /// The door that answers for any record of a type.
+    #[must_use]
+    pub const fn door(self) -> &'a dyn PolicyDoor {
+        self.0
+    }
+}
+
 /// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
 /// here, where a machine holds its door (decision 99).
 #[derive(Clone, Copy, Debug)]
@@ -4258,17 +4277,23 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
     })
 }
 
-/// How a caller hears a refusal of its write before its actor woke, by the form it asked in.
-type ToldRefused = fn(RefusedFor, Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError>;
-
-/// A write refused before its actor woke, as its caller hears it: no position, since none was read.
-fn told_as_a_write(reason: RefusedFor, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
-    MoveReply::Refused { reason }.telling(None, told)
+/// How a caller hears a refusal of its write before its actor woke, by the form it asked in, with no position, since
+/// none was read.
+#[derive(Clone, Copy)]
+enum ToldRefused {
+    /// As a write's reply.
+    AsAWrite,
+    /// As an asked move's answer.
+    AsAnAsk,
 }
 
-/// An asked move refused before its actor woke, as an ask's answer says it, with no position.
-fn told_as_an_ask(reason: RefusedFor, _told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
-    AskedAnswer::Refused { reason, position: None }.to_bytes()
+impl ToldRefused {
+    fn told(self, reason: RefusedFor, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
+        match self {
+            Self::AsAWrite => MoveReply::Refused { reason }.telling(None, told),
+            Self::AsAnAsk => AskedAnswer::Refused { reason, position: None }.to_bytes(),
+        }
+    }
 }
 
 /// Does this request, a move's or a read's, name an id no record can have? Both say after their kind and a name
@@ -4451,12 +4476,13 @@ impl ActorMachine for MoveMachine {
                 if app.record(&read.record).is_none() || !refused_on_any_record(named, &read.principal, at, under) {
                     return Ok(None);
                 }
-                let said = decided_read_of_nothing(named, &read.principal, at, under);
-                let told = refusal::of_read(app, &read.record, &read.id, &read.principal, Some(&said));
-                return ReadReply::Refused.to_bytes(Some(&told)).map(Some);
+                // Its read on no rows, which the door asked of any record refuses, so its absent record's door does too.
+                return self
+                    .handle(request, &mut NothingStored { now_ms, wrote: false })
+                    .map(Some);
             }
-            Some(b'm') => (MoveRequest::from_bytes(request)?, told_as_a_write),
-            Some(b'c') => (Conditional::from_bytes(request)?.request, told_as_a_write),
+            Some(b'm') => (MoveRequest::from_bytes(request)?, ToldRefused::AsAWrite),
+            Some(b'c') => (Conditional::from_bytes(request)?.request, ToldRefused::AsAWrite),
             // A route's move, as a caller's write comes from the API: one whose path's set is not the record its action
             // moves goes on, for the step's own refusal of it (S-COMMIT-04).
             Some(b'j') => {
@@ -4466,14 +4492,14 @@ impl ActorMachine for MoveMachine {
                 if app.action(&asked.set, &asked.action).is_some_and(off_its_route) {
                     return Ok(None);
                 }
-                (asked, told_as_a_write)
+                (asked, ToldRefused::AsAWrite)
             }
-            Some(b'g') => (GrantedMove::from_bytes(request)?.request, told_as_a_write),
+            Some(b'g') => (GrantedMove::from_bytes(request)?.request, ToldRefused::AsAWrite),
             Some(b'a') => match AskedMove::from_bytes(request)? {
                 AskedMove {
                     repeat_only: false,
                     request,
-                } => (request, told_as_an_ask),
+                } => (request, ToldRefused::AsAnAsk),
                 AskedMove { repeat_only: true, .. } => return Ok(None),
             },
             _ => return Ok(None),
@@ -4485,6 +4511,7 @@ impl ActorMachine for MoveMachine {
             .door
             .of_any_record()
             .filter(|_| !names_a_registry(app, &asked.record))
+            .map(DoorOfAnyRecord::door)
         else {
             return Ok(None);
         };
@@ -4501,7 +4528,7 @@ impl ActorMachine for MoveMachine {
         };
         let reason = RefusedFor::PolicyRefused;
         let told = refusal::of_move(app, &asked, &reason, Some(&said), None);
-        reply_of(reason, told.as_ref()).map(Some)
+        reply_of.told(reason, told.as_ref()).map(Some)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

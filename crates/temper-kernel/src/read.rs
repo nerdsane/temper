@@ -289,7 +289,7 @@ pub(crate) fn refused_on_any_record(
     at: ReadAt<'_>,
     under: &UnderPolicy,
 ) -> bool {
-    let Some(any) = under.door.of_any_record() else {
+    let Some(any) = under.door.of_any_record().map(crate::commit::DoorOfAnyRecord::door) else {
         return false;
     };
     let asked = request_of_nothing(record, id, caller, at, under);
