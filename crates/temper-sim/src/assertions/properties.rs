@@ -150,7 +150,10 @@ pub(super) struct Shown {
     /// What each commit that went in kept its actor's log from, by actor and each write the commit made: a restore that
     /// holds one of those writes holds that commit's transaction, which took out the log's writes before it, so it owes
     /// none of them, answered or not. Added for t-v2-actor-db-cap: a record actor's checkpoint commit may be a timer's
-    /// fire or other run no caller hears, whose checkpoint `answered_kept` never learns.
+    /// fire or other run no caller hears, whose checkpoint `answered_kept` never learns. A checkpoint's own write, the
+    /// commit it keeps from, is named here as its commit goes in, before its run's end is heard: a crash or takeover
+    /// can cut that end off while the commit stands (t-v2-actor-db-cap, index head 6557f59356's
+    /// a_word_is_found_in_any_text_field seed 1).
     kept_by: BTreeMap<String, BTreeMap<String, String>>,
     /// Every write a commit has held, by actor.
     made: BTreeMap<String, BTreeSet<String>>,
@@ -267,6 +270,18 @@ impl Shown {
                     kept_from: kept_from.map(str::to_owned),
                 };
                 self.running.insert((node, actor.to_owned()), run);
+                // A checkpoint's own write names itself as its commit goes in: a restore that holds that write holds
+                // the commit, whether or not its run's end is heard. A commit at that name that is no checkpoint, made
+                // after a restore cut the checkpoint off, takes the name back. Any other write waits for its run's end,
+                // as a write a rollback leaves to an older commit must (t-v2-actor-db-cap).
+                let kept_by = self.kept_by.entry(actor.to_owned()).or_default();
+                for write in made {
+                    if kept_from == Some(*write) {
+                        kept_by.insert((*write).to_owned(), (*write).to_owned());
+                    } else if kept_by.get(*write).is_some_and(|kept| kept.as_str() == *write) {
+                        kept_by.remove(*write);
+                    }
+                }
             }
             Sighting::RolledBack { node, actor, .. } => {
                 self.running.remove(&(node, actor.to_owned()));
@@ -514,6 +529,37 @@ const PROPERTIES: [Property; 11] = [
                     actor: "a",
                     epoch: 2,
                     writes: &[],
+                },
+            ],
+            // A checkpoint whose run's end no one heard, held by the restore, excuses only the writes before it: an
+            // answered write after it is still owed (t-v2-actor-db-cap).
+            &[
+                Sighting::Committing {
+                    node: 1,
+                    actor: "a",
+                    request: None,
+                    writes: &["log/1"],
+                    made: &["log/1"],
+                    sends: &[],
+                    kept_from: Some("log/1"),
+                },
+                Sighting::Committing {
+                    node: 1,
+                    actor: "a",
+                    request: Some(W),
+                    writes: &["log/1", "log/2"],
+                    made: &["log/2"],
+                    sends: &[],
+                    kept_from: Some("log/1"),
+                },
+                run_ended(false),
+                released(true),
+                REPLIED,
+                Sighting::Restored {
+                    node: 2,
+                    actor: "a",
+                    epoch: 2,
+                    writes: &["log/1"],
                 },
             ],
         ],
