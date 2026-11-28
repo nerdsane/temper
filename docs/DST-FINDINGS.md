@@ -2819,6 +2819,7 @@ Each entry's row is in audit G.
 - **Scenario:** `a_wake_is_told_once` at eb155dfc0e (scenarios/wake_once/RED.md): five reads of a sleeping desk at the front of the node that holds it, three together and two 5 ms later. On seeds 0 to 7 the desk's restore was told under two to five of the reads, each under a span of its own.
 - **Cause:** `ToldStep::tell_the_ask` told a wake under every ask whose time, from its door to its end, held the wake's claim, and each ask read the same latest wake of its actor. An ask that came while the first was still at the door, or while the claim waited for room, held the claim too.
 - **Fixed:** the node hands an actor's latest wake out once (`Woken::told_within`), to the first ask to end whose time holds its claim, and forgets it. The message that began a wake heads its actor's mailbox and runs first, so its ask ends first of all that waited on that wake.
+- **Known gaps (S-OBSERVE-04):** "ends first" holds where asks end in the order their runs do, as on one node with its replies told one at a time. In serve, replies released in one batch race across connection threads, so an ask that only waited can take the wake its first ask began. An ask handed on from another node reads its door node's `Woken`, so the holder's own ask that waited on the wake can take it. A wake begun by a timer, or by a message with no ask, has no ask that began it: one that waited takes it, or it waits in `Woken` until the actor unloads. No code covers these yet.
 
 ## 300. A wake built again after a run rolled back was told again
 

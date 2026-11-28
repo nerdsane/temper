@@ -67,8 +67,12 @@ impl Woken {
 
     /// How this actor's latest wake here went, once, for the ask it began in: the first ask to end whose time, from when
     /// its door took it to its end (`from_ms`, `to_ms`), holds the wake's claim. The wake is forgotten as it is handed
-    /// out. The message that began a wake heads its actor's mailbox and runs first, so of all the asks that waited on
-    /// that wake its ask ends first, and each ask that came while the actor was waking finds it told already.
+    /// out. The message that began a wake heads its actor's mailbox and runs first, so where asks end in the order their
+    /// runs do, as on one node with its replies told one at a time, its ask ends first of all that waited on that wake.
+    /// Known gaps (S-OBSERVE-04): in serve, replies released in one batch race across connection threads, so another ask
+    /// that waited may take the wake first; an ask handed on from another node reads its door node's wakes, so the
+    /// holder's own ask that waited may take it; and a wake begun by a timer, or by a message with no ask, has no ask
+    /// that began it, so one that waited takes it, or it waits here until the actor unloads.
     pub fn told_within(&mut self, actor: &str, (from_ms, to_ms): (u64, u64)) -> Option<WakeTimes> {
         let within = self
             .0
