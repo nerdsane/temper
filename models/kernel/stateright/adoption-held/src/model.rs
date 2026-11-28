@@ -238,7 +238,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: FIX_SWAP_FIRST,
         entry: "S-EVOLVE-03",
-        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; how many reads a look makes is not modelled, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
+        says: "a fix, in the code since adopt-fix: no look at the older life while its pointer ask is out or due or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; how many reads a look makes is not modelled, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
         breaks: &["no_look_holds_a_swap"],
         size: "default",
     },
@@ -434,7 +434,8 @@ impl Adoption {
             t.node.work.push(Work::Ask { wanted: t.node.wants });
         }
         let moves = t.node.work.iter().any(|one| matches!(one, Work::PutPointer(_)));
-        let swaps = t.node.wants > t.node.adopted || moves;
+        // Behind counts while its ask is out or due, not while it backs off after a failed one (`retry_armed`).
+        let swaps = (t.node.wants > t.node.adopted && !t.node.retry_armed) || moves;
         if t.node.answer_asked && !t.node.settled && !t.node.look_armed && !(self.has(FIX_SWAP_FIRST) && swaps) {
             read = true;
             used |= self.look(&mut t, listing_fails);

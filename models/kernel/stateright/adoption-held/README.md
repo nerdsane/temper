@@ -4,7 +4,7 @@ One app on one node: how `temper-serve` adopts its app's deploys and answers the
 them. `--set AT_MAIN=1` is the code at main `2a48059b22`. Without that, the six fixes are in, which the code holds since
 adopt-fix (the `held` of its name): the older life is looked at again from one whole listing, a `POINTER_ASK_AGAIN` after the
 last look ended, each actor still `Older` loaded at every look (a load can be turned away, and an actor starts only on a
-load), and never while the node is behind or asking for or moving its row. How many reads a look makes is not modelled:
+load), and never while its pointer ask is out or due or its row moves (backing off after a failed ask holds no look). How many reads a look makes is not modelled:
 the code reads at most `OLDER_LIFE_READS_PER_TURN` a turn, and `models/adoption-tie`'s `long-look` holds it to that. It is
 checked to a stated size and proves nothing past it.
 `RESULTS.md` says what ran. `models/adoption-tie` walks it against production's `PointerTurns` on a real `NodeBoard`.

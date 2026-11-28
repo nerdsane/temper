@@ -399,9 +399,13 @@ impl Pointers {
         for (app, on) in &mut self.apps {
             on.ask_for_the_pointer(app, facts, &mut work);
         }
-        // No look while any app is behind, or its pointer is asked for or moves: the turn's reads come before its work.
+        // No look while any app's pointer ask is out or due, or a pointer moves: the turn's reads come before its work.
+        // Not while one backs off after a failed ask: a control actor failing for good would hold every answer. The slip:
+        // a backing-off app's retry may wait at most one look, `OLDER_LIFE_READS_PER_TURN` actors, about 1 s.
+        let now_ms = facts.now_ms();
         let moves = |one: &NodeWork| matches!(one, NodeWork::Ask { .. } | NodeWork::Put { .. });
-        let swaps = self.apps.values().any(|on| on.wants > on.adopted) || work.iter().any(moves);
+        let asking = |on: &OnNode| on.wants > on.adopted && (on.asking_since_ms.is_some() || now_ms >= on.ask_again_ms);
+        let swaps = self.apps.values().any(asking) || work.iter().any(moves);
         let mut reads = usize::try_from(OLDER_LIFE_READS_PER_TURN.value().0).unwrap_or(usize::MAX);
         for (app, on) in &mut self.apps {
             if !swaps {
@@ -534,8 +538,8 @@ impl OnNode {
     /// turned away or an actor let go before it stored leaves it named still; and the answer waits until each is `Clean`
     /// or its first snapshot of this life is stored. A look reads the store for each actor left, and an app can hold
     /// 24,000, so a turn reads at most `OLDER_LIFE_READS_PER_TURN` and the next goes on from there; a look begins again
-    /// a `POINTER_ASK_AGAIN` after the last one ended, never while the node is behind (on a production node the row stayed 6
-    /// minutes behind a deploy while one turn read).
+    /// a `POINTER_ASK_AGAIN` after the last one ended, never while a pointer ask is out or due (on a production node the row
+    /// stayed 6 minutes behind a deploy while one turn read).
     fn look_at_the_older_life(
         &mut self,
         app: &BoardApp,
