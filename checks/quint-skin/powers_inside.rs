@@ -42,6 +42,10 @@ const POWERS: [&str; 8] = [
 ];
 /// What may build them: the crate, and the module of it.
 const MAY_BUILD: [(&str, &str); 2] = [("temper-ir", "encoding"), ("temper-quint", "lower_app")];
+/// The library's built-in statements, which sit under every app's own (S-POLICY-09, decision 191 (l)), and are built by
+/// this one function and its closures alone. It must take no input, so nothing a caller, a record or an app says
+/// reaches what it builds.
+const THE_LIBRARYS: (&str, &str) = ("temper-policy", "statements::built_in_statements");
 /// An app's lists that hold a power.
 const HELD_LISTS: [&str; 4] = ["doors", "statements", "module_contracts", "policy"];
 /// What adds to a list or replaces it.
@@ -100,6 +104,7 @@ fn check(built: &Path) -> Result<Vec<String>> {
             let allowed = MAY_BUILD
                 .iter()
                 .any(|(name, module)| krate.name == *name && owner.starts_with(module))
+                || is_the_librarys(krate, owner)
                 || (krate.name == "temper-ir" && is_the_types_own(owner, path));
             if !allowed {
                 let finding = format!("{span}: {} builds {path}: it comes only from an admitted bundle", krate.name);
@@ -342,6 +347,9 @@ fn read_mir(
         let line = line.map_err(|e| format!("reading {}'s MIR: {e}", krate.name))?;
         if let Some((owner, params)) = opens_a_body(&line) {
             seen.bodies += 1;
+            if krate.name == THE_LIBRARYS.0 && owner == THE_LIBRARYS.1 && !params.is_empty() {
+                finding(krate, owner, "the library's built-in statements take an input".to_string(), broken);
+            }
             for (_, ty) in &params {
                 read_local(krate, owner, ty, seen, broken);
             }
@@ -373,7 +381,13 @@ fn read_mir(
 
 /// What in this body may build a power and hold a mutable way to one.
 fn may_build(krate: &Crate, owner: &str) -> bool {
-    MAY_BUILD.iter().any(|(name, module)| krate.name == *name && owner.starts_with(module))
+    MAY_BUILD.iter().any(|(name, module)| krate.name == *name && owner.starts_with(module)) || is_the_librarys(krate, owner)
+}
+
+/// The library's built-in statements, by their whole path, or a closure inside them.
+fn is_the_librarys(krate: &Crate, owner: &str) -> bool {
+    let (name, place) = THE_LIBRARYS;
+    krate.name == name && (owner == place || owner.strip_prefix(place).is_some_and(|rest| rest.starts_with("::{closure")))
 }
 
 fn finding(krate: &Crate, owner: &str, what: String, broken: &mut Vec<String>) {
