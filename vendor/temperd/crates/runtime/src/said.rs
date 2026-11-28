@@ -2,6 +2,7 @@
 //! seconds since this process's node started, so a line of a node's log can be placed beside another, and beside a
 //! request that waited on it, without whatever keeps the log adding a time of its own.
 use std::fmt;
+use std::io::{self, Write};
 use std::sync::OnceLock;
 use temperd_ownership::Now;
 
@@ -19,7 +20,9 @@ pub fn line(words: fmt::Arguments<'_>) {
     let since = now
         .mono_ms
         .saturating_sub(*STARTED_MONO_MS.get_or_init(|| now.mono_ms));
-    eprintln!(
+    // A line that cannot be written is lost, never a panic: the core thread and the restore lane say these.
+    let _ = writeln!(
+        io::stderr().lock(),
         "node: {} +{}.{:03}s {words}",
         utc(now.wall_ms),
         since / 1_000,

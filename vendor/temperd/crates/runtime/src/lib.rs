@@ -580,6 +580,11 @@ fn core_thread<A: Actor>(
             }
             Brain::Router(router) => {
                 for output in router.step(now, input) {
+                    if let RouterOutput::Received(message) = &output {
+                        executor
+                            .take_up
+                            .received(&message.actor, router.engine().execution());
+                    }
                     executor.carry_out_routed(output);
                 }
                 if let Ok(mut counts) = counts.lock() {
@@ -842,7 +847,8 @@ impl<A: Actor> Executor<A> {
             RouterOutput::Engine(
                 Output::Reply { .. } | Output::Refuse { .. } | Output::Deliver { .. },
             ) => {}
-            RouterOutput::Received(message) => self.take_up.received(&message.actor),
+            // The core thread's step showed it to the take-up already, as only it can read the stage.
+            RouterOutput::Received(_) => {}
             RouterOutput::Engine(output) => self.carry_out(output),
             RouterOutput::Open { peer, address } => {
                 if let Some(transport) = &mut self.transport {
@@ -1012,8 +1018,9 @@ impl<A: Actor> Executor<A> {
                             reason,
                         },
                     };
-                    said_on_the_lane(&done, "install", sent, began);
+                    let said = on_the_lane(&done);
                     Self::report(&to_core, done);
+                    say_on_the_lane(said, "install", sent, began);
                 });
             }
             Work::Reuse { work, activation } => {
@@ -1036,8 +1043,9 @@ impl<A: Actor> Executor<A> {
                             reason,
                         },
                     };
-                    said_on_the_lane(&done, "reuse", sent, began);
+                    let said = on_the_lane(&done);
                     Self::report(&to_core, done);
+                    say_on_the_lane(said, "reuse", sent, began);
                 });
             }
             Work::Build { work, activation } => self.build(work, activation),
@@ -1148,10 +1156,11 @@ impl<A: Actor> Executor<A> {
                 self.restore.run(move || {
                     let began = Now::sample();
                     let done = capture(work, activation, txid, snapshot, slot);
-                    if let Some(sent) = sent {
-                        said_on_the_lane(&done, "snapshot", sent, began);
-                    }
+                    let said = sent.and_then(|_| on_the_lane(&done));
                     Self::report(&to_core, done);
+                    if let Some(sent) = sent {
+                        say_on_the_lane(said, "snapshot", sent, began);
+                    }
                 });
             }
             Work::Checkpoint { work, activation } => {
@@ -1493,16 +1502,23 @@ fn capture(
     }
 }
 
-/// Says how long this work of a take-up waited for the restore lane and ran there (v2's own patch, decision 188).
-fn said_on_the_lane(done: &Done, what: &str, sent: Now, began: Now) {
-    let (actor, ended) = match done {
+/// Whose take-up's work on the restore lane this was, and whether it was done or failed (v2's own patch, decision 188).
+fn on_the_lane(done: &Done) -> Option<(String, &'static str)> {
+    match done {
         Done::Installed { activation, .. }
         | Done::CaptureBuilt { activation, .. }
-        | Done::NoFile { activation, .. } => (&activation.actor, "done"),
+        | Done::NoFile { activation, .. } => Some((activation.actor.clone(), "done")),
         Done::InstallFailed { activation, .. } | Done::CaptureFailed { activation, .. } => {
-            (&activation.actor, "failed")
+            Some((activation.actor.clone(), "failed"))
         }
-        _ => return,
+        _ => None,
+    }
+}
+
+/// Says how long that work waited for the restore lane and ran there, once its result is on its way to the core.
+fn say_on_the_lane(whose: Option<(String, &'static str)>, what: &str, sent: Now, began: Now) {
+    let Some((actor, ended)) = whose else {
+        return;
     };
     let ended_ms = Now::sample().mono_ms;
     said::line(format_args!(

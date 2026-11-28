@@ -5,9 +5,12 @@
 //! The install and the first snapshot's capture say their own lines from the restore lane, with that lane's wait.
 //!
 //! The engine decides all of it. This reads, on the core thread, the stage the core holds each actor in after a step,
-//! and the outputs the step made, timed by the clock that thread samples for each step anyway. It follows only actors
-//! on their way to their first run: a node with nothing loading pays one map lookup for each message it receives, and
-//! one while it loads for each actor still loading, at each step.
+//! the core's load queue when it has moved, and the outputs the step made, timed by the clock that thread samples for
+//! each step anyway. It follows an actor from the first of these that shows it on its way: a message or a load for it,
+//! its place in the load queue, or a wake's claim of it (a wake Messaging hands the engine inside its own step, which
+//! shows here only once its claim is won). It follows only actors on their way to their first run. A node with nothing
+//! loading pays a stage lookup or two for each message it receives; while it loads, one lookup at each step for each
+//! actor past the queue (at most the loads at once), and one for each queued actor only when the queue moved.
 use std::collections::BTreeMap;
 use temperd_execution::core::{Execution, Stage};
 use temperd_execution::engine::{Done, Input, Output, Work};
@@ -25,8 +28,10 @@ pub(crate) struct TakeUp {
     loading: BTreeMap<String, Loading>,
     /// Actors `Ready`, whose first run has not had its outcome let go.
     first_run: BTreeMap<String, FirstRun>,
-    /// Actors this step had a message or a load for, to look at once it ends.
+    /// Actors this step had a message, a load or a wake for, to look at once it ends.
     heard: Vec<String>,
+    /// How long the core's load queue was at the end of the last step that moved it, and who was at each end.
+    queued: (usize, Option<String>, Option<String>),
 }
 
 /// One actor on its way to `Ready`.
@@ -89,8 +94,8 @@ impl TakeUp {
             return;
         };
         match input {
-            Input::Receive(message) => self.heard.push(message.actor.clone()),
-            Input::Load { actor } | Input::Wake { actor, .. } => self.heard.push(actor.clone()),
+            Input::Receive(message) => self.heard_of(&message.actor, execution),
+            Input::Load { actor } | Input::Wake { actor, .. } => self.heard_of(actor, execution),
             Input::Done(Done::Returned { work, .. }) => {
                 let Some(actor) = execution.work_owner(*work) else {
                     return;
@@ -110,9 +115,19 @@ impl TakeUp {
         }
     }
 
-    /// Messaging handed this message's actor a message in this step.
-    pub(crate) fn received(&mut self, actor: &str) {
-        self.heard.push(actor.to_owned());
+    /// Messaging handed this actor a message in this step.
+    pub(crate) fn received(&mut self, actor: &str, execution: &Execution) {
+        self.heard_of(actor, execution);
+    }
+
+    /// Something for this actor came: look at it once the step ends, unless it is ready, as most are, or followed.
+    fn heard_of(&mut self, actor: &str, execution: &Execution) {
+        if execution.stage(actor) != Some(Stage::Ready)
+            && !self.loading.contains_key(actor)
+            && !self.first_run.contains_key(actor)
+        {
+            self.heard.push(actor.to_owned());
+        }
     }
 
     /// Whether this actor is on its way to `Ready` here.
@@ -148,15 +163,30 @@ impl TakeUp {
             ) => {
                 if let Some(loading) = self.loading.get_mut(&activation.actor) {
                     loading.started = loading.started.or(Some(*work));
-                } else if let Some(run) = self.first_run.get_mut(&activation.actor)
-                    && run.part == Part::Waiting
-                {
-                    say(
-                        &activation.actor,
-                        format_args!("first-run-wait {}ms", now.saturating_sub(run.since_ms)),
-                    );
-                    run.part = Part::Running(*work);
-                    run.since_ms = now;
+                } else if let Some(run) = self.first_run.get_mut(&activation.actor) {
+                    match run.part {
+                        Part::Waiting => {
+                            say(
+                                &activation.actor,
+                                format_args!("first-run-wait {}ms", now.saturating_sub(run.since_ms)),
+                            );
+                            run.part = Part::Running(*work);
+                            run.since_ms = now;
+                        }
+                        // A run with no caller and nothing due commits with no ticket, so no release follows it.
+                        Part::Held => {
+                            say(
+                                &activation.actor,
+                                format_args!(
+                                    "first-release none before its next run {}ms later, taken up in {}ms",
+                                    now.saturating_sub(run.since_ms),
+                                    now.saturating_sub(run.first_ms)
+                                ),
+                            );
+                            self.first_run.remove(&activation.actor);
+                        }
+                        Part::Running(_) => {}
+                    }
                 }
             }
             Output::PointerWanted { activation, .. } => {
@@ -173,6 +203,7 @@ impl TakeUp {
                     loading.snapshot_stored = Some(*snapshot_stored);
                 }
             }
+            Output::WakeTaken { actor } => self.heard.push(actor.clone()),
             Output::Owner(Effect::LeaseReady) => {
                 said::line(format_args!("take-up: this node's lease is ready, so loads start"));
             }
@@ -224,12 +255,36 @@ impl TakeUp {
     /// its way to `Ready`.
     pub(crate) fn end(&mut self, execution: &Execution) {
         let now = self.now_ms;
-        for actor in std::mem::take(&mut self.heard) {
+        // The queue takes from its front and adds at its back, so a step that moved it changed its length or an end.
+        let ends = (execution.queued().next(), execution.queued().next_back());
+        let queue_moved = execution.queued().len() != self.queued.0
+            || ends.0 != self.queued.1.as_deref()
+            || ends.1 != self.queued.2.as_deref();
+        if queue_moved {
+            self.queued = (
+                execution.queued().len(),
+                ends.0.map(str::to_owned),
+                ends.1.map(str::to_owned),
+            );
+            self.heard.extend(
+                execution
+                    .queued()
+                    .filter(|actor| !self.loading.contains_key(*actor))
+                    .map(str::to_owned),
+            );
+        }
+        let mut heard = std::mem::take(&mut self.heard);
+        for actor in heard.drain(..) {
             if self.loading.contains_key(&actor) || self.first_run.contains_key(&actor) {
                 continue;
             }
-            if let Some(stage @ (Stage::Waiting | Stage::Claiming | Stage::Restoring | Stage::Starting | Stage::Building)) =
-                execution.stage(&actor)
+            if let Some(
+                stage @ (Stage::Waiting
+                | Stage::Claiming
+                | Stage::Restoring
+                | Stage::Starting
+                | Stage::Building),
+            ) = execution.stage(&actor)
             {
                 self.loading.insert(
                     actor,
@@ -246,11 +301,16 @@ impl TakeUp {
                 );
             }
         }
+        self.heard = heard;
         if self.loading.is_empty() {
             return;
         }
         let mut ready = Vec::new();
         self.loading.retain(|actor, loading| {
+            // A queued actor leaves the queue only in a step that moves it.
+            if loading.stage == Stage::Waiting && !queue_moved {
+                return true;
+            }
             let stage = execution.stage(actor);
             if stage == Some(loading.stage) {
                 return true;
@@ -310,9 +370,14 @@ impl Loading {
                 }
             }
             Stage::Starting => {
-                let (check, still_owner) = self.rechecked.map_or(("none".to_owned(), None), |(at, still)| {
-                    (format!("{}ms", at.saturating_sub(self.since_ms)), Some(still))
-                });
+                let (check, still_owner) =
+                    self.rechecked
+                        .map_or(("none".to_owned(), None), |(at, still)| {
+                            (
+                                format!("{}ms", at.saturating_sub(self.since_ms)),
+                                Some(still),
+                            )
+                        });
                 let pointer = self.pointer_ms.map_or_else(
                     || "not asked".to_owned(),
                     |at| format!("asked at {}ms", at.saturating_sub(self.since_ms)),

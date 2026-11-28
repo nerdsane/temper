@@ -58,7 +58,7 @@ new_life() {
 }
 still_up() {
     kill -0 "$pid" 2>/dev/null && return 0
-    echo "the node had stopped: $(grep -E '^node: [^ ]+ \+[0-9.]+s stopped' "$base/out/node.log" | tail -n 1)"
+    echo "the node had stopped: $(grep -E '^node: [^ ]+ \+[0-9]+\.[0-9]{3}s stopped' "$base/out/node.log" | tail -n 1)"
     new_life
 }
 n=0

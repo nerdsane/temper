@@ -642,6 +642,10 @@ impl Execution {
     pub fn stage(&self, actor: &str) -> Option<Stage> {
         self.actors.get(actor).map(|s| s.stage)
     }
+    /// The actors waiting in the load queue, oldest first, for the same node (v2's own patch, decision 188).
+    pub fn queued(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
+        self.queue.iter().map(String::as_str)
+    }
     #[must_use]
     pub fn view(&self, actor: &str) -> Option<View> {
         let s = self.actors.get(actor)?;
