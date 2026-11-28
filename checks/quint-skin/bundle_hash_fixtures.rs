@@ -114,6 +114,15 @@ fn main() -> ExitCode {
         }
     }
 
+    // A replaced version's files under `parent/` hash as that version was proposed, in the order given, so a version
+    // proposed out of path order can be replaced (27 Nov 2026: Arni Ops V2's 18b44d65, its `parent` file first).
+    let proposed = "6 parent\nabcdef\n5 a.qnt\nhello\n";
+    let over = "5 b.qnt\nworld\n6 parent/parent\nabcdef\n5 parent/a.qnt\nhello\n";
+    let given = temper_ir::bundle::split(over.as_bytes()).replaced.unwrap_or_default();
+    if temper_ir::hash::bundle_hash(&given) != temper_ir::hash::bundle_hash(proposed.as_bytes()) {
+        broken.push("a replaced version's files out of path order do not hash as that version was proposed".to_string());
+    }
+
     // The encoding's version is in what is hashed: the IR crate's bytes start with it, and this hash is over them.
     let hashed = temper_ir::encoding::to_ir_bytes(&spec.as_bytes().to_vec());
     if hashed.as_slice().get(..8) != Some(IR_VERSION.0.to_be_bytes().as_slice()) {
