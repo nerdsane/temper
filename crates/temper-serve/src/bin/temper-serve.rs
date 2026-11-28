@@ -18,7 +18,7 @@ use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
@@ -41,7 +41,9 @@ use temper_host::modules::{
 use temper_host::node_io::{DoorIo, Going, NodeIo, OutsideIo};
 use temper_host::node_task::{TakenUp, apps_served_here, files_for_the_index, index_of};
 use temper_host::outside::{self, OutsideBegins, outside_work};
-use temper_host::pointers::{FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait};
+use temper_host::pointers::{
+    Asked as PointerAsked, FactsOf, NodeWork, PointerTurns, waits_for_grants, wanted_by_a_wait,
+};
 use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
@@ -64,7 +66,7 @@ use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::StoredAt;
-use temper_kernel::control::CONTROL_ACTOR;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, position_on_board};
 use temper_kernel::keys::{KeyId, KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -792,6 +794,64 @@ fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     }
 }
 
+/// Says how a pointer ask of this control actor ended when it leaves the node behind what it wanted: no reply, a reply of
+/// another kind, or a pointer short of the position wanted. Once for each actor until that changes: the node asks again
+/// each second, and without this a deploy it never adopts leaves no word (a Forum post). It names only kinds and
+/// positions, never a body.
+fn tell_the_pointer_ask(
+    actor: &str,
+    wanted: Option<u64>,
+    reply: &Asked,
+    took: Duration,
+    said: &mut BTreeMap<String, String>,
+) {
+    let kind = |shown: String| shown.split([' ', '(', '{']).next().unwrap_or_default().to_owned();
+    let why = match reply {
+        Asked::Replied(body) => match ControlReply::from_bytes(body) {
+            Ok(ControlReply::Pointer { position, .. }) if wanted.is_none_or(|wanted| position >= wanted) => {
+                said.remove(actor);
+                return;
+            }
+            Ok(ControlReply::Pointer { position, .. }) => format!("a pointer at {position}"),
+            Ok(ControlReply::Refused { reason }) => format!("a refusal, {}", kind(format!("{reason:?}"))),
+            Ok(other) => format!("a reply of kind {}", kind(format!("{other:?}"))),
+            Err(_) => "a reply that is no control reply".to_owned(),
+        },
+        Asked::HandlerFailed => "no reply (HandlerFailed)".to_owned(),
+        Asked::NeverRan => "no reply (NeverRan)".to_owned(),
+        Asked::MayHaveRun => "no reply (MayHaveRun)".to_owned(),
+    };
+    if said.get(actor) != Some(&why) {
+        let wanted = wanted.map_or_else(|| "none".to_owned(), |wanted| wanted.to_string());
+        say(&format!(
+            "serve: a pointer ask of {actor}, wanting position {wanted}, ended with {why} after {} ms",
+            took.as_millis()
+        ));
+        said.insert(actor.to_owned(), why);
+    }
+}
+
+/// Says the position this node's board says it must adopt for each app, each time it passes the most said for that app,
+/// as the turn reads it (the latest wanted wins). The row is written again by the control actor after each request
+/// while the node is behind, and by an actor of the app that starts waiting to be served, which writes 0 while the node
+/// holds no pointer, so the two can take turns at it each second: only a position past the last said is news. With [`tell_the_pointer_ask`], a node that never adopts a deploy says whether it was told.
+fn tell_what_is_wanted(board: &[(Vec<u8>, Vec<u8>)], told: &mut BTreeMap<Vec<u8>, u64>) {
+    for (key, value) in board {
+        let Some(app) = key.strip_prefix(b"wants:") else {
+            continue;
+        };
+        let position = position_on_board(value).unwrap_or_default();
+        if told.get(app).is_some_and(|said| *said >= position) {
+            continue;
+        }
+        say(&format!(
+            "serve: this node's board says {} must adopt position {position}",
+            String::from_utf8_lossy(app)
+        ));
+        told.insert(app.to_vec(), position);
+    }
+}
+
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(
@@ -803,8 +863,14 @@ fn keep_the_pointers(
     let (status, taken_up) = (status.clone(), taken_up.clone());
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
+    // How each control actor's last pointer ask left the node behind, so each is said once until it changes.
+    let mut said: BTreeMap<String, String> = BTreeMap::new();
+    // The most each app's wants row was said at, so a row written again at that position or below is not said again.
+    let mut told: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
+        let board = node.board_rows();
+        tell_what_is_wanted(&board, &mut told);
+        if let Err(why) = turns.begin(&board, &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
@@ -827,7 +893,14 @@ fn keep_the_pointers(
                     moved_a_row = true;
                 }
                 NodeWork::Load { actor } => node.load(&actor),
-                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
+                NodeWork::Ask { asked, actor, body } => {
+                    let began = Instant::now();
+                    let reply = node.ask(&actor, &body);
+                    if let PointerAsked::Pointer { wanted, .. } = asked {
+                        tell_the_pointer_ask(&actor, wanted, &reply, began.elapsed(), &mut said);
+                    }
+                    turns.heard(reply_of(reply));
+                }
             }
         }
         if moved_a_row {
