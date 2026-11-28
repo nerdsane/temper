@@ -1228,16 +1228,21 @@ impl Execution {
             return;
         }
         if let Some(s) = self.actors.get_mut(&a.actor) {
+            // A wake is told once. Only a build that ends a wake (Building) is one: a rebuild after a run rolled back or a
+            // timer failed (Rebuilding) keeps the activation, its claim and its restore, so it is the same wake again.
+            let woke = s.stage == Stage::Building;
             s.building = None;
             s.stage = Stage::Ready;
             s.idle_since_ms = now_ms;
             s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
-            s.woke.ready_ms = self.wall_ms;
-            self.out.push(Effect::Woke {
-                activation: a.clone(),
-                times: s.woke,
-            });
+            if woke {
+                s.woke.ready_ms = self.wall_ms;
+                self.out.push(Effect::Woke {
+                    activation: a.clone(),
+                    times: s.woke,
+                });
+            }
         }
         self.out.push(Effect::Loaded {
             activation: a.clone(),

@@ -2819,3 +2819,10 @@ Each entry's row is in audit G.
 - **Scenario:** `a_wake_is_told_once` at eb155dfc0e (scenarios/wake_once/RED.md): five reads of a sleeping desk at the front of the node that holds it, three together and two 5 ms later. On seeds 0 to 7 the desk's restore was told under two to five of the reads, each under a span of its own.
 - **Cause:** `ToldStep::tell_the_ask` told a wake under every ask whose time, from its door to its end, held the wake's claim, and each ask read the same latest wake of its actor. An ask that came while the first was still at the door, or while the claim waited for room, held the claim too.
 - **Fixed:** the node hands an actor's latest wake out once (`Woken::told_within`), to the first ask to end whose time holds its claim, and forgets it. The message that began a wake heads its actor's mailbox and runs first, so its ask ends first of all that waited on that wake.
+
+## 300. A wake built again after a run rolled back was told again
+
+- **Scenario:** `a_wake_is_told_once` at 524d6e9153 (scenarios/wake_once/RED.md), its second part: a sleeping wait's close and read begun together at the front of the node that holds it, with that node's disk left with no room from the wait's build until the close's run ends. On seeds 0 and 1 the wait's restore was told twice, under the close and under the read. Seeds 2 and 3 passed at the red.
+- **Cause:** `Core::built` pushed `Effect::Woke` every time an actor reached Ready, the rebuild after a message run rolled back or a timer failed (`Stage::Rebuilding`) among them, with the wake's claim and restore times and a new ready time. The events thread put it back into `Woken`, so the next ask whose time held the claim took the same wake again (finding 299's defect by another way in).
+- **Fixed:** `built` pushes `Effect::Woke` only when the stage it leaves is `Building`: a rebuild keeps the activation, its claim and its restore, so it is no new wake.
+
