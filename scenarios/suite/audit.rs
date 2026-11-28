@@ -105,6 +105,10 @@ use temper_kernel::asks::Asks;
 /// What this holds of SPEC.
 const COVERS: [&str; 2] = ["S-LOG-02", "S-COMMIT-02"];
 
+/// An actor's rebuilt log now, by position, and where a checkpoint starts it past 0, named for clippy's type_complexity.
+/// Added for t-v2-actor-db-cap.
+type RebuiltFrom = (Option<BTreeMap<u64, Vec<u8>>>, Option<u64>);
+
 /// One actor's rows as the bucket's files rebuild them, by temperd's own reader (`Sim::rebuilt_rows`): none while its
 /// files rebuild to no database yet, and an error if they don't read.
 pub type Rebuilt = temper_sim::Rows;
@@ -380,7 +384,7 @@ impl Audit {
             now.insert(actor.to_owned(), log.clone());
             Ok(log)
         };
-        let mut log_now = |actor: &str| -> Result<(Option<BTreeMap<u64, Vec<u8>>>, Option<u64>), String> {
+        let mut log_now = |actor: &str| -> Result<RebuiltFrom, String> {
             let log = log_and_start(actor)?;
             let start = log.as_ref().and_then(|(_, start)| *start);
             Ok((log.map(|(log, _)| log), start))

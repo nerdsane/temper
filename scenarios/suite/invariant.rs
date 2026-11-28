@@ -1044,8 +1044,12 @@ struct NodeSeen {
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
     /// The keys of each such actor's checkpoint rows, as `Observed::checkpoints` read them (t-v2-actor-db-cap).
-    checkpoints: BTreeMap<String, Result<Option<Vec<Vec<u8>>>, LogUnread>>,
+    checkpoints: BTreeMap<String, CheckpointKeys>,
 }
+
+/// How a read of one actor's checkpoint keys came out (`Observed::checkpoints`), named for clippy's type_complexity.
+/// Added for t-v2-actor-db-cap.
+type CheckpointKeys = Result<Option<Vec<Vec<u8>>>, LogUnread>;
 
 /// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
 /// Each row is a key and a value, as `temper_kernel::Row` is, spelled out: checks/dst-guards reads a type the end look
