@@ -21,11 +21,12 @@
 //! left idle between tries unloads), the node holding the most of them is restarted once more, under a cut that holds
 //! as a try's does, and a request to each of its counters, up to `OUT`, is begun at another node's front and left in
 //! flight (`Run::begin`, the front carrying several at once). Once one of them is in flight at its counter's start on
-//! that node, in its hook, with the cut still on, the cut is set to end `LAST_CUT_MS` later and the run is handed over to
-//! the suite's entry, which runs the quiet phase (quiet.rs): the faults stop, and the faults' own end waits the cut out
-//! as it waits out a partition (`Sim::quiet`), so the cut ends inside the quiet phase, which draws no fault, with those
-//! requests still waiting. A last try that doesn't come to that within the bound drains its requests under the faults
-//! and is tried again.
+//! that node, in its hook, its ask out for as long as a caller waits past an ask's budget (`ASK_HEAR_ITS_END_MS`: an
+//! answer sooner is late by no door's measure), with the cut still on, the cut is set to end a wire's turn later, the
+//! start still in its hook, and the run is handed over to the suite's entry, which runs the quiet phase (quiet.rs): the
+//! faults stop, and the faults' own end waits the cut out as it waits out a partition (`Sim::quiet`), so the cut ends
+//! inside the quiet phase, which draws no fault, with those requests still waiting. A last try that doesn't come to
+//! that within the bound drains its requests under the faults and is tried again.
 //!
 //! What it judges, in SPEC's words: S-CLUSTER-03, "requests that arrive before then wait for the ready actor's answer
 //! or its typed failure, never an answer from partly recovered or older state"; S-POLICY-04, "the authority that
@@ -85,7 +86,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, WriteOutcome};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, Failure, Schedule, Step, World};
+use temper_sim::{ASK_HEAR_ITS_END_MS, Event, Failure, Schedule, Step, WIRE_TURN_MS, World};
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";
@@ -99,11 +100,6 @@ const CUTS_MS: [u64; 2] = [2_000, 5_000];
 const SENDS: usize = 8;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
-/// How long the last try's cut lasts once a request waits at its counter's start, the faults stopping then: half a
-/// hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't vary), so the request waits as through an
-/// outage, and its start has the other half once its node can hear. A wire's turn is no wait: a door that tells an
-/// answer seconds late unknown (the S-CLUSTER-03 plant) passed it at seed 1, 5d9d449686.
-const LAST_CUT_MS: u64 = 15_000;
 /// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
 const OUT: usize = 2;
 
@@ -619,17 +615,26 @@ pub fn run_of(seed: u64) -> Result<Run, Ending> {
 }
 
 /// While the node's cut holds, the fronts turn until the node's status has a counter's start in its hook while a
-/// request under one of these keys has its ask of that counter in flight: whether one did before the cut ended or the
-/// requests did. Each ask made meanwhile is said in `seen`, for a try that says why it reached nothing.
+/// request under one of these keys has its ask of that counter in flight, out at least `aged_ms` on the run's clock since
+/// it was first seen: whether one did before the cut ended or the requests did. Each ask made meanwhile is said in
+/// `seen`, for a try that says why it reached nothing.
 ///
 /// A cut that waits on this holds for the suite's bound on any wait (`quiet::bound_ms`: twelve leases, twice the widest
 /// skew and one ask's whole wait, as temperd's own quiet phase allows each wait), not for a drawn time: how long a
 /// request's shell takes over its asks before its counter's under the seed's faults is the faults', and a fixed cut
-/// mostly ended first (15 s at seed 1, 485a0f54e0, where a request was still in those asks 85 s after it began). A cut that ends with none waiting
-/// says so, and the try reached nothing.
-fn until_one_waits(run: &mut Run, node: u64, keys: &[String], seen: &mut Vec<String>) -> Result<bool, Failure> {
+/// mostly ended first (15 s at seed 1, 485a0f54e0, where a request was still in those asks 85 s after it began). A cut
+/// that ends with none waiting says so, and the try reached nothing.
+fn until_one_waits(
+    run: &mut Run,
+    node: u64,
+    (keys, aged_ms): (&[String], u64),
+    seen: &mut Vec<String>,
+) -> Result<bool, Failure> {
+    let mut out_since: BTreeMap<u64, u64> = BTreeMap::new();
     loop {
+        let now_ms = run.sim.world().elapsed_ms();
         for ask in &run.judge.asking {
+            out_since.entry(ask.id).or_insert(now_ms);
             let said = format!("{} {:?}", ask.actor, ask.to);
             if seen.len() < 16 && !seen.contains(&said) {
                 seen.push(said);
@@ -645,7 +650,10 @@ fn until_one_waits(run: &mut Run, node: u64, keys: &[String], seen: &mut Vec<Str
             .map(|(_, hooked)| hooked.clone());
         let hooked = hooked.unwrap_or_default();
         let waiting = run.judge.asking.iter().any(|ask| {
-            hooked.contains(&ask.actor) && move_of(&ask.body).is_some_and(|asked| keys.contains(&asked.key))
+            let aged = out_since
+                .get(&ask.id)
+                .is_some_and(|since| now_ms.saturating_sub(*since) >= aged_ms);
+            aged && hooked.contains(&ask.actor) && move_of(&ask.body).is_some_and(|asked| keys.contains(&asked.key))
         });
         if waiting {
             return Ok(true);
@@ -660,10 +668,10 @@ fn until_one_waits(run: &mut Run, node: u64, keys: &[String], seen: &mut Vec<Str
 /// the most of them is restarted once more, under a cut of its connections to the control actor's node, and a request to
 /// each of its counters, up to `OUT`, is begun at another node's front and left in flight. The cut holds until the
 /// node's status has one of those counters' starts in its hook while that request's ask of it is in flight
-/// (`until_one_waits`): then the cut is set to end `LAST_CUT_MS` later and the run is handed over, with the requests in
-/// flight, for the quiet phase, whose own end of the faults waits out the cut (`Sim::quiet`), and the run's judge holds
-/// each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What did not come to that is drained, under the
-/// faults, and why is said.
+/// (`until_one_waits`), its ask out `ASK_HEAR_ITS_END_MS`: then the cut is set to end a wire's turn later and the run is
+/// handed over, with the requests in flight, for the quiet phase, whose own end of the faults waits out the cut
+/// (`Sim::quiet`), and the run's judge holds each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What
+/// did not come to that is drained, under the faults, and why is said.
 fn last_try(
     run: &mut Run,
     (place, at): (Place, usize),
@@ -702,10 +710,10 @@ fn last_try(
         keys.push(key);
     }
     let mut seen: Vec<String> = vec![];
-    if until_one_waits(run, node, &keys, &mut seen)? {
-        // The faults stop at this moment on the run's clock (`Sim::quiet` clears them first), so the cut ends inside the
-        // quiet phase.
-        let ends = run.sim.world().elapsed_ms().saturating_add(LAST_CUT_MS);
+    if until_one_waits(run, node, (&keys, ASK_HEAR_ITS_END_MS), &mut seen)? {
+        // The faults stop at this moment on the run's clock (`Sim::quiet` clears them first), so a cut that ends a
+        // wire's turn from now ends inside the quiet phase, the start still in its hook.
+        let ends = run.sim.world().elapsed_ms().saturating_add(WIRE_TURN_MS);
         run.sim.cut_connections((node, control_on), ends);
         return Ok(Ok(()));
     }
@@ -846,7 +854,7 @@ fn a_try(
             at: run.sim.world().transition(),
         });
         run.begin_once(door, &request)?;
-        waits = until_one_waits(run, restarted, &[key], &mut seen)?;
+        waits = until_one_waits(run, restarted, (&[key], 0), &mut seen)?;
         if !waits {
             run.drain()?;
         }
