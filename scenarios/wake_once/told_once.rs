@@ -134,14 +134,19 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let read = begun(run, (waits.place, WAIT_SET, &id), node, (seed, 41))?;
     let callers = [failing, read];
     let mut answers = BTreeMap::new();
-    let (mut filled, mut ran, mut freed) = (false, false, false);
+    let (mut filled, mut ran, mut freed, mut rebuilt) = (false, false, false, false);
     while answers.len() < callers.len() {
         driven(run, &callers, &mut answers)?;
-        let (ready, open) = {
+        let (ready, open, hook) = {
             let world = run.sim.world();
             let here = world.nodes().into_iter().find(|one| one.id() == node);
-            here.map_or((false, false), |one| (one.ready(&actor), one.run_open(&actor)))
+            here.map_or((false, false, false), |one| {
+                (one.ready(&actor), one.run_open(&actor), one.in_its_hook(&actor))
+            })
         };
+        // The case is a rebuild of the wake the close's rolled-back run left: its start hook seen again after the disk
+        // filled, not merely a 5xx, which a fence and a fresh wake would answer too.
+        rebuilt |= filled && hook;
         if !filled && ready {
             run.apply(Step::NoRoom(node, None))?;
             filled = true;
@@ -160,11 +165,12 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
         answers.get(&failing).copied().flatten(),
         answers.get(&read).copied().flatten(),
     );
-    if !matches!(told, (Some(500..), Some(200))) {
+    if !matches!(told, (Some(500..), Some(200))) || !rebuilt {
         return Err(failed(
             run,
             format!(
-                "nothing tested: the close of the wait {id} and its read were told {told:?}, not a failure and 200"
+                "nothing tested: the close of the wait {id} and its read were told {told:?}, not a failure and 200, or \
+                 the wait was not rebuilt after its close's run (rebuilt: {rebuilt})"
             ),
         ));
     }
