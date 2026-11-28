@@ -1,7 +1,7 @@
 check: a_wake_lists_and_claims_once
 line: a node told more listings of the desk than its door made
 by: v2-observability
-why: S-CLUSTER-02, B-06: the door lists the actor's files on every request, though its node has already seen them this life, so each request to an awake actor pays a listing in the bucket and tells a door.listing span.
+why: S-CLUSTER-02, B-06: the door asks after the actor's files on every request, though its node has already seen them this life. The node answers a seen actor without the bucket (`Node::has_files`, the sim's `door_has_files`), so no listing is paid, but each request to an awake actor tells a door.listing span its door never made: more listings told than its door made.
 
 diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
 index 8cdc1995c2..194ea6a225 100644
