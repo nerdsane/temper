@@ -241,6 +241,28 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
         })
         .collect();
     under(&every, (asks, "the read"), &["owner.claim", "actor.restore"]).map_err(|why| failed(run, why))?;
+    // The refused read is refused before its door lists or wakes anything: no ask of its request holds a listing, a
+    // claim or a restore (focus, for (c): a refusal is decided before any wake, list or bucket call).
+    let refused = requests.get(1).and_then(|line| line.fields.get("span_id").copied());
+    let asks: Vec<Option<&str>> = every
+        .iter()
+        .filter(|line| {
+            matches!(line.what, "read" | "actor.ask") && line.fields.get("parent_span_id").copied() == refused
+        })
+        .map(|ask| ask.fields.get("span_id").copied())
+        .collect();
+    let paid: Vec<&str> = every
+        .iter()
+        .filter(|line| asks.contains(&line.fields.get("parent_span_id").copied()))
+        .map(|line| line.what)
+        .filter(|what| ["door.listing", "owner.claim", "actor.restore"].contains(what))
+        .collect();
+    if !paid.is_empty() {
+        return Err(failed(
+            run,
+            format!("the refused read paid {paid:?} before its refusal, which is decided before any listing or wake"),
+        ));
+    }
     Ok(())
 }
 
