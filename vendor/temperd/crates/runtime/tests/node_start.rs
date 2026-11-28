@@ -179,7 +179,8 @@ impl Node {
             | Event::Unloaded { .. }
             | Event::Deliver { .. }
             | Event::DeliveryEnded { .. }
-            | Event::Confirmed { .. } => {}
+            | Event::Confirmed { .. }
+            | Event::Woke { .. } => {}
         }
     }
     fn pump(&mut self, how_long: Duration) {

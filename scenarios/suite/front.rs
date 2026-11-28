@@ -35,8 +35,10 @@ use temper_host::grants::heard_within_the_window;
 use temper_host::pointers::wanted_by_a_wait;
 use temper_host::request_nonce;
 use temper_host::status::{node_report, served_on_board};
+use temper_host::told::ToldStep;
 use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
+use temper_ir::views::{SpanId, TraceId};
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
 use temper_kernel::caller::NodeClaims;
@@ -249,6 +251,8 @@ impl Front {
                     None => self.callers.push(calling),
                 }
             }
+            let told = std::mem::take(&mut self.book.borrow_mut().told);
+            sim.said_by_its_front(told);
             let idle = {
                 let book = self.book.borrow();
                 book.queued.is_empty() && book.beginning.is_empty() && book.marks.is_empty()
@@ -333,10 +337,12 @@ impl Front {
                 actor: &ask.actor,
                 body: &ask.body,
             };
-            // An ask of the install path's caller enters its node under that caller's mark (decision 207).
-            let call = match self.pass_of(ask.caller) {
-                Some(pass) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
-                None => client::send_now(sim, judge, ask.node, sent)?,
+            // An ask of the install path's caller enters its node under that caller's mark (decision 207), and one in a
+            // request's trace enters its door in that trace.
+            let call = match (self.pass_of(ask.caller), &ask.step) {
+                (Some(pass), _) => sim.with_held_pass(pass, |sim| client::send_now(sim, judge, ask.node, sent))?,
+                (None, Some(step)) => sim.call_in(ask.node, (&ask.actor, &ask.body), Some(step), judge)?,
+                (None, None) => client::send_now(sim, judge, ask.node, sent)?,
             };
             judge.sent_as(call);
             // Its time runs from here, once the door has handed it to its actor: `Sim::call` first asks the node's grants
@@ -486,6 +492,13 @@ impl Front {
                 },
             };
             self.tries_begun = self.tries_begun.saturating_add(1);
+            let mut request = (calling.request)(world.elapsed_ms());
+            // As serve's edge takes it (`Shell::edge`), but only for a request that came in a trace: one that came in
+            // none, which serve starts a trace for, is in none here, so what every other run's moves hold is as it was.
+            let step = in_its_trace(
+                &mut request,
+                temper_host::request_trace(&self.root, node, 0, self.tries_begun),
+            );
             let on = OnNode {
                 book: Rc::clone(&self.book),
                 node,
@@ -499,8 +512,8 @@ impl Front {
                 life: self.book.borrow().life_of(node),
                 claims: Rc::clone(&self.claims),
                 began_in: Cell::new((0, 0)),
+                step: step.clone(),
             };
-            let request = (calling.request)(world.elapsed_ms());
             calling.tried = Some(tried.len());
             tried.push(FrontTry {
                 caller: calling.id,
@@ -521,11 +534,18 @@ impl Front {
             // As serve's listener hands a whole request to its shell, which asks its grants before it answers
             // (`Shell::answer`); one its listener held to its deadline is told so (`temper_api::http::not_ready`).
             calling.shell = Some(Box::pin(async move {
-                if on.begun().await {
-                    shell::answer(&api, &on, &request).await
-                } else {
-                    temper_api::http::not_ready()
+                if !on.begun().await {
+                    return temper_api::http::not_ready();
                 }
+                let started = on.now_ms();
+                let answer = shell::answer(&api, &on, &request).await;
+                if let Some(step) = &step {
+                    let at = (started, on.now_ms());
+                    let mut book = on.book.borrow_mut();
+                    let said = |view: &temper_ir::views::View<'_>| book.told.push((on.node, view.to_string()));
+                    step.tell_a_request(at, (&request.method, answer.status), said);
+                }
+                answer
             }));
             moved = true;
         }
@@ -619,6 +639,8 @@ pub struct Book {
     /// (`Heard::made_at`), and each end taken since the judge was last handed them, by its ask's id, with its moment.
     shell_moments: u64,
     taken: Vec<(u64, u64)>,
+    /// Each span a shell's request told, by its node, for the front to say as that node's.
+    told: Vec<(u64, String)>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -717,6 +739,21 @@ struct Queued {
     /// The shells' moment it was made at, and its node's monotonic clock then (`Heard::made_at`).
     made_at: u64,
     made_mono: Option<u64>,
+    /// The step of its shell's request, for an ask through its node's door in a request's trace.
+    step: Option<ToldStep>,
+}
+
+/// This request's step at its node's edge, as serve's edge takes it (`Shell::edge`), if it came with one traceparent
+/// that Trace Context reads: it then carries the traceparent of its own span, so all it causes is inside it.
+fn in_its_trace(request: &mut ApiRequest, drawn: (TraceId, SpanId)) -> Option<ToldStep> {
+    let sent = temper_api::trace_of(&request.headers);
+    TraceId::of_traceparent(&sent)?;
+    let step = ToldStep::of_a_request(&sent, drawn);
+    request
+        .headers
+        .retain(|(name, _)| !name.eq_ignore_ascii_case("traceparent"));
+    request.headers.push(("traceparent".to_owned(), step.traceparent()));
+    Some(step)
 }
 
 /// How an ask's end, as the client heard it, reads to the shell that made it.
@@ -758,6 +795,8 @@ struct OnNode {
     /// The life of its node its request began in and the number that life drew, once it has begun (`begun`): what its
     /// nonces are derived under, as serve's shell derives them under its own process's.
     began_in: Cell<(u64, u64)>,
+    /// Its request's step, if its request came in a trace (`in_its_trace`), which each ask through its node's door is in.
+    step: Option<ToldStep>,
 }
 
 impl OnNode {
@@ -812,6 +851,7 @@ impl OnNode {
             to,
             made_at,
             made_mono,
+            step: self.step.clone().filter(|_| way == Way::Door),
         });
         Awaiting {
             book: Rc::clone(&self.book),

@@ -1087,7 +1087,7 @@ fn conditions_of(request: &ApiRequest) -> Result<Conditions, ApiAnswer> {
 
 /// A request's traceparent. Two or more are ignored rather than refused, as W3C's Trace Context says a receiver does
 /// with one it can't use, so the move starts a trace of its own.
-pub(crate) fn trace_of(headers: &[(String, String)]) -> Vec<u8> {
+pub fn trace_of(headers: &[(String, String)]) -> Vec<u8> {
     let mut found = headers
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT_HEADER));

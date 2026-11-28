@@ -147,6 +147,11 @@ pub enum Effect {
     },
     /// Run the start hook, before this activation builds.
     StartHook(Activation),
+    /// For observers: this activation is ready to run, and its wake went so.
+    Woke {
+        activation: Activation,
+        times: WakeTimes,
+    },
     /// A ticket standing on this commit passed its ownership check.
     Confirmed {
         activation: Activation,
@@ -284,6 +289,17 @@ enum Part {
     Disk,
 }
 
+/// When an actor's wake asked to claim it, won the claim, had it restored (its first snapshot stored and its ownership
+/// rechecked, when the node starts after the snapshot) and had it ready to run, in wall-clock ms. Telemetry reads it to
+/// show where a cold actor's first ask went; nothing decides by it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WakeTimes {
+    pub claim_ms: u64,
+    pub claimed_ms: u64,
+    pub restored_ms: u64,
+    pub ready_ms: u64,
+}
+
 /// When a commit's run started, its handler returned, it asked to commit (after a timer entry the bucket had to hold,
 /// if any), it committed, and it passed its ownership check with its files in the bucket, in wall-clock ms. Telemetry
 /// reads it to show where a move's time went; nothing decides by it.
@@ -386,6 +402,8 @@ struct Slot {
     pinned: bool,
     /// It goes as soon as it is idle, however long that has been.
     let_go: bool,
+    /// When this activation's wake went through each stage so far, on the node's wall clock.
+    woke: WakeTimes,
 }
 
 impl Slot {
@@ -417,6 +435,12 @@ impl Slot {
             last_turn: Turn::None,
             pinned: false,
             let_go: false,
+            woke: WakeTimes {
+                claim_ms: 0,
+                claimed_ms: 0,
+                restored_ms: 0,
+                ready_ms: 0,
+            },
         }
     }
     /// Nothing about timers carries over to another activation.
@@ -757,6 +781,7 @@ impl Execution {
                     && s.stage == Stage::Claiming
                 {
                     s.stage = Stage::Restoring;
+                    s.woke.claimed_ms = self.wall_ms;
                     s.activation = Some(a.clone());
                     if std::mem::take(&mut s.woken) {
                         self.out.push(Effect::WakeClaimed(a.actor));
@@ -768,6 +793,7 @@ impl Execution {
                     && s.stage == Stage::Restoring
                     && s.holds(&a)
                 {
+                    s.woke.restored_ms = self.wall_ms;
                     if self.config.seam {
                         s.stage = Stage::Starting;
                         self.out.push(Effect::StartHook(a));
@@ -1089,6 +1115,10 @@ impl Execution {
             }
             Self::unqueue(s, &mut self.room_waiting);
             s.stage = Stage::Claiming;
+            s.woke = WakeTimes {
+                claim_ms: self.wall_ms,
+                ..WakeTimes::default()
+            };
             // The newest message's lookup is the freshest read of the record this node has.
             let known = s.mailbox.back().and_then(|m| m.known_owner);
             self.queue.remove(i);
@@ -1193,6 +1223,11 @@ impl Execution {
             s.idle_since_ms = now_ms;
             s.earliest_ms = change.earliest_ms;
             s.timer_due |= change.earliest_ms.is_some_and(|e| e <= self.wall_ms);
+            s.woke.ready_ms = self.wall_ms;
+            self.out.push(Effect::Woke {
+                activation: a.clone(),
+                times: s.woke,
+            });
         }
         self.out.push(Effect::Loaded {
             activation: a.clone(),

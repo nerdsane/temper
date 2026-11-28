@@ -20,6 +20,8 @@ use temper_kernel::keys::VaultKey;
 use temper_kernel::module_call::{ModuleEnded, RunStopped};
 use temper_kernel::scope::{InputError, RunningScope};
 
+use crate::told::WakeTimes;
+
 /// Something under way that owns all it reads.
 pub type Going<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -84,4 +86,6 @@ pub trait DoorIo: NodeIo {
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>>;
     /// The caller's ask, handed on to its actor through the node.
     fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
+    /// How this actor's latest wake here went, for telemetry: none where the node keeps none of it.
+    fn woke(&self, actor: &str) -> Option<WakeTimes>;
 }

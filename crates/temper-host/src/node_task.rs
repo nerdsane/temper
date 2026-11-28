@@ -1115,12 +1115,8 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             };
             // A status query's non-2xx says only that the effect is not done yet, which every poll may say.
             let logged = seen.status.is_none();
-            tell_door(
-                seam,
-                step.as_ref(),
-                (&destination, Some(method), started),
-                (seen, logged),
-            );
+            let at = (&destination, Some(method), started);
+            tell_door(seam, step.as_ref(), at, (seen, logged));
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1178,27 +1174,12 @@ fn tell_module(
     (module, started): (&Name, u64),
     told: Option<(&ModuleEnded, Count)>,
 ) {
-    let Some((ended, Count(instructions))) = told else {
-        // A run told to stop still closes its span, which its door calls' spans name as their parent, but it is no
-        // failure: what it came to is its journal's.
-        if let Some(step) = step {
-            let stopped = Name::parse("stopped").ok();
-            let mut fields = vec![("name", Shown::Name(module))];
-            fields.extend(stopped.as_ref().map(|stopped| ("name", Shown::Name(stopped))));
-            fields.push(("temper.module", Shown::Name(module)));
-            fields.extend(
-                stopped
-                    .as_ref()
-                    .map(|stopped| ("temper.module.ended", Shown::Name(stopped))),
-            );
-            fields.push(("success", Shown::Flag(false)));
-            step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
-        }
-        return;
-    };
-    let (how, kind) = match ended {
-        ModuleEnded::Answered(_) => ("answered", None),
-        ModuleEnded::Failed(failed) => (
+    // A run told to stop (`told` none) still closes its span, which its door calls' spans name as their parent, but it is
+    // no failure: what it came to is its journal's.
+    let (how, kind) = match told.map(|(ended, _)| ended) {
+        None => ("stopped", None),
+        Some(ModuleEnded::Answered(_)) => ("answered", None),
+        Some(ModuleEnded::Failed(failed)) => (
             "failed",
             Some(match failed {
                 FailedCall::Trapped => "trapped",
@@ -1211,7 +1192,7 @@ fn tell_module(
                 FailedCall::RequestDiffered => "request_differed",
             }),
         ),
-        ModuleEnded::Refused(refused) => (
+        Some(ModuleEnded::Refused(refused)) => (
             "refused",
             Some(match refused.why {
                 InputRefusedFor::NoValue => "no_value",
@@ -1229,10 +1210,10 @@ fn tell_module(
     fields.push(("temper.module", Shown::Name(module)));
     fields.extend(how.as_ref().map(|how| ("temper.module.ended", Shown::Name(how))));
     fields.extend(kind.as_ref().map(|kind| ("error.type", Shown::Name(kind))));
-    fields.push(("temper.module.instructions", Shown::Number(instructions)));
-    let answered = matches!(ended, ModuleEnded::Answered(_));
+    fields.extend(told.map(|(_, Count(instructions))| ("temper.module.instructions", Shown::Number(instructions))));
+    let answered = matches!(told, Some((ModuleEnded::Answered(_), _)));
     fields.push(("success", Shown::Flag(answered)));
-    if !answered {
+    if !answered && told.is_some() {
         fields.push(("error", Shown::Flag(true)));
         seam.tell(&View {
             what: MODULE_FAILED,
@@ -1282,26 +1263,24 @@ fn tell_door(
     let method = method.and_then(|method| Name::parse(method.word()).ok());
     let error = seen.error.and_then(|kind| Name::parse(kind).ok());
     let status = seen.status.map(u64::from);
-    let mut fields = vec![("name", Shown::Name(destination))];
-    fields.extend(method.as_ref().map(|method| ("name", Shown::Name(method))));
-    match (status, &error) {
-        (Some(status), _) => fields.push(("name", Shown::Number(status))),
-        (None, Some(error)) => fields.push(("name", Shown::Name(error))),
-        (None, None) => {}
-    }
-    fields.push(("temper.destination", Shown::Name(destination)));
-    fields.extend(
+    let said = status.map(Shown::Number).or(error.as_ref().map(Shown::Name));
+    let mut fields: Vec<_> = [
+        Some(("name", Shown::Name(destination))),
+        method.as_ref().map(|method| ("name", Shown::Name(method))),
+        said.map(|said| ("name", said)),
+        Some(("temper.destination", Shown::Name(destination))),
         method
             .as_ref()
             .map(|method| ("http.request.method", Shown::Name(method))),
-    );
-    fields.extend(status.map(|status| ("http.status_code", Shown::Number(status))));
-    fields.extend(
+        status.map(|status| ("http.status_code", Shown::Number(status))),
         seen.body_bytes
             .map(|size| ("http.response.body.size", Shown::Number(size))),
-    );
-    fields.extend(error.as_ref().map(|error| ("error.type", Shown::Name(error))));
-    fields.push(("success", Shown::Flag(seen.error.is_none())));
+        error.as_ref().map(|error| ("error.type", Shown::Name(error))),
+        Some(("success", Shown::Flag(seen.error.is_none()))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if seen.error.is_some() {
         fields.push(("error", Shown::Flag(true)));
         if logged {
@@ -1359,12 +1338,8 @@ async fn door_call(
         None => (DoorHeard::Refused, None),
     };
     let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
-    tell_door(
-        seam,
-        step.as_ref(),
-        (&request.destination, Some(method), started),
-        (seen, true),
-    );
+    let at = (&request.destination, Some(method), started);
+    tell_door(seam, step.as_ref(), at, (seen, true));
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,

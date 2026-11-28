@@ -2412,6 +2412,32 @@ impl Run {
         Ok(())
     }
 
+    /// A GET of this record of this place, by its first person or an agent acting for them (`agent`), with these headers
+    /// too, as a reader in a caller's trace carries its traceparent (scenarios/one_trace): its last try's answer, or none.
+    pub fn read_with(
+        &mut self,
+        (place, set, record): (Place, &str, &str),
+        agent: bool,
+        headers: &[(String, String)],
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        let Some((app, made)) = self.front_of(place) else {
+            return Err(self.failed(format!("{set} {record} is of no app the install path made")));
+        };
+        let (path, headers) = (format!("/apps/{app}/tdata/{set}('{record}')"), headers.to_vec());
+        let signer = Signer {
+            issuer: made.issuer.clone(),
+            audience: AUDIENCE.to_owned(),
+            subject: person_of(0, &made.tenant),
+            program: agent.then(|| format!("agent-of-{}", made.tenant)),
+        };
+        let request = Box::new(move |now_ms: u64| {
+            let mut request = front::get(&path, Some(&signer.signed(now_ms)));
+            request.headers.extend(headers.iter().cloned());
+            request
+        });
+        self.at_a_front(To::Any, None, request)
+    }
+
     /// Where a made tenant's app is asked at the front, from the ids the API named them by, and the issuer bound to that
     /// tenant, which signs its people in: none for a place no install made.
     fn front_of(&self, place: Place) -> Option<(String, &Made)> {

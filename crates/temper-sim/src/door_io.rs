@@ -8,7 +8,8 @@ use std::task::Poll;
 
 use temper_api::shell::AskEnded;
 use temper_host::node_io::{DoorIo, Going, NodeIo};
-use temper_ir::views::View;
+use temper_host::told::WakeTimes;
+use temper_ir::views::{Shown, View};
 
 /// What the door waits on now, for the run to do.
 pub(crate) enum Wants {
@@ -31,6 +32,10 @@ struct Desk {
     listed: Option<Option<bool>>,
     replied: Option<Option<Vec<u8>>>,
     said: String,
+    /// Each span the door told, in the order it told them, which serve's node writes to its collector's file.
+    told: Vec<String>,
+    /// When the door took the ask, on the node's wall clock: what it first read of it.
+    took_ms: Option<u64>,
 }
 
 /// One request's door I/O on one node.
@@ -71,6 +76,12 @@ impl CallIo {
         self.desk().said.clone()
     }
 
+    /// Each span the door told since this was last asked, and when it took the ask, if it read a clock.
+    pub(crate) fn told(&self) -> (Vec<String>, Option<u64>) {
+        let mut desk = self.desk();
+        (std::mem::take(&mut desk.told), desk.took_ms)
+    }
+
     /// Work that asks for `wants` when first polled, and ends with what `answer` takes off the desk once the run has
     /// answered.
     fn waiting<T: Send + 'static>(
@@ -92,7 +103,10 @@ impl CallIo {
 
 impl NodeIo for CallIo {
     fn now_ms(&self) -> u64 {
-        self.desk().wall_ms
+        let mut desk = self.desk();
+        let wall_ms = desk.wall_ms;
+        desk.took_ms.get_or_insert(wall_ms);
+        wall_ms
     }
 
     fn mono_ms(&self) -> u64 {
@@ -125,9 +139,20 @@ impl NodeIo for CallIo {
         work
     }
 
-    /// A call's door tells nothing of a node's own work, so a view kept here is the last, as the last thing said is.
+    /// A call's door tells nothing of a node's own work, so a view kept here is the last, as the last thing said is; a
+    /// span of a request's trace goes with the rest it told, as serve's goes to its collector's file and is said nowhere
+    /// else.
     fn tell(&self, view: &View<'_>) {
-        self.desk().said = view.to_string();
+        let traced = view
+            .fields
+            .iter()
+            .any(|(label, shown)| *label == "trace_id" && matches!(shown, Shown::Trace(_)));
+        let mut desk = self.desk();
+        if traced {
+            desk.told.push(view.to_string());
+        } else {
+            desk.said = view.to_string();
+        }
     }
 }
 
@@ -140,8 +165,14 @@ impl DoorIo for CallIo {
         self.desk().board.get(key).cloned()
     }
 
-    /// The run takes the request from here, as its actor's: the door's work ends, and this never does.
+    /// The run takes the request from here, as its actor's: the door's work ends, and this never does. The run tells the
+    /// ask's step once its call ends, as serve's door does once `Node::ask` returns.
     fn hand_on(&self, _actor: &str, _body: Vec<u8>) -> Going<AskEnded> {
         self.waiting(Some(Wants::HandOn), |_| None)
+    }
+
+    /// The run tells an ask's wake from its engine's outputs (`Sim::tell_an_ask_in_a_trace`), not the door.
+    fn woke(&self, _actor: &str) -> Option<WakeTimes> {
+        None
     }
 }

@@ -11,7 +11,7 @@ use temperd_ownership::{Owner, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_storage::names::{Name, parse_stored};
 
 use crate::MessageId;
-use crate::core::View;
+use crate::core::{View, WakeTimes};
 
 /// How many actors a node remembers seeing a file of, so a warm request pays for no listing. Past this it forgets them
 /// all, and each costs one listing more.
@@ -42,6 +42,33 @@ impl WithFiles {
             }
             self.0.insert(actor.to_owned());
         }
+    }
+}
+
+/// How the latest wake of each actor a node holds went, in this life of the node, for a door to tell of an ask that
+/// waited on it: a wake an unload ended is forgotten, and past [`KEPT_WITH_FILES`] actors all are, as with files. For
+/// telemetry; nothing decides by it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Woken(BTreeMap<String, WakeTimes>);
+
+impl Woken {
+    /// This actor's activation is ready to run, and its wake went so.
+    pub fn woke(&mut self, actor: &str, times: WakeTimes) {
+        if self.0.len() >= KEPT_WITH_FILES && !self.0.contains_key(actor) {
+            self.0.clear();
+        }
+        self.0.insert(actor.to_owned(), times);
+    }
+
+    /// This node holds this actor no more.
+    pub fn unloaded(&mut self, actor: &str) {
+        self.0.remove(actor);
+    }
+
+    /// How this actor's latest wake here went, if this node holds it.
+    #[must_use]
+    pub fn of(&self, actor: &str) -> Option<WakeTimes> {
+        self.0.get(actor).copied()
     }
 }
 
