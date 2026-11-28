@@ -6573,7 +6573,7 @@ impl<M: MakesMachine> Sim<M> {
     /// Each ask a node made through `Node::ask` whose asker has waited `ASK_HEARD_WITHIN_MS`, on its node's
     /// clock, with no end heard: it hears that a handler may have run, and an end that comes later reaches no one. The
     /// node's own timers due by now go first, as the core's budget for the ask runs out before its asker stops waiting.
-    /// An asker whose node's life has ended went with it.
+    /// An asker whose node's life ended went with it. Its clock is read before the walk of its timers; both only read.
     fn asks_out_of_time(&mut self) -> Vec<Event> {
         let cluster = &self.cluster;
         self.asks_out
@@ -6583,7 +6583,7 @@ impl<M: MakesMachine> Sim<M> {
         self.asked_of.retain(|call, _| asks_out.contains_key(call));
         self.asks_broken.retain(|call| asks_out.contains_key(call));
         let out_of_time = |out: &AskOut| {
-            !self.its_timer_waits(out.node) && waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node))
+            waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node)) && !self.its_timer_waits(out.node)
         };
         let due: Vec<(u64, AskOut)> = self
             .asks_out

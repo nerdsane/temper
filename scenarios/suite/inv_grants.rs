@@ -84,6 +84,11 @@
 //!   the policy decides (`policy_first`), or of no decision of it, and the reply doesn't say which, so what the policy
 //!   said is not known. Every reason production has is placed, as refused by the policy, let through by it, or this,
 //!   with no catch-all (`by_the_policy`), so a reason production adds doesn't compile until it is placed;
+//! - a move whose actor's log, read where it would be judged, starts past 0 at its one checkpoint (a record actor's,
+//!   S-LOG-10): that checkpoint took out the rows the record's state at the reply's position is rebuilt from here, so
+//!   it is counted by name (`taken_out`), never judged on part of its log. It counts only where the store that log is
+//!   read from holds `checkpoint/P` for the log's first position P and no other checkpoint row (`starts_at_its_checkpoint`,
+//!   inv_no_gap's `view_starts_at`); a log past 0 with no such checkpoint is read as before. (t-v2-actor-db-cap.)
 //! - at the run's end, a move first taken up at the end look or the one before it, whose logs no node shows then, and
 //!   which no look found failed to read or shown short: a log no node shows is no failed read, and no later look comes
 //!   to read it (the schedules end right after their last ask, with no quiet phase).
@@ -125,8 +130,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::inv_door::{Asked, heard_committed};
+use super::inv_no_gap::view_starts_at;
 use super::invariant::{
-    Broken, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of, plain_move,
+    Broken, CHECKPOINT_ROWS, Heard, Invariant, LogUnread, Observed, RunStarted, Sees, Snapshot, SpecId, control_of,
+    plain_move,
 };
 
 use temper_kernel::asks::Asks;
@@ -170,6 +177,9 @@ struct Watched {
     steady: BTreeMap<u64, Steady>,
     /// How many looks there have been.
     looks: u64,
+    /// How many moves were counted, not judged, as their actor's log starts at a checkpoint past the rows their record's
+    /// state is rebuilt from (S-LOG-10). Added for t-v2-actor-db-cap.
+    taken_out: u64,
     /// Each move taken up and not yet judged: why not, at the last look that tried, and whether any look found a read
     /// it needs failed (a failed read is put off, never skipped: it breaks this at the run's end, however the log
     /// shows).
@@ -271,8 +281,10 @@ impl Invariant for GrantsReachInTime {
         Some(format!(
             "{} moves judged in all ({permitted} let through by the policy, {refused} refused by it; \
              {at_the_end} of them at the run's end with a log no node held then): a move under a policy that \
-             reads no grant is decided alike under every state of its control log",
-            permitted.saturating_add(refused)
+             reads no grant is decided alike under every state of its control log; counted, not judged: {} move(s) \
+             whose actor's log a checkpoint took out before the position its reply names",
+            permitted.saturating_add(refused),
+            watched.taken_out
         ))
     }
 }
@@ -344,6 +356,7 @@ impl GrantsReachInTime {
                     let stuck = stuck_before || kind != Unread::NotShown;
                     watched.pending.push((decided, Wait { why, kind, stuck }));
                 }
+                Verdict::TakenOut => watched.taken_out = watched.taken_out.saturating_add(1),
             }
         }
         // For each ask going on now, who holds what is kept.
@@ -558,6 +571,17 @@ enum Verdict {
     Holds,
     /// What it needs can't be read now, or isn't served as far as it needs: a later look judges it again.
     NotYet(Unread, String),
+    /// Its actor's log starts at its one checkpoint, which took out the rows its record's state is rebuilt from: counted,
+    /// not judged (S-LOG-10, t-v2-actor-db-cap).
+    TakenOut,
+}
+
+/// The move's actor's log as `record_log` reads it: through the position the move was decided on, or starting at its
+/// one checkpoint (`TakenOut`), or why a later look must read it again.
+enum RecordLog {
+    Through(Vec<CommitRecord>),
+    TakenOut,
+    NotYet(Unread, String),
 }
 
 /// A log as a look reads it: its commits, or why a later look must read it again; `Err` where the read breaks this.
@@ -643,7 +667,13 @@ fn unheld(seen: &dyn Sees, held_now: &HeldAt, decided: &Decided) -> bool {
 /// known, or else the one holding it now: no other node's copy, which a replaced holder's never-confirmed commit can
 /// make differ at that position. At the run's end, with no node holding it, as the bucket's files rebuilt it
 /// (`confirmed`). Why not now, where none of those serves it that far.
-fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, bucket: Option<&Snapshot>) -> Read {
+fn record_log(
+    seen: &dyn Sees,
+    decided: &Decided,
+    held_now: &HeldAt,
+    last: u64,
+    bucket: Option<&Snapshot>,
+) -> Result<RecordLog, String> {
     let mut nodes: Vec<u64> = vec![];
     if decided.decided_here {
         nodes.push(decided.node);
@@ -651,18 +681,28 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, 
     nodes.extend(holders(held_now, &decided.actor));
     let mut looked = BTreeSet::new();
     let mut unread: Option<(Unread, String)> = None;
-    let from_nodes = nodes
-        .into_iter()
-        .filter(|node| looked.insert(*node))
-        .map(|node| (format!("on node {node}"), served(seen, node, &decided.actor)));
+    let from_nodes = nodes.into_iter().filter(|node| looked.insert(*node)).map(|node| {
+        let read = served(seen, node, &decided.actor);
+        (format!("on node {node}"), read, Store::Node(node))
+    });
     let from_the_bucket = bucket
         .filter(|_| unheld_now(seen, held_now, &decided.actor))
         .into_iter()
-        .map(|bucket| ("in the bucket".to_owned(), confirmed(bucket, &decided.actor)));
-    for (place, read) in from_nodes.chain(from_the_bucket) {
+        .map(|bucket| {
+            let read = confirmed(bucket, &decided.actor);
+            ("in the bucket".to_owned(), read, Store::Bucket(bucket))
+        });
+    let mut taken_out = false;
+    for (place, read, store) in from_nodes.chain(from_the_bucket) {
         let unread_here = match read? {
+            Ok(log) if starts_at_its_checkpoint(seen, store, &decided.actor, &log)? => {
+                taken_out = true;
+                continue;
+            }
             Ok(log) if log.iter().any(|commit| commit.position == last) => {
-                return Ok(Ok(log.into_iter().filter(|commit| commit.position <= last).collect()));
+                return Ok(RecordLog::Through(
+                    log.into_iter().filter(|commit| commit.position <= last).collect(),
+                ));
             }
             Ok(_) => {
                 let why = format!(
@@ -686,11 +726,53 @@ fn record_log(seen: &dyn Sees, decided: &Decided, held_now: &HeldAt, last: u64, 
             unread = Some(unread_here);
         }
     }
+    if taken_out {
+        return Ok(RecordLog::TakenOut);
+    }
     let why = format!(
         "no node that decided or holds {} shows its log as far as position {last}, which its reply names",
         decided.actor
     );
-    Ok(Err(unread.unwrap_or((Unread::NotShown, why))))
+    let (kind, why) = unread.unwrap_or((Unread::NotShown, why));
+    Ok(RecordLog::NotYet(kind, why))
+}
+
+/// Where a log `record_log` read is kept: a node's store, or the bucket's files as they rebuilt it at the run's end.
+#[derive(Clone, Copy)]
+enum Store<'a> {
+    Node(u64),
+    Bucket(&'a Snapshot),
+}
+
+/// Whether this log of a record actor starts past 0 at its one checkpoint: its first commit is at P past 0, and the store
+/// it was read from holds `checkpoint/P` and no other checkpoint row (S-LOG-10; inv_no_gap's `view_starts_at`, which
+/// gives an app's index's rule for its own log). A checkpoint read that fails is no such start, so the log is read as
+/// before; one that fails on a lock a handler's panic poisoned breaks this. Added for t-v2-actor-db-cap.
+fn starts_at_its_checkpoint(
+    seen: &dyn Sees,
+    store: Store<'_>,
+    actor: &str,
+    log: &[CommitRecord],
+) -> Result<bool, String> {
+    let Some(first) = log.first().map(|first| first.position).filter(|first| *first != 0) else {
+        return Ok(false);
+    };
+    let checkpoints: Vec<Vec<u8>> = match store {
+        Store::Node(node) => match seen.checkpoints(node, actor) {
+            Ok(keys) => keys.unwrap_or_default(),
+            Err(LogUnread::Poisoned(why)) => return Err(why),
+            Err(LogUnread::Failed(_)) => return Ok(false),
+        },
+        Store::Bucket(bucket) => match bucket.rebuilt(actor) {
+            Ok(Some(rows)) => rows
+                .into_iter()
+                .map(|(key, _)| key)
+                .filter(|key| key.starts_with(CHECKPOINT_ROWS))
+                .collect(),
+            Ok(None) | Err(_) => return Ok(false),
+        },
+    };
+    Ok(view_starts_at(actor, log, &checkpoints) == Ok(first))
 }
 
 /// S-POLICY-04's window until the barrier, 10 s (decision 178), the judge's own number and not production's
@@ -887,8 +969,9 @@ fn judge(
     let record_log = match decided.decided_on {
         None => vec![],
         Some(last) => match record_log(seen, decided, held_now, last, bucket)? {
-            Ok(log) => log,
-            Err((kind, why)) => return Ok(Verdict::NotYet(kind, why)),
+            RecordLog::Through(log) => log,
+            RecordLog::TakenOut => return Ok(Verdict::TakenOut),
+            RecordLog::NotYet(kind, why) => return Ok(Verdict::NotYet(kind, why)),
         },
     };
     let asked = (&decided.request, decided.decided_on);

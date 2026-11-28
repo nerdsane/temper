@@ -48,11 +48,12 @@ use temper_sim::Failure;
 
 mod adopted;
 mod after_reads;
-mod approver;
 mod checkpoints;
 mod converges;
 mod evolved_module;
+mod heavy;
 mod passes;
+mod record_logs;
 mod restarts;
 mod searches;
 mod sources;
@@ -116,16 +117,20 @@ pub const SCENARIOS: &[Entry] = &[
         run: sources::a_pinned_ref_names_one_commit,
     },
     Entry {
-        name: "a_held_version_waits_for_its_approver",
-        run: approver::a_held_version_waits_for_its_approver,
-    },
-    Entry {
         name: "a_word_is_found_in_any_text_field",
         run: searches::a_word_is_found_in_any_text_field,
     },
     Entry {
         name: "a_search_of_every_field_reads_only_text_fields",
         run: text_only::a_search_of_every_field_reads_only_text_fields,
+    },
+    Entry {
+        name: "an_index_checkpoints_by_bytes_too",
+        run: heavy::an_index_checkpoints_by_bytes_too,
+    },
+    Entry {
+        name: "an_actor_s_log_stays_within_its_checkpoints",
+        run: record_logs::an_actor_s_log_stays_within_its_checkpoints,
     },
 ];
 

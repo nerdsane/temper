@@ -27,18 +27,18 @@
 //! was being asked. A bump told nothing is the break too. If no counter is placed so within `PLACING` tries, the run
 //! says "nothing tested" and fails.
 //!
-//! Then, still with no faults, a node's own work: a few counters are started through the front, and no caller asks
-//! anything for two whole periods of the index's passes (S-READ-04), which ask the index what it is behind on and each
-//! record it is behind on for its rows, as any caller asks. Each ask a node made of an actor of the app that node holds,
-//! heard in that time, must be answered, and none told before its key: SPEC's "asks that control actor again before deciding one" holds of what a
-//! node asks for itself as of a request at its door. A node that asked again only before a door's request let each
-//! pass's first asks, with no door asked for longer than the window, find the grants past it: on the staging node 26
-//! in one life, a bulk app's records and its index, each a page of 1,000 of the index's listing or 64 records' rows
-//! left to the next pass five minutes later (Forum a Forum post, 21 November). If no ask of the app's actors is
-//! heard there, no pass was seen, and the run says "nothing tested" and fails. An ask handed on to another node, the
-//! actor's holder, is decided there under that node's grants, and is held to the same: a holder no door had asked for
-//! longer than the window refused what was handed on to it, though its own program could have asked again first
-//! (DST-FINDINGS 248).
+//! Then, still with no faults, a node's own work: each node booted again, a few counters are started through the front,
+//! and no caller asks anything for two whole periods of the index's passes (S-READ-04), which ask the index what it is
+//! behind on and each record it is behind on for its rows, as any caller asks. Each ask a node made of an actor of the
+//! app that node holds, heard in that time, must be answered, and none told before its key: SPEC's "asks that control
+//! actor again before deciding one" holds of what a node asks for itself as of a request at its door. A node that asked
+//! again only before a door's request let each pass's first asks, with no door asked for longer than the window, find
+//! the grants past it: on the staging node 26 in one life, a bulk app's records and its index, each a page of 1,000 of
+//! the index's listing or 64 records' rows left to the next pass five minutes later (Forum a Forum post, 21
+//! November). If no pass asks the index what it is behind on there, no pass was seen, and the run says "nothing tested"
+//! and fails. An ask handed on to another node, the actor's holder, is decided there under that node's grants, and is
+//! held to the same: a holder no door had asked for longer than the window refused what was handed on to it, though its
+//! own program could have asked again first (DST-FINDINGS 248).
 //!
 //! Why the tails have no faults (its row in checks/dst-guards/fault-free.txt names S-POLICY-04): that a node asks again
 //! in time is seen only while the control actor can answer it; with the seed's faults on, a crash, a cut or a paused
@@ -60,8 +60,8 @@ use crate::{Ending, Entry};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, INDEX_PASS_EVERY};
 use temper_kernel::commit::MoveReply;
-use temper_kernel::commit::index::INDEX_ACTOR;
-use temper_sim::{Event, Failure, NodeView, Request};
+use temper_kernel::commit::index::{INDEX_ACTOR, behind_ask};
+use temper_sim::{Event, Failure, NodeView, Request, Step};
 
 mod bundles;
 
@@ -294,8 +294,17 @@ fn streamed(run: &mut Run, place: Place, id: &str, (door, node): (u64, u64)) -> 
 /// the passes, while every node's outside work goes on. Every ask a node made of an actor of the app, heard in that
 /// time, the passes' and their grants' asks among them, must be answered and none told before its key, whether the
 /// asking node holds the actor or hands the ask on to the node that does (DST-FINDINGS 247, 248). Each refusal says
-/// where the actor was held.
+/// where the actor was held. A node's first life began its outside work before the storm said where a found app's
+/// modules are read (`Sim::reading_modules_in`), so it never finds the counter's app installed after it booted, and
+/// never feeds or passes over its index (`one_trace`'s note): a seed whose faults rebooted no node had no pass to see
+/// (t-v2-adopt-settle, seeds 1 and 3). Each node is booted again first, as a deploy restarts it, so each finds the app
+/// as serve's does, its stores configured from its start.
 fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), Failure> {
+    for node in nodes(run) {
+        run.apply(Step::Crash(node))?;
+        run.apply(Step::Boot(node))?;
+    }
+    run.drain()?;
     for at in 0..PASSED {
         let id = format!("passed-{at}");
         if !started(run, place, &id, To::Any)? {
@@ -324,15 +333,21 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
     run.judge.listened = Some(Vec::new());
     pass(run, 2 * INDEX_PASS_EVERY.value().0 + A_PASS_MS)?;
     let listened = run.judge.listened.take().unwrap_or_default();
-    let (mut asks, mut refused) = (0_usize, vec![]);
+    // A pass asks the index first which actors it is behind on: a feed of a commit is no pass.
+    let (index, behind) = (
+        place.actor(INDEX_ACTOR),
+        behind_ask(&[]).ok().and_then(|ask| ask.first().copied()),
+    );
+    let (mut asks, mut passes, mut refused) = (0_usize, 0_usize, vec![]);
     for (transition, _, event) in &listened {
         let (node, actor, why) = match event {
             Event::Started { node, actor, .. } => {
                 held_on.insert(actor.clone(), *node);
                 continue;
             }
-            Event::Called { actor, .. } if actor.starts_with(&prefix) => {
+            Event::Called { actor, body } if actor.starts_with(&prefix) => {
                 asks += 1;
+                passes += usize::from(*actor == index && body.first().copied() == behind);
                 continue;
             }
             Event::NotAnswered { node, actor, error, .. } if actor.starts_with(&prefix) => (node, actor, error.clone()),
@@ -350,11 +365,13 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
             _ => format!("{said} (held there)"),
         });
     }
-    if asks == 0 {
+    if passes == 0 {
         return Err(failed(
             run,
-            "nothing tested: no ask of the guarded counter's actors was heard over two periods of the passes"
-                .to_owned(),
+            format!(
+                "nothing tested: no pass asked the guarded counter's index what it is behind on over two periods of \
+                 the passes ({asks} asks of its actors heard)"
+            ),
         ));
     }
     if !refused.is_empty() {

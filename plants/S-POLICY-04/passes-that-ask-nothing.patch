@@ -1,0 +1,18 @@
+check: grants_kept_current_while_asked
+line: nothing tested: no pass asked the guarded counter's index what it is behind on
+why: S-POLICY-04 with S-READ-04: an app's index passes list its actors and ask nothing, neither the index what it is behind on nor any record for its rows, so the grants scenario's second tail, two whole periods of the passes with no caller at any door, has no pass whose asks it could hold to current grants. Its guard must say nothing was tested: before t-v2-adopt-settle it counted any ask of the app's actors, and a commit's own feed of the index passed for a pass.
+by: v2-kernel
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index 2d70171305..f90aa3fe6b 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -633,7 +633,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
+         };
+         let scan = async {
+             let (mut behind_on, mut feeds, mut through, mut too_long) = (0_usize, 0_u64, 0_u64, 0_u64);
+-            for listed in listed.chunks(page.max(1)) {
++            for listed in listed.chunks(page.max(1)).take(0) {
+                 let Ok(body) = behind_ask(listed) else { continue };
+                 pass.takes_its_turn().await;
+                 let asked = seam.ask(&index, body).await;

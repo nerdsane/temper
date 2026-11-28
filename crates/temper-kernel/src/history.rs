@@ -5,7 +5,9 @@
 //! page is decided again, whatever cursor it comes with, so a reader who lost access through a later transfer is
 //! refused and sees none of the moves after it. A page never holds a move's inputs. A page the store can't serve is
 //! [`HistoryOutcome::Unavailable`], which a caller may retry, never an empty page. A page at the window's edge holds
-//! an [`EndOfWindow`], which retrying can't change, and the first page says how far back it reaches.
+//! an [`EndOfWindow`], which retrying can't change, and the first page says how far back it reaches. A page whose log
+//! now starts past where it began holds a [`TakenOut`], naming the position it starts from: the moves before it were
+//! taken out behind a checkpoint (S-LOG-10), so a page is never silently shorter than the log once was.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -110,6 +112,13 @@ pub struct HistoryReach {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EndOfWindow;
 
+/// The log this page was read from starts at this position, past where the page began: every move before it was taken
+/// out behind the actor's checkpoint (S-LOG-10), and no retry reads them. Moves of this record may have been among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TakenOut {
+    pub from_position: u64,
+}
+
 /// One page of a record's history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryPage {
@@ -122,6 +131,7 @@ pub struct HistoryPage {
     /// How far back the history reaches, on the first page.
     pub reach: Option<HistoryReach>,
     pub end_of_window: Option<EndOfWindow>,
+    pub taken_out: Option<TakenOut>,
 }
 
 /// What a caller hears of a page of history.
@@ -159,6 +169,7 @@ pub(crate) enum HistoryAnswer<R> {
         next: Option<HistoryCursor>,
         reach: Option<HistoryReach>,
         end_of_window: Option<EndOfWindow>,
+        taken_out: Option<TakenOut>,
     },
     /// The log holds no such record, and this is its last position, if it holds any.
     Absent { position: Option<u64> },
@@ -183,6 +194,7 @@ impl HistoryReply {
                 next,
                 reach,
                 end_of_window,
+                taken_out,
             } => {
                 out.push(b'p');
                 write_u64(*decided, &mut out);
@@ -202,6 +214,7 @@ impl HistoryReply {
                     None => out.push(0),
                 }
                 out.push(u8::from(end_of_window.is_some()));
+                put_position(taken_out.map(|taken| taken.from_position), &mut out);
             }
             Self::Absent { position } => {
                 out.push(b'n');
@@ -252,12 +265,14 @@ impl HistoryReply {
                     None
                 };
                 let end_of_window = reader.present()?.then_some(EndOfWindow);
+                let taken_out = read_position(&mut reader)?.map(|from_position| TakenOut { from_position });
                 Self::Page {
                     moves,
                     decided,
                     next,
                     reach,
                     end_of_window,
+                    taken_out,
                 }
             }
             b'n' => Self::Absent {
@@ -291,8 +306,10 @@ pub(crate) fn history_page(
     let mut oldest = None;
     let mut past_the_edge = false;
     let mut next = None;
+    let mut starts = None;
     for (_, row) in commit_rows(txn)? {
         let commit = CommitRecord::from_row(&row)?;
+        starts.get_or_insert(commit.position);
         if asked.after.is_some_and(|cursor| commit.position <= cursor.after) {
             continue;
         }
@@ -316,6 +333,10 @@ pub(crate) fn history_page(
             fields,
         });
     }
+    let began = asked.after.map_or(0, |cursor| cursor.after.saturating_add(1));
+    let taken_out = starts
+        .filter(|from_position| *from_position > began)
+        .map(|from_position| TakenOut { from_position });
     let reach = asked.after.is_none().then_some(match oldest {
         Some((position, time)) => HistoryReach {
             since: time,
@@ -332,6 +353,7 @@ pub(crate) fn history_page(
         next,
         reach,
         end_of_window: past_the_edge.then_some(EndOfWindow),
+        taken_out,
     })
 }
 
@@ -350,10 +372,10 @@ pub(crate) open spec fn history_is_told<R, E>(
     told: HistoryOutcome,
 ) -> bool {
     match (ended, heard) {
-        (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Page { moves, decided, next, reach, end_of_window }))) =>
+        (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Page { moves, decided, next, reach, end_of_window, taken_out }))) =>
             told matches HistoryOutcome::Page(page) && page.moves == moves && page.reflects.actor@ == actor
                 && page.reflects.position == Some(decided) && page.next == next && page.reach == reach
-                && page.end_of_window == end_of_window,
+                && page.end_of_window == end_of_window && page.taken_out == taken_out,
         (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Absent { position }))) =>
             told matches HistoryOutcome::Absent { reflects } && reflects.actor@ == actor && reflects.position == position,
         (CallEnded::Replied(_), Some(Ok(HistoryAnswer::Refused { .. }))) =>
@@ -384,6 +406,7 @@ fn outcome_of_history<R, E>(
                 next,
                 reach,
                 end_of_window,
+                taken_out,
             })) => {
                 return HistoryOutcome::Page(HistoryPage {
                     moves,
@@ -391,6 +414,7 @@ fn outcome_of_history<R, E>(
                     next,
                     reach,
                     end_of_window,
+                    taken_out,
                 });
             }
             Some(Ok(HistoryAnswer::Absent { position })) => {

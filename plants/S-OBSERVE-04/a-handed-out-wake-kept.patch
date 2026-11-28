@@ -1,7 +1,7 @@
 check: a_wake_is_told_once
 line: times, under the asks
 seeds: 0 1 2 3
-why: S-OBSERVE-04, B-06 (DST-FINDINGS 299 taken back): Woken::told_within hands an actor's latest wake out and keeps it, so every ask whose time holds its claim tells it: five reads of a sleeping desk begun together each tell its owner.claim, actor.restore and actor.start, the one wake told under several traces.
+why: S-OBSERVE-04, B-06 (DST-FINDINGS 301 taken back): Woken::told_within hands an actor's latest wake out and keeps it, so every ask whose time holds its claim tells it: five reads of a sleeping desk begun together each tell its owner.claim, actor.restore and actor.start, the one wake told under several traces.
 by: v2-observability
 
 diff --git a/vendor/temperd/crates/execution/src/facts.rs b/vendor/temperd/crates/execution/src/facts.rs

@@ -306,12 +306,6 @@ enum Job {
         app: AppId,
         asked: Vec<u8>,
     },
-    AnswerHold {
-        app: AppId,
-        proposal: u64,
-        bundle: String,
-        key: String,
-    },
     ChangeGrant {
         app: AppId,
         gives: bool,
@@ -364,9 +358,6 @@ enum Job {
     ReadProposal {
         app: AppId,
         proposal: u64,
-    },
-    ReadHolds {
-        app: AppId,
     },
     Named {
         owner: String,
@@ -647,12 +638,6 @@ enum At {
         principal: Principal,
     },
     Proposal,
-    HoldsToRead {
-        principal: Principal,
-    },
-    Holds {
-        actors: String,
-    },
     AppNamed {
         rest: String,
     },
@@ -1372,14 +1357,6 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
         .collect()
 }
 
-/// The bundle's hash an answer to a hold names, which must be what the proposal would put live (S-POLICY-05).
-fn bundle_of(body: &[u8]) -> Option<String> {
-    match fields_of(body)?.as_slice() {
-        [(key, value)] if key == "bundle" => some_text(value.clone()),
-        _ => None,
-    }
-}
-
 fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
     let (mut asked, mut record) = (None, None);
     for (key, value) in fields_of(body)? {
@@ -1557,6 +1534,14 @@ fn page_answer(page: &HistoryPage, bundle: &str, app: Option<&App>, record: &Nam
             ("next", or_null(page.next.map(|next| next.after))),
             ("reach", reach),
             ("end_of_window", page.end_of_window.is_some().to_string()),
+            (
+                "from_position",
+                page.taken_out.map_or(0, |taken| taken.from_position).to_string(),
+            ),
+            (
+                "earlier",
+                page.taken_out.map_or_else(|| "null".to_owned(), |_| quoted("trimmed")),
+            ),
         ],
     ))
 }
@@ -1882,11 +1867,6 @@ impl Api {
                 body_empty()?;
                 Ok(Read::Job(Job::ReadProposal { app, proposal }))
             }
-            Route::Holds { app } => {
-                options.none()?;
-                body_empty()?;
-                Ok(Read::Job(Job::ReadHolds { app }))
-            }
             Route::Authorize => {
                 options.none()?;
                 let Some((app, moves)) = authorize_ask(&request.body) else {
@@ -1965,7 +1945,6 @@ impl Api {
             | Route::ChangeBinding { .. }
             | Route::MakeApp
             | Route::AskDecision { .. }
-            | Route::AnswerHold { .. }
             | Route::WriteVaultKey { .. }
             | Route::ChangeGrant { .. }
             | Route::Move { .. }
@@ -2049,12 +2028,6 @@ impl Api {
                 let (asked, record) = ask_of(body)?;
                 Job::AskDecision { app, asked, record }
             }
-            Route::AnswerHold { app, proposal } => Job::AnswerHold {
-                app,
-                proposal,
-                bundle: bundle_of(body)?,
-                key,
-            },
             Route::ChangeGrant { app, gives, tenant } => {
                 let (holder, issuer, grant) = grant_of(body)?;
                 let platform = match (tenant, &holder) {
@@ -2114,7 +2087,6 @@ impl Api {
                 conditions,
             },
             Route::ProposalOf { .. }
-            | Route::Holds { .. }
             | Route::Described { .. }
             | Route::List { .. }
             | Route::Events { .. }
@@ -2252,22 +2224,8 @@ impl Api {
                 Self::ask_its_log(&caller, app, at)
             }
             Job::ReadProposal { app, proposal } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let asked = PlatformRequest {
-                    key: 0,
-                    action: PlatformAction::ReadAppToChange,
-                    input: vec![(field::APP.to_owned(), app_value(app))],
-                    principal: caller.principal,
-                    verified_under: caller.verified_under,
-                };
-                let principal = asked.principal.clone();
-                Self::ask_log(&log, &asked, At::ProposalToRead { proposal, principal })
-            }
-            Job::ReadHolds { app } => {
                 let principal = caller.principal.clone();
-                Self::ask_its_log(&caller, app, At::HoldsToRead { principal })
+                Self::ask_its_log_to_change(&caller, app, At::ProposalToRead { proposal, principal })
             }
             Job::Named { owner, readable, rest } => {
                 let Some(log) = caller.tenant_log().map(str::to_owned) else {
@@ -2409,25 +2367,15 @@ impl Api {
                 wait_ms,
                 source,
             } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let asked = PlatformRequest {
-                    key: 0,
-                    action: PlatformAction::ReadAppToChange,
-                    input: vec![(field::APP.to_owned(), app_value(app))],
-                    principal: caller.principal.clone(),
-                    verified_under: caller.verified_under,
-                };
                 let at = At::AppToChange {
-                    principal: caller.principal,
+                    principal: caller.principal.clone(),
                     key,
                     bundle,
                     check_only,
                     wait_ms,
                     source,
                 };
-                Self::ask_log(&log, &asked, at)
+                Self::ask_its_log_to_change(&caller, app, at)
             }
             Job::Move {
                 app,
@@ -2463,22 +2411,6 @@ impl Api {
                     asked,
                     record,
                     principal,
-                });
-                Self::ask_its_log(&caller, app, to_control(asked, At::ControlAsked))
-            }
-            Job::AnswerHold {
-                app,
-                proposal,
-                bundle,
-                key,
-            } => {
-                let principal = caller.principal.clone();
-                let key = control_key(&key, "answer", 0);
-                let asked = Box::new(ControlRequest::AnswerHold {
-                    proposal,
-                    bundle,
-                    principal,
-                    key,
                 });
                 Self::ask_its_log(&caller, app, to_control(asked, At::ControlAsked))
             }
@@ -2756,8 +2688,6 @@ impl Api {
                 Self::heard_proposal_to_read(platform_reply(reply), proposal, principal)
             }
             At::Proposal => Self::heard_proposal(control_reply(reply), control_head(reply).as_ref()),
-            At::HoldsToRead { principal } => Self::heard_holds_to_read(platform_reply(reply), principal),
-            At::Holds { actors } => self.heard_holds(control_reply(reply), &actors),
             At::AppNamed { rest } => Self::heard_app_named(platform_reply(reply), &rest),
             At::Status(at) => status::heard(at, reply),
         }
@@ -3176,16 +3106,6 @@ impl Api {
                 let why = proposing.refused_at.as_deref().unwrap_or(&why);
                 done(refused_for(Status::Refused, "refused_by_admission", why))
             }
-            // Held back for an answer (S-EVOLVE-06): the caller asks again under its key once it is answered, and
-            // its deploy goes on then.
-            AdmissionOutcome::Held => {
-                let fields = [
-                    ("code", quoted("held_for_approval")),
-                    ("bundle", quoted(&proposing.hash)),
-                    ("proposal", proposing.position.to_string()),
-                ];
-                done(answer(Status::Accepted, &fields))
-            }
             AdmissionOutcome::Running | AdmissionOutcome::Unknown => {
                 let Some(tries) = proposing.tries.spend() else {
                     return done(refused(Status::Unavailable, "admission_unknown"));
@@ -3298,7 +3218,25 @@ impl Api {
             ..GrantAsked::of(holder, what)
         };
         let change = grant_change(gives, grant, key, caller.principal.clone());
-        Self::ask_its_log(caller, app, to_control(change, At::GrantChanged))
+        Self::ask_its_log_to_change(caller, app, to_control(change, At::GrantChanged))
+    }
+
+    /// The app read as its caller changes it (`ReadAppToChange`): only a caller whose standing may change an app, a
+    /// person or an agent under a binding that manages apps, is answered, so a credential of a pair bound to one app
+    /// proposes no bundle, reads no proposal and changes no grant (S-AUTH-02: such a pair can't make or change an app),
+    /// though it acts in that app.
+    fn ask_its_log_to_change(caller: &VerifiedCaller, app: AppId, at: At) -> Turn {
+        let Some(log) = caller.tenant_log().map(str::to_owned) else {
+            return not_allowed();
+        };
+        let asked = PlatformRequest {
+            key: 0,
+            action: PlatformAction::ReadAppToChange,
+            input: vec![(field::APP.to_owned(), app_value(app))],
+            principal: caller.principal.clone(),
+            verified_under: caller.verified_under.clone(),
+        };
+        Self::ask_log(&log, &asked, at)
     }
 
     fn heard_tenant_of_grant(&self, reply: Option<PlatformReply>, asked: Box<PlatformGranting>) -> Turn {
@@ -4412,70 +4350,6 @@ impl Api {
         )
     }
 
-    fn heard_holds_to_read(reply: Option<PlatformReply>, principal: Principal) -> Turn {
-        let actors = match actors_named(reply) {
-            Ok((actors, _)) => actors,
-            Err(turn) => return turn,
-        };
-        let control = format!("{actors}{CONTROL_ACTOR}");
-        Self::ask_control(&control, &ControlRequest::Holds { principal }, At::Holds { actors })
-    }
-
-    /// The proposals held for the app's approver, each with what the judge said of it: the lines of its stored verdict
-    /// that name the version it was compared with, the evolution check's reason it is held (S-EVOLVE-06). Anyone but the
-    /// approver hears what a caller hears of an app that does not exist, so the route says nothing of the app to them.
-    fn heard_holds(&self, reply: Option<ControlReply>, actors: &str) -> Turn {
-        done(match reply {
-            Some(ControlReply::Holds { holds }) => {
-                let mut each = Vec::new();
-                for held in &holds {
-                    let Some(proposer) = to_json(&Value::Principal(held.proposer.clone()), DepthLeft::of(RECURSION))
-                        .ok()
-                        .and_then(|json| written(&json, DepthLeft::of(RECURSION)))
-                    else {
-                        return done(unavailable());
-                    };
-                    let Time(at) = &held.at;
-                    let why = self.held_why(actors, &held.bundle, &held.parent);
-                    each.push(written_object(&[
-                        ("proposal", held.proposal.to_string()),
-                        ("bundle", quoted(&held.bundle)),
-                        ("parent", quoted(&held.parent)),
-                        ("proposer", proposer),
-                        ("proposed_at", at.to_decimal()),
-                        ("why", json_array(why.iter().map(|line| quoted(line)))),
-                    ]));
-                }
-                answer(Status::Done, &[("holds", json_array(each.into_iter()))])
-            }
-            Some(ControlReply::Refused {
-                reason: ControlRefusal::NotItsAnswerer,
-            }) => of_platform(&PlatformRefusal::NoSuch),
-            Some(ControlReply::Refused { reason }) => of_control(&reason),
-            Some(_) | None => unavailable(),
-        })
-    }
-
-    /// What the judge said of a held bundle: of its stored verdicts that hold it for the approver, the lines the
-    /// evolution step wrote of the version it was compared with.
-    fn held_why(&self, actors: &str, bundle: &str, parent: &str) -> Vec<String> {
-        let Some(finds) = self.finds.as_ref() else {
-            return Vec::new();
-        };
-        let mut why = Vec::new();
-        for verdict in finds.verdicts(actors, bundle) {
-            if !verdict.held || verdict.compared_with.as_deref() != Some(parent) {
-                continue;
-            }
-            for line in verdict.compared_with_lines(parent) {
-                if !why.iter().any(|said| said == line) {
-                    why.push(line.to_string());
-                }
-            }
-        }
-        why
-    }
-
     fn heard_proposal(reply: Option<ControlReply>, head: Option<&HeadNamed>) -> Turn {
         done(match reply {
             Some(ControlReply::Admission { outcome, source }) => {
@@ -4483,7 +4357,6 @@ impl Api {
                     AdmissionOutcome::Running => ("running", None),
                     AdmissionOutcome::Admitted => ("admitted", None),
                     AdmissionOutcome::Refused { why } => ("refused", Some(why.as_str())),
-                    AdmissionOutcome::Held => ("held", None),
                     AdmissionOutcome::Unknown => ("unknown", None),
                 };
                 let mut fields = vec![("admission", quoted(word))];

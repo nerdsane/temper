@@ -71,4 +71,8 @@ impl<B: Backend> Library<B> {
     fn owes(&self, actor: &str, write: &str) -> bool {
         self.shown.owes(actor, write)
     }
+    /// The answered checkpoint this answered write sits before, which excuses it from `owes` (t-v2-actor-db-cap).
+    fn excused_by(&self, actor: &str, write: &str) -> Option<&str> {
+        self.shown.excused_by(actor, write)
+    }
 }
