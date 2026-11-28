@@ -318,7 +318,12 @@ impl LocalActors {
     /// As [`Self::reuse`], held at the first snapshot to these pages rather than to what this process let go: for files
     /// another process's capturer kept, copied here (v2's own patch, decision 188, for an observer's read of a node's
     /// log as the node would read it on its next claim).
-    pub fn reuse_held_to(&self, a: &Activation, kept: Option<PageSums>, timestamp_ms: u64) -> Result<Built> {
+    pub fn reuse_held_to(
+        &self,
+        a: &Activation,
+        kept: Option<PageSums>,
+        timestamp_ms: u64,
+    ) -> Result<Built> {
         let db = ActorDb::reopen(&self.disk, &self.dir(&a.actor), &self.config, kept)?;
         self.first_file(a, db, timestamp_ms)
     }
@@ -329,6 +334,12 @@ impl LocalActors {
             .ok_or("a snapshot pass produced no file")?;
         locked(&self.slots)?.insert(a.actor.clone(), Arc::new(Slot::new(db)));
         Ok(built(&capture))
+    }
+    /// The pages this actor's database kept when it was let go here, which a reuse of its files is held to: `None` if
+    /// it kept none, or has been opened here since.
+    #[must_use]
+    pub fn let_go_pages(&self, actor: &str) -> Option<PageSums> {
+        locked(&self.let_go).ok()?.get(actor).cloned()
     }
     /// Let this actor's database go. Work still holding the slot keeps it open.
     pub fn close(&self, actor: &str) {
