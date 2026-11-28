@@ -4,6 +4,18 @@ At `8be83d74cf` (branch `v2-host/adopt-fix`, the code with every fix), on warm-9
 log `v2-kernel-20261128T102852Z-39509`). The reds ran in the same job on scratch branches that put this tie and model, and
 the limit they name, on older code: `e554c3937d` (the code at `2f70f8ad1e`) and `6dd4fbf68f` (the code at `58567a360c`).
 
+## Round 3: `pass-listing`, and `long-look` at 32 reads a turn
+
+At `2a4fb1bfb5` (branch `v2-host/adopt-fix-land`, `OLDER_LIFE_READS_PER_TURN` 32), job `v2-kernel-1795864859-81057` (submit
+log `v2-kernel-20261128T112045Z-80792`); the red at `dde30349ec`, this tie on the code before round 3, in the same job.
+
+```
+2a4fb1bfb5: adoption-tie: long-look: 96 actors, 32 store reads in the turn a deploy was told during, its ask on the next turn, every actor loaded in 6 turns of at most 32 reads each
+2a4fb1bfb5: adoption-tie: pass-listing: 1 listings in 20 turns over 1000 ms, its listing never whole
+dde30349ec: adoption-tie: pass-listing RED in the code: 20 listings in 20 turns over 1000 ms, its listing never whole
+2a4fb1bfb5: adoption-tie: the held model, 400 walks at each of 5 sizes, agrees with the code on each of 46196 steps
+```
+
 ## `long-look`: green at the head, red before it
 
 ```
