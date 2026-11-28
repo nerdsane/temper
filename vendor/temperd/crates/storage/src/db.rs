@@ -18,10 +18,10 @@ use crate::{
     failure::Failure,
     ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
     wal::Wal,
-    written::{Damage, Written},
+    written::{Damage, Written, corrupt},
 };
 use rusqlite::{
-    Connection, ErrorCode, MAIN_DB, OpenFlags, OptionalExtension,
+    Connection, MAIN_DB, OpenFlags, OptionalExtension,
     hooks::{AuthAction, Authorization},
     params,
     types::Value,
@@ -286,7 +286,7 @@ impl ActorDb {
             .writer
             .connection
             .query_row("PRAGMA quick_check", [], |r| r.get(0))
-            .map_err(text)?;
+            .map_err(|e| db.writer.damage.of_sqlite(e))?;
         if check != "ok" {
             return Err(format!("restored database failed its check: {check}").into());
         }
@@ -311,20 +311,23 @@ impl ActorDb {
     }
     fn open(disk: &LocalDisk, dir: &str, config: &Config) -> Result<Self> {
         let path = Self::path(dir);
-        let writer = connect(disk, &path, config)?;
+        // A database whose files SQLite reads as corrupt fails its open as damage, as a read of it would.
+        let damage = Damage::default();
+        let failed = |error| damage.of_sqlite(error);
+        let writer = connect(disk, &path, config, &damage)?;
         writer
             .pragma_update(None, "page_size", PAGE_SIZE as i64)
-            .map_err(text)?;
+            .map_err(failed)?;
         let mode: String = writer
             .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
-            .map_err(text)?;
+            .map_err(failed)?;
         if mode != "wal" {
             return Err(format!("could not enter WAL mode: {mode}").into());
         }
-        writer.execute_batch(SCHEMA).map_err(text)?;
+        writer.execute_batch(SCHEMA).map_err(failed)?;
         let seq = writer
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
-            .map_err(text)? as u64;
+            .map_err(failed)? as u64;
         let guarded = Arc::new(AtomicBool::new(false));
         let flag = guarded.clone();
         writer.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
@@ -336,12 +339,11 @@ impl ActorDb {
         }));
         let log_frames = Wal::parse(&disk.files.read(&format!("{path}-wal"))).committed() as u64;
         writer.wal_hook(Some(note_log_frames));
-        let written = Written::read(&writer, timer_rows(&writer)?)?;
-        let damage = Damage::default();
+        let written = Written::read(&writer, timer_query(&writer).map_err(failed)?, &damage)?;
         Ok(Self {
             capturer: Capturer {
-                reader: connect(disk, &path, config)?,
-                checkpointer: connect(disk, &path, config)?,
+                reader: connect(disk, &path, config, &damage)?,
+                checkpointer: connect(disk, &path, config, &damage)?,
                 disk: disk.clone(),
                 dir: dir.to_owned(),
                 reading: false,
@@ -458,7 +460,7 @@ impl Writer {
         }
         self.connection
             .execute_batch("BEGIN IMMEDIATE")
-            .map_err(text)?;
+            .map_err(|e| self.failed(e))?;
         self.open = true;
         self.wrote = false;
         self.written.drop_staged();
@@ -466,11 +468,7 @@ impl Writer {
     }
     /// What a call to SQLite failed with. One that says the database is corrupt is damage (`crate::written`).
     fn failed(&self, error: rusqlite::Error) -> Failure {
-        let corrupt = matches!(
-            error.sqlite_error_code(),
-            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-        );
-        self.damage.of(error.into(), corrupt)
+        self.damage.of_sqlite(error)
     }
     /// A read held to what this process wrote: one that differs is damage, and so is any read of a damaged database.
     fn held(&self, read: impl FnOnce(&Written) -> std::result::Result<(), String>) -> Result {
@@ -562,9 +560,11 @@ impl Writer {
             if self.wrote {
                 self.connection
                     .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
-                    .map_err(text)?;
+                    .map_err(|e| self.failed(e))?;
             }
-            self.connection.execute_batch("COMMIT").map_err(text)
+            self.connection
+                .execute_batch("COMMIT")
+                .map_err(|e| self.failed(e))
         })();
         match result {
             Ok(()) => {
@@ -591,7 +591,9 @@ impl Writer {
             self.log_may_be_reset |= self.wrote;
             self.open = false;
             if !self.connection.is_autocommit() {
-                self.connection.execute_batch("ROLLBACK").map_err(text)?;
+                self.connection
+                    .execute_batch("ROLLBACK")
+                    .map_err(|e| self.failed(e))?;
             }
         }
         self.damage.refused()
@@ -613,7 +615,9 @@ impl Capturer {
     pub fn release(&mut self) -> Result {
         if self.reading {
             self.reading = false;
-            self.reader.execute_batch("COMMIT").map_err(text)?;
+            self.reader
+                .execute_batch("COMMIT")
+                .map_err(|e| self.damage.of_sqlite(e))?;
         }
         Ok(())
     }
@@ -632,11 +636,13 @@ impl Capturer {
         if self.reading {
             return Err("the capturer is already reading".into());
         }
-        self.reader.execute_batch("BEGIN").map_err(text)?;
+        self.reader
+            .execute_batch("BEGIN")
+            .map_err(|e| self.damage.of_sqlite(e))?;
         self.mark_seq = self
             .reader
             .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
-            .map_err(text)? as u64;
+            .map_err(|e| self.damage.of_sqlite(e))? as u64;
         self.reading = true;
         Ok(self.disk.files.read(&self.wal_path()))
     }
@@ -727,7 +733,11 @@ impl Capturer {
             pages.insert(f.page, page);
         }
         let file = if snapshot {
-            let image = self.reader.serialize(MAIN_DB).map_err(text)?.to_vec();
+            let image = self
+                .reader
+                .serialize(MAIN_DB)
+                .map_err(|e| self.damage.of_sqlite(e))?
+                .to_vec();
             let (db_pages, whole) = image_pages(&image);
             let mut sums = PageSums::default();
             sums.apply(db_pages, &whole);
@@ -820,7 +830,7 @@ impl Capturer {
         self.scrub(&wal)?;
         self.checkpointer
             .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
-            .map_err(text)?;
+            .map_err(|e| self.damage.of_sqlite(e))?;
         Ok(true)
     }
     /// Clear the way for the next commit to start the log over. No commit may land during
@@ -1038,13 +1048,15 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
 }
 
 fn timer_rows(c: &Connection) -> Result<Vec<TimerRow>> {
-    let mut query = c
-        .prepare(&format!(
-            "SELECT {TIMER_COLUMNS} FROM _temperd_timers ORDER BY deadline_ms, name"
-        ))
-        .map_err(text)?;
-    let rows = query.query_map([], timer_row).map_err(text)?;
-    rows.map(|row| row.map_err(text)).collect()
+    timer_query(c).map_err(text)
+}
+
+fn timer_query(c: &Connection) -> rusqlite::Result<Vec<TimerRow>> {
+    let mut query = c.prepare(&format!(
+        "SELECT {TIMER_COLUMNS} FROM _temperd_timers ORDER BY deadline_ms, name"
+    ))?;
+    let rows = query.query_map([], timer_row)?;
+    rows.collect()
 }
 
 /// Every timer in a stored database image, in firing order, and the current entry.
@@ -1078,23 +1090,24 @@ fn kv_rows(c: &Connection, prefix: &[u8]) -> rusqlite::Result<Vec<(Vec<u8>, Vec<
     Ok(out)
 }
 
-fn connect(disk: &LocalDisk, path: &str, config: &Config) -> Result<Connection> {
+fn connect(disk: &LocalDisk, path: &str, config: &Config, damage: &Damage) -> Result<Connection> {
+    let failed = |error| damage.of_sqlite(error);
     let c = match &disk.vfs {
         Some(vfs) => Connection::open_with_flags_and_vfs(path, OpenFlags::default(), vfs.as_str()),
         None => Connection::open(path),
     }
-    .map_err(text)?;
+    .map_err(failed)?;
     // Handlers and the capturer take turns. A lock conflict is a bug, not a wait.
-    c.busy_timeout(Duration::ZERO).map_err(text)?;
+    c.busy_timeout(Duration::ZERO).map_err(failed)?;
     c.pragma_update(None, "synchronous", "NORMAL")
-        .map_err(text)?;
+        .map_err(failed)?;
     c.pragma_update(None, "wal_autocheckpoint", 0)
-        .map_err(text)?;
+        .map_err(failed)?;
     // 256 KiB, as the execution layer's capacity numbers assume.
-    c.pragma_update(None, "cache_size", -256).map_err(text)?;
+    c.pragma_update(None, "cache_size", -256).map_err(failed)?;
     let limit = (config.max_db_bytes / PAGE_SIZE as u64).max(1) as i64;
     c.query_row(&format!("PRAGMA max_page_count={limit}"), [], |_| Ok(()))
-        .map_err(text)?;
+        .map_err(failed)?;
     Ok(c)
 }
 
@@ -1163,10 +1176,7 @@ impl Txn<'_> {
     /// What a call to SQLite failed with (`Writer::failed`), an observer's marking nothing.
     fn failed(&self, error: rusqlite::Error) -> Failure {
         if self.observing {
-            if matches!(
-                error.sqlite_error_code(),
-                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
-            ) {
+            if corrupt(&error) {
                 self.db.seen.set(true);
             }
             return error.into();
