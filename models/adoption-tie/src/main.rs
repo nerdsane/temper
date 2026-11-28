@@ -1,0 +1,495 @@
+//! `adoption-tie walk [rule ...]` and `adoption-tie stalls`: the adoption model against production's `PointerTurns`.
+//!
+//! The model is `kernel/stateright/adoption-held`'s own source. The code is `temper_host::pointers::PointerTurns`, driven as
+//! `keep_the_pointers` drives it (crates/temper-serve/src/bin/temper-serve.rs:806-848): a turn begins on the rows of a real
+//! `temperd_execution::actor::NodeBoard`, and its work is taken one item at a time, puts and removes done on that board, each
+//! ask answered and handed back with `heard`. What a turn reads of the node (`NodeFacts`) is the model's state. Between the
+//! read and the work, the model's other steps write the board as the control actor's handler does: a Wants row naming the
+//! head while the board's pointer row is behind it (`run_control`, control.rs:2487, read through `adopted_position`,
+//! control.rs:2419), and a Counts row while the barrier row is behind the deploy asked about (`answer_of`, control.rs:2247-2258).
+//! Those two tells are written here as the control actor writes them, not run through it.
+//!
+//! After every step the two must agree on the board's four rows, on whether a turn is still working, and on what the code's
+//! `Pointers` keeps for the app (read off its `Debug`): adopted, wants, passed, the drain and the older life.
+//!
+//! `walk`: seeded walks of the model with the three fixes out (the code at main), which must agree everywhere; then, for each
+//! fix put back alone and for each rule named taken out, walks that must find the two apart. Exit 1 if either fails.
+//! `stalls`: each property's shortest counterexample in the model at main, replayed step by step through the code, which then
+//! turns on with time passing; it prints what the code owes at the end. Exit 1 if any is red in the code.
+#[path = "../../kernel/stateright/adoption-held/src/model.rs"]
+mod model;
+#[path = "../../kernel/stateright/adoption-held/src/props.rs"]
+mod props;
+
+use model::{Adoption, Ended, FIXES, RULES, Standing, State, Step, Work};
+use small::Small;
+use stateright::Model;
+use std::process::ExitCode;
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing as Stands, barrier_key, board_key};
+use temper_ir::limits::POINTER_ASK_AGAIN;
+use temper_kernel::NodeRow;
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temperd_execution::actor::NodeBoard;
+
+const WALKS: u64 = 400;
+const LONGEST_WALK: usize = 80;
+const SIZES: [&str; 5] = ["default", "restart", "polls", "two-deploys", "fresh"];
+const STALL_SIZES: [&str; 3] = ["default", "restart", "two-deploys"];
+const TENANT: u128 = 7;
+const APP: u128 = 1;
+/// How many turns the code takes after a replayed counterexample, with a retry's wait between each.
+const TURNS_ON: usize = 200;
+
+fn bundle(position: u8) -> String {
+    format!("{:064x}", u64::from(position) + 1)
+}
+
+fn small_of(position: u64) -> Result<u8, String> {
+    u8::try_from(position).map_err(|_| format!("position {position} is past the model's"))
+}
+
+/// What a turn reads of the node: the model's state, by the runtime's names.
+struct Facts<'a> {
+    s: &'a State,
+    names: &'a [String],
+    now_ms: u64,
+    listing_fails: bool,
+}
+
+impl Facts<'_> {
+    fn at(&self, actor: &str) -> Option<usize> {
+        self.names.iter().position(|name| name == actor)
+    }
+}
+
+impl NodeFacts for Facts<'_> {
+    fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+    fn open_work(&self, actor: &str) -> OpenWork {
+        match (self.at(actor), self.s.handler) {
+            (Some(1), Some(id)) => OpenWork { messages: [u64::from(id)].into_iter().collect(), no_caller: false },
+            _ => OpenWork::default(),
+        }
+    }
+    fn held_under(&self, prefix: &str) -> Vec<String> {
+        let held = |at: &usize| matches!(self.s.actors[*at], Standing::Claimed | Standing::Stored);
+        (0..self.names.len()).filter(held).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect()
+    }
+    /// A failed listing names none (facts.rs:104-108, :207-209).
+    fn stored_under(&self, prefix: &str) -> Vec<String> {
+        if self.listing_fails {
+            return vec![];
+        }
+        let named = |at: &usize| self.s.actors[*at] != Standing::Clean;
+        (0..self.names.len()).filter(named).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect()
+    }
+    fn standing(&self, actor: &str) -> Stands {
+        match self.at(actor).map(|at| self.s.actors[at]) {
+            Some(Standing::Older) => Stands::Older,
+            Some(Standing::Claimed) => Stands::Claimed,
+            Some(Standing::Stored) => Stands::Stored,
+            Some(Standing::Clean) | None => Stands::Clean,
+        }
+    }
+}
+
+/// The production unit, on one life of one node.
+struct Real {
+    turns: PointerTurns,
+    board: NodeBoard,
+    control: RunningScope,
+    app: BoardApp,
+    names: Vec<String>,
+    now_ms: u64,
+    /// A wrong-kind reply is handed back for every other `NoReply`, a missing one for the rest.
+    wrong_kind: bool,
+}
+
+impl Real {
+    fn new(actors: usize) -> Result<Self, String> {
+        let prefix = format!("t{TENANT:032x}-a{APP:032x}-");
+        let control_name = format!("{prefix}{CONTROL_ACTOR}");
+        let control = mint_running(&control_name).map_err(|why| format!("{control_name}: {why:?}"))?;
+        let RunningScope::Actor(handle) = &control else {
+            return Err(String::from("a control actor's name is no actor's"));
+        };
+        let app = BoardApp::of(&handle.app());
+        let mut names = vec![control_name];
+        names.extend((1..actors).map(|at| format!("{prefix}member-{at}")));
+        Ok(Self { turns: PointerTurns::default(), board: NodeBoard::default(), control, app, names, now_ms: 1_000_000, wrong_kind: false })
+    }
+
+    fn key(&self, row: NodeRow) -> Result<Vec<u8>, String> {
+        board_key(&self.control, row).ok_or_else(|| String::from("the control actor has no board"))
+    }
+
+    fn position_of(&self, row: NodeRow) -> Result<Option<u8>, String> {
+        let Some(value) = self.board.get(&self.key(row)?) else {
+            return Ok(None);
+        };
+        match row {
+            NodeRow::Pointer => match ControlReply::from_bytes(&value).map_err(|why| format!("{why:?}"))? {
+                ControlReply::Pointer { position, .. } => small_of(position).map(Some),
+                other => Err(format!("the pointer row says {other:?}")),
+            },
+            _ => position_on_board(&value).map(small_of).transpose(),
+        }
+    }
+
+    fn barrier(&self) -> Result<Option<u8>, String> {
+        self.board.get(&barrier_key(&self.app)).map(|value| position_on_board(&value).map(small_of).transpose()).transpose().map(Option::flatten)
+    }
+
+    /// `run_control`'s tell, as the control actor's handler makes it: Wants names the head while the pointer row is behind.
+    fn control_tells(&self, head: u8) -> Result<(), String> {
+        if self.position_of(NodeRow::Pointer)? < Some(head) {
+            self.board.put(&self.key(NodeRow::Wants)?, &u64::from(head).to_be_bytes());
+        }
+        Ok(())
+    }
+
+    /// The code's next work item, in the model's terms, done on the board as `keep_the_pointers` does it, an ask ending as
+    /// `ended` says with the control actor at `head`.
+    fn work(&mut self, ended: Ended, head: u8) -> Result<Work, String> {
+        let one = self.turns.next_work().ok_or("the code's turn has no work left")?;
+        let pointer = self.key(NodeRow::Pointer)?;
+        let wants = self.key(NodeRow::Wants)?;
+        let counts = self.key(NodeRow::Counts)?;
+        let barrier = barrier_key(&self.app);
+        Ok(match one {
+            NodeWork::Put { key, value } if key == pointer => {
+                self.board.put(&key, &value);
+                match ControlReply::from_bytes(&value).map_err(|why| format!("{why:?}"))? {
+                    ControlReply::Pointer { position, .. } => Work::PutPointer(small_of(position)?),
+                    other => return Err(format!("the turn puts a pointer row of {other:?}")),
+                }
+            }
+            NodeWork::Put { key, value } if key == barrier => {
+                self.board.put(&key, &value);
+                Work::PutBarrier(position_on_board(&value).map(small_of).transpose()?.ok_or("a barrier row of no position")?)
+            }
+            NodeWork::Put { key, .. } => return Err(format!("the turn puts {}", String::from_utf8_lossy(&key))),
+            NodeWork::Remove { key } => {
+                self.board.remove(&key);
+                if key == counts {
+                    Work::RemoveCounts
+                } else if key == wants {
+                    // What the turn read is the model's; the code takes the key off whatever it holds now.
+                    Work::RemoveWants { read: 0 }
+                } else {
+                    return Err(format!("the turn takes off {}", String::from_utf8_lossy(&key)));
+                }
+            }
+            NodeWork::Load { actor } => {
+                let at = self.names.iter().position(|name| *name == actor).ok_or_else(|| format!("the turn loads {actor}"))?;
+                Work::Load(u8::try_from(at).map_err(|_| "too many actors")?)
+            }
+            NodeWork::Ask { asked, actor, body } => {
+                let pointer_ask = ControlRequest::Pointer.to_bytes().map_err(|why| format!("{why:?}"))?;
+                if actor != self.names[0] || body != pointer_ask {
+                    return Err(format!("the turn asks {actor} something other than the pointer"));
+                }
+                let Asked::Pointer { wanted, .. } = asked else {
+                    return Err(String::from("the turn asks for a conversion"));
+                };
+                let reply = |position: u8| {
+                    ControlReply::Pointer { bundle: bundle(position), position: u64::from(position) }.to_bytes().map_err(|why| format!("{why:?}"))
+                };
+                match ended {
+                    Ended::Done => {
+                        self.control_tells(head)?;
+                        self.turns.heard(Some(reply(head)?));
+                    }
+                    Ended::NoReply => {
+                        self.control_tells(head)?;
+                        self.wrong_kind = !self.wrong_kind;
+                        let other = ControlReply::Waiting { position: u64::from(head) }.to_bytes().map_err(|why| format!("{why:?}"))?;
+                        self.turns.heard(self.wrong_kind.then_some(other));
+                    }
+                    Ended::NeverRan => self.turns.heard(None),
+                }
+                Work::Ask { wanted: wanted.map(small_of).transpose()? }
+            }
+        })
+    }
+}
+
+/// What the code's `Pointers` keeps for the app, read off its `Debug`.
+#[derive(Debug, PartialEq, Eq)]
+struct Kept {
+    adopted: Option<u8>,
+    wants: Option<u8>,
+    passed: Option<u8>,
+    drain_unread: bool,
+    settled: bool,
+}
+
+fn option_after(text: &str, field: &str) -> Result<Option<u8>, String> {
+    let at = text.find(&format!(" {field}: ")).ok_or_else(|| format!("the code keeps no {field}: {text}"))?;
+    let rest = &text[at + field.len() + 3..];
+    if rest.starts_with("None") {
+        return Ok(None);
+    }
+    let inner = rest.strip_prefix("Some(").ok_or_else(|| format!("{field} reads as {rest}"))?;
+    let end = inner.find(')').ok_or_else(|| format!("{field} reads as {rest}"))?;
+    inner[..end].parse::<u64>().map_err(|_| format!("{field} reads as {rest}")).and_then(small_of).map(Some)
+}
+
+fn flag_after(text: &str, field: &str) -> Result<bool, String> {
+    let at = text.find(&format!(" {field}: ")).ok_or_else(|| format!("the code keeps no {field}: {text}"))?;
+    Ok(text[at + field.len() + 3..].starts_with("true"))
+}
+
+fn kept(turns: &PointerTurns) -> Result<Kept, String> {
+    let text = format!("{turns:?}");
+    if text.contains("apps: {}") {
+        return Ok(Kept { adopted: None, wants: None, passed: None, drain_unread: false, settled: false });
+    }
+    Ok(Kept {
+        adopted: option_after(&text, "adopted")?,
+        wants: option_after(&text, "wants")?,
+        passed: option_after(&text, "passed")?,
+        drain_unread: flag_after(&text, "drain_unread")?,
+        settled: flag_after(&text, "older_life_settled")?,
+    })
+}
+
+fn agree(t: &State, real: &Real) -> Result<(), String> {
+    let rows = (
+        real.position_of(NodeRow::Pointer)?,
+        real.barrier()?,
+        real.position_of(NodeRow::Wants)?,
+        real.board.get(&real.key(NodeRow::Counts)?).is_some(),
+    );
+    let model_rows = (t.board.pointer, t.board.barrier, t.board.wants, t.board.counts);
+    if rows != model_rows {
+        return Err(format!("the board (pointer, barrier, wants, counts): the model's {model_rows:?}, the code's {rows:?}"));
+    }
+    if real.turns.is_turning() == t.node.work.is_empty() {
+        return Err(format!("the model's turn has {:?} left, and the code's is turning {}", t.node.work, real.turns.is_turning()));
+    }
+    let code = kept(&real.turns)?;
+    let model = Kept { adopted: t.node.adopted, wants: t.node.wants, passed: t.node.passed, drain_unread: t.node.drain_unread, settled: t.node.settled };
+    if code != model {
+        return Err(format!("what the node keeps: the model's {model:?}, the code's {code:?}"));
+    }
+    Ok(())
+}
+
+/// One step of the model's, and the code's same step.
+fn step_both(m: &Adoption, s: &State, step: Step, real: &mut Real) -> Result<State, String> {
+    let t = m.next_state(s, step).ok_or("the model cannot take it")?;
+    match step {
+        Step::Turn { listing_fails } => {
+            let board = real.board.rows();
+            let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails };
+            real.turns.begin(&board, &facts).map_err(|why| format!("the code's turn said {}", why.0))?;
+        }
+        Step::Work(ended) => {
+            let done = real.work(ended, s.head)?;
+            let front = s.node.work[0];
+            let same = match (front, done) {
+                (Work::RemoveWants { .. }, Work::RemoveWants { .. }) => true,
+                (a, b) => a == b,
+            };
+            if !same {
+                return Err(format!("the model's turn does {front:?} and the code's {done:?}"));
+            }
+        }
+        Step::Tick => real.now_ms += POINTER_ASK_AGAIN.value().0 + 1,
+        Step::Deploy | Step::Request => real.control_tells(t.head)?,
+        Step::AskAnswer => {
+            if real.barrier()? < Some(t.head) {
+                real.board.put(&real.key(NodeRow::Counts)?, &[]);
+            }
+            real.control_tells(t.head)?;
+        }
+        Step::Restart => {
+            real.turns = PointerTurns::default();
+            real.board = NodeBoard::default();
+        }
+        Step::Starts(_) | Step::Stores(_) | Step::Stops(_) | Step::HandlerBegins | Step::HandlerEnds => {}
+    }
+    agree(&t, real)?;
+    Ok(t)
+}
+
+/// A seeded walk; the first step where the two differ, with the walk to it.
+fn walk(m: &Adoption, seed: u64) -> Result<usize, (usize, String)> {
+    let mut s = m.init_states().remove(0);
+    let mut real = Real::new(s.actors.len()).map_err(|why| (0, why))?;
+    let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut draw = move |range: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random % range.max(1) as u64) as usize
+    };
+    let mut taken = vec![];
+    for _ in 0..LONGEST_WALK {
+        let mut steps = vec![];
+        m.actions(&s, &mut steps);
+        let can_go: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some_and(|t| t != s)).collect();
+        if can_go.is_empty() {
+            break;
+        }
+        // Mostly what moves something, and sometimes anything the model can take, so an idle turn is asked of the code too.
+        let can_take: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some()).collect();
+        let among = if draw(5) == 0 { &can_take } else { &can_go };
+        let step = among[draw(among.len())];
+        taken.push(step);
+        s = step_both(m, &s, step, &mut real).map_err(|why| (taken.len(), format!("seed {seed}: {step:?}: {why}\n  after {taken:?}")))?;
+    }
+    Ok(taken.len())
+}
+
+/// Every walk at every size; the shortest difference found, if any.
+fn walks(without: &[&'static str]) -> Result<usize, String> {
+    let mut steps = 0;
+    let mut shortest: Option<(usize, String)> = None;
+    for size in SIZES {
+        let Some(mut m) = Adoption::at(size, &[], None) else {
+            return Err(format!("no size {size}"));
+        };
+        m.without = without.to_vec();
+        for seed in 1..=WALKS {
+            match walk(&m, seed) {
+                Ok(n) => steps += n,
+                Err((n, why)) => {
+                    if shortest.as_ref().is_none_or(|(k, _)| n < *k) {
+                        shortest = Some((n, format!("{size} {why}")));
+                    }
+                }
+            }
+        }
+    }
+    match shortest {
+        Some((_, why)) => Err(why),
+        None => Ok(steps),
+    }
+}
+
+fn walk_command(named: &[String]) -> ExitCode {
+    let mut failed = false;
+    match walks(&FIXES) {
+        Ok(steps) => println!("adoption-tie: at main (the three fixes out of the model), {} walks at each of {} sizes agree with the code on each of {steps} steps", WALKS, SIZES.len()),
+        Err(why) => {
+            println!("adoption-tie: at main, the model and the code differ:\n  {why}");
+            failed = true;
+        }
+    }
+    for fix in FIXES {
+        let others: Vec<&'static str> = FIXES.into_iter().filter(|one| *one != fix).collect();
+        match walks(&others) {
+            Ok(_) => {
+                println!("adoption-tie: with {fix} in the model, the walks agree with the code: the code has it, or the walks don't reach it");
+                failed = true;
+            }
+            Err(why) => println!("adoption-tie: with {fix} in the model, the code differs (the code lacks it), shortest:\n  {why}"),
+        }
+    }
+    for name in named {
+        let Some(rule) = RULES.iter().find(|rule| rule.name == name.as_str()) else {
+            println!("adoption-tie: {name} is no rule of the model");
+            return ExitCode::from(1);
+        };
+        let mut out = FIXES.to_vec();
+        out.push(rule.name);
+        match walks(&out) {
+            Ok(_) => {
+                println!("adoption-tie: without {name}, the walks agree with the code: they don't hold the code to it");
+                failed = true;
+            }
+            Err(why) => println!("adoption-tie: without {name}, shortest:\n  {}", why.lines().next().unwrap_or_default()),
+        }
+    }
+    if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+/// A counterexample, step by step through the code, and then the code alone, turning with time passing and every work item
+/// done, as fair scheduling at rest does. Says what the code owes at the end.
+fn replay(m: &Adoption, run: &[Step]) -> Result<(State, String), String> {
+    let mut s = m.init_states().remove(0);
+    let mut real = Real::new(s.actors.len())?;
+    for (at, step) in run.iter().enumerate() {
+        s = step_both(m, &s, *step, &mut real).map_err(|why| format!("step {}: {step:?}: {why}", at + 1))?;
+    }
+    let facts_state = s.clone();
+    let mut asks = 0;
+    for _ in 0..TURNS_ON {
+        real.now_ms += POINTER_ASK_AGAIN.value().0 + 1;
+        let board = real.board.rows();
+        let facts = Facts { s: &facts_state, names: &real.names, now_ms: real.now_ms, listing_fails: false };
+        real.turns.begin(&board, &facts).map_err(|why| why.0)?;
+        while real.turns.is_turning() {
+            if let Work::Ask { .. } = real.work(Ended::Done, s.head)? {
+                asks += 1;
+            }
+        }
+    }
+    let code = kept(&real.turns)?;
+    let said = format!(
+        "after {TURNS_ON} more turns of the code, {} s apart, with every actor as the model left it and {asks} asks for the pointer: the code's board names pointer {:?}, barrier {:?}, wants {:?}, counts {}; it keeps {code:?}; this life was told {:?}, the journal's head is {}, and the answer was asked for {:?}",
+        (POINTER_ASK_AGAIN.value().0 + 1) / 1000,
+        real.position_of(NodeRow::Pointer)?,
+        real.barrier()?,
+        real.position_of(NodeRow::Wants)?,
+        real.board.get(&real.key(NodeRow::Counts)?).is_some(),
+        s.told,
+        s.head,
+        s.asked,
+    );
+    let red = real.position_of(NodeRow::Pointer)? < s.told || real.barrier()? < s.asked || s.answered_unsettled || s.answered_over_drain;
+    Ok((s, format!("{}: {said}", if red { "RED in the code" } else { "the code gets there" })))
+}
+
+fn stalls_command() -> ExitCode {
+    let mut red = false;
+    // The two that hold by the check's searches are left to them: a shortest run of one that holds searches the whole size.
+    let properties = [
+        "every_asked_deploy_is_answered",
+        "every_deploy_this_life_heard_of_is_adopted",
+        "no_answer_while_an_older_life_can_write",
+        "no_answer_while_an_old_handler_is_open",
+    ];
+    for size in STALL_SIZES {
+        let Some(m) = Adoption::at(size, &[(String::from("AT_MAIN"), 1)], None) else {
+            println!("adoption-tie: no size {size}");
+            return ExitCode::from(2);
+        };
+        for property in properties {
+            match small::shortest_run(&m, property) {
+                Some((states, Some((run, _)))) => {
+                    println!("adoption-tie: at main, size {size}: {property} FAILS in {} steps ({states} states):", run.len());
+                    for (at, step) in run.iter().enumerate() {
+                        println!("    {:>3}. {step:?}", at + 1);
+                    }
+                    match replay(&m, &run) {
+                        Ok((_, said)) => {
+                            red |= said.starts_with("RED");
+                            println!("  through the code, every step agreed; {said}");
+                        }
+                        Err(why) => println!("  through the code, the replay differs from the model: {why}"),
+                    }
+                }
+                Some((states, None)) => println!("adoption-tie: at main, size {size}: {property} holds over {states} states"),
+                None => println!("adoption-tie: {property}: no such property"),
+            }
+        }
+    }
+    if red { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("walk") => walk_command(&args[1..]),
+        Some("stalls") => stalls_command(),
+        _ => {
+            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls");
+            ExitCode::from(2)
+        }
+    }
+}
