@@ -16,7 +16,7 @@ After every step the two must agree on the board's four rows (pointer, barrier, 
 has work, and on what the code's `Pointers` keeps for the app, read off its `Debug`: adopted, wants, passed, the drain and the
 older life.
 
-- `walk.sh walk [rule ...]`: 400 seeded walks at each of five sizes, 80 steps each, of the model with its three fixes out,
+- `walk.sh walk [rule ...]`: 400 seeded walks at each of five sizes, 80 steps each, of the model with its four fixes out,
   which must agree with the code on every step; then the walks with each fix put back alone, which must find the two apart
   (the code lacks it); then with each rule named taken out as well, which must find them apart (the code holds it).
 - `walk.sh stalls`: each liveness and answer property's shortest counterexample in the model at main, at `default`,

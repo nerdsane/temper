@@ -1,7 +1,7 @@
 //! One app on one node: how `temper-serve` adopts its deploys and answers them, step by step as the code takes them.
 //!
-//! What it states is the code at main 2a48059b22, with three rules beside it that the code does not have (the fixes, the
-//! `held` part of this model's name), each removable. `--set AT_MAIN=1` takes all three out, and then each step is the code's:
+//! What it states is the code at main 2a48059b22, with four rules beside it that the code does not have (the fixes, the
+//! `held` part of this model's name), each removable. `--set AT_MAIN=1` takes all four out, and then each step is the code's:
 //!
 //! - Handlers write the node's board as they run (`HandlerTxn::tell_node`, crates/temper-host/src/lib.rs:525). The control
 //!   actor writes a Wants row naming its head on every request while the board's pointer row is behind it
@@ -179,10 +179,11 @@ impl Step {
 pub const FIX_LOOKS_AGAIN: &str = "the_older_life_is_looked_at_again_each_turn";
 pub const FIX_TAKES_OFF_WHAT_IT_READ: &str = "a_turn_takes_off_only_the_rows_it_read";
 pub const FIX_FAILED_LISTING: &str = "a_failed_listing_settles_nothing";
+pub const FIX_TURNS_WHILE_BEHIND: &str = "a_node_behind_takes_its_turn_on_an_empty_board";
 pub const WAITS_FOR_OLDER_LIFE: &str = "the_answer_waits_for_the_older_life";
 pub const WAITS_FOR_DRAIN: &str = "the_answer_waits_for_the_drain";
 /// The rules the code at main does not have.
-pub const FIXES: [&str; 3] = [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING];
+pub const FIXES: [&str; 4] = [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND];
 
 pub const RULES: &[Rule] = &[
     Rule {
@@ -204,6 +205,13 @@ pub const RULES: &[Rule] = &[
         entry: "S-CLUSTER-01, section 0",
         says: "a fix, not in the code: a listing of the bucket that failed leaves the older life unsettled (pointers.rs:405-416 over facts.rs:104-108, :207-209)",
         breaks: &["no_answer_while_an_older_life_can_write"],
+        size: "default",
+    },
+    Rule {
+        name: FIX_TURNS_WHILE_BEHIND,
+        entry: "S-EVOLVE-03",
+        says: "a fix, not in the code: a turn runs while the node is behind what it was told, even with nothing on its board and nothing heard, so a failed ask's retry is taken (pointers.rs:562-565)",
+        breaks: &["every_deploy_this_life_heard_of_is_adopted"],
         size: "default",
     },
     Rule {
@@ -236,7 +244,7 @@ pub struct Size {
     pub handlers: u8,
     /// The first life begins with each actor named by an older life, as every life after a node's first does.
     pub older_life: bool,
-    /// The three fixes out: the code at main.
+    /// The four fixes out: the code at main.
     pub at_main: bool,
 }
 
@@ -317,7 +325,8 @@ impl Adoption {
         if !s.node.work.is_empty() {
             return None;
         }
-        if s.board == Board::default() && s.node.reply.is_none() {
+        let behind = self.has(FIX_TURNS_WHILE_BEHIND) && s.node.wants > s.node.adopted;
+        if s.board == Board::default() && s.node.reply.is_none() && !behind {
             return (!listing_fails).then(|| s.clone());
         }
         let mut t = s.clone();
@@ -649,7 +658,7 @@ impl Small for Adoption {
             s.stops,
             s.handlers,
             s.older_life,
-            if s.at_main { ", at main: without the three fixes" } else { "" },
+            if s.at_main { ", at main: without the four fixes" } else { "" },
             if self.without.is_empty() { String::new() } else { format!(", without {}", self.without.join(" ")) },
         )
     }

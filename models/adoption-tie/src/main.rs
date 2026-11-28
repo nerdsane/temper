@@ -12,7 +12,7 @@
 //! After every step the two must agree on the board's four rows, on whether a turn is still working, and on what the code's
 //! `Pointers` keeps for the app (read off its `Debug`): adopted, wants, passed, the drain and the older life.
 //!
-//! `walk`: seeded walks of the model with the three fixes out (the code at main), which must agree everywhere; then, for each
+//! `walk`: seeded walks of the model with its fixes out (the code at main), which must agree everywhere; then, for each
 //! fix put back alone and for each rule named taken out, walks that must find the two apart. Exit 1 if either fails.
 //! `stalls`: each property's shortest counterexample in the model at main, replayed step by step through the code, which then
 //! turns on with time passing; it prints what the code owes at the end. Exit 1 if any is red in the code.
@@ -374,7 +374,7 @@ fn walks(without: &[&'static str]) -> Result<usize, String> {
 fn walk_command(named: &[String]) -> ExitCode {
     let mut failed = false;
     match walks(&FIXES) {
-        Ok(steps) => println!("adoption-tie: at main (the three fixes out of the model), {} walks at each of {} sizes agree with the code on each of {steps} steps", WALKS, SIZES.len()),
+        Ok(steps) => println!("adoption-tie: at main (the fixes out of the model), {} walks at each of {} sizes agree with the code on each of {steps} steps", WALKS, SIZES.len()),
         Err(why) => {
             println!("adoption-tie: at main, the model and the code differ:\n  {why}");
             failed = true;
@@ -477,6 +477,32 @@ fn stalls_command() -> ExitCode {
                 Some((states, None)) => println!("adoption-tie: at main, size {size}: {property} holds over {states} states"),
                 None => println!("adoption-tie: {property}: no such property"),
             }
+        }
+    }
+    // Each stall on its own: the held model with only this fix out, so its shortest counterexample is this fix's case and no
+    // other's. The code lacks every fix, so the replay must still agree with the model at each step to count.
+    for rule in RULES.iter().filter(|rule| FIXES.contains(&rule.name)) {
+        let Some(m) = Adoption::at(rule.size, &[], Some(rule.name)) else {
+            println!("adoption-tie: no size {}", rule.size);
+            return ExitCode::from(2);
+        };
+        let property = rule.breaks[0];
+        match small::shortest_run(&m, property) {
+            Some((states, Some((run, _)))) => {
+                println!("adoption-tie: held but for {}, size {}: {property} FAILS in {} steps ({states} states):", rule.name, rule.size, run.len());
+                for (at, step) in run.iter().enumerate() {
+                    println!("    {:>3}. {step:?}", at + 1);
+                }
+                match replay(&m, &run) {
+                    Ok((_, said)) => {
+                        red |= said.starts_with("RED");
+                        println!("  through the code, every step agreed; {said}");
+                    }
+                    Err(why) => println!("  through the code, the replay differs from the model: {why}"),
+                }
+            }
+            Some((states, None)) => println!("adoption-tie: held but for {}: {property} holds over {states} states", rule.name),
+            None => println!("adoption-tie: {property}: no such property"),
         }
     }
     if red { ExitCode::from(1) } else { ExitCode::SUCCESS }
