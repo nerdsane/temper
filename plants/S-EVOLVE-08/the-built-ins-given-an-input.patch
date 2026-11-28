@@ -1,0 +1,34 @@
+check: 49-bundle-hash
+line: temper-policy: statements::built_in_statements: the library's built-in statements take an input
+why: S-EVOLVE-08 under S-POLICY-09: the library's built-in statements are built from what their caller gives them, so a caller decides whom they permit, and they are no longer the library's fixed statements.
+
+diff --git a/crates/temper-policy/src/lib.rs b/crates/temper-policy/src/lib.rs
+index 1e9518d545..dc52e27280 100644
+--- a/crates/temper-policy/src/lib.rs
++++ b/crates/temper-policy/src/lib.rs
+@@ -96,7 +96,7 @@ impl Compiled {
+         let mut named = BTreeSet::new();
+         let mut on_condition = BTreeSet::new();
+         let mut reads_the_record = BTreeSet::new();
+-        let built_in = built_in_statements();
++        let built_in = built_in_statements(temper_ir::kinds::principal::CallerKind::Platform);
+         for statement in app.policy.statements.iter().chain(&built_in) {
+             let of_it = statement.condition.as_ref().map(of_the_record);
+             if asked_of == AskedOf::Nothing && of_it.is_some_and(|of_it| of_it.reads_it && !of_it.has_no_form) {
+diff --git a/crates/temper-policy/src/statements.rs b/crates/temper-policy/src/statements.rs
+index 1c577270e6..417cc8e0f5 100644
+--- a/crates/temper-policy/src/statements.rs
++++ b/crates/temper-policy/src/statements.rs
+@@ -423,10 +423,10 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
+     expr_of(types, forbidden_as_of_kind(kind), DepthLeft::of(RECURSION))
+ }
+ 
+-pub fn built_in_statements() -> Vec<Statement> {
++pub fn built_in_statements(platform: CallerKind) -> Vec<Statement> {
+     let the_platform = |what| Statement {
+         decision: Decision::Permit,
+-        who: Who::Caller(CallerKind::Platform),
++        who: Who::Caller(platform),
+         what,
+         condition: None,
+     };

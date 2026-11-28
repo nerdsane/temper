@@ -1,0 +1,19 @@
+check: 49-bundle-hash
+line: temper-policy: statements::built_in_statements_for: builds kinds::policy::Statement: it comes only from an admitted bundle
+why: S-EVOLVE-08 under S-POLICY-09: a function beside the library's built-in statements builds a statement from what it is given, so a statement exists that comes from neither an admitted bundle nor the library's fixed built-ins.
+
+diff --git a/crates/temper-policy/src/statements.rs b/crates/temper-policy/src/statements.rs
+index 1c577270e6..b734f3d325 100644
+--- a/crates/temper-policy/src/statements.rs
++++ b/crates/temper-policy/src/statements.rs
+@@ -440,6 +440,10 @@ pub fn built_in_statements() -> Vec<Statement> {
+     ]
+ }
+ 
++pub fn built_in_statements_for(who: Who) -> Vec<Statement> {
++    vec![Statement { decision: Decision::Permit, who, what: What::ReadsOfApp(AppPart::Status), condition: None }]
++}
++
+ pub fn policy_of(
+     types: &Types,
+     app: &App,
