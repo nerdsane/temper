@@ -65,10 +65,16 @@ impl Woken {
         self.0.remove(actor);
     }
 
-    /// How this actor's latest wake here went, if this node holds it.
-    #[must_use]
-    pub fn of(&self, actor: &str) -> Option<WakeTimes> {
-        self.0.get(actor).copied()
+    /// How this actor's latest wake here went, once, for the ask it began in: the first ask to end whose time, from when
+    /// its door took it to its end (`from_ms`, `to_ms`), holds the wake's claim. The wake is forgotten as it is handed
+    /// out. The message that began a wake heads its actor's mailbox and runs first, so of all the asks that waited on
+    /// that wake its ask ends first, and each ask that came while the actor was waking finds it told already.
+    pub fn told_within(&mut self, actor: &str, (from_ms, to_ms): (u64, u64)) -> Option<WakeTimes> {
+        let within = self
+            .0
+            .get(actor)
+            .is_some_and(|woke| (from_ms..=to_ms).contains(&woke.claim_ms));
+        within.then(|| self.0.remove(actor)).flatten()
     }
 }
 

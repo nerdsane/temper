@@ -1352,8 +1352,8 @@ impl DoorIo for ServeIo {
     fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
         self.ask(actor, body)
     }
-    fn woke(&self, actor: &str) -> Option<WakeTimes> {
-        self.node.woke(actor)
+    fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes> {
+        self.node.woke(actor, within)
     }
 }
 

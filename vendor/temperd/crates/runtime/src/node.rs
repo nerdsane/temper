@@ -557,11 +557,15 @@ impl<A: Actor> Node<A> {
         Some(any)
     }
 
-    /// How the latest wake of this actor went here, if this node holds it: for a door to tell of an ask that waited on
-    /// it. Telemetry reads it; nothing decides by it.
+    /// How the latest wake of this actor went here, if this node holds it, for the one ask a door tells it under: the
+    /// first to end whose time holds its claim (`Woken::told_within`). Telemetry reads it; nothing decides by it.
     #[must_use]
-    pub fn woke(&self, actor: &str) -> Option<temperd_execution::core::WakeTimes> {
-        held(&self.0.woken).of(actor)
+    pub fn woke(
+        &self,
+        actor: &str,
+        within: (u64, u64),
+    ) -> Option<temperd_execution::core::WakeTimes> {
+        held(&self.0.woken).told_within(actor, within)
     }
 
     /// How this node holds each actor its runtime has a place for now, as the runtime's views say, or nothing if the

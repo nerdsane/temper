@@ -190,7 +190,8 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         }
     };
     if let Some(step) = &step {
-        step.tell_the_ask(body, (now_ms, io.now_ms()), io.woke(actor), |view| io.tell(view));
+        let at = (now_ms, io.now_ms());
+        step.tell_the_ask(body, at, io.woke(actor, at), |view| io.tell(view));
     }
     ended
 }

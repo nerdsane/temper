@@ -6316,17 +6316,19 @@ impl<M: MakesMachine> Sim<M> {
     }
 
     /// The span of this call's ask, if a door handed it on in a request's trace, said by its door's node now that it has
-    /// ended, at that node's wall clock, with the stages of the latest wake of its actor there that it waited on.
+    /// ended, at that node's wall clock, with the stages of the latest wake of its actor there if it is the ask that wake
+    /// is told under, as serve's door asks its node (`Node::woke`).
     fn tell_an_ask_in_a_trace(&mut self, call: u64) {
         let Some((node, actor, body, step, from_ms)) = self.asks_in_a_trace.remove(&call) else {
             return;
         };
-        let (Some(to_ms), woke) = (
-            self.wall_on(node),
-            self.woken.get(&node).and_then(|woken| woken.of(&actor)),
-        ) else {
+        let Some(to_ms) = self.wall_on(node) else {
             return;
         };
+        let woke = self
+            .woken
+            .get_mut(&node)
+            .and_then(|woken| woken.told_within(&actor, (from_ms, to_ms)));
         let mut told = Vec::new();
         step.tell_the_ask(&body, (from_ms, to_ms), woke, |view| told.push(view.to_string()));
         self.node_said.extend(told.into_iter().map(|line| (node, line)));

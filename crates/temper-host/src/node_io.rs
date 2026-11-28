@@ -89,6 +89,7 @@ pub trait DoorIo: NodeIo {
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>>;
     /// The caller's ask, handed on to its actor through the node.
     fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded>;
-    /// How this actor's latest wake here went, for telemetry: none where the node keeps none of it.
-    fn woke(&self, actor: &str) -> Option<WakeTimes>;
+    /// How this actor's latest wake here went, for telemetry, if the ask that took this time (`within`) is the one it is
+    /// told under: none where the node keeps none of it, or told it under another ask.
+    fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes>;
 }

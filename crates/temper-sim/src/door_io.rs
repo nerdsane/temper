@@ -183,7 +183,7 @@ impl DoorIo for CallIo {
     }
 
     /// The run tells an ask's wake from its engine's outputs (`Sim::tell_an_ask_in_a_trace`), not the door.
-    fn woke(&self, _actor: &str) -> Option<WakeTimes> {
+    fn woke(&self, _actor: &str, _within: (u64, u64)) -> Option<WakeTimes> {
         None
     }
 }
