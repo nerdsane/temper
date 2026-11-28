@@ -169,8 +169,6 @@ pub struct Judged {
     pub compiled: Vec<(String, Vec<u8>)>,
     pub trusted: Vec<String>,
     pub compared_with: Option<String>,
-    /// The evolution step holds the version back for the app's approver (S-EVOLVE-06).
-    pub held: bool,
 }
 
 impl Judged {
@@ -199,7 +197,6 @@ impl Judged {
             compiled: Vec::new(),
             trusted: Vec::new(),
             compared_with: None,
-            held: false,
         }
     }
 }
@@ -878,7 +875,6 @@ fn judge_modules(app: &App, sources: &[BundleFile], steps: ModuleSteps<'_>) -> J
         compiled,
         trusted,
         compared_with: None,
-        held: false,
     }
 }
 
@@ -1000,7 +996,6 @@ pub fn verdict_record_of(bundle: &[u8], judged: Judged, pinned_tools: Vec<Pinned
         rules: judged.rules,
         log_positions: Vec::new(),
         compared_with: judged.compared_with,
-        held: judged.held,
         basis: Basis {
             pinned_tools,
             trusted_base,

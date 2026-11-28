@@ -26,7 +26,7 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
 
 use crate::commit::index::word as index_word;
 use crate::control::{
-    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HELD, HOLDER,
+    ADMITTED, APPROVER, ASKED_MOVE, ASKED_OF, ASKED_READ, BUNDLE, CLASS, DECIDED, EXPIRY, GRANT, GROUP, HOLDER,
     HOLDER_EPOCH, KEY_FOR_DESTINATION, KEY_OF_MODULE, MAKER, OWNERSHIP, PARENT, PENDING_DECISION, PERSON, POINTER,
     PROPOSAL, REFUSED_WHY, ROLE, SCOPE, SOURCE, TAKEN, USES, WHAT,
 };
@@ -387,12 +387,10 @@ pub(crate) enum RefusedWhy {
     DoesNotAdmit,
 }
 
-/// How an admission ended, in the kernel's own words: its bundle admitted, its version held back for the app's approver
-/// (S-EVOLVE-06), which admitted its bundle, or refused, and why.
+/// How an admission ended, in the kernel's own words: its bundle admitted, or refused, and why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ended {
     Admitted,
-    Held,
     Refused(RefusedWhy),
 }
 
@@ -705,7 +703,6 @@ impl Fact {
                 match ended {
                     Ended::Refused(why) => fields_of([(REFUSED_WHY, Value::Text(why.text().into()))])?,
                     Ended::Admitted => fields_of([(ADMITTED, Value::Bool(true))])?,
-                    Ended::Held => fields_of([(HELD, Value::Bool(true))])?,
                 },
             ),
             Self::Pointer { bundle, parent } => (

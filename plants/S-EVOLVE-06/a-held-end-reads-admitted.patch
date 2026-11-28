@@ -1,0 +1,19 @@
+check: 49-one-log-schema-frozen
+line: one-log-schema-frozen: 6-held-proposal.rows: the proposal a release before held reads Some(Admitted), not refused as
+why: S-EVOLVE-06: a control log a release before 27 Nov left with a proposal ended held for the app's approver reads that proposal admitted, though no approver answered it, so its next deploy puts live a version no one let through then and the proposer did not propose again under the rule now (hold-path delete, focus-temper-v2, Forum a Forum post).
+
+diff --git a/crates/temper-kernel/src/control.rs b/crates/temper-kernel/src/control.rs
+index 8b77fb542c..564402dce8 100644
+--- a/crates/temper-kernel/src/control.rs
++++ b/crates/temper-kernel/src/control.rs
+@@ -1214,9 +1214,7 @@ impl ControlLog {
+         let outcome = match ended {
+             Some(end) => match text_of(&end.fields, REFUSED_WHY) {
+                 Some(why) => AdmissionOutcome::Refused { why },
+-                None if end.fields.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Refused {
+-                    why: String::from(HELD_BEFORE),
+-                },
++                None if end.fields.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Admitted,
+                 None => AdmissionOutcome::Admitted,
+             },
+             None if fields.get(&name(HOLDER_EPOCH).ok()?) == Some(&epoch_value(epoch)) => AdmissionOutcome::Running,

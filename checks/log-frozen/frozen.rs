@@ -21,11 +21,20 @@
 //!   the version holds is a new form: a reader of the version would meet it past the version, not by it, and stop on a
 //!   row it can't read (DST findings 155, which added one). So a new refusal moves the version.
 //!
+//! - A frozen control log of this build's version that ends a proposal held for the app's approver, as a release before
+//!   27 Nov wrote it (an end row of the proposal with `held` true), reads through the control log's own reader as that
+//!   proposal refused, the kernel's `HELD_BEFORE` its reason: no outcome a log holds is one this build has no word for,
+//!   and nothing a release before held reads as admitted with no answer (S-EVOLVE-06, retired holds; focus-temper-v2,
+//!   Forum a Forum post). The verdict that held it, as admission journaled it then
+//!   (checks/held-before/held-second.verdict, its `held-for approver` line in), still reads as a record, the same record
+//!   as its text with that line left out, so a node still loads a bundle an approver answered.
+//!
 //! `frozen --freeze <file>` writes the rows the cluster log's moves below leave, as this build's version's: the build
 //! that defines a version runs it once. `frozen --freeze-refusals <file>` writes one row of each refusal a kernel move can
 //! journal, the cluster log's first commit with its writes left out and that refusal in, as this build's version's.
 //! `frozen --freeze-moved <file>` writes the cluster log's first commit with a record moved, and this build's version has
-//! such a row, so the record's form is frozen too. The script builds this file against v2's crates and runs it from the
+//! such a row, so the record's form is frozen too. `frozen --freeze-held <file>` writes a control log's proposal and the end
+//! row a release before 27 Nov wrote of it held, on the cluster log's first commit, as this build's version's. The script builds this file against v2's crates and runs it from the
 //! repository's root. Exit 1 is a broken rule.
 
 use std::collections::BTreeMap;
@@ -34,8 +43,10 @@ use std::process::ExitCode;
 
 use temper_ir::kinds::Sentence;
 use temper_ir::kinds::principal::{CallerKind, Principal};
-use temper_ir::values::{Name, OpaqueId, Value};
-use temper_kernel::commit::{CommitRecord, RefusedFor};
+use temper_ir::values::{Int, Name, OpaqueId, Value};
+use temper_ir::verdict_record::VerdictRecord;
+use temper_kernel::commit::{CommitRecord, RefusedFor, WrittenRecord};
+use temper_kernel::control::{AdmissionOutcome, HELD_BEFORE, admission_in};
 use temper_kernel::log::{LOG_PREFIX, LOG_SCHEMA_BEFORE, LOG_SCHEMA_VERSION, log_key};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformMachine, PlatformReply, PlatformRequest, field};
 use temper_kernel::scope::mint_running;
@@ -43,6 +54,16 @@ use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 
 /// Where the frozen files are, from the repository's root.
 const FROZEN: &str = "checks/log-frozen";
+/// The frozen file that holds a proposal a release before 27 Nov ended held, by what its name ends with.
+const HELD_ROWS: &str = "-held-proposal.rows";
+/// The position of that proposal in its log, and the bundle and parent it names: held-second.qnt's over held-first.qnt's,
+/// as checks/held-before/held-second.verdict says.
+const HELD_AT: u64 = 300;
+const HELD_BUNDLE: &str = "d7a244042bce3e4f8824a0de0dab5c83c09134d30cf3edbc66faea6c37c6ce7f";
+/// The verdict admission journaled on that bundle when it held it, from the repository's root, and its one line no
+/// verdict has now.
+const HELD_VERDICT: &str = "checks/held-before/held-second.verdict";
+const HELD_LINE: &str = "held-for approver";
 const NOW: u64 = 1_800_000_000_000;
 
 // ---- what a shell does ----
@@ -510,6 +531,117 @@ fn freeze_refusals(path: &str) -> ExitCode {
     }
 }
 
+/// The control log's two rows of a proposal a release before 27 Nov held: its start, and its end with `held` true.
+fn held_proposal(first: &CommitRecord, parent: &str) -> [CommitRecord; 2] {
+    let row = |fields: Vec<(&str, Value)>| WrittenRecord {
+        record: name("Proposal"),
+        id: OpaqueId::new(HELD_AT.to_string()),
+        fields: fields.into_iter().map(|(field, value)| (name(field), value)).collect(),
+    };
+    let mut start = first.clone();
+    start.position = HELD_AT;
+    start.action = name("Propose");
+    start.written = vec![row(vec![
+        ("bundle", text(HELD_BUNDLE)),
+        ("parent", text(parent)),
+        ("holder_epoch", Value::Int(Int::from_i128(1))),
+    ])];
+    let mut end = first.clone();
+    end.position = HELD_AT + 1;
+    end.action = name("EndAdmission");
+    end.written = vec![row(vec![("held", Value::Bool(true))])];
+    [start, end]
+}
+
+/// The parent the held verdict names, the version it was compared with.
+fn held_parent() -> Result<String, String> {
+    let verdict = fs::read_to_string(HELD_VERDICT).map_err(|why| format!("{HELD_VERDICT} can't be read: {why}"))?;
+    verdict
+        .lines()
+        .find_map(|line| line.strip_prefix("compared-with "))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{HELD_VERDICT} names no version it was compared with"))
+}
+
+fn freeze_held(path: &str) -> ExitCode {
+    let first = cluster_log_rows().and_then(|rows| {
+        let (_, value) = rows.rows.iter().find(|(key, _)| key.starts_with(LOG_PREFIX)).ok_or("the cluster log wrote no commit")?;
+        CommitRecord::from_row(value).map_err(|why| why.0)
+    });
+    let made = first.and_then(|first| Ok(held_proposal(&first, &held_parent()?)));
+    let commits = match made {
+        Ok(commits) => commits,
+        Err(why) => {
+            println!("one-log-schema-frozen: no held proposal could be made: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let version = String::from_utf8_lossy(LOG_SCHEMA_VERSION);
+    let mut text = format!(
+        "# Commit rows of log schema version {version}: a control log's proposal and the end a release before 27 Nov wrote \
+         of it held for the app's approver, on the real cluster log's first commit, frozen by checks/log-frozen/frozen.rs \
+         --freeze-held.\n"
+    );
+    for commit in &commits {
+        match commit.to_row() {
+            Ok(row) => text.push_str(&format!("{} {}\n", hex(&log_key(commit.position)), hex(&row))),
+            Err(why) => {
+                println!("one-log-schema-frozen: a held proposal's row does not write: {}", why.0);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match fs::write(path, text) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            println!("one-log-schema-frozen: {path} could not be written: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A frozen control log of this build's version that ends a proposal held reads it refused, `HELD_BEFORE` its reason, and
+/// the verdict that held it reads as the record its text is with its held line left out.
+fn a_held_proposal_before_reads_refused(broken: &mut Vec<String>) {
+    let mut quiet = Vec::new();
+    let held: Vec<_> = frozen_files(&mut quiet)
+        .into_iter()
+        .filter(|(file, version, _)| file.ends_with(HELD_ROWS) && version.as_bytes() == LOG_SCHEMA_VERSION)
+        .collect();
+    if held.is_empty() {
+        broken.push(format!("no frozen file of this build's version ends {HELD_ROWS}, so no held proposal is read"));
+    }
+    for (file, _, rows) in held {
+        let commits: Result<Vec<CommitRecord>, _> = rows.iter().map(|(_, value)| CommitRecord::from_row(value)).collect();
+        let Ok(commits) = commits else {
+            broken.push(format!("{file}: a row does not read as a commit"));
+            continue;
+        };
+        match admission_in(&commits, HELD_AT, 1) {
+            Some(AdmissionOutcome::Refused { why }) if why == HELD_BEFORE => {}
+            other => broken.push(format!(
+                "{file}: the proposal a release before held reads {other:?}, not refused as \"{HELD_BEFORE}\""
+            )),
+        }
+    }
+    let verdict = match fs::read_to_string(HELD_VERDICT) {
+        Ok(verdict) => verdict,
+        Err(why) => {
+            broken.push(format!("{HELD_VERDICT} can't be read: {why}"));
+            return;
+        }
+    };
+    if !verdict.lines().any(|line| line == HELD_LINE) {
+        broken.push(format!("{HELD_VERDICT} has no \"{HELD_LINE}\" line, so it is no verdict that held a version"));
+    }
+    let without: String = verdict.lines().filter(|line| *line != HELD_LINE).map(|line| format!("{line}\n")).collect();
+    match (VerdictRecord::read(&verdict), VerdictRecord::read(&without)) {
+        (Some(read), Some(plain)) if read == plain => {}
+        (None, _) => broken.push(format!("{HELD_VERDICT}, a verdict a release before journaled, reads as no record")),
+        _ => broken.push(format!("{HELD_VERDICT}'s \"{HELD_LINE}\" line changes the record it reads as")),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let [flag, path] = args.as_slice() {
@@ -522,10 +654,14 @@ fn main() -> ExitCode {
         if flag == "--freeze-moved" {
             return freeze_moved(path);
         }
+        if flag == "--freeze-held" {
+            return freeze_held(path);
+        }
     }
     let mut broken = Vec::new();
     frozen_rows_read_as_they_were_written(&mut broken);
     each_refusal_is_a_form_of_its_version(&mut broken);
+    a_held_proposal_before_reads_refused(&mut broken);
     for line in &broken {
         println!("one-log-schema-frozen: {line}");
     }
