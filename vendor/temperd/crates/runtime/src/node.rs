@@ -611,7 +611,9 @@ impl<A: Actor> Node<A> {
                 Asked::NeverRan
             }
             Ok(Err(SendError::Unknown(why))) => {
-                said::line(format_args!("the end of an ask of {actor} is unknown: {why}"));
+                said::line(format_args!(
+                    "the end of an ask of {actor} is unknown: {why}"
+                ));
                 Asked::MayHaveRun
             }
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {

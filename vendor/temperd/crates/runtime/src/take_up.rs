@@ -139,9 +139,7 @@ impl TakeUp {
     pub(crate) fn saw(&mut self, output: &Output) {
         let now = self.now_ms;
         match output {
-            Output::Work(
-                Work::Install { activation, .. } | Work::Reuse { activation, .. },
-            ) => {
+            Output::Work(Work::Install { activation, .. } | Work::Reuse { activation, .. }) => {
                 if let Some(loading) = self.loading.get_mut(&activation.actor) {
                     say(
                         &activation.actor,
@@ -168,7 +166,10 @@ impl TakeUp {
                         Part::Waiting => {
                             say(
                                 &activation.actor,
-                                format_args!("first-run-wait {}ms", now.saturating_sub(run.since_ms)),
+                                format_args!(
+                                    "first-run-wait {}ms",
+                                    now.saturating_sub(run.since_ms)
+                                ),
                             );
                             run.part = Part::Running(*work);
                             run.since_ms = now;
@@ -205,7 +206,9 @@ impl TakeUp {
             }
             Output::WakeTaken { actor } => self.heard.push(actor.clone()),
             Output::Owner(Effect::LeaseReady) => {
-                said::line(format_args!("take-up: this node's lease is ready, so loads start"));
+                said::line(format_args!(
+                    "take-up: this node's lease is ready, so loads start"
+                ));
             }
             Output::Owner(Effect::Rechecked {
                 activation,
@@ -232,7 +235,9 @@ impl TakeUp {
                 }
             }
             Output::Owner(
-                Effect::Evicted(activation) | Effect::HandedOff(activation) | Effect::Lost(activation),
+                Effect::Evicted(activation)
+                | Effect::HandedOff(activation)
+                | Effect::Lost(activation),
             ) => self.let_go(&activation.actor),
             Output::Owner(Effect::Unload { actor, .. }) => self.let_go(actor),
             _ => {}
