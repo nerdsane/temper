@@ -4447,10 +4447,6 @@ impl ActorMachine for MoveMachine {
         let Some(under) = self.door.as_ref().filter(|_| !index::is_index_actor(running)) else {
             return Ok(None);
         };
-        // A route's move names its id inside the move it asks, read below.
-        if request.first() != Some(&b'j') && names_an_invalid_id(request) {
-            return Ok(None);
-        }
         let app = self.table.app();
         let now = Time(Int::from_i128(i128::from(now_ms)));
         let at = ReadAt {
@@ -4459,6 +4455,9 @@ impl ActorMachine for MoveMachine {
         };
         let (asked, reply_of): (MoveRequest, ToldRefused) = match request.first() {
             Some(b'r') => {
+                if names_an_invalid_id(request) {
+                    return Ok(None);
+                }
                 let read = ReadRequest::from_bytes(request)?;
                 let named = (&read.record, &read.id);
                 if app.record(&read.record).is_none() || !refused_on_any_record(named, &read.principal, at, under) {
@@ -4475,9 +4474,6 @@ impl ActorMachine for MoveMachine {
             // moves goes on, for the step's own refusal of it (S-COMMIT-04).
             Some(b'j') => {
                 let routed = AskedOfASet::from_bytes(request)?;
-                if names_an_invalid_id(&routed.asked) {
-                    return Ok(None);
-                }
                 let asked = routed.request()?;
                 let off_its_route = |declared: &Action| declared.record != routed.set;
                 if app.action(&asked.set, &asked.action).is_some_and(off_its_route) {
@@ -4490,11 +4486,16 @@ impl ActorMachine for MoveMachine {
                 AskedMove {
                     repeat_only: false,
                     request,
+                    ..
                 } => (request, ToldRefused::AsAnAsk),
                 AskedMove { repeat_only: true, .. } => return Ok(None),
             },
             _ => return Ok(None),
         };
+        // A move names its id inside whatever form it came in, so the id is read from the move itself.
+        if OpaqueId::parse(asked.record.as_str()).is_err() {
+            return Ok(None);
+        }
         let Some(declared) = app.action(&asked.set, &asked.action) else {
             return Ok(None);
         };

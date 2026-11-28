@@ -19,7 +19,8 @@
 //! What it holds the run to:
 //! - a node that has heard none of its app's grants, or heard them past their window, refuses nothing before a wake;
 //! - whatever is refused before a wake, no state of the document, and no document, lets through the step's ask;
-//! - a move is refused before a wake in both its forms, a kernel caller's and a route's, or in neither;
+//! - a move is refused before a wake in every form a front sends it, a kernel caller's, one built under the deploy its
+//!   node serves (`Conditional`), and a route's of each, or in none;
 //! - some requests are refused before a wake and some go on, so neither side of the check goes untested.
 //!
 //! check = "a_pre_wake_refusal_meets_no_permit"
@@ -39,7 +40,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Type, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::{AskedOfASet, MoveRequest, Serving, move_of};
+use temper_kernel::commit::{AskedOfASet, Conditional, MoveRequest, Serving, move_of};
 use temper_kernel::control::Grant;
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::outcome::ReadRequest;
@@ -69,6 +70,8 @@ const MOVES: [&str; 3] = ["make", "edit", "shut"];
 const PEOPLE: [&str; 2] = ["p1", "p2"];
 /// The wall clock the door asks at.
 const NOW_MS: u64 = 1_000_000;
+/// The position of the app's control log the node serves its deploy at, which a front builds a write under.
+const SERVING_AT: u64 = 1;
 
 /// How a node holds its app's grants as its door asks.
 #[derive(Clone, Copy, Debug)]
@@ -309,7 +312,7 @@ fn judged(app: &App, draws: &mut Schedule, counts: &mut BTreeMap<&'static str, u
     let door = CedarDoors.door_of(app, &scope.app());
     let serving = Serving {
         bundle: "bundle-pre-wake".to_owned(),
-        control_position: 1,
+        control_position: SERVING_AT,
     };
     let now = Time(Int::from_i128(i128::from(NOW_MS)));
     let documents = every_document();
@@ -456,13 +459,25 @@ fn requests(principal: &Principal, id: &str) -> Result<Vec<(Asked, Vec<u8>)>, St
             stored_bytes: None,
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
-        let routed = AskedOfASet {
-            set: name(DOC),
-            asked: body.clone(),
-        };
-        let routed = routed.to_bytes().map_err(|why| format!("{why:?}"))?;
-        each.push((Asked::Move(Box::new(request.clone())), body));
-        each.push((Asked::Move(Box::new(request)), routed));
+        // As a front builds it once it has read its app's pointer: under the deploy the node serves.
+        let built = Conditional {
+            request: request.clone(),
+            if_match: None,
+            pinned: None,
+            under: SERVING_AT,
+        }
+        .to_bytes()
+        .map_err(|why| format!("{why:?}"))?;
+        for asked in [body, built] {
+            let routed = AskedOfASet {
+                set: name(DOC),
+                asked: asked.clone(),
+            }
+            .to_bytes()
+            .map_err(|why| format!("{why:?}"))?;
+            each.push((Asked::Move(Box::new(request.clone())), asked));
+            each.push((Asked::Move(Box::new(request.clone())), routed));
+        }
     }
     Ok(each)
 }

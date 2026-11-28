@@ -719,14 +719,19 @@ impl ActorMachine for ServedMachine {
 
     /// Only under grants its node holds within their window, as on no files: a node that has heard none, or heard them
     /// longer ago than that, refuses nothing here, and the request goes on to the actor, which waits for them. A control
-    /// actor's requests are its log's, under no grant, and go on.
+    /// actor's requests are its log's, under no grant, and go on. So does a write built under a later deploy than this
+    /// serves (`behind`): its policy may be another, and the actor's run stops it and has its node read the pointer.
     fn refused_before_it_wakes(
         &mut self,
         running: Option<&RunningScope>,
         request: &[u8],
         now_ms: u64,
     ) -> Result<Option<Vec<u8>>, MachineError> {
-        if is_control_actor(running) || matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
+        if is_control_actor(running)
+            || matches!(self.grants, Some(None))
+            || self.past_its_window(request).is_some()
+            || self.behind(request).is_some()
+        {
             return Ok(None);
         }
         self.decide_under_the_grants(now_ms)?;
