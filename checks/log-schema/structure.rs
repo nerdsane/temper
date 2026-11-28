@@ -76,10 +76,11 @@ const COMMIT_FILE: &str = "crates/temper-kernel/src/commit.rs";
 /// commit's position. It takes both from the record, so it can write nothing else.
 const COMMIT_LINE: &str = "txn.put(&log_key(position), &commit.to_row()?)?;";
 const READ_MODELS_FILE: &str = "crates/temper-kernel/src/read_models.rs";
-/// The one line that may store a read model's rows, wherever in that file it stands: what `rows_of` gives this
-/// commit, with the checkpoint its commit folded, if it is due one (S-LOG-10). It takes key and value from that fold, so
-/// it can write nothing else.
-const READ_MODELS_LINE: &str = "rows_of(at, kept).iter().try_for_each(|(key, row)| txn.put(key, row))";
+/// The one line that may store a read model's rows, wherever in that file it stands: the rows `rows_of` gives this
+/// commit, with the checkpoint its commit folded, if it is due one (S-LOG-10), each key from `keys_of` and its row from
+/// `row_at`, as `rows_of` builds them, so it can write nothing else. Changed for t-v2-actor-db-cap: the keys come from
+/// the position alone, not from a pair with the checkpoint's row, so 45-app-input sees no text in a key (C-03).
+const READ_MODELS_LINE: &str = "keys.iter().try_for_each(|key| txn.put(key, &row_at(at, key, kept)))";
 /// What comes next after the commit line, so a commit's read-model rows go in its own transaction and no commit
 /// goes without them.
 const READ_MODELS_CALL: &str = "store_rows_of(position, checkpoint.as_deref(), txn)?;";
@@ -120,7 +121,10 @@ struct Found {
 fn check() -> Result<Vec<String>> {
     for (file, may) in FILE_WRITERS_CASES {
         if may_write_a_file(file) != may {
-            return Err(format!("{file} may write a file through the I/O crate: {}, and it may: {may}", !may));
+            return Err(format!(
+                "{file} may write a file through the I/O crate: {}, and it may: {may}",
+                !may
+            ));
         }
     }
     let built = env::args().nth(1).ok_or("usage: structure <directory to build in>")?;
@@ -183,7 +187,8 @@ fn check() -> Result<Vec<String>> {
              commit's read-model rows"
         ));
     }
-    let commit_text = fs::read_to_string(workspace.root.join(COMMIT_FILE)).map_err(|e| format!("{COMMIT_FILE}: {e}"))?;
+    let commit_text =
+        fs::read_to_string(workspace.root.join(COMMIT_FILE)).map_err(|e| format!("{COMMIT_FILE}: {e}"))?;
     let mut commit_file = commit_text.lines().map(str::trim);
     if !commit_file.any(|line| line == COMMIT_LINE) || commit_file.next() != Some(READ_MODELS_CALL) {
         broken.push(format!(
@@ -232,13 +237,17 @@ fn in_an_io_writer(text: &str, line: usize) -> bool {
     let above: Vec<&str> = text.lines().take(line.saturating_sub(1)).collect();
     let at = scan(&above.join("\n")).tokens.len();
     let tokens = scan(text).tokens;
-    let mut bodies = IO_WRITER_FUNCTIONS.iter().filter_map(|function| body_of(&tokens, function));
+    let mut bodies = IO_WRITER_FUNCTIONS
+        .iter()
+        .filter_map(|function| body_of(&tokens, function));
     bodies.any(|body| body.contains(&at))
 }
 
 /// Which tokens are the body of the function of this name.
 fn body_of(tokens: &[String], function: &str) -> Option<Range<usize>> {
-    let named = tokens.windows(2).position(|pair| pair[0] == "fn" && pair[1] == function)?;
+    let named = tokens
+        .windows(2)
+        .position(|pair| pair[0] == "fn" && pair[1] == function)?;
     let open = named + tokens[named..].iter().position(|token| token == "{")?;
     Some(open..closer(tokens, open)?)
 }
@@ -300,13 +309,18 @@ fn refused_calls(root: &Path, crates: &[String], built: &Path) -> Result<Vec<Fou
             continue;
         }
         let said = message.get("message").str().unwrap_or_default();
-        let path = said.split('`').nth(1).ok_or_else(|| format!("clippy said no path: {said}"))?;
+        let path = said
+            .split('`')
+            .nth(1)
+            .ok_or_else(|| format!("clippy said no path: {said}"))?;
         let rendered = message.get("rendered").str().unwrap_or_default();
         let place = rendered.lines().find_map(|l| l.trim_start().strip_prefix("--> "));
         let place = place.ok_or_else(|| format!("clippy said no place: {rendered}"))?;
         let mut parts = place.rsplitn(3, ':');
         let (_, line, file) = (parts.next(), parts.next(), parts.next());
-        let line: usize = line.and_then(|line| line.parse().ok()).ok_or_else(|| format!("no line in {place}"))?;
+        let line: usize = line
+            .and_then(|line| line.parse().ok())
+            .ok_or_else(|| format!("no line in {place}"))?;
         let file = file.ok_or_else(|| format!("no file in {place}"))?.to_string();
         // A library and a program built from one file report each call once each.
         found.insert(

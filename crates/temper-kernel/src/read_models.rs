@@ -40,14 +40,26 @@ pub fn checkpoint_key(position: u64) -> Vec<u8> {
 /// checkpoint, that checkpoint.
 #[must_use]
 pub fn rows_of(position: u64, checkpoint: Option<&[u8]>) -> Vec<Row> {
-    let mut rows = Vec::new();
-    if position != 0 && position.checked_rem(LOG_TAIL_COMMITS.value().0) == Some(0) {
-        rows.push((TAIL_FROM.to_vec(), position.to_be_bytes().to_vec()));
-    }
-    if let Some(checkpoint) = checkpoint {
-        rows.push((checkpoint_key(position), checkpoint.to_vec()));
-    }
-    rows
+    let keys = keys_of(position, usize::from(checkpoint.is_some()));
+    keys.iter()
+        .map(|key| (key.clone(), row_at(position, key, checkpoint)))
+        .collect()
+}
+
+/// The keys of those rows, from the position and how many checkpoints the commit stores alone, so a key never holds
+/// what a commit holds and the checkpoint is only ever a row's value (C-03).
+fn keys_of(position: u64, checkpoints: usize) -> Vec<Vec<u8>> {
+    let tail = position != 0 && position.checked_rem(LOG_TAIL_COMMITS.value().0) == Some(0);
+    let tail = tail.then(|| TAIL_FROM.to_vec());
+    tail.into_iter()
+        .chain((checkpoints > 0).then(|| checkpoint_key(position)))
+        .collect()
+}
+
+/// The row under one of those keys: where a read of the log's end starts, or else the checkpoint.
+fn row_at(position: u64, key: &[u8], checkpoint: Option<&[u8]>) -> Vec<u8> {
+    let tail = (key == TAIL_FROM).then(|| position.to_be_bytes().to_vec());
+    tail.unwrap_or_else(|| checkpoint.unwrap_or_default().to_vec())
 }
 
 /// The latest checkpoint of this actor's log, its row, which names its own position, if it has one. A commit that stores
@@ -70,5 +82,6 @@ pub(crate) fn tail_from(txn: &mut impl Txn) -> Result<u64, MachineError> {
 
 /// Stores what the commit at this position adds to its actor's read models, in the commit's own transaction.
 pub(crate) fn store_rows_of(at: u64, kept: Option<&[u8]>, txn: &mut impl Txn) -> Result<(), MachineError> {
-    rows_of(at, kept).iter().try_for_each(|(key, row)| txn.put(key, row))
+    let keys = keys_of(at, usize::from(kept.is_some()));
+    keys.iter().try_for_each(|key| txn.put(key, &row_at(at, key, kept)))
 }
