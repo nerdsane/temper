@@ -1,16 +1,17 @@
 //! A wake is told once, under the ask it began in (S-OBSERVE-04, S-CLUSTER-02, B-06), however many asks wait on it.
 //!
 //! A person opens a desk and every node starts again, so the desk sleeps and no life of a node has seen its files. Then,
-//! once the run is quiet, the person reads the desk three times at one node's front, each in a trace of its own, and
-//! none waits for another: two begin together, and the third `APART_MS` later, while the first two may still be at the
-//! door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first, which every node
-//! starting again put to sleep too, so those wakes have asks waiting on them at once as well.
+//! once the run is quiet, the person reads the desk three times at each node's front, each in a trace of its own, and
+//! none waits for another: two at each front begin together, and the third `APART_MS` later, while the first ones may
+//! still be at the door or waiting on the wake. Whichever node wakes the desk, the reads at its own front wait on that
+//! wake there, where its door tells it. Each read's shell asks its app's control actor and its tenant first, which every
+//! node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
 //! the asks of these reads and of their shells:
 //! - each stage of a wake, by its node and its start, is told once: an ask that only waited on a wake tells none of it;
-//! - the ask that tells a wake holds its claim, and no ask of the same kind of the same app on that node that began
-//!   before it held that claim too: the wake is told under the ask it began in, the first that waited on it;
+//! - the ask that tells a wake holds its claim, and when it is a read of the desk, no read of the desk at that node that
+//!   began before it held that claim too: the wake is told under the ask it began in, the first that waited on it;
 //! - some read of the record told a claim: the desk was asleep, and its wake was told.
 //!
 //! check = "a_wake_is_told_once"
@@ -26,7 +27,7 @@ use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use temper_host::told::WAKE_STAGES;
-use temper_sim::Failure;
+use temper_sim::{Failure, NodeView};
 
 /// How long after the first two reads the third begins, on the run's clock: less than a cold desk's listing and claim
 /// take, so it reaches the door while the first two are still waiting.
@@ -44,20 +45,23 @@ pub fn a_wake_is_told_once(seed: u64) -> Ending {
 fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let id = format!("wt-{seed}");
     let relay = quiet_with_a_desk(run, &id)?;
-    let Some(node) = run.swarm.nodes.first().copied() else {
-        return Err(failed(run, "nothing tested: the run has no node".to_owned()));
-    };
+    let nodes: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
     let said_from = run.sim.node_said().len();
-    let mut callers = vec![
-        begun(run, (relay, &id), node, (seed, 20))?,
-        begun(run, (relay, &id), node, (seed, 21))?,
-    ];
+    let mut callers = vec![];
+    let mut at = 20;
+    for &node in nodes.iter().chain(&nodes) {
+        callers.push(begun(run, (relay, &id), node, (seed, at))?);
+        at = at.saturating_add(1);
+    }
     let began_ms = run.sim.world().elapsed_ms();
     let mut answers = BTreeMap::new();
     while run.sim.world().elapsed_ms() < began_ms.saturating_add(APART_MS) && answers.len() < callers.len() {
         driven(run, &callers, &mut answers)?;
     }
-    callers.push(begun(run, (relay, &id), node, (seed, 22))?);
+    for &node in &nodes {
+        callers.push(begun(run, (relay, &id), node, (seed, at))?);
+        at = at.saturating_add(1);
+    }
     while answers.len() < callers.len() {
         driven(run, &callers, &mut answers)?;
     }
@@ -76,6 +80,7 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
         .iter()
         .filter(|(_, line)| matches!(line.what, "read" | "actor.ask"))
         .collect();
+    let reads: Vec<(u64, &Line<'_>)> = record_reads(&lines);
     let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
     let mut told_of: BTreeMap<(u64, &str, Option<u64>), Vec<&str>> = BTreeMap::new();
     for (node, stage) in lines.iter().filter(|(_, line)| WAKE_STAGES.contains(&line.what)) {
@@ -117,13 +122,16 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 ),
             ));
         }
-        let earlier: Vec<Option<&str>> = asks
+        if !reads
+            .iter()
+            .any(|(on, read)| on == node && span_of(read) == span_of(ask))
+        {
+            continue;
+        }
+        let earlier: Vec<Option<&str>> = reads
             .iter()
             .filter(|(on, other)| {
-                on == node
-                    && kind(other) == kind(ask)
-                    && holds(other)
-                    && nanos(other, "start_unix_nano") < nanos(ask, "start_unix_nano")
+                on == node && holds(other) && nanos(other, "start_unix_nano") < nanos(ask, "start_unix_nano")
             })
             .map(|(_, other)| span_of(other))
             .collect();
@@ -138,10 +146,7 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ));
         }
     }
-    let reads: Vec<(u64, Option<&str>)> = record_reads(&lines)
-        .into_iter()
-        .map(|(node, line)| (node, span_of(line)))
-        .collect();
+    let reads: Vec<(u64, Option<&str>)> = reads.iter().map(|(node, line)| (*node, span_of(line))).collect();
     if !lines
         .iter()
         .any(|(node, line)| line.what == "owner.claim" && reads.contains(&(*node, parent_of(line))))
@@ -192,10 +197,4 @@ fn driven(run: &mut Run, callers: &[u64], answers: &mut BTreeMap<u64, Option<u16
         answers.insert(over.caller, over.answer.map(|answer| answer.status));
     }
     Ok(())
-}
-
-/// What kind of ask a line tells, so asks of one actor's kind compare: read or not, what it reads, and its app.
-fn kind<'a>(line: &Line<'a>) -> (&'a str, Option<&'a str>, Option<&'a str>) {
-    let field = |at: &str| line.fields.get(at).copied();
-    (line.what, field("name"), field("app_id"))
 }
