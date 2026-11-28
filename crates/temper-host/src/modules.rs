@@ -179,7 +179,7 @@ impl PolicyDoor for CachedDoor {
 struct Found {
     last: Option<String>,
     bundles: Vec<(String, BundleOutcome)>,
-    doors: Vec<(String, CachedDoor)>,
+    cedar: Vec<(String, CachedDoor)>,
 }
 
 impl Scoped for Found {
@@ -286,16 +286,16 @@ impl FoundBundles {
         if let Some(hit) = self
             .locked()
             .get(app)
-            .and_then(|entry| entry.doors.iter().find(|(h, _)| h == bundle).map(|(_, d)| d.clone()))
+            .and_then(|entry| entry.cedar.iter().find(|(h, _)| h == bundle).map(|(_, d)| d.clone()))
         {
             return hit;
         }
         let door = cached_door(app, CedarDoor::serving(ir, POLICY_WORK.value(), app));
         self.with_app(app, |entry| {
-            if let Some((_, existing)) = entry.doors.iter().find(|(h, _)| h == bundle) {
+            if let Some((_, existing)) = entry.cedar.iter().find(|(h, _)| h == bundle) {
                 return existing.clone();
             }
-            entry.doors.push((bundle.to_owned(), door.clone()));
+            entry.cedar.push((bundle.to_owned(), door.clone()));
             door
         })
     }
@@ -315,21 +315,23 @@ impl FoundBundles {
 pub struct StoreBundles {
     found: FoundBundles,
     store: BundleStore,
-    /// How the files admission wrote beside a bundle's verdicts are read there, as serving reads its modules.
-    modules: ModulesStore,
+    /// How a file admission wrote beside a bundle's verdicts is read there, as serving reads its modules
+    /// ([`ModulesStore::read_artefact`]): the one part of how serving reads modules that this needs.
+    read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
     app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
 }
 
 impl StoreBundles {
     pub fn new(
         found: FoundBundles,
-        (store, modules): (BundleStore, ModulesStore),
+        store: BundleStore,
+        read_artefact: fn(at: &str, app: &ScopeHandle<AppScope>, beside: &BesideABundle) -> Option<Vec<u8>>,
         app_of: fn(&str) -> Option<ScopeHandle<AppScope>>,
     ) -> Self {
         Self {
             found,
             store,
-            modules,
+            read_artefact,
             app_of,
         }
     }
@@ -346,7 +348,7 @@ impl FindsBundles for StoreBundles {
             bundle: bundle.to_owned(),
             file: file.to_owned(),
         };
-        (self.modules.read_artefact)(&self.store.at, &app, &beside)
+        (self.read_artefact)(&self.store.at, &app, &beside)
     }
 
     fn loaded(&self, actors: &str, bundle: &str) -> Option<LoadedBundle> {
@@ -401,32 +403,41 @@ pub struct FoundIn {
     pub modules: ModulesStore,
 }
 
-/// This bundle of this app from its already-loaded [`LoadedBundle`], reading module artefacts beside its verdict.
-#[must_use]
+/// This bundle of this app from its already-loaded [`LoadedBundle`], reading module artefacts beside its verdict: `None`
+/// if a file the verdict names was not handed over, which a later look may find; a module line that does not read is
+/// refused, as no later look reads it otherwise.
 pub fn found_app(
     (store, modules): (&BundleStore, &ModulesStore),
     app: &ScopeHandle<AppScope>,
     bundle: &str,
     loaded: &LoadedBundle,
-) -> Option<FoundApp> {
+) -> Result<Option<FoundApp>, ModuleLineMalformed> {
     let ir = loaded.app().clone();
     let lines = match loaded.verdict() {
         Some(verdict) => verdict.modules.clone(),
         None => (modules.read_modules)(&store.at, app, bundle).unwrap_or_default(),
     };
+    let unread = core::cell::Cell::new(false);
     let read_file = |file: &str| {
         let beside = BesideABundle {
             bundle: bundle.to_owned(),
             file: file.to_owned(),
         };
-        (modules.read_artefact)(&store.at, app, &beside)
+        let read = (modules.read_artefact)(&store.at, app, &beside);
+        unread.set(unread.get() || read.is_none());
+        read
     };
-    let artefacts = artefacts_named(&lines, read_file).ok()?;
-    Some(FoundApp {
+    let artefacts = artefacts_named(&lines, read_file)?;
+    // A file its store did not hand over is not yet found, and the next look finds it or not: only a file found and not
+    // what the verdict named is refused for good (C-15).
+    if unread.get() {
+        return Ok(None);
+    }
+    Ok(Some(FoundApp {
         app: app.clone(),
         prefix: app.app_key_prefix(),
         bundle: bundle.to_owned(),
         ir,
         artefacts,
-    })
+    }))
 }

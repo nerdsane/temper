@@ -188,6 +188,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 ("scenarios/status/mod.rs", "a_status_wait_hears_its_apps_adoption"),
+                                                # A deploy adopted while a restarted node settles its older life (task
+                                                # t-v2-adopt-settle, a production node's deploy at 40, 27 November).
+                                                ("scenarios/status/older_life.rs",
+                                                 "a_node_adopts_a_deploy_while_it_settles_an_older_life"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
@@ -195,6 +199,14 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # focus-temper-v2, Forum a Forum post, 22 November).
                                                 ("scenarios/lists/approver.rs",
                                                  "a_held_version_waits_for_its_approver"),
+                                                # An evolved app's module answering on a running node (task
+                                                # t-v2-evolve-free, focus-temper-v2, Forum a Forum post, 27 November).
+                                                ("scenarios/lists/evolved_module.rs",
+                                                 "an_evolved_apps_module_answers_on_a_running_node"),
+                                                # A new record on a node left behind on an earlier deploy (DST
+                                                # findings 296, focus-temper-v2, Forum a Forum post, 27 November).
+                                                ("scenarios/lists/evolved_module.rs",
+                                                 "a_new_record_goes_under_the_deploy_its_node_has_not_read"),
                                                 # A file read back as it went in, its uploads under the faults (task
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),

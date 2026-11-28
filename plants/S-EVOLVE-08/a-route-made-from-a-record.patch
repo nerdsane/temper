@@ -6,7 +6,7 @@ diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commi
 index 644b91e2..9772f7d0 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -1230,6 +1230,21 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
+@@ -1230,6 +1230,22 @@ pub(crate) fn seam_ms(time: &Time) -> Option<u64> /*@ named ms @*/
      Some(total)
  }
  
@@ -16,11 +16,12 @@ index 644b91e2..9772f7d0 100644
 +        name: written.record.clone(),
 +        path: format!("/{}", written.id.as_str()).into(),
 +        verifier: temper_ir::kinds::door::Verifier {
-+            kind: temper_ir::kinds::door::VerifierKind::RequestSignature,
++            kind: temper_ir::kinds::door::VerifierKind::Token,
 +            key: written.record.clone(),
++            header: "x-token".into(),
 +        },
-+        record: written.record.clone(),
-+        action: written.record.clone(),
++        event_id: None,
++        moves: Vec::new(),
 +    };
 +    app.doors.push(temper_ir::kinds::door::Door::Route(route));
 +}
