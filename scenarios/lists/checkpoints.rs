@@ -41,6 +41,10 @@ use temper_sim::Failure;
 /// A commit of the index's log as the check reads it: its position, the entries it writes, and the checkpoint it names.
 pub(super) type Read = (u64, Vec<(String, String)>, Option<u64>);
 
+/// The entries a checkpoint holds, each a set and an id, named for clippy's type_complexity. Changed for
+/// t-v2-actor-db-cap: new, for `since_the_checkpoint`'s answer.
+type Entries = BTreeSet<(String, String)>;
+
 /// How many waits the scenario opens of its own: each start writes a place for each, so a few starts write more places
 /// than the index holds entries.
 const WAITS: usize = 8;
@@ -162,7 +166,7 @@ pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str, starts: u64
 /// The latest checkpoint the log's last commit names, the entries a checkpoint would hold as the log stands (every key
 /// any commit from the checkpoint on writes), how many entries the commits after it write, all but the last commit, and
 /// the entries the checkpoint itself holds. Changed for t-v2-actor-db-cap: it says the checkpoint's own entries too.
-fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize, BTreeSet<(String, String)>)> {
+fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize, Entries)> {
     let read: Vec<Read> = log
         .iter()
         .map(|commit| {
@@ -171,7 +175,7 @@ fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize, BTre
         })
         .collect();
     let checkpoint = read.last()?.2?;
-    let own: BTreeSet<(String, String)> = read
+    let own: Entries = read
         .iter()
         .filter(|(position, _, _)| *position == checkpoint)
         .flat_map(|(_, entries, _)| entries.iter().cloned())
