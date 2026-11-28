@@ -330,9 +330,9 @@ struct OnNode {
     drain_unread: bool,
     /// This life was asked for an answer (a Counts row), so it looks at the older life until that settles.
     answer_asked: bool,
-    /// Once a listing was taken whole, each actor an older life named not yet seen `Clean` or `Stored`, and whether
-    /// this life loaded it. Empty once no older life's write can still land for this app.
-    older_life: Option<BTreeMap<String, bool>>,
+    /// Once a listing was taken whole, each actor an older life named not yet seen `Clean` or `Stored`. Empty once no
+    /// older life's write can still land for this app.
+    older_life: Option<BTreeSet<String>>,
     look_again_ms: u64,
     passed: Option<u64>,
     pass: Option<Pass>,
@@ -499,8 +499,9 @@ impl OnNode {
         });
     }
 
-    /// Each actor an older life still names is loaded once, and the answer waits until each is `Clean` or its first
-    /// snapshot of this life is stored. A look reads the store once for each actor left, and an app can hold 24,000, so
+    /// Each actor an older life still names is loaded, at each look until this life holds it, since a load the node
+    /// turned away or an actor let go before it stored leaves it named still; and the answer waits until each is `Clean`
+    /// or its first snapshot of this life is stored. A look reads the store once for each actor left, and an app can hold 24,000, so
     /// it comes at most once each `POINTER_ASK_AGAIN`, and never while the node is behind or on a turn that moves the
     /// row: the swap waits on none of it (on a production node the row stayed 6 minutes behind a deploy while each turn read).
     fn look_at_the_older_life(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
@@ -516,25 +517,23 @@ impl OnNode {
         self.look_again_ms = now_ms.saturating_add(POINTER_ASK_AGAIN.value().0);
         if self.older_life.is_none() {
             let named = facts.stored_under(app.prefix());
-            self.older_life = named.map(|named| named.into_iter().map(|actor| (actor, false)).collect());
+            self.older_life = named.map(|named| named.into_iter().collect());
         }
         let Some(left) = &mut self.older_life else {
             return;
         };
-        left.retain(|actor, loaded| match facts.standing(actor) {
+        left.retain(|actor| match facts.standing(actor) {
             Standing::Clean | Standing::Stored => false,
             Standing::Claimed => true,
             Standing::Older => {
-                if !std::mem::replace(loaded, true) {
-                    work.push(NodeWork::Load { actor: actor.clone() });
-                }
+                work.push(NodeWork::Load { actor: actor.clone() });
                 true
             }
         });
     }
 
     fn older_life_settled(&self) -> bool {
-        self.older_life.as_ref().is_some_and(BTreeMap::is_empty)
+        self.older_life.as_ref().is_some_and(BTreeSet::is_empty)
     }
 
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
