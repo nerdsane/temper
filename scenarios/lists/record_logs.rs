@@ -104,7 +104,10 @@ fn kept_within(run: &mut Run, seed: u64) -> Result<(), Failure> {
             .rebuilt_rows(&actor)
             .map_err(|why| failure_of(run, format!("{actor}'s files did not rebuild: {why}")))?
             .unwrap_or_default();
-        let checkpoints = rows.iter().filter(|(key, _)| key.starts_with(CHECKPOINT_PREFIX)).count();
+        let checkpoints = rows
+            .iter()
+            .filter(|(key, _)| key.starts_with(CHECKPOINT_PREFIX))
+            .count();
         if !whole || checkpoints > 0 {
             return Err(failure_of(
                 run,
