@@ -397,12 +397,14 @@ struct UntilItCanServe<'w, 'c, M: ActorMachine> {
 impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
     type Output = ();
 
+    /// It asks to be woken before it looks, as the node's turns take rows off on their own thread: a row taken off
+    /// between its look and its ask would wake no one (DST findings 296). A wake for nothing only looks again.
     fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
+        board_of(this.txn).wake_me(waiting.waker());
         if this.machine.can_serve(this.txn) {
             return Poll::Ready(());
         }
-        board_of(this.txn).wake_me(waiting.waker());
         Poll::Pending
     }
 }

@@ -9,11 +9,15 @@
 # naming the version it replaces by its hash (S-EVOLVE-08). Admission is given that bundle with the files of the
 # version it replaces beside it, under `parent/`, as that version was proposed. The additive version goes over HTTP as
 # that very file, `parent/` and all, which the node takes the bundle alone from, and each later one as the bundle alone.
-# notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. notes-tagged.qnt gives
-# each note a field the stored one lacks, and is refused. A version whose evidence is another version's files, and one
-# given none, are refused by admission. The additive version admitted as a first version, naming no parent, is refused
-# at its route. notes-rewritten.qnt changes write's guard, which is not additive, so admission holds it for the app's
-# approver and its deploy waits there. A status read after each says what the app serves.
+# notes-signed.qnt adds a move and is admitted and deployed, and the stored note takes that move. A version whose evidence
+# is another version's files, and one given none, are refused by admission. A version admitted over the first, proposed
+# while the second is served, and the additive version admitted as a first version, naming no parent, are refused at
+# their route, since each verdict is over another version. Then each version goes over the one served, and admission
+# admits what it changes and writes that in its verdict (Rita, 27 Nov 2026: agents edit apps freely, approval comes later):
+# notes-tagged.qnt gives each note a field the stored one lacks, notes-reopened.qnt adds a move off a status the version
+# before it left final, notes-rewritten.qnt changes write's guard, and each is deployed and taken up. notes-split.qnt, two
+# concerns over the first, goes over a first version in an app of its own, since the notes app has moved on from the first.
+# A status read after each says what the app serves.
 set -u
 root=$(cd "$(dirname "$0")/../.." && pwd)
 base=$1 endpoint=$2 bucket=$3 bucket_keys=$4
@@ -157,15 +161,6 @@ call ann POST "$record/App.sign" "$(body '{"says":"signed under the second versi
 call ann GET "$record"
 over_second=$(hash_file "${second_hash:-$first_hash}" "$base/out/parent-second")
 
-# ---- a version whose stored note would strand: refused, and the second version stays served ----
-bundle_of "$base/out/tagged.bundle" parent "$over_second" spec.qnt "$base/out/notes-tagged.qnt"
-bundle_of "$base/out/tagged.input" parent "$over_second" parent/parent "$over_first" \
-    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-tagged.qnt"
-admit notes-tagged.input "$base/out/tagged.input"
-call ann POST "/apps/$app/bundles" "$base/out/tagged.bundle"
-call platform GET "/status/$app"
-echo "\$ the status after the stranding version names $(said bundle)"
-
 # ---- a version over the second whose evidence is the first version's files: refused ----
 bundle_of "$base/out/other.bundle" parent "$over_second" spec.qnt "$base/out/notes-signed-evidence-of-another.qnt"
 bundle_of "$base/out/other.input" parent "$over_second" parent/spec.qnt "$first" \
@@ -191,34 +186,68 @@ call ann POST "/apps/$app/bundles" "$base/out/stale.bundle"
 call platform GET "/status/$app"
 echo "\$ the status after the version over the first names $(said bundle)"
 
-# ---- a version with a move off a status the second left final: refused ----
-bundle_of "$base/out/reopened.bundle" parent "$over_second" spec.qnt "$base/out/notes-reopened.qnt"
-bundle_of "$base/out/reopened.input" parent "$over_second" parent/parent "$over_first" \
-    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-reopened.qnt"
-admit notes-reopened.input "$base/out/reopened.input"
-call ann POST "/apps/$app/bundles" "$base/out/reopened.bundle"
-call platform GET "/status/$app"
-echo "\$ the status after the version off a final status names $(said bundle)"
-
-# ---- two concerns in one version over the first: refused, "split it" ----
-bundle_of "$base/out/split.bundle" parent "$over_first" spec.qnt "$base/out/notes-split.qnt"
-bundle_of "$base/out/split.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-split.qnt"
-admit notes-split.input "$base/out/split.input"
-
 # ---- the additive version as a first version, naming no parent: compared with nothing, refused at its route ----
 admit notes-signed-unparented.qnt "$base/out/notes-signed-unparented.qnt"
 call ann POST "/apps/$app/bundles" "$base/out/notes-signed-unparented.qnt"
 call platform GET "/status/$app"
 echo "\$ the status after the version compared with nothing names $(said bundle)"
 
-# ---- a version over the second that changes an action: not additive, so held for the app's approver ----
-bundle_of "$base/out/rewritten.bundle" parent "$over_second" spec.qnt "$base/out/notes-rewritten.qnt"
-bundle_of "$base/out/rewritten.input" parent "$over_second" parent/parent "$over_first" \
-    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-rewritten.qnt"
+# ---- from here each version is over the one served (Rita, 27 Nov 2026: agents edit apps freely, approval comes later):
+# admission admits what a version changes and writes it in the verdict, and the node deploys it and takes it up ----
+
+# ---- a version over the second whose stored note would strand: admitted, deployed and served ----
+bundle_of "$base/out/tagged.bundle" parent "$over_second" spec.qnt "$base/out/notes-tagged.qnt"
+bundle_of "$base/out/tagged.input" parent "$over_second" parent/parent "$over_first" \
+    parent/spec.qnt "$base/out/notes-signed.qnt" spec.qnt "$base/out/notes-tagged.qnt"
+admit notes-tagged.input "$base/out/tagged.input"
+call ann POST "/apps/$app/bundles" "$base/out/tagged.bundle"
+tagged_hash=$(said bundle) tagged_at=$(number position)
+echo "stranding version: ${tagged_hash:-none} at ${tagged_at:-none}"
+follow "/status/$app" "${tagged_at:-0}"
+echo "\$ the status after the stranding version names $(said bundle)"
+over_tagged=$(hash_file "${tagged_hash:-$second_hash}" "$base/out/parent-tagged")
+
+# ---- a version over the stranding one with a move off a status it left final: admitted, deployed and served ----
+bundle_of "$base/out/reopened.bundle" parent "$over_tagged" spec.qnt "$base/out/notes-reopened.qnt"
+bundle_of "$base/out/reopened.input" parent "$over_tagged" parent/parent "$over_second" \
+    parent/spec.qnt "$base/out/notes-tagged.qnt" spec.qnt "$base/out/notes-reopened.qnt"
+admit notes-reopened.input "$base/out/reopened.input"
+call ann POST "/apps/$app/bundles" "$base/out/reopened.bundle"
+reopened_hash=$(said bundle) reopened_at=$(number position)
+echo "version off a final status: ${reopened_hash:-none} at ${reopened_at:-none}"
+follow "/status/$app" "${reopened_at:-0}"
+echo "\$ the status after the version off a final status names $(said bundle)"
+over_reopened=$(hash_file "${reopened_hash:-$tagged_hash}" "$base/out/parent-reopened")
+
+# ---- a version over that one that changes an action: admitted, deployed and served ----
+bundle_of "$base/out/rewritten.bundle" parent "$over_reopened" spec.qnt "$base/out/notes-rewritten.qnt"
+bundle_of "$base/out/rewritten.input" parent "$over_reopened" parent/parent "$over_tagged" \
+    parent/spec.qnt "$base/out/notes-reopened.qnt" spec.qnt "$base/out/notes-rewritten.qnt"
 admit notes-rewritten.input "$base/out/rewritten.input"
 call ann POST "/apps/$app/bundles" "$base/out/rewritten.bundle"
-call platform GET "/status/$app"
-echo "\$ the status after the held version names $(said bundle)"
+rewritten_hash=$(said bundle) rewritten_at=$(number position)
+echo "version that changes an action: ${rewritten_hash:-none} at ${rewritten_at:-none}"
+follow "/status/$app" "${rewritten_at:-0}"
+echo "\$ the status after the version that changes an action names $(said bundle)"
+
+# ---- two concerns in one version over a first one: admitted, deployed and served. A version is proposed over the one
+# served, and the notes app's served version has moved on from the first, so this goes to an app of its own ----
+call ann POST /apps "$(body '{"readable_name":"notes-split"}')"
+split_app=$(said app)
+[ -n "$split_app" ] || { echo "no second app"; kill -9 "$pid"; exit 1; }
+prefix="t$(width "$tenant")-a$(width "$split_app")-"
+admit spec.qnt "$first"
+call ann POST "/apps/$split_app/bundles" "$first"
+split_first_at=$(number position)
+follow "/status/$split_app" "${split_first_at:-0}"
+bundle_of "$base/out/split.bundle" parent "$over_first" spec.qnt "$base/out/notes-split.qnt"
+bundle_of "$base/out/split.input" parent "$over_first" parent/spec.qnt "$first" spec.qnt "$base/out/notes-split.qnt"
+admit notes-split.input "$base/out/split.input"
+call ann POST "/apps/$split_app/bundles" "$base/out/split.bundle"
+split_hash=$(said bundle) split_at=$(number position)
+echo "version with two concerns: ${split_hash:-none} at ${split_at:-none}"
+follow "/status/$split_app" "${split_at:-0}"
+echo "\$ the status after the version with two concerns names $(said bundle)"
 
 echo "\$ kill -9 $pid"; kill -9 "$pid"; wait "$pid" 2>/dev/null
 rm -f "$keys/curl.conf"
