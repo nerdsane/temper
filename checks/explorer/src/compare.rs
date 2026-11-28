@@ -16,13 +16,22 @@ use crate::fixtures::{Known, KnownLiveness, Twin};
 use crate::reference::{self, Drivable};
 use crate::tlc::{Tlc, state_text};
 
-/// What failed so far. Each line printed ends in `: ok`, or says what is wrong.
+/// What failed so far, and what could not run here. Each line printed ends in `: ok`, or says what is wrong, or what
+/// did not run and why.
 #[derive(Default)]
 pub struct Log {
     pub failures: Vec<String>,
+    /// A part this machine could not run: it tested nothing, so the check can't pass, and it exits 2 unless a part that
+    /// ran failed (focus, Forum a Forum post, 27 Nov: a part that didn't run can't pass).
+    pub unrun: Vec<String>,
 }
 
 impl Log {
+    pub fn could_not_run(&mut self, what: impl Display) {
+        println!("COULD NOT RUN: {what}");
+        self.unrun.push(what.to_string());
+    }
+
     pub fn check(&mut self, passed: bool, what: impl Display) {
         if passed {
             println!("{what}: ok");

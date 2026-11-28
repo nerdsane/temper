@@ -8,12 +8,13 @@
 # run asks no solver, a changed obligation goes to one, and the small checker runs in this process. Each
 # planted mutant comes back with its counterexample inside the same budgets, and the explorer must use
 # fewer instructions per generated state than Stateright on the same protocol, which a hardware counter can
-# say: where there is none this says "judged elsewhere", and checks/48-explorer-search judges it by valgrind. What waits
-# on users' apps, it prints as not yet. Exit 1 means a promise is broken, and exit 2 means this could not run.
+# say, or else valgrind, as checks/48-explorer-search counts it; on a machine with neither that part could not run, so this
+# exits 2 once every other part is judged. What waits on users' apps, it prints as not yet. Exit 1 means a promise is broken,
+# and exit 2 means this, or a part of it, could not run.
 # covers = ["B-04"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/explorer", "proofs/budget", "proofs/checker", "checks/admission-binary", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
+# reads = ["checks/explorer", "proofs/budget", "proofs/checker", "checks/admission-binary", "checks/kernel-generic", "checks/quint-skin", "crate:temper-admission", "crate:temper-check", "crate:temper-io", "crate:temper-ir", "crate:temper-step", "version:valgrind", ".cargo", "outside:$TEMPER_V2_SOLVERS"]
 set -uo pipefail
 tools="${TEMPER_V2_SOLVERS:-}"
 if [ -z "$tools" ]; then
