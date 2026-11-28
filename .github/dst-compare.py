@@ -7,10 +7,10 @@ Each output is what `temper-v2 dst all --seeds 1 --twice` printed. A seed's line
 a storm's receipts after that, and ` FAILED: <assertion>` last when it failed. Exit 1 when a seed that passed at the
 base fails at the commit, when a scenario new at the commit fails, or when the commit's run printed no seed at all; 0
 otherwise. A seed red at both is main's known red, said and not refused: the repo's rule is that a red check is fixed
-forward. A red the base did not have is listed, not new, when a RED.md row at the commit (HEAD of the cwd, so not
-the seeds dst-red-seeds.py appends to a dst tree) names its scenario and seed and has its assertion exactly: that row
-is the approved exception for it (focus a Forum post, 28 Nov). A red one transition, word or seed off its row is
-still new.
+forward. A red seed the base has no verdict for (its scenario or seed is new at the commit) is listed, not new, when a
+RED.md row at the commit (HEAD of the cwd, so not the seeds dst-red-seeds.py appends to a dst tree) names its scenario
+and seed and has its assertion exactly: that row is the approved exception for it (focus a Forum post, 28 Nov).
+A red one transition, word or seed off its row is still new, and so is a seed the base passed, row or not.
 """
 
 import re
@@ -45,7 +45,7 @@ READ_AS = {("s", 2): (False, "transition 3: a (S-X) broke: y"), ("s", 3): (True,
 
 # A RED.md row, as dst-red-seeds.py and `temper-v2 dst` read its scenario and seed, with what sits between them and the
 # assertion (commit=, owner=) passed over. The assertion is the rest of the line.
-ROW = re.compile(r"scenario=(\S+) seed=(\d+) .*?\bassertion=(.*)$")
+ROW = re.compile(r"^scenario=(\S+) seed=(\d+) .*?\bassertion=(.*)$")
 
 # One row and the reds it must and must not list; checked on every run, as FORMS is. Only the exact line is listed.
 LISTED_ROWS = ["scenario=s seed=2 commit=c owner=X assertion=transition 3: a (S-X) broke: y"]
@@ -130,8 +130,13 @@ def main(base_path, head_path):
         if passed:
             if before is not None and not before[0]:
                 fixed.append(key)
+        elif before is None and (*key, why) in rows:
+            # Only a seed the base has no verdict for (a scenario or seed new at the commit): most rows are a fix's
+            # red-before-green line, and `temper-v2 dst` runs their seeds on both sides, so a fix undone at the commit
+            # replays its row exactly while the base passes. That seed is new, as any seed the base passed.
+            listed.append((key, why))
         elif before is None or before[0]:
-            (listed if (*key, why) in rows else new_reds).append((key, why))
+            new_reds.append((key, why))
         else:
             still_red.append(key)
     print(f"dst-compare: {len(head)} seeds at the commit, {len(base)} at the base")
