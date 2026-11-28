@@ -227,7 +227,8 @@ pub fn guarded() -> Result<Loaded, String> {
 }
 
 /// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
-/// the one generator and the one loader.
+/// the one generator and the one loader. It is `held_versions`' first, factored out with the same bytes, so the evolved
+/// module's scenario can deploy the same first version under another second.
 pub fn held_first() -> Result<Loaded, String> {
     loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
 }
@@ -247,7 +248,9 @@ pub fn held_versions() -> Result<(Loaded, Loaded), String> {
 
 /// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
 /// counter, with no door and no module, and the second, the pager with its door and its calling module pager.rs, whose
-/// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10).
+/// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10). It is
+/// the evolve that adds a door and a module to a running app, which scenarios/lists/evolved_module.rs alone deploys: a
+/// test fixture, loaded through the one loader like every other, that loosens no check.
 pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
     let first = held_first()?;
     let second = loaded_over(
