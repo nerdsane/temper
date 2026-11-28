@@ -7,19 +7,23 @@
 //! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! Then the person opens a wait and settles it, and every node starts again, so the wait sleeps too. At the front of the
-//! node its owner record names, the person closes it and reads it, begun together. Once the wait is built, that node's
-//! disk is full until the close's run has ended, so the close's commit fails, its run rolls back, and the wait is built
-//! again before what waits behind it runs: a second build of the one wake, with both asks' times holding its claim.
+//! node its owner record names, the person closes it and reads it, begun together. Once a run of the wait holds its slot,
+//! that node's disk has no room until that run has ended, so the close's commit fails, its run rolls back, and the wait
+//! is built again before what waits behind it runs: a second build of the one wake, with both asks' times holding its
+//! claim.
 //!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
 //! the asks of these requests and of their shells:
-//! - each stage of a wake, by its node and its start, is told once: an ask that only waited on a wake tells none of it,
-//!   and a wake built again after a run rolled back is the same wake;
+//! - each stage of a wake, by its node, its actor and its start, is told once: an ask that only waited on a wake tells
+//!   none of it, and a wake built again after a run rolled back is the same wake. The actor is the ask's, which the run
+//!   knows (`Sim::asked_of`) and no span names: one request's shell asks one actor after another, and the next one's
+//!   wake can start in the very millisecond the last one's stage did;
 //! - the ask that tells a wake holds its claim, and when it is a read of the record, no read of it at that node that
 //!   began before it held that claim too: the wake is told under the ask it began in, the first that waited on it;
 //! - some read of the desk told its claim: the desk was asleep, and its wake was told;
-//! - the close was told a failure and the read 200, and both asks' times held the wait's claim, which one of them told:
-//!   the wait was asleep, its close rolled back, and its read waited on the same wake.
+//! - the close was told a failure and the read 200, the wait was seen being built again after the disk filled, and both
+//!   asks' times held the wait's claim, which one of them told: the wait was asleep, its close rolled back, and its read
+//!   waited on the same wake.
 //!
 //! check = "a_wake_is_told_once"
 //! covers = ["S-OBSERVE-04", "S-CLUSTER-02", "B-06"]
@@ -134,28 +138,24 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let read = begun(run, (waits.place, WAIT_SET, &id), node, (seed, 41))?;
     let callers = [failing, read];
     let mut answers = BTreeMap::new();
-    let (mut filled, mut ran, mut freed, mut rebuilt) = (false, false, false, false);
+    let (mut filled, mut freed, mut rebuilt) = (false, false, false);
     while answers.len() < callers.len() {
         driven(run, &callers, &mut answers)?;
-        let (ready, open, hook) = {
+        let (open, again) = {
             let world = run.sim.world();
             let here = world.nodes().into_iter().find(|one| one.id() == node);
-            here.map_or((false, false, false), |one| {
-                (one.ready(&actor), one.run_open(&actor), one.in_its_hook(&actor))
-            })
+            here.map_or((false, false), |one| (one.run_open(&actor), one.rebuilding(&actor)))
         };
-        // The case is a rebuild of the wake the close's rolled-back run left: its start hook seen again after the disk
-        // filled, not merely a 5xx, which a fence and a fresh wake would answer too.
-        rebuilt |= filled && hook;
-        if !filled && ready {
+        // The disk fills once a run of the wait holds its slot, so its wake is built and handed out already, and the
+        // case is that wake built again after that run rolled back (`rebuilding`), not a fresh wake after a fence,
+        // which a 5xx would not tell apart.
+        rebuilt |= filled && again;
+        if !filled && open {
             run.apply(Step::NoRoom(node, None))?;
             filled = true;
-        } else if filled && !freed {
-            ran |= open;
-            if (ran && !open) || answers.contains_key(&failing) {
-                run.apply(Step::FreeDisk(node))?;
-                freed = true;
-            }
+        } else if filled && !freed && (!open || answers.contains_key(&failing)) {
+            run.apply(Step::FreeDisk(node))?;
+            freed = true;
         }
     }
     if filled && !freed {
@@ -233,18 +233,21 @@ fn each_told_once(run: &Run, from: usize) -> Result<(), Failure> {
         .collect();
     let reads: Vec<(u64, &Line<'_>)> = record_reads(&lines);
     let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
-    let mut told_of: BTreeMap<(u64, &str, Option<u64>), Vec<&str>> = BTreeMap::new();
+    // A wake is its actor's, on its node, from its claim: two actors' stages may start in one millisecond.
+    let mut told_of: BTreeMap<(u64, Option<&str>, &str, Option<u64>), Vec<&str>> = BTreeMap::new();
     for (node, stage) in lines.iter().filter(|(_, line)| WAKE_STAGES.contains(&line.what)) {
+        let actor = parent_of(stage).and_then(|ask| run.sim.asked_of(*node, ask));
         told_of
-            .entry((*node, stage.what, nanos(stage, "start_unix_nano")))
+            .entry((*node, actor, stage.what, nanos(stage, "start_unix_nano")))
             .or_default()
             .push(parent_of(stage).unwrap_or("none"));
     }
-    if let Some(((node, what, start), under)) = told_of.iter().find(|(_, under)| under.len() > 1) {
+    if let Some(((node, actor, what, start), under)) = told_of.iter().find(|(_, under)| under.len() > 1) {
         return Err(failed(
             run,
             format!(
-                "a wake's {what} on node {node} starting at {start:?} ns was told {} times, under the asks {under:?}",
+                "a wake's {what} on node {node} of {actor:?} starting at {start:?} ns was told {} times, under the asks \
+                 {under:?}",
                 under.len()
             ),
         ));

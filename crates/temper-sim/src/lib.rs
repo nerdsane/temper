@@ -1497,6 +1497,13 @@ impl NodeView<'_> {
             starts.status(&self.cluster.runtime(actor), holding)
         })
     }
+    /// This actor's activation here is being built again, after a run of it rolled back or a timer of it failed.
+    #[must_use]
+    pub fn rebuilding(&self, actor: &str) -> bool {
+        let engine = self.cluster.engine(self.id);
+        let view = engine.and_then(|e| e.execution().view(&self.cluster.runtime(actor)));
+        view.is_some_and(|view| view.stage == temperd_execution::core::Stage::Rebuilding)
+    }
     /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
     #[must_use]
     pub fn in_its_hook(&self, actor: &str) -> bool {
@@ -2385,6 +2392,9 @@ pub struct Sim<M: MakesMachine> {
     /// What each node's outside work has said for whoever runs the node, by node, in the order it said it: what serve
     /// writes to its log.
     node_said: Vec<(u64, String)>,
+    /// The actor each ask a door handed on in a request's trace asked, by its node and its span: what serve's log never
+    /// names, for a scenario to tell one actor's wake from another's that starts at the same time.
+    asks_told: BTreeMap<(u64, String), String>,
     /// Each call a door handed on in a request's trace, until it ends: its node, its actor's name as the node's runtime
     /// has it, what it asked, its step and when its door took it (`call_in`).
     asks_in_a_trace: BTreeMap<u64, (u64, String, Vec<u8>, ToldStep, u64)>,
@@ -2753,6 +2763,7 @@ impl<M: MakesMachine> Sim<M> {
             kernel_commit: None,
             confirmed_heard: vec![],
             node_said: vec![],
+            asks_told: BTreeMap::new(),
             asks_in_a_trace: BTreeMap::new(),
             woken: BTreeMap::new(),
             taken_up_heard: vec![],
@@ -4401,6 +4412,12 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn node_said(&self) -> &[(u64, String)] {
         &self.node_said
+    }
+
+    /// The actor of the ask told on this node under this span, if a door there handed one on in a request's trace.
+    #[must_use]
+    pub fn asked_of(&self, node: u64, span: &str) -> Option<&str> {
+        self.asks_told.get(&(node, span.to_owned())).map(String::as_str)
     }
 
     /// What a node's shell told of the requests it answered, by node, as serve's writes each request's span to its
@@ -6331,6 +6348,9 @@ impl<M: MakesMachine> Sim<M> {
             .and_then(|woken| woken.told_within(&actor, (from_ms, to_ms)));
         let mut told = Vec::new();
         step.tell_the_ask(&body, (from_ms, to_ms), woke, |view| told.push(view.to_string()));
+        if let Some(span) = step.traceparent().split('-').nth(2) {
+            self.asks_told.insert((node, span.to_owned()), actor);
+        }
         self.node_said.extend(told.into_iter().map(|line| (node, line)));
     }
 
