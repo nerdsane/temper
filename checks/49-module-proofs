@@ -32,6 +32,10 @@ if [ -z "$solvers" ]; then
     echo "module-proofs: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
     exit 2
 fi
+for tool in cvc5 z3 ethos logos module_compile; do
+    [ -x "$solvers/$tool" ] || { echo "module-proofs: no $tool in $solvers, so this can't run" >&2; exit 2; }
+done
+[ -f "$solvers/cpc/Cpc.eo" ] || { echo "module-proofs: no cpc/Cpc.eo in $solvers, so this can't run" >&2; exit 2; }
 built="$(mktemp -d)"
 trap 'rm -rf "$built"' EXIT
 # Cargo refreshes target/debug/lib*.rlib only for the packages it is told to build, so each --extern is named here.

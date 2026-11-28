@@ -26,7 +26,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use temper_api::{Api, ApiRequest, FindsBundles, Turn};
-use temper_host::modules::{BundleOutcome, FoundBundles, ModulesStore, StoreBundles};
+use temper_host::modules::{BundleOutcome, FoundBundles, StoreBundles};
 use temper_host::{CachedDoors, Given};
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::{Name, OpaqueId, Text, Value};
@@ -482,14 +482,6 @@ fn run_seed(seed: u64) -> Result<String, Failure> {
     Ok(sim.trace_hash())
 }
 
-/// How the suite's store holds what admission compiled of a bundle's modules, as the storm reads it.
-const fn suite_modules() -> ModulesStore {
-    ModulesStore {
-        read_modules: apps::modules_named,
-        read_artefact: apps::beside,
-    }
-}
-
 fn check_api_and_door_caches(
     seed: u64,
     store: &BundleStore,
@@ -501,7 +493,8 @@ fn check_api_and_door_caches(
     let mut api = Api::new(KeyMaterial::from_bytes([7; 32]));
     api.find_others_in(Box::new(StoreBundles::new(
         found.clone(),
-        (store.clone(), suite_modules()),
+        store.clone(),
+        apps::beside,
         app_of_actors,
     )));
     let issuer = Issuer::drawn(seed, "https://tenant.example/", 1);
@@ -695,7 +688,7 @@ fn check_api_and_door_caches(
             aba.last_of(&app).map(|(b, _)| b)
         ));
     }
-    let api_store = StoreBundles::new(aba.clone(), (store.clone(), suite_modules()), app_of_actors);
+    let api_store = StoreBundles::new(aba.clone(), store.clone(), apps::beside, app_of_actors);
     if api_store.loaded(prefix, bundle_b).is_none() {
         return Err("nothing tested: API lookup of bundle B returned None".to_owned());
     }

@@ -75,6 +75,9 @@ done
 FIRST_RUN_PORT=$listen OUTSIDE_ON_THIS_MACHINE=1 OUTSIDE_API_NAME=LocalHost tools/first-run/outside.sh "$work/run" \
     "$endpoint" run "$work/secrets/keys" >"$work/printed" 2>&1
 ended=$?
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit a bundle with no rules"
 [ "$(grep -c '^reached TellRefused: .*"why":"cluster_api"' "$work/printed")" = 2 ] ||
     wrong "the door's refusal of this cluster's own API was not each record's next move, before and after kill -9"
