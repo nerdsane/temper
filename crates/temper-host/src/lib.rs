@@ -34,7 +34,7 @@ use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
 use crate::modules::{CachedDoor, FoundBundles, cached_door};
-use crate::pointers::board_key;
+use crate::pointers::{board_key, told_key};
 use crate::scope::{name_under, running_scope};
 
 /// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
@@ -397,12 +397,14 @@ struct UntilItCanServe<'w, 'c, M: ActorMachine> {
 impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
     type Output = ();
 
+    /// It asks to be woken before it looks, as the node's turns take rows off on their own thread: a row taken off
+    /// between its look and its ask would wake no one (DST findings 296). A wake for nothing only looks again.
     fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
+        board_of(this.txn).wake_me(waiting.waker());
         if this.machine.can_serve(this.txn) {
             return Poll::Ready(());
         }
-        board_of(this.txn).wake_me(waiting.waker());
         Poll::Pending
     }
 }
@@ -523,7 +525,7 @@ impl OnNode for HandlerTxn<'_> {
         board_of(self).get(&key)
     }
     fn tell_node(&mut self, row: NodeRow, value: &[u8]) {
-        if let Some(key) = self.running().and_then(|running| board_key(running, row)) {
+        if let Some(key) = self.running().and_then(|running| told_key(running, row, value)) {
             board_of(self).put(&key, value);
         }
     }

@@ -27,7 +27,7 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::effects::{effect_key_text, effect_step_key};
-use crate::log::{Reader, feed, put_bytes, put_count, put_list, put_text, read_value, write_value};
+use crate::log::{Reader, feed, malformed, put_bytes, put_count, put_list, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
 /// What one call of a module runs under: what its bundle declares, and never more than the operator's ceiling. A
@@ -323,9 +323,7 @@ impl DoorRequest {
                 1 => alloc::vec![reader.name()?],
                 MANY_KEYS => reader.many(Reader::name)?,
                 _ => {
-                    return Err(InputError::Malformed {
-                        reading: "a door call's keys",
-                    });
+                    return Err(malformed("a door call's keys"));
                 }
             },
         })
@@ -429,9 +427,7 @@ impl DoorHeard {
         let tag = reader.byte()?;
         match Self::read_or_too_large(tag, reader)? {
             Ok(heard) => Ok(heard),
-            Err(_) => Err(InputError::Malformed {
-                reading: "how a door call was heard to end",
-            }),
+            Err(_) => Err(malformed("how a door call was heard to end")),
         }
     }
 
@@ -462,9 +458,7 @@ impl DoorHeard {
             // A reply too large to hand over, which no end a node hears has.
             b't' => return Ok(Err((status(reader)?, reader.number()?))),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a door call was heard to end",
-                });
+                return Err(malformed("how a door call was heard to end"));
             }
         }))
     }
@@ -554,9 +548,7 @@ pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry
                 reply: DoorReply::read(reader)?,
             },
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "what a commit journals of a door call",
-                });
+                return Err(malformed("what a commit journals of a door call"));
             }
         })
     })?;
@@ -603,10 +595,7 @@ impl DoorGoAhead {
             },
             b'x' => Self::Stop,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a door call's go-ahead",
-                }
-                .into());
+                return Err(malformed("a door call's go-ahead").into());
             }
         };
         reader.finished()?;
@@ -637,9 +626,7 @@ fn failed_from_tag(tag: u8) -> Result<FailedCall, InputError> {
         b'c' => Ok(FailedCall::CouldNotCall),
         b'p' => Ok(FailedCall::PastMostCalls),
         b'x' => Ok(FailedCall::RequestDiffered),
-        _ => Err(InputError::Malformed {
-            reading: "how a module call failed",
-        }),
+        _ => Err(malformed("how a module call failed")),
     }
 }
 
@@ -690,23 +677,17 @@ impl ModuleEnded {
                     b'o' => match MODULE_CALL_INPUT_CEILING.within(Bytes(reader.number()?)) {
                         Err(reached) => InputRefusedFor::OverInputLimit(reached),
                         Ok(_) => {
-                            return Err(InputError::Malformed {
-                                reading: "an input past its limit that is not",
-                            });
+                            return Err(malformed("an input past its limit that is not"));
                         }
                     },
                     _ => {
-                        return Err(InputError::Malformed {
-                            reading: "why a module's input was refused",
-                        });
+                        return Err(malformed("why a module's input was refused"));
                     }
                 };
                 Self::Refused(InputRefused { module, input, why })
             }
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a module call ended",
-                });
+                return Err(malformed("how a module call ended"));
             }
         })
     }

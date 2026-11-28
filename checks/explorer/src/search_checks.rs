@@ -77,9 +77,9 @@ pub fn run(tlc: &Tlc, log: &mut Log) -> Result<(), String> {
     } else if has_valgrind() {
         compare_by_valgrind(&tlc.scratch.display().to_string(), log)?;
     } else {
-        println!(
-            "judged elsewhere: B-04's instructions per generated state beside Stateright's. This machine has no \
-             hardware counter and no valgrind, so the laptop judges them hourly, and its result is in run/corpus-latest"
+        log.could_not_run(
+            "B-04's instructions per generated state beside Stateright's: this machine has no hardware counter and no \
+             valgrind, and no check in the same gate judges them (the laptop's hourly run is not in it)",
         );
     }
     println!(

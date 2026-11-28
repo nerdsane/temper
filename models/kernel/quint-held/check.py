@@ -8,14 +8,18 @@
 # TLC reads the compiled TLA+ modules under tla/, not the Quint text: Quint 0.33's `quint compile --target tlaplus` runs Apalache
 # 0.62.1, which few machines have. tla/compiled.txt names the sha256 of each Quint file here and each module, so a Quint file
 # changed with no compile after it fails. Where the pinned Quint and that Apalache are both on the machine, each model is compiled
-# again, offline in a network namespace with a loopback of its own, and must come out as what is checked in. `--compile` writes
+# again, offline in a network namespace with a loopback of its own, and must come out as what is checked in; where they aren't,
+# every row runs and then this exits 2, as the compile tested nothing (QUINT_HELD_COMPILE=0, and --larger, leave the compile
+# to the run that does it: 85's run of results.txt, which exits 2 itself with no compiler). `--compile` writes
 # the modules and compiled.txt from the text, where the compiler runs.
 #
 # None of the checks runs this yet (README.md, "In the checks"): it keeps no pass, and runs every row each time.
 #
 # A rule taken out that's caught by another property, or no longer caught, a property that stops holding and a witness no longer
-# reached exit 1. A count that moved with every result in place, a stale compile, a compile that differs, a TLC that isn't the
-# pinned one and a run that stopped exit 2: none says anything about the protocol by itself, and a stopped run is no result.
+# reached exit 1, and so do a count that moved with every result in place, a stale compile, a compile that differs and a
+# rows file naming a model or count that isn't there: each is what this tested coming out other than the tree says. Exit 2
+# is only for what could not run here, so tested nothing: no tlc, a TLC that isn't the pinned one, no pinned compiler, a
+# compile that failed or stopped (a box can break one), a run that stopped. Findings come first.
 
 import concurrent.futures
 import hashlib
@@ -135,10 +139,12 @@ def compile_model(quint, model, scratch):
             cwd=work, capture_output=True, text=True, timeout=LIMIT_SECONDS, env=dict(os.environ, TMPDIR=work),
         )
     except subprocess.TimeoutExpired:
-        stop(2, f"compiling {model} stopped at {LIMIT_SECONDS} s: no result")
+        raise NoResult(f"compiling {model} stopped at {LIMIT_SECONDS} s") from None
     text = module_text(out.stdout)
+    # A compile that fails can't be told from a box that broke it (an Apalache killed for memory, a namespace refused, no
+    # java), so it is no result, exit 2, as a stopped one is; raised, not stopped, so the findings come first.
     if out.returncode != 0 or text is None:
-        stop(2, f"{model} doesn't compile: {out.stderr[-2000:]}")
+        raise NoResult(f"{model} did not compile here (exit {out.returncode}): {out.stderr[-2000:]}")
     return text
 
 
@@ -162,7 +168,7 @@ def check_hashes():
     moved += [f"{name} isn't what {COMPILED} names" for name in files if name in pinned and (QUINT_DIR / name).is_file()
               and sha256(QUINT_DIR / name) != pinned[name]]
     if moved:
-        stop(2, "the compiled modules aren't the compile of the Quint text as it stands: " + "; ".join(moved)
+        stop(1, "the compiled modules aren't the compile of the Quint text as it stands: " + "; ".join(moved)
              + f". Run `{NAME} --compile` where Quint {QUINT_VERSION} and Apalache {APALACHE_VERSION} are, and commit what it writes")
 
 
@@ -271,18 +277,18 @@ def read_rows(path):
             continue
         model, settings, wanted, count = [field.strip() for field in line.split("|")]
         if model not in MODELS:
-            stop(2, f"{path}: no model named {model}")
+            stop(1, f"{path}: no model named {model}")
         settings = [] if settings == "-" else settings.split()
         if wanted == "nothing":
             pinned = re.fullmatch(r"(\d+) states(?:, depth (\d+))?", count)
         else:
             pinned = re.fullmatch(r"(\d+) states of trace|(trace not pinned)", count)
         if not pinned:
-            stop(2, f"{path}: can't read {count!r}")
+            stop(1, f"{path}: can't read {count!r}")
         depth = int(pinned[2]) if wanted == "nothing" and pinned[2] else None
         rows.append((model, settings, wanted, int(pinned[1]) if pinned[1] else None, depth))
     if not rows:
-        stop(2, f"{path} names no run")
+        stop(1, f"{path} names no run")
     return rows
 
 
@@ -347,17 +353,25 @@ def main():
                     f" ({seconds:.1f} s, {cpu:.1f} s of CPU)")
         differ = []
         for model, future in compiles.items():
-            if future.result() != (COMPILED_DIR / f"{model}.tla").read_text():
-                differ.append(f"tla/{model}.tla")
+            try:
+                if future.result() != (COMPILED_DIR / f"{model}.tla").read_text():
+                    differ.append(f"tla/{model}.tla")
+            except NoResult as error:
+                unsettled.append(f"tla/{model}.tla: {error}")
         if tool:
             differ += [f"tla/{name}" for name in EXTENDED if extended_module(tool[1], name) != (COMPILED_DIR / name).read_text()]
     used = resource.getrusage(resource.RUSAGE_CHILDREN)
     if moved:
         stop(1, "a result moved:\n" + "\n".join(moved + counts + unsettled))
-    if counts or unsettled:
-        stop(2, "a count moved with every result in place, or a run said nothing:\n" + "\n".join(counts + unsettled))
+    if counts:
+        stop(1, "a count moved with every result in place:\n" + "\n".join(counts + unsettled))
     if differ:
-        stop(2, f"what is checked in isn't the compile of the text: {', '.join(differ)} differ from what Quint and Apalache make here")
+        stop(1, f"what is checked in isn't the compile of the text: {', '.join(differ)} differ from what Quint and Apalache make here"
+             + "".join(f"\n{line}" for line in unsettled))
+    if unsettled:
+        stop(2, "a run or a compile said nothing, so it is no result:\n" + "\n".join(unsettled))
+    if not tool and results != LARGER and os.environ.get("QUINT_HELD_COMPILE") != "0":
+        stop(2, f"every row ran as {results} says, but nothing was compiled here, since {why}: the compile tested nothing")
     compiled = (f"each module compiled again here, offline, and the same as what is checked in" if tool
                 else f"no compile here, since {why}: the text's hashes are what {COMPILED} names")
     say(f"{len(rows)} runs as {results} says; {compiled}; {time.monotonic() - started:.0f} s of wall clock,"

@@ -56,10 +56,18 @@ use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use crate::{Ending, Entry};
 
-pub const SCENARIOS: &[Entry] = &[Entry {
-    name: "a_status_wait_hears_its_apps_adoption",
-    run: a_status_wait_hears_its_apps_adoption,
-}];
+mod older_life;
+
+pub const SCENARIOS: &[Entry] = &[
+    Entry {
+        name: "a_status_wait_hears_its_apps_adoption",
+        run: a_status_wait_hears_its_apps_adoption,
+    },
+    Entry {
+        name: "a_node_adopts_a_deploy_while_it_settles_an_older_life",
+        run: older_life::a_node_adopts_a_deploy_while_it_settles_an_older_life,
+    },
+];
 
 /// How many tries are made under the seed's faults.
 const UNDER: usize = 3;

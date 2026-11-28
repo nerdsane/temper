@@ -99,9 +99,9 @@ use crate::effects::{
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
-    put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write,
-    write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, malformed, put_bytes, put_count, put_list,
+    put_option, put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value,
+    write, write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -205,12 +205,7 @@ impl MoveRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'm' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a move request's kind",
-            }
-            .into());
-        };
+        reader.kind(b'm', "a move request's kind")?;
         let action = reader.name()?;
         let record = reader.id()?;
         let input = read_input(&mut reader)?;
@@ -223,10 +218,7 @@ impl MoveRequest {
             None
         } else {
             let Value::Blob(blob) = read_value(&mut reader)? else {
-                return Err(InputError::Malformed {
-                    reading: "an upload's stored bytes",
-                }
-                .into());
+                return Err(malformed("an upload's stored bytes").into());
             };
             Some(blob)
         };
@@ -280,12 +272,7 @@ impl AskedOfASet {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'j' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a route asks of a set",
-            }
-            .into());
-        };
+        reader.kind(b'j', "what a route asks of a set")?;
         let set = reader.name()?;
         let asked = reader.bytes()?;
         reader.finished()?;
@@ -313,6 +300,9 @@ pub struct Conditional {
     pub if_match: Option<u64>,
     /// The hash of the bundle the request was built for.
     pub pinned: Option<String>,
+    /// The position of its app's control log its front read the pointer at, which it was built under: a holder that
+    /// serves an older deploy runs no move of it (DST findings 296). Zero names no deploy, so no holder is behind it.
+    pub under: u64,
 }
 
 impl Conditional {
@@ -326,28 +316,53 @@ impl Conditional {
             None => out.push(0),
         }
         put_option(self.pinned.as_deref(), &mut out, put_text)?;
+        write_u64(self.under, &mut out);
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
+    /// Its form has one version, and nothing reads another: it is asked, never journaled, stored or put in a delivery
+    /// (a front's write task, `crate::claims::ClaimedMove`, which dies with its node, builds it, and its actor reads it).
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
+    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        let b'c' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a conditional write's kind",
-            }
-            .into());
-        };
-        let if_match = reader.optional(Reader::number)?;
-        let pinned = reader.optional(Reader::text)?;
+        let (mut reader, if_match, pinned, under) = Self::head_of(bytes)?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         reader.finished()?;
         Ok(Self {
             request,
             if_match,
             pinned,
+            under,
         })
     }
+
+    /// What comes before its move: what it depends on and the position it was built under, with the reader at its move.
+    fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, Option<u64>, Option<String>, u64), MachineError> {
+        let mut reader = Reader::over(bytes);
+        reader.kind(b'c', "a conditional write's kind")?;
+        let if_match = reader.optional(Reader::number)?;
+        let pinned = reader.optional(Reader::text)?;
+        let under = reader.number()?;
+        Ok((reader, if_match, pinned, under))
+    }
+}
+
+/// The position of its app's control log a caller's write was built under (`Conditional::under`): of a conditional
+/// write, asked of its record's set or not, a move asked about (`AskedMove`) or one with its claims (`GrantedMove`), read
+/// with no more of it than that. Zero, which names no deploy, for every other request.
+#[must_use]
+pub fn built_under(request: &[u8]) -> u64 {
+    let of_a_set = AskedOfASet::from_bytes(request).ok();
+    let asked = of_a_set.as_ref().map_or(request, |of_a_set| of_a_set.asked.as_slice());
+    let under = match asked.first() {
+        Some(b'c') => Conditional::head_of(asked).map(|(_, _, _, under)| under),
+        Some(b'a') => AskedMove::head_of(asked).map(|(_, _, under)| under),
+        Some(b'g') => GrantedMove::head_of(asked).map(|(_, under)| under),
+        _ => return 0,
+    };
+    under.unwrap_or(0)
 }
 
 /*@ data { @*/
@@ -418,9 +433,7 @@ impl KernelCause {
                 deploy: reader.number()?,
             }),
             b'x' => Ok(Self::Index { at: reader.number()? }),
-            _ => Err(InputError::Malformed {
-                reading: "why the kernel made a commit",
-            }),
+            _ => Err(malformed("why the kernel made a commit")),
         }
     }
 }
@@ -440,12 +453,7 @@ impl KernelMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'k' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a kernel move",
-            }
-            .into());
-        };
+        reader.kind(b'k', "a kernel move")?;
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })
@@ -761,9 +769,7 @@ impl RefusedFor {
             b'C' => Self::KeyConflict,
             b'M' => Self::RecordMoved,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "why a move was refused",
-                });
+                return Err(malformed("why a move was refused"));
             }
         })
     }
@@ -873,10 +879,7 @@ impl MoveReply {
                 Ok(head)
             }
             b'r' | b'b' => Ok(None),
-            _ => Err(InputError::Malformed {
-                reading: "a move's reply",
-            }
-            .into()),
+            _ => Err(malformed("a move's reply").into()),
         }
     }
 
@@ -900,10 +903,7 @@ impl MoveReply {
             }
             b'b' => (Self::BeforeItsKey { why: reader.text()? }, None, None),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a move's reply",
-                }
-                .into());
+                return Err(malformed("a move's reply").into());
             }
         };
         reader.finished()?;
@@ -968,9 +968,7 @@ impl CommitKey {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's key",
-            }),
+            _ => Err(malformed("a commit's key")),
         }
     }
 }
@@ -1048,9 +1046,7 @@ impl MessageOutcome {
             },
             b'u' => MessageEnded::Unknown,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a message ended",
-                });
+                return Err(malformed("how a message ended"));
             }
         };
         Ok(Self { sent_at, step, ended })
@@ -1141,9 +1137,7 @@ fn cause_from_tag(tag: u8) -> Result<Cause, InputError> {
         b'm' => Ok(Cause::Message),
         b'a' => Ok(Cause::ModuleAnswer),
         b'e' => Ok(Cause::EffectAnswer),
-        _ => Err(InputError::Malformed {
-            reading: "a commit's cause",
-        }),
+        _ => Err(malformed("a commit's cause")),
     }
 }
 
@@ -1162,9 +1156,7 @@ impl CommitCause {
         match reader.byte()? {
             b'M' => Ok(Self::Move(cause_from_tag(reader.byte()?)?)),
             b'K' => Ok(Self::Kernel(KernelCause::read(reader)?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's cause",
-            }),
+            _ => Err(malformed("a commit's cause")),
         }
     }
 }
@@ -2699,32 +2691,27 @@ impl MoveMachine {
         }
     }
 
-    /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
-    /// depends on, if anything.
+    /// A caller's write, as its form asks: a move naming an id no record can have is refused first, and then it runs
+    /// with what it depends on, if anything.
     fn run_asked_write(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if names_an_invalid_id(request) {
-            return MoveReply::Refused {
-                reason: RefusedFor::InvalidId,
+        // A conditional write's id is read by its decoder, which fails on one no record can have, as on any bytes no
+        // caller's encoder makes: `MoveRequest::to_bytes` writes no such id.
+        let (asked, if_match) = match request.first() {
+            Some(b'c') => Conditional::from_bytes(request).map(|asked| (asked.request, asked.if_match))?,
+            _ if names_an_invalid_id(request) => {
+                return MoveReply::Refused {
+                    reason: RefusedFor::InvalidId,
+                }
+                .to_bytes(None);
             }
-            .to_bytes(None);
-        }
-        if request.first() == Some(&b'c') {
-            let asked = Conditional::from_bytes(request)?;
-            let log = match LogSoFar::read(self.table.app(), txn) {
-                Ok(log) => log,
-                Err(why) => return Self::before_its_key(request, why),
-            };
-            let log = self.converted_first(log.next_position, log, txn)?;
-            let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-            return self.replying(&asked.request, reply, txn);
-        }
-        let asked = MoveRequest::from_bytes(request)?;
+            _ => (MoveRequest::from_bytes(request)?, None),
+        };
         let log = match LogSoFar::read(self.table.app(), txn) {
             Ok(log) => log,
             Err(why) => return Self::before_its_key(request, why),
         };
         let log = self.converted_first(log.next_position, log, txn)?;
-        let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
+        let reply = self.run_write(log.next_position, log, &asked, if_match, txn)?;
         self.replying(&asked, reply, txn)
     }
 

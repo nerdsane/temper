@@ -12,9 +12,9 @@
 # keeps. What waits on the corpus's apps, C-12's proofs, the small checker, Jev and the shell, it prints as not yet.
 # A hardware counter counts those instructions, and the background checks' VMs have none. There valgrind counts them, each side in
 # a process of its own, to within 1% of the counter and the same on every run, and a lost comparison fails here. On a
-# machine with neither this says "judged elsewhere", and the laptop judges them hourly, by
-# `checks/48-explorer-search instructions`, which fails where there is no counter, and writes the result to
-# run/corpus-latest.
+# machine with neither that part could not run, and this exits 2 once every other part is judged: the laptop's hourly
+# `checks/48-explorer-search instructions`, which fails where there is no counter and writes the result to
+# run/corpus-latest, is in no gate, so it stands in for nothing here.
 # covers = ["S-VERIFY-04"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
