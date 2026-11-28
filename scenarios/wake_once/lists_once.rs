@@ -13,14 +13,15 @@
 //!   door listed the desk;
 //! - some read listed the desk: it was asleep;
 //! - no life of a node listed the desk's files more than once;
-//! - no wake's claim is told twice, in the asks of these reads or of their shells.
+//! - every wake's claim told, in the asks of these reads or of their shells, lies inside the ask that tells it: a wake
+//!   is told by the ask it began in, and by no ask that only waited on it.
 //!
 //! check = "a_wake_lists_and_claims_once"
 //! covers = ["S-CLUSTER-02", "B-06"]
 //! route = "dst"
 use std::collections::BTreeMap;
 
-use super::{DESK, failed, lines_from, parent_of, quiet_with_a_desk, record_reads, span_of, traced};
+use super::{DESK, Line, failed, lines_from, parent_of, quiet_with_a_desk, record_reads, span_of, traced};
 use crate::Ending;
 use crate::suite::apps::Place;
 use crate::suite::storm::Run;
@@ -100,19 +101,25 @@ fn listed_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
             format!("a life of a node listed the desk's files more than once: {by_life:?}"),
         ));
     }
-    let mut claims: BTreeMap<(u64, &str), usize> = BTreeMap::new();
-    for (node, line) in &lines {
-        if line.what == "owner.claim" {
-            let start = line.fields.get("start_unix_nano").copied().unwrap_or_default();
-            *claims.entry((*node, start)).or_default() += 1;
+    // A wake is told once, inside the ask it began in (B-06): every claim told lies inside the ask that tells it.
+    let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
+    for (node, claim) in lines.iter().filter(|(_, line)| line.what == "owner.claim") {
+        let ask = lines
+            .iter()
+            .find(|(at, line)| at == node && span_of(line).is_some() && span_of(line) == parent_of(claim));
+        let inside = ask.is_some_and(|(_, ask)| {
+            let start = nanos(claim, "start_unix_nano");
+            nanos(ask, "start_unix_nano") <= start && start <= nanos(ask, "end_unix_nano")
+        });
+        if !inside {
+            return Err(failed(
+                run,
+                format!(
+                    "a wake's claim on node {node} was told by an ask it did not begin in: {:?}",
+                    claim.fields
+                ),
+            ));
         }
-    }
-    let twice: Vec<_> = claims.iter().filter(|(_, count)| **count > 1).collect();
-    if !twice.is_empty() {
-        return Err(failed(
-            run,
-            format!("a wake's claim was told in more than one ask: {twice:?}"),
-        ));
     }
     Ok(())
 }
