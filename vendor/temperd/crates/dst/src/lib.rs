@@ -1417,14 +1417,14 @@ impl<A: SimActor> Cluster<A> {
     ///   must be what the node's process committed under the prefix (`Writer::holds_committed`), or the read is
     ///   `Damaged`. On any other disk nothing is excused: the files are opened as they lie, held to nothing kept, and any
     ///   failure is the read's, as on a changed disk a failure that is not damage is.
-    /// - A copy that left the node, its files still on a disk a landed fault changed, is read as the node's next claim
-    ///   would bring it in (`Storage::activate`): where its reuse marker says nobody claimed the actor since it let the
-    ///   copy go (the owner record's epoch is the one it evicted at), its files are reused, held to the pages it kept
-    ///   when it let them go, and restored from the bucket where they read as damage; where somebody did, restored from
-    ///   the bucket. No record of what the process committed is left to hold the restore to. On any other disk it is
-    ///   `None`, as the node shows no log of it.
+    /// - A copy that left the node, its files still on a disk a landed fault changed, is read so where its next claim
+    ///   would reuse it (`Storage::activate`): its reuse marker says nobody claimed the actor since it let the copy go
+    ///   (the owner record's epoch is the one it evicted at). Its files are reused, held to the pages it kept when it
+    ///   let them go, and restored from the bucket where they read as damage; no record of what the process committed is
+    ///   left to hold that restore to. Any other copy that left is `None`, as the node shows no log of it: whether such
+    ///   a copy is gone for good is `World::let_go_for_good`'s to say, not this read's.
     ///
-    /// `None` where the node has no files of the actor, or a handler on them now; a read the node's disk fails now fails
+    /// `None` where the node has no files of the actor to reuse, or a handler on them now; a read the node's disk fails now fails
     /// as [`Self::observed_rows_or_failure`]'s does. It reads the node's disk images, its kept pages, its record of what
     /// it committed, its reuse marker, the owner record and the bucket, and the copy is gone once read.
     pub fn reopened_rows_or_failure(
@@ -1452,7 +1452,7 @@ impl<A: SimActor> Cluster<A> {
             temperd_storage::db::ActorDb::path(&h.local.dir(actor)),
             h.local.log_path(actor),
         ];
-        let (activation, reusable, kept) = if let Some(slot) = &held {
+        let (activation, kept) = if let Some(slot) = &held {
             if slot.is_closed() {
                 return Ok(None);
             }
@@ -1463,7 +1463,7 @@ impl<A: SimActor> Cluster<A> {
                 return Ok(None);
             };
             let kept = if changed { slot.kept_pages() } else { None };
-            (activation, true, kept)
+            (activation, kept)
         } else {
             if !changed || disk.image(&files[0]).is_empty() {
                 return Ok(None);
@@ -1477,8 +1477,10 @@ impl<A: SimActor> Cluster<A> {
                 holder: Process { node, boot: 0 },
                 epoch: owner.epoch.saturating_add(1),
             };
-            let reusable = h.node.storage().reuse_marker(actor) == Some(owner.epoch);
-            (activation, reusable, h.local.let_go_pages(actor))
+            if h.node.storage().reuse_marker(actor) != Some(owner.epoch) {
+                return Ok(None);
+            }
+            (activation, h.local.let_go_pages(actor))
         };
         if let Some(failed) = read_goes_wrong(disk) {
             return Err(failed);
@@ -1486,30 +1488,21 @@ impl<A: SimActor> Cluster<A> {
         let clock: Arc<dyn Clock> = clock.clone();
         let copy = SimDisk::new("temperd-dst-reopened", node, clock);
         let local = LocalActors::new(local_disk(&copy), NODE_ROOT, self.config);
-        let reused = if reusable {
-            for path in &files {
-                let bytes = disk.image(path);
-                if !bytes.is_empty() {
-                    copy.write(path, &bytes);
-                }
+        for path in &files {
+            let bytes = disk.image(path);
+            if !bytes.is_empty() {
+                copy.write(path, &bytes);
             }
-            local
-                .reuse_held_to(&activation, kept, self.wall)
-                .and_then(|_| {
-                    let (rows, seen) = local.slot(actor)?.observe_seen(|txn| txn.list(prefix));
-                    match rows {
-                        Err(failure) if seen => {
-                            Err(Failure::new(FailureKind::DiskRefused, failure.said))
-                        }
-                        rows => rows,
-                    }
-                })
-        } else {
-            Err(Failure::new(
-                FailureKind::DiskRefused,
-                "claimed elsewhere since this node let its copy go".to_owned(),
-            ))
-        };
+        }
+        let reused = local
+            .reuse_held_to(&activation, kept, self.wall)
+            .and_then(|_| {
+                let (rows, seen) = local.slot(actor)?.observe_seen(|txn| txn.list(prefix));
+                match rows {
+                    Err(failure) if seen => Err(Failure::new(FailureKind::DiskRefused, failure.said)),
+                    rows => rows,
+                }
+            });
         let rows = match reused {
             Err(failure) if changed && failure.kind == FailureKind::DiskRefused => self
                 .restored_rows(&local, &activation, prefix)

@@ -832,10 +832,10 @@ impl<'a> Observed<'a> {
 
     /// This node's rows of this actor's log as the node would read them on its next claim of the actor
     /// (`NodeView::reopened_rows_or_failure`): its files opened by production's reuse, and the actor restored from the
-    /// bucket by production's install where they read as damage, or where another claim came since it let them go, as
-    /// that claim restores it. `None` if the node shows no such log (a copy it let go shows one only on a disk a fault
-    /// changed), and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap reads each
-    /// log so (inv_no_gap.rs).
+    /// bucket by production's install where they read as damage, as its next claim restores it. `None` if the node shows
+    /// no such log (a copy it let go shows one only on a disk a fault changed, and only where its next claim would reuse
+    /// it), and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap reads each log
+    /// so (inv_no_gap.rs).
     pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         let read = match self.view(node) {
             Some(view) => view
