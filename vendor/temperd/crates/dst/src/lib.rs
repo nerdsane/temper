@@ -1345,20 +1345,8 @@ impl<A: SimActor> Cluster<A> {
             return Ok(None);
         };
         use temperd_storage::failure::{Failure, FailureKind};
-        match disk.reads_go_wrong() {
-            Some(temperd_simdisk::ReadGoesWrong::Fails | temperd_simdisk::ReadGoesWrong::Tears) => {
-                return Err(ReadFailed::Storage(Failure::new(
-                    FailureKind::DiskRefused,
-                    "disk I/O error".to_owned(),
-                )));
-            }
-            Some(temperd_simdisk::ReadGoesWrong::Refused) => {
-                return Err(ReadFailed::Storage(Failure::new(
-                    FailureKind::Other,
-                    "access permission denied".to_owned(),
-                )));
-            }
-            None => {}
+        if let Some(failed) = read_goes_wrong(disk) {
+            return Err(failed);
         }
         let mut observed = self.observed.borrow_mut();
         let seen = observed.entry((node, actor.to_owned())).or_default();
@@ -1411,6 +1399,99 @@ impl<A: SimActor> Cluster<A> {
             Err(failure) if self.disk_changed(node) => Err(ReadFailed::Damaged(failure)),
             _ => Ok(Some(rows)),
         }
+    }
+    /// This node's rows of this actor under a prefix, as the node would read them were it to let the actor go and claim
+    /// it again (v2's own patch, decision 188; t-v2-corrupt-is-damage). The node's database file and log, as its disk
+    /// holds them now, are copied to a disk of their own, which draws no fault, and opened there by production's reuse
+    /// (`LocalActors::reuse_held_to`), held at its first snapshot to the pages the node's capturer keeps, as a reuse is
+    /// held to what its database kept when it was let go; then read. Where the reuse or the read finds the copy damaged
+    /// (it fails as the disk's, on a disk that draws no fault, or the read met what was never written), the actor is
+    /// restored from the bucket by production's plan and install, as the next claim restores it, and read there. Any
+    /// other failure is the read's. `None` where [`Self::observed_rows_or_failure`] gives none; a read the node's disk
+    /// fails now fails as that one does. Nothing of the node's own is read but its disk's images, as the observer reads
+    /// them, and the copy is gone once read.
+    pub fn reopened_rows_or_failure(
+        &self,
+        node: u64,
+        actor: &str,
+        prefix: &[u8],
+    ) -> Result<Option<Vec<Row>>, ReadFailed> {
+        use temperd_storage::failure::{Failure, FailureKind};
+        use temperd_storage::names::{list_prefix, object_key, parse_key, plan_restore};
+        let Some(slot) = self
+            .slot_to_read(node, actor)
+            .map_err(ReadFailed::Storage)?
+        else {
+            return Ok(None);
+        };
+        if slot.is_closed() {
+            return Ok(None);
+        }
+        if let Err(failure) = slot.writer() {
+            return Err(ReadFailed::Poisoned(failure));
+        }
+        let (Some(h), Some(disk), Some(clock)) = (
+            self.nodes.get(&node),
+            self.disks.get(&node),
+            self.clocks.get(&node),
+        ) else {
+            return Ok(None);
+        };
+        let Some(activation) = h.node.activation(actor).cloned() else {
+            return Ok(None);
+        };
+        if let Some(failed) = read_goes_wrong(disk) {
+            return Err(failed);
+        }
+        let clock: Arc<dyn Clock> = clock.clone();
+        let copy = SimDisk::new("temperd-dst-reopened", node, clock);
+        let local = LocalActors::new(local_disk(&copy), "data", self.config);
+        for path in [
+            temperd_storage::db::ActorDb::path(&h.local.dir(actor)),
+            h.local.log_path(actor),
+        ] {
+            let bytes = disk.image(&path);
+            if !bytes.is_empty() {
+                copy.write(&path, &bytes);
+            }
+        }
+        let read = |local: &LocalActors| -> std::result::Result<Vec<Row>, Failure> {
+            let (rows, seen) = local.slot(actor)?.observe_seen(|txn| txn.list(prefix));
+            match rows {
+                Err(failure) if seen => Err(Failure::new(FailureKind::DiskRefused, failure.said)),
+                rows => rows,
+            }
+        };
+        let reused = local
+            .reuse_held_to(&activation, slot.kept_pages(), self.wall)
+            .and_then(|_| read(&local));
+        let rows = match reused {
+            Err(failure) if failure.kind == FailureKind::DiskRefused => {
+                let listed: Vec<_> = self
+                    .bucket
+                    .under(&list_prefix(actor))
+                    .filter_map(|(key, _)| parse_key(actor, key))
+                    .collect();
+                let plan = plan_restore(&listed);
+                let objects: Vec<Vec<u8>> = plan
+                    .iter()
+                    .flat_map(|plan| plan.objects.iter())
+                    .filter_map(|name| {
+                        let key = object_key(actor, *name);
+                        self.bucket
+                            .under(&key)
+                            .find(|(at, _)| *at == key)
+                            .map(|(_, bytes)| bytes.to_vec())
+                    })
+                    .collect();
+                local
+                    .install(&activation, plan.as_ref(), &objects, self.wall)
+                    .and_then(|_| read(&local))
+            }
+            reused => reused,
+        };
+        local.close_all();
+        rows.map(Some).map_err(ReadFailed::Storage)
     }
     /// As [`Self::committed_rows`], read as an observer reads it ([`Self::observed_rows_or_failure`]).
     pub fn observed_rows(
@@ -3097,6 +3178,21 @@ fn owns(a: &Activation, response: &Response) -> bool {
 /// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums, and
 /// no frame from one of page 0 on), and cut to the size the last commit gives it, or the file's own, rounded up to a
 /// whole page as SQLite rounds it (v2's own patch, decision 217).
+/// How a read of a node's files fails now, as SQLite reports a read its disk fails (`SimDisk::reads_go_wrong`), for an
+/// observer of that disk: `None` while its reads go right.
+fn read_goes_wrong(disk: &SimDisk) -> Option<ReadFailed> {
+    use temperd_storage::failure::{Failure, FailureKind};
+    match disk.reads_go_wrong()? {
+        temperd_simdisk::ReadGoesWrong::Fails | temperd_simdisk::ReadGoesWrong::Tears => Some(ReadFailed::Storage(
+            Failure::new(FailureKind::DiskRefused, "disk I/O error".to_owned()),
+        )),
+        temperd_simdisk::ReadGoesWrong::Refused => Some(ReadFailed::Storage(Failure::new(
+            FailureKind::Other,
+            "access permission denied".to_owned(),
+        ))),
+    }
+}
+
 fn committed_image(db: &[u8], log: &[u8]) -> Vec<u8> {
     use temperd_storage::ltx::PAGE_SIZE;
     let wal = temperd_storage::wal::Wal::parse(log);

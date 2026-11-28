@@ -204,7 +204,10 @@ impl Slot {
         capturer.held_to(seq, log_frames, in_handler)
     }
     /// What the capturer's files so far make this database, for a reuse of it in this process.
-    fn kept_pages(&self) -> Option<PageSums> {
+    /// What this database's capturer's files make it, as a reuse of its files is held to once it is let go: `None`
+    /// while a pass holds the capturer.
+    #[must_use]
+    pub fn kept_pages(&self) -> Option<PageSums> {
         // A pass still going holds the lock: then nothing is kept, and a reuse's first snapshot takes the file as
         // it is, as before.
         self.capturer.try_lock().ok()?.pages().cloned()
@@ -311,6 +314,12 @@ impl LocalActors {
     pub fn reuse(&self, a: &Activation, timestamp_ms: u64) -> Result<Built> {
         self.close(&a.actor);
         let kept = locked(&self.let_go)?.remove(&a.actor);
+        self.reuse_held_to(a, kept, timestamp_ms)
+    }
+    /// As [`Self::reuse`], held at the first snapshot to these pages rather than to what this process let go: for files
+    /// another process's capturer kept, copied here (v2's own patch, decision 188, for an observer's read of a node's
+    /// log as the node would read it on its next claim).
+    pub fn reuse_held_to(&self, a: &Activation, kept: Option<PageSums>, timestamp_ms: u64) -> Result<Built> {
         let db = ActorDb::reopen(&self.disk, &self.dir(&a.actor), &self.config, kept)?;
         self.first_file(a, db, timestamp_ms)
     }
