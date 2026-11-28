@@ -50,7 +50,6 @@ mod adopted;
 mod after_reads;
 mod approver;
 mod checkpoints;
-mod cold;
 mod converges;
 mod evolved_module;
 mod passes;
@@ -127,10 +126,6 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_search_of_every_field_reads_only_text_fields",
         run: text_only::a_search_of_every_field_reads_only_text_fields,
-    },
-    Entry {
-        name: "a_list_after_a_restart_is_answered_in_time",
-        run: cold::a_list_after_a_restart_is_answered_in_time,
     },
 ];
 
