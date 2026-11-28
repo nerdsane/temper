@@ -250,8 +250,6 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
     fn held_under(&self, prefix: &str) -> Vec<String> {
         held_under(self.0, prefix)
     }
-    /// An actor with an owner record and no file yet is not named: no move of it can be on its way, as an app's actor
-    /// runs no handler before its first snapshot (`STARTS_ON_ITS_FIRST_SNAPSHOT`).
     fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
         let newest = newest_under(self.0, prefix)?;
         Some(newest.into_iter().map(|(actor, _)| actor).collect())
@@ -401,17 +399,16 @@ impl Pointers {
         for (app, on) in &mut self.apps {
             on.ask_for_the_pointer(app, facts, &mut work);
         }
-        // No look while any app's pointer is asked for or moves: the turn's reads come before its work.
-        let swaps = work
-            .iter()
-            .any(|one| matches!(one, NodeWork::Ask { .. } | NodeWork::Put { .. }));
+        // No look while any app is behind, or its pointer is asked for or moves: the turn's reads come before its work.
+        let moves = |one: &NodeWork| matches!(one, NodeWork::Ask { .. } | NodeWork::Put { .. });
+        let swaps = self.apps.values().any(|on| on.wants > on.adopted) || work.iter().any(moves);
         let mut reads = usize::try_from(OLDER_LIFE_READS_PER_TURN.value().0).unwrap_or(usize::MAX);
         for (app, on) in &mut self.apps {
             if !swaps {
                 on.look_at_the_older_life(app, facts, &mut reads, &mut self.said, &mut work);
             }
             on.give_the_answer(app, facts, &mut work);
-            on.go_on_with_the_pass(app, facts, &mut work)?;
+            on.go_on_with_the_pass(app, facts, &mut self.said, &mut work)?;
         }
         Ok(work)
     }
@@ -427,13 +424,11 @@ impl Pointers {
         match asked {
             Asked::Pointer { app, wanted } => {
                 let on = self.apps.entry(app.clone()).or_default();
-                on.asking_since_ms = None;
+                let (now_ms, since) = (facts.now_ms(), on.asking_since_ms.take());
+                let took_ms = now_ms.saturating_sub(since.unwrap_or(now_ms));
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
-                let ended = read
-                    .as_ref()
-                    .map_or_else(|| String::from("no reply"), |reply| format!("{reply:?}"));
-                if let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, read) {
-                    on.adopt(&app, body, position, board, work);
+                if let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, &read) {
+                    on.adopt(&app, body, *position, board, work);
                     // A position ahead of a read begun after it was heard was never committed: nothing is owed.
                     if on.wants > on.adopted && on.wants <= wanted {
                         on.wants = None;
@@ -441,9 +436,20 @@ impl Pointers {
                 } else {
                     on.ask_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
                 }
-                let (control, at, of) = (app.control(), on.adopted, on.wants);
-                let behind = (of > at).then(|| format!("pointers: {control} answered {ended}, at {at:?} of {of:?}"));
-                say_on_change(&mut on.ask_said, behind, &mut self.said);
+                // Kinds only, never a reason's text or a body (a Forum post), and said once until they change.
+                let behind = (on.wants > on.adopted).then(|| {
+                    let kind = |shown: String| shown.split([' ', '(', '{']).next().unwrap_or_default().to_owned();
+                    let ended = match &read {
+                        Some(ControlReply::Refused { reason }) => format!("Refused/{}", kind(format!("{reason:?}"))),
+                        Some(other) => kind(format!("{other:?}")),
+                        None => String::from("no reply"),
+                    };
+                    let (control, at, of) = (app.control(), on.adopted, on.wants);
+                    format!("pointers: {control} answered {ended}, at {at:?} of {of:?}")
+                });
+                if let Some(line) = on_change(&mut on.ask_said, behind) {
+                    self.said.push(format!("{line}, {took_ms} ms after it was asked"));
+                }
             }
             Asked::Conversion { app } => {
                 let on = self.apps.entry(app).or_default();
@@ -540,17 +546,12 @@ impl OnNode {
     ) {
         let due = self.look_from.is_some() || facts.now_ms() >= self.look_again_ms;
         let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
-        if !self.answer_asked || settled || !due || self.wants > self.adopted || *reads == 0 {
+        if !self.answer_asked || settled || !due || *reads == 0 {
             return;
         }
         if self.older_life.is_none() {
-            let named = facts.stored_under(app.prefix());
             *reads = reads.saturating_sub(1);
-            let short = named
-                .is_none()
-                .then(|| format!("pointers: a listing of {} was not taken whole", app.prefix()));
-            say_on_change(&mut self.listing_said, short, said);
-            self.older_life = named.map(BTreeSet::from_iter);
+            self.older_life = listed(app.prefix(), facts, &mut self.listing_said, said).map(BTreeSet::from_iter);
         }
         let Some(left) = &mut self.older_life else {
             self.look_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
@@ -577,6 +578,7 @@ impl OnNode {
         }
         if ended {
             self.look_from = None;
+            // The answer is asked again every 2 s, so a look each second after the last ended answers it no later.
             self.look_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
         }
     }
@@ -605,6 +607,7 @@ impl OnNode {
         &mut self,
         app: &BoardApp,
         facts: &impl NodeFacts,
+        said: &mut Vec<String>,
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
         let Some(pass) = &mut self.pass else {
@@ -619,11 +622,12 @@ impl OnNode {
         }
         if pass.left.is_none() {
             let control = app.control();
-            // A listing not taken whole is taken again on the next turn.
-            let actors = facts.stored_under(app.prefix());
+            let actors = listed(app.prefix(), facts, &mut self.listing_said, said);
             pass.left = actors.map(|actors| actors.into_iter().filter(|actor| *actor != control).collect());
         }
         let Some(left) = &mut pass.left else {
+            // Again a `POINTER_ASK_AGAIN` later, not each turn: a listing pages the store, and the turn's asks wait.
+            pass.due_ms = now_ms.saturating_add(POINTER_ASK_AGAIN.value().0);
             return Ok(());
         };
         let Some(actor) = left.pop() else {
@@ -641,12 +645,19 @@ impl OnNode {
     }
 }
 
-/// Says this line once, until what there is to say changes.
-fn say_on_change(said_now: &mut Option<String>, now: Option<String>, said: &mut Vec<String>) {
-    if *said_now != now {
-        said.extend(now.clone());
-        *said_now = now;
-    }
+/// What there is to say now, unless it was said last: a line is said once, until it changes.
+fn on_change(said_now: &mut Option<String>, now: Option<String>) -> Option<String> {
+    let changed = *said_now != now;
+    *said_now = now;
+    said_now.clone().filter(|_| changed)
+}
+
+/// What some life stored under the prefix `of`, or none for a listing not taken whole, said once until that changes.
+fn listed(of: &str, facts: &impl NodeFacts, last: &mut Option<String>, said: &mut Vec<String>) -> Option<Vec<String>> {
+    let named = facts.stored_under(of);
+    let short = format!("pointers: a listing of {of} was not taken whole");
+    said.extend(on_change(last, named.is_none().then_some(short)));
+    named
 }
 
 /// One life of a node's turns at its apps' pointers, as a node's program takes them: `temper-serve`'s, and the

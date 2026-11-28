@@ -332,20 +332,14 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
 );
 
-/// How long a turn at a node's pointers takes before its program says so: one turn holds every app's pointer ask, and
-/// a deploy's answer is waited for 40 s.
-pub const SLOW_POINTER_TURN: Limit<Milliseconds> = Limit::new(
-    "a turn at a node's pointers its program says took long",
-    Milliseconds(10_000),
-    Reason::Resource("one turn holds every app's pointer ask, and a deploy's answer is waited for 40 s"),
-);
-
-/// How many store reads one turn at a node's pointers makes for its apps' older lives: a listing, or one actor's owner
-/// record with what the node holds. A look goes on from where the last one stopped.
+/// How many reads one turn at a node's pointers makes for its apps' older lives, a look going on from where the last
+/// stopped. One actor's standing is 2 store requests, its owner record and, held here, its epoch's files. An app's
+/// listing counts as one: the store pages it, 1,000 keys a request, and it is taken once a life, again at most once
+/// each `POINTER_ASK_AGAIN` while it does not come back whole.
 pub const OLDER_LIFE_READS_PER_TURN: Limit<Count> = Limit::new(
-    "store reads for older lives in one turn at a node's pointers",
-    Count(64),
-    Reason::Resource("a swap waits on the turn's reads, about 15 ms each on a production node: 64 keep a turn near a second"),
+    "reads for older lives in one turn at a node's pointers",
+    Count(32),
+    Reason::Resource("every app's swap waits on the turn's reads: 32 actors are at most 64 store requests"),
 );
 
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller

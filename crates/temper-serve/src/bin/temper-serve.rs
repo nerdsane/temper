@@ -18,7 +18,7 @@ use core::future::Future;
 use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use temper_api::http::{Framing, Probe, frame, framed, probe_of};
 use temper_api::refusal::{Status, answer, unavailable};
@@ -55,7 +55,7 @@ use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
-    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, SLOW_POINTER_TURN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
+    REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
@@ -804,7 +804,6 @@ fn keep_the_pointers(
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        let (turn_began, mut loads) = (Instant::now(), 0_u64);
         if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
@@ -827,22 +826,12 @@ fn keep_the_pointers(
                     node.board_remove(&key);
                     moved_a_row = true;
                 }
-                NodeWork::Load { actor } => {
-                    node.load(&actor);
-                    loads = loads.saturating_add(1);
-                }
+                NodeWork::Load { actor } => node.load(&actor),
                 NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
         for line in turns.said() {
             say(&line);
-        }
-        let took = turn_began.elapsed();
-        if took.as_millis() >= u128::from(SLOW_POINTER_TURN.value().0) {
-            say(&format!(
-                "serve: a turn at this node's pointers took {} ms and loaded {loads} actors",
-                took.as_millis()
-            ));
         }
         if moved_a_row {
             let now = served_on_board(&node.board_rows());
