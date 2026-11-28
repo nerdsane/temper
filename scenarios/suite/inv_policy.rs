@@ -310,6 +310,73 @@ const COUNTER: Table = Table {
     ],
 };
 
+/// held-first.qnt's first statement, of the counter's moves (its others are of changes of the app).
+const HELD_FIRST_STATEMENT: &str =
+    "counter's first statement: Permit CallerPerson MovesOf Counter [start, bump, stop] when Always";
+
+/// The first version of a person's own app (`apps/held-first.qnt`): the counter, whose people may also propose and
+/// deploy a version of it, which scenarios/lists/evolved_module.rs moves records of before it evolves.
+const HELD_FIRST: Table = Table {
+    name: "held-first",
+    loaded: apps::held_first,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: HELD_FIRST_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: COUNTER_MOVES,
+            record: "Counter",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+    ],
+    passes: &[Passes {
+        actions: COUNTER_MOVES,
+        by: PassBy::Kind(CallerKind::Person),
+        on_condition: false,
+    }],
+    guards: &[
+        ("start", "A count starts at zero or more."),
+        ("bump", "A bump adds something."),
+    ],
+};
+
 /// The cards brought in from a V1 app's moves.
 const CARRIED_MOVES: &[&str] = &["bring_in", "finish", "late"];
 /// The cards' one statement of moves, in `apps/carried.qnt`'s module `carried` (its second is of reads).
@@ -2121,9 +2188,23 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 15] = [
-    &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
-    &JOTS, &BELFRY,
+const TABLES: [&Table; 16] = [
+    &COUNTER,
+    &RELAY,
+    &PAGER,
+    &LEDGER,
+    &GUARDED,
+    &WAITS,
+    &KEYED,
+    &TELLER,
+    &FILER,
+    &CARRIED,
+    &KINDS,
+    &NOTES,
+    &TEXTS,
+    &HELD_FIRST,
+    &JOTS,
+    &BELFRY,
 ];
 
 /// A table, with the bundle the storm loads it as.

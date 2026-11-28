@@ -32,11 +32,11 @@ if [ "$files" -lt "$holds" ]; then
     echo "only $files Quint files under $corpus, and it holds $holds"
     exit 1
 fi
-quint_tool="$(command -v quint)" || { echo "no quint on PATH"; exit 1; }
+quint_tool="$(command -v quint)" || { echo "no quint on PATH, so this can't run"; exit 2; }
 quint_package="$(dirname "$(readlink -f "$quint_tool")")/../.."
 case "$(node -p "require('$quint_package/package.json').version")" in
     0.33.*) ;;
-    *) echo "Quint is not the pinned 0.33.x"; exit 1 ;;
+    *) echo "Quint is not the pinned 0.33.x (or node can't say), so this can't run"; exit 2 ;;
 esac
 # Exit 1 means the parsers disagree, so a build that fails has to say something else.
 CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-quint-parser || exit 2

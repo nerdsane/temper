@@ -106,7 +106,7 @@ pub const SHARED_BUILD: &str = "TEMPER_V2_SHARED_BUILD";
 const OWN_BUILDS: &str = "TEMPER_V2_OWN_BUILDS";
 pub const STOP_AT_RED: &str = "TEMPER_V2_STOP_AT_RED";
 pub(crate) const RUNNER: &str = "1";
-pub(crate) const INHERITED: [&str; 27] = [
+pub(crate) const INHERITED: [&str; 28] = [
     "PATH",
     "HOME",
     "USER",
@@ -120,6 +120,10 @@ pub(crate) const INHERITED: [&str; 27] = [
     "CARGO_HOME",
     "RUSTUP_HOME",
     "CARGO_BUILD_JOBS",
+    // The gate's own setting (0), so a check's cargo builds what the gate built: with it unset, a check's build of
+    // temper-v2 is another unit, and its uplift replaced the gate's running tool (27 Nov, job 55763: 0 then unset
+    // compiles again and swaps target/debug/temper-v2; 0 then 0 is Fresh and leaves it).
+    "CARGO_INCREMENTAL",
     "CARGO_TARGET_DIR",
     "CARGO_PROFILE_DEV_OPT_LEVEL",
     "Z3_SYS_Z3_HEADER",
@@ -137,6 +141,7 @@ pub(crate) const INHERITED: [&str; 27] = [
 ];
 
 fn main() -> ExitCode {
+    kept::remember_exe();
     let args: Vec<String> = env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let outcome = match args.first().map(String::as_str) {
@@ -285,6 +290,8 @@ fn clean_env(command: &mut Command) -> &mut Command {
             command.env(name, value);
         }
     }
+    // 4 jobs, not the machine's cores: a gate runs about 16 checks at once beside dst, and 16 jobs each starved dst's
+    // scenario run, the gate's limiting lane (measured gate 876 s at 16 jobs, 512 s at 4, verdicts identical; 27 Nov).
     if env::var_os("CARGO_BUILD_JOBS").is_none() {
         command.env("CARGO_BUILD_JOBS", "4");
     }
@@ -301,6 +308,9 @@ pub struct CheckRun {
     name: String,
     ok: bool,
     secs: f64,
+    /// It exited with a code `could_not_run` reads (2, the code every check gives when a tool, a store or a setting it
+    /// needs is not there, or the shell's 126 or 127): it tested nothing, so it is neither a pass nor a finding.
+    unrun: bool,
 }
 
 pub fn check_scripts(tree: &Path) -> Result<Vec<PathBuf>> {
@@ -524,6 +534,7 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
         name: name.to_string(),
         ok: false,
         secs: 0.0,
+        unrun: false,
     };
     let found = structure::build_time_code(tree).unwrap_or_else(|error| vec![error]);
     if !found.is_empty() {
@@ -550,12 +561,15 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
             println!("  (crates not fetched: {unfetched})");
         }
     }
+    let mut last: &[PathBuf] = &[];
     for batch in scripts.chunk_by(|a, b| runs_beside_others(a) && runs_beside_others(b)) {
-        if tree_hash(tree)? != at_start {
-            println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+        let now = tree_hash(tree)?;
+        if now != at_start {
+            tree_changed(tree, &at_start, &now, last);
             runs.push(stopped(TREE_UNCHANGED));
             return Ok(runs);
         }
+        last = batch;
         let done = run_batch(tree, batch, boxed, commit.as_deref(), stop_at_red)?;
         let stop = stop_at_red && done.iter().any(|run| !run.ok);
         runs.extend(done);
@@ -563,11 +577,44 @@ fn run_part(tree: &Path, stop_at_red: bool, part: &Part) -> Result<Vec<CheckRun>
             return Ok(runs);
         }
     }
-    if tree_hash(tree)? != at_start {
-        println!("  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree");
+    let now = tree_hash(tree)?;
+    if now != at_start {
+        tree_changed(tree, &at_start, &now, last);
         runs.push(stopped(TREE_UNCHANGED));
     }
     Ok(runs)
+}
+
+/// tree-unchanged's red, with what changed: the checks that ran last, the files that differ between the tree the run
+/// began with and this one (both tree objects tree_hash wrote, ignored files included, the top target left out), and
+/// `git status --short` and the diff's stat, so the red names the file a check wrote (0006fd7850's gate, 27 Nov).
+fn tree_changed(tree: &Path, at_start: &str, now: &str, last: &[PathBuf]) {
+    let names: Vec<String> = last
+        .iter()
+        .filter_map(|script| script.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect();
+    println!(
+        "  {TREE_UNCHANGED} ... FAIL: what the last check built or ran changed the tree (after {})",
+        if names.is_empty() {
+            "no check".to_string()
+        } else {
+            names.join(", ")
+        }
+    );
+    let said = |title: &str, args: &[&str]| {
+        let text = git_raw(tree, args).unwrap_or_else(|why| why);
+        let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+        println!("    {title}: {} line(s)", lines.len());
+        for line in lines.iter().take(40) {
+            println!("      {line}");
+        }
+    };
+    said(
+        "changed since the run began",
+        &["diff", "--name-status", "--no-renames", at_start, now],
+    );
+    said("git status --short", &["status", "--short", "--untracked-files=all"]);
+    said("git diff --stat", &["diff", "--stat", at_start, now]);
 }
 
 fn crates_fetched(tree: &Path) -> Vec<String> {
@@ -720,6 +767,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name: name.clone(),
             ok: false,
             secs: 0.0,
+            unrun: false,
         }
     };
     if name != file_name {
@@ -742,6 +790,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
             name,
             ok: true,
             secs: 0.0,
+            unrun: false,
         });
     }
     if alone {
@@ -752,6 +801,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     let out = run_boxed(tree, script, boxed).map_err(|e| format!("{name}: {e}"))?;
     let secs = start.elapsed().as_secs_f64();
     let ok = out.status.success();
+    let unrun = out.status.code().is_some_and(could_not_run);
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -759,6 +809,10 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     );
     let lines: Vec<&str> = text.lines().collect();
     let mut shown = format!("{} ({secs:.1}s)", if ok { "ok" } else { "FAIL" });
+    if unrun {
+        let code = out.status.code().unwrap_or_default();
+        shown = format!("{shown} could not run: it exited {code}, so it tested nothing");
+    }
     if !ok {
         shown = format!("{shown}\n{}", what_a_failure_keeps(&lines));
         if let Some(file) = keep_whole_output(tree, &name, &text) {
@@ -781,7 +835,7 @@ fn run_one_check(tree: &Path, script: &Path, boxed: bool, alone: bool, commit: O
     if let (true, Some(kept), Some(commit)) = (ok, &kept, commit) {
         kept.record(commit);
     }
-    Ok(CheckRun { name, ok, secs })
+    Ok(CheckRun { name, ok, secs, unrun })
 }
 
 fn keep_whole_output(tree: &Path, name: &str, text: &str) -> Option<PathBuf> {
@@ -1037,6 +1091,16 @@ pub fn touched_cases() -> (usize, Vec<String>) {
     (cases.len() + to_the_background.len(), broken)
 }
 
+/// The one exit code a check gives when it could not run, and that `check` gives when every check that failed could
+/// not run: a caller reads it as UNRUN, never as a pass or as a finding (focus, Forum a Forum post, 27 Nov).
+const UNRUN_EXIT: i32 = 2;
+
+/// A check's exit code that says it tested nothing: UNRUN_EXIT, or the shell's 126 and 127, a command it runs that is not
+/// there or not executable (a `set -e` script missing git, cargo, python3 or flock ends so, with no word of its own).
+fn could_not_run(code: i32) -> bool {
+    matches!(code, UNRUN_EXIT | 126 | 127)
+}
+
 fn check_cmd(args: &[String]) -> Result<bool> {
     let part = Part::parse(args)?;
     let root = repo_root()?;
@@ -1066,7 +1130,7 @@ fn check_cmd(args: &[String]) -> Result<bool> {
             write_record(&state, &format!("{commit}.check"), &record)?;
         }
         println!("{}", if ok { "all checks pass" } else { "checks failed" });
-        return Ok(ok);
+        return unrun_or(ok, &runs);
     }
     if !dirty {
         write_part(&state, &commit, &record, &part.word())?;
@@ -1076,6 +1140,17 @@ fn check_cmd(args: &[String]) -> Result<bool> {
         part.word(),
         if ok { "none failed" } else { "some failed" }
     );
+    unrun_or(ok, &runs)
+}
+
+/// `check`'s own answer: exit 2 (UNRUN_EXIT, through `Err`) when every check that failed could not run, so that a
+/// caller running one check reads that check's own code; any finding among them makes it a plain failure.
+fn unrun_or(ok: bool, runs: &[CheckRun]) -> Result<bool> {
+    let failed: Vec<&CheckRun> = runs.iter().filter(|run| !run.ok).collect();
+    if !failed.is_empty() && failed.iter().all(|run| run.unrun) {
+        let names: Vec<&str> = failed.iter().map(|run| run.name.as_str()).collect();
+        return Err(format!("could not run, so tested nothing: {}", names.join(", ")));
+    }
     Ok(ok)
 }
 

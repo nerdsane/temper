@@ -720,6 +720,8 @@ struct Authorizing {
     next: usize,
     answers: Vec<String>,
     bundle: String,
+    /// The position of its app's control log the pointer was read at, which each move it asks about is built under.
+    under: u64,
 }
 
 /// A simulation the route gathers for the program (S-READ-10, docs/design/sim-anywhere.md section 8): what its caller
@@ -2231,6 +2233,7 @@ impl Api {
                     next: 0,
                     answers: Vec::new(),
                     bundle: String::new(),
+                    under: 0,
                 };
                 let at = At::AppToAuthorize {
                     authorizing: Box::new(authorizing),
@@ -3401,15 +3404,16 @@ impl Api {
         actors: &str,
         now_ms: u64,
     ) -> Turn {
-        let (bundle, _) = match deployed_pointer(reply) {
-            Ok(pointer) => pointer,
-            Err(turn) => return turn,
-        };
-        self.move_under(actors, bundle, moving, now_ms)
+        match deployed_pointer(reply) {
+            Ok(pointer) => self.move_under(actors, pointer, moving, now_ms),
+            Err(turn) => turn,
+        }
     }
 
-    /// A move under the app's deployed bundle, by the actors' names its tenant's log gave.
-    fn move_under(&self, actors: &str, bundle: String, moving: Box<Moving>, now_ms: u64) -> Turn {
+    /// A move under the app's deployed bundle, at the position of its control log the pointer was read at, by the actors'
+    /// names its tenant's log gave. The move carries that position, so a holder that serves an older deploy runs none of
+    /// it (`Conditional::under`, DST findings 296).
+    fn move_under(&self, actors: &str, (bundle, under): (String, u64), moving: Box<Moving>, now_ms: u64) -> Turn {
         let held = self.held_of(actors, &bundle);
         let bare = Self::actor_serving(held.as_ref(), &moving.set, &moving.record, &moving.actor);
         let actor = format!("{actors}{}", bare.as_str());
@@ -3465,9 +3469,11 @@ impl Api {
             made,
         };
         if let Some(code) = by_version {
+            // It reads only its key, which no deploy changes, so it is built under none.
             let unless = AskedMove {
                 request: asked,
                 repeat_only: true,
+                under: 0,
             };
             return asking_of(
                 actor.clone(),
@@ -3479,6 +3485,7 @@ impl Api {
             request: asked,
             if_match: conditions.if_match,
             pinned: conditions.pinned,
+            under,
         };
         let writing = Writing {
             bare: bare.as_str().to_owned(),
@@ -3521,6 +3528,7 @@ impl Api {
         let asked = AskedMove {
             request: writing.asked.request.clone(),
             repeat_only: false,
+            under: writing.asked.under,
         };
         let object = file_object(&writing.actors, UNNAMED, &writing.bare, blob);
         let Ok(body) = asked.to_bytes() else {
@@ -4196,7 +4204,7 @@ impl Api {
         actors: String,
     ) -> Turn {
         match deployed_pointer(reply) {
-            Ok((bundle, _)) => authorizing.bundle = bundle,
+            Ok((bundle, under)) => (authorizing.bundle, authorizing.under) = (bundle, under),
             Err(turn) => return turn,
         }
         self.authorize_next(authorizing, actors)
@@ -4233,6 +4241,7 @@ impl Api {
         let asked = AskedMove {
             request,
             repeat_only: false,
+            under: authorizing.under,
         };
         match asked.to_bytes() {
             Ok(body) => {

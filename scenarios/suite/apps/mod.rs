@@ -96,6 +96,9 @@ const CARRIED_VERDICT: &str = include_str!("carried.verdict");
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
 const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
+/// What the production admission program journals on the pager as the second version of a person's own app whose
+/// first is held-first.qnt, given that one's files (scenarios/lists/evolved_module.rs).
+const PAGER_OVER_HELD_VERDICT: &str = include_str!("pager-over-held.verdict");
 /// The filer's text, whose docs and notes are filed by an upload (scenarios/files/upload.rs), and what admission journals
 /// on it.
 const FILER: &str = include_str!("filer.qnt");
@@ -223,15 +226,38 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
+/// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
+/// the one generator and the one loader. It is `held_versions`' first, factored out with the same bytes, so the evolved
+/// module's scenario can deploy the same first version under another second.
+pub fn held_first() -> Result<Loaded, String> {
+    loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
+}
+
 /// A person's own app's two versions, each through the one generator and the one loader: the first, and the second,
 /// whose bundle names the first as the version it replaces, as its author proposes it over that one (S-EVOLVE-06).
 pub fn held_versions() -> Result<(Loaded, Loaded), String> {
-    let first = loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))?;
+    let first = held_first()?;
     let second = loaded_over(
         Some(&first.hash),
         ("held-second.qnt", HELD_SECOND),
         &[],
         (HELD_SECOND_VERDICT, &[]),
+    )?;
+    Ok((first, second))
+}
+
+/// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
+/// counter, with no door and no module, and the second, the pager with its door and its calling module pager.rs, whose
+/// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10). It is
+/// the evolve that adds a door and a module to a running app, which scenarios/lists/evolved_module.rs alone deploys: a
+/// test fixture, loaded through the one loader like every other, that loosens no check.
+pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
+    let first = held_first()?;
+    let second = loaded_over(
+        Some(&first.hash),
+        ("pager.qnt", PAGER),
+        &[("pager.rs", PAGER_SOURCE)],
+        (PAGER_OVER_HELD_VERDICT, &[("pager", PAGER_ARTEFACT)]),
     )?;
     Ok((first, second))
 }

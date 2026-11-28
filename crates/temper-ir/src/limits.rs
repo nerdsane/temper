@@ -1232,7 +1232,7 @@ pub const INDEX_PASS_PAGE: Limit<Count> = Limit::new(
 /// (what the checkpoint holds: for an app's index a copy for each record and a place for each actor) and in bytes (the
 /// checkpoint's own row) (S-READ-04, S-LOG-10). A checkpoint writes the whole state again, so a move costs 1 + 1/10 rows,
 /// within the index's target of at most 1.1 rows a move (t-v2-index), and since every commit takes out the log before
-/// the latest checkpoint, the log holds at most about 11 checkpoints and its last commit (DST-FINDINGS 255, 295). Bytes
+/// the latest checkpoint, the log holds at most about 11 checkpoints and its last commit (DST-FINDINGS 255, 299). Bytes
 /// are counted since entries alone let the log run past `ACTOR_DATABASE` when the records that move are the largest
 /// (an index on 27 November: a 13.4 MB checkpoint and 240 MB after it). A checkpoint larger than about
 /// `ACTOR_DATABASE` / 11, 24.4 MB, is due sooner, at `CHECKPOINT_ROOM`, so its log stays inside the cap at the cost of

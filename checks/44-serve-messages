@@ -60,6 +60,9 @@ done
 FIRST_RUN_PORT=$listen tools/first-run/errands.sh "$work/run" "$endpoint" run "$work/secrets/keys" \
     >"$work/printed" 2>&1
 ended=$?
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
 [ "$ended" = 0 ] || wrong "the run ended $ended"
 printed() { grep -q "$1" "$work/printed"; }
 printed '^admission: admitted ' || wrong "admission did not admit a bundle with no rules"
