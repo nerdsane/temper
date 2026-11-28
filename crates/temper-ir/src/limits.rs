@@ -1200,6 +1200,16 @@ pub const ASK_BODY: Limit<Bytes> = Limit::new(
     Reason::Resource("the pinned runtime's messaging carries no message past its max_message_bytes, 4 MiB"),
 );
 
+/// How long one part of an actor's rows may be, when its answer to its index's rows ask is longer (S-READ-04): its
+/// records are fed in parts of at most this many bytes, so an actor whose records together are past [`ASK_BODY`] still
+/// reaches its index. Half of [`ASK_BODY`], so a feed of one part, with the feed's framing and a pass's listed name and
+/// place around it, always fits in one ask, whatever that name's length, and a part leaves room for others beside it.
+pub const ROWS_PART: Limit<Bytes> = Limit::new(
+    "one part of an actor's rows fed to its app's index",
+    Bytes(2_097_152),
+    Reason::Resource("half of an ask's 4 MiB, the rest left for a feed's framing and the names and places beside it"),
+);
+
 /// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
 pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     "actors one feed of an index asks and hands at once",
