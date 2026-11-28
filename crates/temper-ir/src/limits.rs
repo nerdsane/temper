@@ -333,13 +333,14 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
 );
 
 /// How many reads one turn at a node's pointers makes for its apps' older lives, a look going on from where the last
-/// stopped. One actor's standing is 2 store requests, its owner record and, held here, its epoch's files. An app's
-/// listing counts as one: the store pages it, 1,000 keys a request, and it is taken once a life, again at most once
-/// each `POINTER_ASK_AGAIN` while it does not come back whole.
+/// stopped. A turn's reads delay its pointer asks by the store's round trip times its requests. One actor's standing is
+/// 2 requests: its owner record and, held here, its epoch's files. An app's listing counts as one read and costs
+/// ceil(keys under the app / 1,000) requests, plus one owner record per actor whose name the store shortened; it is
+/// taken once a life, and again at most once each `POINTER_ASK_AGAIN` while it does not come back whole.
 pub const OLDER_LIFE_READS_PER_TURN: Limit<Count> = Limit::new(
     "reads for older lives in one turn at a node's pointers",
     Count(32),
-    Reason::Resource("every app's swap waits on the turn's reads: 32 actors are at most 64 store requests"),
+    Reason::Resource("a pointer ask waits on a turn's reads: 32 actors, 64 store requests, about 1 s at 15 ms each"),
 );
 
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
