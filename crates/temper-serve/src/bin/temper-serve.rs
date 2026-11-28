@@ -66,7 +66,7 @@ use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::commit::index::StoredAt;
-use temper_kernel::control::{CONTROL_ACTOR, ControlReply};
+use temper_kernel::control::{CONTROL_ACTOR, ControlReply, position_on_board};
 use temper_kernel::keys::{KeyId, KeyTable, RootKey, VaultKey};
 use temper_kernel::outcome::CallEnded;
 use temper_kernel::outside::Journaled;
@@ -828,6 +828,21 @@ fn tell_the_pointer_ask(
     }
 }
 
+/// Says each position a control actor told this node to adopt, as its row reaches the board: the turn takes the row off,
+/// so each is said once. With [`tell_the_pointer_ask`], a node that never adopts a deploy says whether it was told of it.
+fn tell_what_is_wanted(board: &[(Vec<u8>, Vec<u8>)]) {
+    for (key, value) in board {
+        let Some(app) = key.strip_prefix(b"wants:") else {
+            continue;
+        };
+        let position = position_on_board(value).map_or_else(|| "none".to_owned(), |position| position.to_string());
+        say(&format!(
+            "serve: {} told this node to adopt position {position}",
+            String::from_utf8_lossy(app)
+        ));
+    }
+}
+
 /// This node's work for its apps' pointers: what a handler left on its board, a turn at a time, for as long as it runs, as
 /// `temper_host::pointers::PointerTurns` takes them. A deploy reaches this node here, with no restart.
 fn keep_the_pointers(
@@ -842,7 +857,9 @@ fn keep_the_pointers(
     // How each control actor's last pointer ask left the node behind, so each is said once until it changes.
     let mut said: BTreeMap<String, String> = BTreeMap::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
+        let board = node.board_rows();
+        tell_what_is_wanted(&board);
+        if let Err(why) = turns.begin(&board, &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
