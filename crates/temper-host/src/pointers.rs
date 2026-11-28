@@ -329,6 +329,8 @@ struct OnNode {
     older: BTreeMap<String, Older>,
     /// The row was told to move on the last turn, so what is open has yet to be read, once it has.
     drain_unread: bool,
+    /// This turn's reply moved the row, so the starts it read as waiting go on.
+    moved_the_row: bool,
     /// This life was asked for an answer (a Counts row), so it looks at the older life until that settles.
     answer_asked: bool,
     /// Once a listing was taken whole, each actor an older life named not yet seen `Clean` or `Stored`. Empty once no
@@ -368,7 +370,7 @@ impl Pointers {
             on.read_what_is_open(app, facts);
         }
         for (asked, reply) in replies {
-            self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
+            self.heard(asked, reply.as_deref(), facts, &mut work)?;
         }
         for (key, value) in board {
             match node_signal(key, value) {
@@ -396,11 +398,13 @@ impl Pointers {
             // no value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
             work.push(NodeWork::Remove { key: key.clone() });
         }
-        // A start waits while its node is behind what it wants. One that waits on a node that is not was told before
-        // the row it waits for landed: it looked between a turn's read and its work (grants seed 30), or its Wants row
-        // went with another start's of the same key (`told_key`). Its wait ends on the node's state, not on a row of its.
-        for (app, on) in &self.apps {
-            if on.adopted.is_some() && on.wants <= on.adopted {
+        // Every start this turn read as waiting looks again once its node moves the row, or is not behind what it wants.
+        // One that waits on a node that is not behind looked before the row landed: between a turn's read and its work
+        // (grants seed 30), its Wants row taken off with another start's of the same key (`told_key`). So its wait ends
+        // on the node's state, not on a row of its own. A start that still wants more tells both rows again.
+        for (app, on) in &mut self.apps {
+            let moved = core::mem::take(&mut on.moved_the_row);
+            if moved || (on.adopted.is_some() && on.wants <= on.adopted) {
                 go_on_waiting(app, board, &mut work);
             }
         }
@@ -430,7 +434,6 @@ impl Pointers {
         &mut self,
         asked: Asked,
         reply: Option<&[u8]>,
-        board: &[Row],
         facts: &impl NodeFacts,
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
@@ -441,7 +444,7 @@ impl Pointers {
                 let took_ms = now_ms.saturating_sub(since.unwrap_or(now_ms));
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
                 if let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, &read) {
-                    on.adopt(&app, body, *position, board, work);
+                    on.adopt(&app, body, *position, work);
                     // A position ahead of a read begun after it was heard was never committed: nothing is owed.
                     if on.wants > on.adopted && on.wants <= wanted {
                         on.wants = None;
@@ -477,21 +480,17 @@ impl Pointers {
 
 /// Every start of this app the board says waits for its pointer goes on and looks again: each `Waiting` row read is taken
 /// off, which wakes it. A turn takes off only the rows it read (the adoption model's `a_turn_takes_off_only_the_rows_it_read`),
-/// so a start that looked after this turn's read is the next turn's. A start that still wants more tells both rows again.
+/// so a start that looked after this turn's read is the next turn's.
 fn go_on_waiting(app: &BoardApp, board: &[Row], work: &mut Vec<NodeWork>) {
     let waiting = waiting_key(app.prefix());
-    for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
-        let remove = NodeWork::Remove { key: key.clone() };
-        if !work.contains(&remove) {
-            work.push(remove);
-        }
-    }
+    let waits = board.iter().filter(|(key, _)| key.starts_with(&waiting));
+    work.extend(waits.map(|(key, _)| NodeWork::Remove { key: key.clone() }));
 }
 
 impl OnNode {
     /// The swap: from here on, every handler started runs under this. What may have decided under an older position
     /// is what is open on the app's actors once the row has moved, and hooks that waited for a first read can go on.
-    fn adopt(&mut self, app: &BoardApp, body: &[u8], position: u64, board: &[Row], work: &mut Vec<NodeWork>) {
+    fn adopt(&mut self, app: &BoardApp, body: &[u8], position: u64, work: &mut Vec<NodeWork>) {
         if self.adopted.is_some_and(|adopted| adopted >= position) {
             return;
         }
@@ -502,7 +501,7 @@ impl OnNode {
             value: body.to_vec(),
         });
         self.drain_unread |= swapped;
-        go_on_waiting(app, board, work);
+        self.moved_the_row = true;
     }
 
     /// What is open now, on a turn after the one that moved the row, may have read the old row. What starts from here on
