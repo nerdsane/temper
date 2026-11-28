@@ -843,7 +843,9 @@ fn keep_the_pointers(
         }
         if works > 0 {
             let ms = temper_host::mono_ms().saturating_sub(began_ms);
-            say(&format!("serve: pointer-turn {ms}ms, {works} pieces of work, asks included"));
+            say(&format!(
+                "serve: pointer-turn {ms}ms, {works} pieces of work, asks included"
+            ));
         }
         for line in turns.said() {
             say(&line);
