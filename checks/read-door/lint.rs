@@ -72,6 +72,7 @@ const READ_THE_FOLD: [(&str, &[&str]); 2] = [
             // An actor's checkpoint (S-LOG-10): the fold of its log, written back into that actor's own store in the
             // commit's transaction, which only that actor's machine reads, as where its fold starts. No caller sees it,
             // and every read of a record still goes through the door from the fold it gives.
+            // Approved: Rita via hub 28 Nov.
             "checkpoint::checkpoint_row::{closure#0}",
         ],
     ),
