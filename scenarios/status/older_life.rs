@@ -254,14 +254,13 @@ fn read_status(run: &mut Run, path: &str) -> Result<Option<ApiAnswer>, Failure> 
 /// The first version, and the second over it: the first's text edited by a comment, its verdict the first's own on the
 /// new bundle, compared with the first as admission compares a version with the one it replaces.
 fn versions() -> Result<(Loaded, Loaded), String> {
-    let (first, _) = apps::held_versions()?;
+    let first = apps::held_first()?;
     let mut second = apps::edited(("held-first.qnt", HELD_FIRST, &first), |text| {
         text.contains(FIRST_LINE)
             .then(|| text.replacen(FIRST_LINE, SECOND_LINE, 1))
     })?;
     let mut record = VerdictRecord::read(&second.journaled.1).ok_or("the second version's verdict is no record")?;
     record.compared_with = Some(first.hash.clone());
-    record.held = false;
     let text = record
         .text()
         .map_err(|why| format!("the second version's verdict has no text: {why:?}"))?;

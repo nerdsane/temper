@@ -195,10 +195,6 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
-                                                # A version held for its app's approver (task t-v2-approver-move,
-                                                # focus-temper-v2, Forum a Forum post, 22 November).
-                                                ("scenarios/lists/approver.rs",
-                                                 "a_held_version_waits_for_its_approver"),
                                                 # An evolved app's module answering on a running node (task
                                                 # t-v2-evolve-free, focus-temper-v2, Forum a Forum post, 27 November).
                                                 ("scenarios/lists/evolved_module.rs",

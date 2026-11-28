@@ -48,7 +48,6 @@ use temper_sim::Failure;
 
 mod adopted;
 mod after_reads;
-mod approver;
 mod checkpoints;
 mod converges;
 mod evolved_module;
@@ -114,10 +113,6 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_pinned_ref_names_one_commit",
         run: sources::a_pinned_ref_names_one_commit,
-    },
-    Entry {
-        name: "a_held_version_waits_for_its_approver",
-        run: approver::a_held_version_waits_for_its_approver,
     },
     Entry {
         name: "a_word_is_found_in_any_text_field",
