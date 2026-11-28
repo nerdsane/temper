@@ -48,7 +48,7 @@
 //! keeps no count (S-WORK-09).
 
 mod checkpoint;
-pub use checkpoint::{checkpoint_of, checkpoint_position};
+pub use checkpoint::{WRITES_CHECKPOINTS, checkpoint_of, checkpoint_position};
 mod delivery;
 pub mod index;
 

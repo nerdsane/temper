@@ -45,7 +45,7 @@ use temper_ir::scope::{AppScope, TenantScope};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Time, Type, Value};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, RefusedFor,
-    Serving, checkpoint_of, checkpoint_position, fire_key,
+    Serving, WRITES_CHECKPOINTS, checkpoint_of, checkpoint_position, fire_key,
 };
 use temper_kernel::keys::{KeyId, KeyTable, KeyTableError, KeyWrapper, ObjectStep, RootKey, TenantKey, VaultKey};
 use temper_kernel::scope::{RunningScope, ScopeHandle, mint_running};
@@ -421,7 +421,8 @@ fn version_bytes(version: &[u8]) -> Vec<u8> {
 /// first position on. A log starts at 0, or at its checkpoint once the commits before were taken out behind it
 /// (S-LOG-10). The checkpoint is a row of its own, at the log's first position: of a log that starts at 0 it is what
 /// folding its first commit gives; of one taken out behind it, which this can't fold again, it reads as a checkpoint
-/// at that position and no other row.
+/// at that position and no other row. A release that writes no checkpoint (`WRITES_CHECKPOINTS`) stores none at a log
+/// that starts at 0, so a row there is a second journal.
 fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) -> Vec<CommitRecord> {
     let app = orders();
     let mut commits = Vec::new();
@@ -450,7 +451,7 @@ fn every_row_is_the_log_or_folds_from_it(rows: &Rows, broken: &mut Vec<String>) 
         folded.extend(read_models::rows_of(commit.position, None));
         commits.push(commit);
     }
-    if let Some(first) = starts {
+    if let Some(first) = starts.filter(|first| *first != 0 || WRITES_CHECKPOINTS) {
         let key = read_models::checkpoint_key(first);
         let checkpoint = match (first, rows.rows.get(&key)) {
             (0, _) => checkpoint_of(&app, &commits[..1]).ok(),

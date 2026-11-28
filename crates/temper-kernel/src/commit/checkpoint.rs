@@ -58,8 +58,9 @@ pub fn checkpoint_position(app: &App, row: &[u8]) -> Result<u64, MachineError> {
 /// release, which reads a checkpoint and folds from it, a log that already starts at one included, and writes none:
 /// 76e0667c06 reads no checkpoint, so a rollback from a release that writes them loses the state the commits it took
 /// out held (timers, dedup keys, claims, pending work), and the hub ruled that a rollback lands on a reader first
-/// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it.
-pub(super) const WRITES_CHECKPOINTS: bool = false;
+/// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it. The log
+/// schema's check reads it, so it holds this release to storing none and the next to storing one.
+pub const WRITES_CHECKPOINTS: bool = false;
 
 /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
 const fn checkpoint_form() -> u8 {
