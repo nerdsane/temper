@@ -241,18 +241,6 @@ pub trait ActorMachine {
     ) -> Result<Option<Vec<u8>>, MachineError> {
         Ok(None)
     }
-    /// What a request is told before anything lists, claims or wakes its actor, whether or not that actor has files: the
-    /// refusal its step would give a caller the policy lets do this to no record of its type, under the grants its node
-    /// holds now, or `None` if some record could let it through, and it goes on (S-CLUSTER-02). A machine that says
-    /// nothing has every request go on.
-    fn refused_before_it_wakes(
-        &mut self,
-        _running: Option<&RunningScope>,
-        _request: &[u8],
-        _now_ms: u64,
-    ) -> Result<Option<Vec<u8>>, MachineError> {
-        Ok(None)
-    }
     /// Run one request, and return the reply.
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError>;
     /// What this request comes to if this machine answers it from its node as well as its log, as an app's control actor

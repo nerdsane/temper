@@ -115,7 +115,7 @@ use crate::platform::{PlatformMachine, written};
 use crate::policy::{Authority, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest};
 use crate::read::{
     AuthorizedRead, GuardRead, Minted, ReadAt, ReadOfNothing, StoredRecord, UnderPolicy, decided_read,
-    decided_read_of_nothing, guard_may_read, read_of_nothing, refused_on_any_record,
+    decided_read_of_nothing, guard_may_read, read_of_nothing,
 };
 use crate::read_models::{store_rows_of, tail_from};
 use crate::refusal::{self, TypedRefusal, put_told, read_told};
@@ -2213,25 +2213,6 @@ impl<T: MoveTable> MakesMachine for MachineFrom<T> {
     }
 }
 
-/// The app's policy as it is asked of any record of a type, the record unknown ([`PolicyDoor::of_any_record`]). It is a
-/// door, so it is held here, where a machine holds its door (decision 99).
-#[derive(Clone, Copy, Debug)]
-pub struct DoorOfAnyRecord<'a>(&'a dyn PolicyDoor);
-
-impl<'a> DoorOfAnyRecord<'a> {
-    /// This door, as the one that answers for any record of a type.
-    #[must_use]
-    pub const fn new(door: &'a dyn PolicyDoor) -> Self {
-        Self(door)
-    }
-
-    /// The door that answers for any record of a type.
-    #[must_use]
-    pub const fn door(self) -> &'a dyn PolicyDoor {
-        self.0
-    }
-}
-
 /// The app's policy as it is asked of a record that isn't there ([`PolicyDoor::of_nothing`]). It is a door, so it is held
 /// here, where a machine holds its door (decision 99).
 #[derive(Clone, Copy, Debug)]
@@ -4264,25 +4245,6 @@ pub(crate) fn kernel_request(trace_context: Vec<u8>) -> Result<MoveRequest, Mach
     })
 }
 
-/// How a caller hears a refusal of its write before its actor woke, by the form it asked in, with no position, since
-/// none was read.
-#[derive(Clone, Copy)]
-enum ToldRefused {
-    /// As a write's reply.
-    AsAWrite,
-    /// As an asked move's answer.
-    AsAnAsk,
-}
-
-impl ToldRefused {
-    fn told(self, reason: RefusedFor, told: Option<&TypedRefusal>) -> Result<Vec<u8>, MachineError> {
-        match self {
-            Self::AsAWrite => MoveReply::Refused { reason }.telling(None, told),
-            Self::AsAnAsk => AskedAnswer::Refused { reason, position: None }.to_bytes(),
-        }
-    }
-}
-
 /// Does this request, a move's or a read's, name an id no record can have? Both say after their kind and a name
 /// the text of the id they act on. Bytes that are no request at all are for the decoders to refuse.
 fn names_an_invalid_id(request: &[u8]) -> bool {
@@ -4429,98 +4391,6 @@ impl ActorMachine for MoveMachine {
         let policy_decides = self.door.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
         let names_claims = matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
         Ok((!nothing.wrote && !policy_decides && !names_claims).then_some(reply))
-    }
-
-    /// A caller's read or write that the door asked of any record refuses, under the grants this machine decides under,
-    /// is told what the step tells a caller it refuses on a record that isn't there, with no position: its refusal says
-    /// nothing of whether the record is there (S-CLUSTER-02, S-POLICY-06). A write is decided so before its input is
-    /// read, its key looked up or its claims named, so what such a caller sends hears that refusal and nothing of its
-    /// form. Everything else goes on: a request of an index, of a registry, of an action or record type the bundle
-    /// doesn't declare, a route's move off its path's set, under an id no record can have, an ask for a repeat alone,
-    /// what is no caller's read or write, and all of it on a machine no host has handed a door that can say this.
-    fn refused_before_it_wakes(
-        &mut self,
-        running: Option<&RunningScope>,
-        request: &[u8],
-        now_ms: u64,
-    ) -> Result<Option<Vec<u8>>, MachineError> {
-        let Some(under) = self.door.as_ref().filter(|_| !index::is_index_actor(running)) else {
-            return Ok(None);
-        };
-        let app = self.table.app();
-        let now = Time(Int::from_i128(i128::from(now_ms)));
-        let at = ReadAt {
-            cause: Cause::Request,
-            now: &now,
-        };
-        let (asked, reply_of): (MoveRequest, ToldRefused) = match request.first() {
-            Some(b'r') => {
-                if names_an_invalid_id(request) {
-                    return Ok(None);
-                }
-                let read = ReadRequest::from_bytes(request)?;
-                let named = (&read.record, &read.id);
-                if app.record(&read.record).is_none() || !refused_on_any_record(named, &read.principal, at, under) {
-                    return Ok(None);
-                }
-                // Its read on no rows, which the door asked of any record refuses, so its absent record's door does too.
-                return self
-                    .handle(request, &mut NothingStored { now_ms, wrote: false })
-                    .map(Some);
-            }
-            Some(b'm') => (MoveRequest::from_bytes(request)?, ToldRefused::AsAWrite),
-            Some(b'c') => (Conditional::from_bytes(request)?.request, ToldRefused::AsAWrite),
-            // A route's move, as a caller's write comes from the API: one whose path's set is not the record its action
-            // moves goes on, for the step's own refusal of it (S-COMMIT-04).
-            Some(b'j') => {
-                let routed = AskedOfASet::from_bytes(request)?;
-                let asked = routed.request()?;
-                let off_its_route = |declared: &Action| declared.record != routed.set;
-                if app.action(&asked.set, &asked.action).is_some_and(off_its_route) {
-                    return Ok(None);
-                }
-                (asked, ToldRefused::AsAWrite)
-            }
-            Some(b'g') => (GrantedMove::from_bytes(request)?.request, ToldRefused::AsAWrite),
-            Some(b'a') => match AskedMove::from_bytes(request)? {
-                AskedMove {
-                    repeat_only: false,
-                    request,
-                    ..
-                } => (request, ToldRefused::AsAnAsk),
-                AskedMove { repeat_only: true, .. } => return Ok(None),
-            },
-            _ => return Ok(None),
-        };
-        // A move names its id inside whatever form it came in, so the id is read from the move itself.
-        if OpaqueId::parse(asked.record.as_str()).is_err() {
-            return Ok(None);
-        }
-        let Some(declared) = app.action(&asked.set, &asked.action) else {
-            return Ok(None);
-        };
-        let Some(any) = under
-            .door
-            .of_any_record()
-            .filter(|_| !names_a_registry(app, &asked.record))
-            .map(DoorOfAnyRecord::door)
-        else {
-            return Ok(None);
-        };
-        let of_any = PolicyRequest::of_any_record(&asked, declared, now.clone(), &under.authority);
-        if any.decide(&of_any) != PolicyAnswer::Refuse {
-            return Ok(None);
-        }
-        let said = match move_of(app, &asked, declared, Cause::Request, &now) {
-            Ok(one) => {
-                let of_nothing = PolicyRequest::before_its_step(&one, declared, None, &under.authority);
-                under.door.of_nothing().door().decided_by(&of_nothing)
-            }
-            Err(_) => under.door.of_nothing().door().decided_by(&of_any),
-        };
-        let reason = RefusedFor::PolicyRefused;
-        let told = refusal::of_move(app, &asked, &reason, Some(&said), None);
-        reply_of.told(reason, told.as_ref()).map(Some)
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {

@@ -1,9 +1,6 @@
 //! What a node's door does with a caller's request for an actor it does not hold, before anything claims it
-//! (S-CLUSTER-02). First the actor's own machine, under its node's grants, says whether its app's policy lets the caller
-//! do what it asks to any record of its type: if not, the caller hears the step's refusal there, with nothing listed,
-//! claimed or woken, whether or not the record is there. Otherwise it lists that actor's files, read-only, once in a life
-//! of its node. An actor with files loads as ever, unless its start would
-//! fail whatever it is asked (DST-FINDINGS 281). On an actor with none, a
+//! (S-CLUSTER-02): it lists that actor's files, read-only, once in a life of its node. An actor with files loads as
+//! ever, unless its start would fail whatever it is asked (DST-FINDINGS 281). On an actor with none, a
 //! read, a move that is not a first move, or a first move the policy or the step refuses gets its answer here, under the
 //! door its actor would ask, with no claim, activation or snapshot. A listing that failed says nothing of what is there,
 //! so what a caller hears of it is a typed failure and never absent.
@@ -66,7 +63,21 @@ pub fn at_the_door<M: MakesMachine>(
         None => AtTheDoor::ListingFailed,
         Some(true) => AtTheDoor::ToTheActor,
         Some(false) => {
-            let told = by_its_machine::<M>(given, &running, pointer.as_deref(), |machine, held| {
+            // A control actor says what its own log says, so it waits for no read of it.
+            let waits = |actor: &ScopeHandle<ActorScope>| {
+                actor.scope().actor().as_str() != CONTROL_ACTOR && given.follows(&actor.app())
+            };
+            if matches!(held, Some(RunningScope::Actor(actor)) if waits(actor)) && pointer.is_none() {
+                return AtTheDoor::ToTheActor;
+            }
+            let mut machine = M::machine();
+            let told = machine.runs_in(running.clone()).and_then(|()| {
+                told_what_it_serves(&mut machine, given, &running);
+                let doors = crate::CachedDoors(given.0);
+                machine.follow_the_pointer(pointer.as_deref(), given, &doors, held)?;
+                if let Ok(running) = &running {
+                    machine.answers_through(&doors, running);
+                }
                 machine.told_on_nothing(held, request, now_ms)
             });
             match told {
@@ -78,62 +89,14 @@ pub fn at_the_door<M: MakesMachine>(
     }
 }
 
-/// What the door tells this request before it lists anything (S-CLUSTER-02): the refusal the actor's step would give a
-/// caller its app's policy lets do this to no record of the actor's type, under the grants its node holds now, decided
-/// by that actor's own machine under the bundle its node has adopted of its app's pointer, files or none. Anything else
-/// goes on to the listing, and so does everything before the node has read that pointer, as on no files.
-pub fn before_the_listing<M: MakesMachine>(
-    given: &Given,
-    running: &Result<RunningScope, InputError>,
-    on_board: impl Fn(&[u8]) -> Option<Vec<u8>>,
-    request: &[u8],
-    (now_ms, mono_ms): (u64, u64),
-) -> Option<Vec<u8>> {
-    let given = &AtItsTime(given, mono_ms);
-    let held = running.as_ref().ok();
-    let pointer = held.and_then(|one| on_board(&board_key(one, NodeRow::Pointer)?));
-    let told = by_its_machine::<M>(given, running, pointer.as_deref(), |machine, held| {
-        machine.refused_before_it_wakes(held, request, now_ms)
-    });
-    told.ok().flatten()
-}
-
-/// What this request's actor's machine, made as the door makes one, under the bundle its node has adopted of its app's
-/// pointer and with no rows, says of it: nothing, and it goes to the actor, before the node has read that pointer, as an
-/// actor's start waits for that read. A control actor says what its own log says, so it waits for no read of it.
-fn by_its_machine<M: MakesMachine>(
-    given: &AtItsTime<'_>,
-    running: &Result<RunningScope, InputError>,
-    pointer: Option<&[u8]>,
-    tell: impl FnOnce(&mut M::Machine, Option<&RunningScope>) -> Result<Option<Vec<u8>>, MachineError>,
-) -> Result<Option<Vec<u8>>, MachineError> {
-    let held = running.as_ref().ok();
-    let waits = |actor: &ScopeHandle<ActorScope>| {
-        actor.scope().actor().as_str() != CONTROL_ACTOR && given.follows(&actor.app())
-    };
-    if matches!(held, Some(RunningScope::Actor(actor)) if waits(actor)) && pointer.is_none() {
-        return Ok(None);
-    }
-    let mut machine = M::machine();
-    machine.runs_in(running.clone())?;
-    told_what_it_serves(&mut machine, given, running);
-    let doors = crate::CachedDoors(given.0);
-    machine.follow_the_pointer(pointer, given, &doors, held)?;
-    if let Ok(running) = running {
-        machine.answers_through(&doors, running);
-    }
-    tell(&mut machine, held)
-}
-
 /// One caller's ask of an actor through this node's door, as a node's shell asks it, the one `temper-serve` and the
 /// simulator both run: an actor of an app this node found as it ran has that app's grants asked first, if this life's
-/// following says to (S-POLICY-04); then [`before_the_listing`] may refuse it, with nothing listed or woken, and its ask
-/// tells no wake; then the bucket's listing of the actor's files, unless this life of the node has seen one of them
-/// already, and [`at_the_door`] say what comes of it. On an actor with no files, what leaves nothing gets its answer with no claim, and a listing that failed is no
-/// answer, so nothing is said to be absent (S-CLUSTER-02). The clocks it decides by are read once, before the grants'
-/// ask. `running` is what the door (`mint_running`) made of the actor's name, which the caller mints where the scope
-/// rules let it. An ask in a request's trace (`request`) is told as a step of that request once it ends, with the door's
-/// stages and its actor's wake inside it.
+/// following says to (S-POLICY-04); then the bucket's listing of the actor's files, unless this life of the node has
+/// seen one of them already, and [`at_the_door`] say what comes of it. On an actor with no files, what leaves nothing
+/// gets its answer with no claim, and a listing that failed is no answer, so nothing is said to be absent
+/// (S-CLUSTER-02). The clocks are read once, before the grants' ask. `running` is what the door (`mint_running`) made of
+/// the actor's name, which the caller mints where the scope rules let it. An ask in a request's trace (`request`) is told
+/// as a step of that request once it ends, with the door's stages and its actor's wake inside it.
 pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
     io: &N,
     (given, grants): (&Given, &NodeGrants),
@@ -153,13 +116,6 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         adopt_grants(io, grants, &ask).await;
         stage("door.policy", now_ms);
     }
-    let on_board = |key: &[u8]| io.board_get(key);
-    if let Some(refused) = before_the_listing::<M>(given, &running, on_board, body, (now_ms, io.mono_ms())) {
-        if let Some(step) = &step {
-            step.tell_the_ask(body, (now_ms, io.now_ms()), None, |view| io.tell(view));
-        }
-        return AskEnded::Replied(refused);
-    }
     let listed = if io.knows_files(actor) {
         Some(true)
     } else {
@@ -169,6 +125,7 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
         listed
     };
     let named = scope_names(&running);
+    let on_board = |key: &[u8]| io.board_get(key);
     let ended = match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
         AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,
         AtTheDoor::Answered(reply) => AskEnded::Replied(reply),

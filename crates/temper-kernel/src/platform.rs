@@ -1866,19 +1866,6 @@ impl ActorMachine for PlatformMachine {
         Ok((!nothing.wrote).then_some(reply))
     }
 
-    /// An app's actor is its app's to say. A platform log decides nothing by a policy, so its requests go on.
-    fn refused_before_it_wakes(
-        &mut self,
-        running: Option<&RunningScope>,
-        request: &[u8],
-        now_ms: u64,
-    ) -> Result<Option<Vec<u8>>, MachineError> {
-        match self.of_an_app() {
-            Some(app) => app.refused_before_it_wakes(running, request, now_ms),
-            None => Ok(None),
-        }
-    }
-
     fn serves(&mut self, given: &impl FindsTables, actor: &ScopeHandle<ActorScope>) {
         if let Some(machine) = self.of_an_app() {
             machine.serves(given, actor);

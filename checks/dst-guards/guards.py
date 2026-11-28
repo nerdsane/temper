@@ -236,12 +236,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # One chain of work told as one trace, every span reachable from its
                                                 # root (S-OBSERVE-04; Rita via hub 26 Nov 9:41 PM ET).
                                                 ("scenarios/one_trace/mod.rs", "a_chain_is_one_trace"),
-                                                # A refusal no record could escape, refused before any wake, and a
-                                                # wake listed and told once (S-CLUSTER-02, B-06, task
+                                                # A wake listed and told once (S-CLUSTER-02, B-06, task
                                                 # t-v2-observability, focus-temper-v2, Forum a Forum post,
                                                 # 27 November).
-                                                ("scenarios/wake_once/refused_alike.rs",
-                                                 "a_refusal_says_nothing_of_existence"),
                                                 ("scenarios/wake_once/lists_once.rs", "a_wake_lists_and_claims_once"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).

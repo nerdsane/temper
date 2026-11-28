@@ -1,6 +1,5 @@
-//! One wake of an actor per request that needs it, and none for a request no record could let through (S-CLUSTER-02):
-//! the scenarios of the door's refusal before any wake, and of a wake's one listing and one claim, over the relay's desks,
-//! and what they share.
+//! One wake of an actor per request that needs it (S-CLUSTER-02): the scenarios of a wake's one listing, one claim and
+//! one telling, over the relay's desks, and what they share.
 use std::collections::BTreeMap;
 
 use crate::Entry;
@@ -11,20 +10,13 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_sim::{Failure, NodeView, Step};
 
 mod lists_once;
-mod no_permit;
-mod refused_alike;
 mod told_once;
 
 pub const SCENARIOS: &[Entry] = &[
     Entry {
-        name: "a_refusal_says_nothing_of_existence",
-        run: refused_alike::a_refusal_says_nothing_of_existence,
-    },
-    Entry {
         name: "a_wake_lists_and_claims_once",
         run: lists_once::a_wake_lists_and_claims_once,
     },
-    no_permit::SCENARIO,
     Entry {
         name: "a_wake_is_told_once",
         run: told_once::a_wake_is_told_once,
@@ -33,8 +25,6 @@ pub const SCENARIOS: &[Entry] = &[
 
 /// The record type every ask here is of.
 pub(super) const DESK: &str = "Desk";
-/// The stages of a door and a wake that a refusal before any wake never pays.
-pub(super) const PAID: [&str; 3] = ["door.listing", "owner.claim", "actor.restore"];
 
 /// The run once its faults have stopped, with a desk of this id opened by a person, and every node started again after,
 /// so no life of a node has seen that desk's files or holds it: the relay's place.
@@ -129,20 +119,6 @@ pub(super) fn record_reads<'a>(lines: &'a [(u64, Line<'a>)]) -> Vec<(u64, &'a Li
                 && requests.contains(&parent_of(line))
         })
         .map(|(node, line)| (*node, line))
-        .collect()
-}
-
-/// Each stage a door or a wake paid inside a record's own read of any request told from `from` on.
-pub(super) fn paid_by_record_reads(run: &Run, from: usize) -> Vec<(u64, String)> {
-    let lines = lines_from(run, from);
-    let reads: Vec<Option<&str>> = record_reads(&lines)
-        .into_iter()
-        .map(|(_, line)| span_of(line))
-        .collect();
-    lines
-        .iter()
-        .filter(|(_, line)| PAID.contains(&line.what) && reads.contains(&parent_of(line)))
-        .map(|(node, line)| (*node, line.what.to_owned()))
         .collect()
 }
 

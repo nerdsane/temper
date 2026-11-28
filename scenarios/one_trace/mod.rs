@@ -25,8 +25,8 @@
 //! - each request's stages are under it (S-OBSERVE-04): the page's move, and an ask of the page's actor with the door's
 //!   listing inside it and the claim and restore of that cold actor's wake; the read, a `read record` with the listing
 //!   inside it, and the claim and restore of a wake it began inside the ask it began in (the record's, or one its
-//!   shell made first, of whatever app), every claim in the trace inside the ask that tells it (B-06); and the refused read, told 403, whose `read record` holds no listing, claim or
-//!   restore, since its refusal is decided before any of them (S-CLUSTER-02);
+//!   shell made first, of whatever app), every claim in the trace inside the ask that tells it (B-06); and the refused
+//!   read, told 403;
 //! - a step's span closes with its step: no module run's or door call's span of an app ends after a move of that app
 //!   that started after the span began (the move that asked for the step starts with it, at the same instant), so none
 //!   is left open across the move that takes what it came to;
@@ -270,31 +270,6 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 ),
             ));
         }
-    }
-    // The refused read is refused before its door lists or wakes anything: its read of the record holds no listing, claim
-    // or restore (focus, for (c): a refusal is decided before any wake, list or bucket call). The asks its shell makes
-    // first, of the app's control actor or of its tenant, go on as ever.
-    let refused = requests.get(1).and_then(|line| line.fields.get("span_id").copied());
-    let asks: Vec<Option<&str>> = every
-        .iter()
-        .filter(|line| {
-            line.what == "read"
-                && line.fields.get("name").copied() == Some("record")
-                && line.fields.get("parent_span_id").copied() == refused
-        })
-        .map(|ask| ask.fields.get("span_id").copied())
-        .collect();
-    let paid: Vec<&str> = every
-        .iter()
-        .filter(|line| asks.contains(&line.fields.get("parent_span_id").copied()))
-        .map(|line| line.what)
-        .filter(|what| ["door.listing", "owner.claim", "actor.restore"].contains(what))
-        .collect();
-    if !paid.is_empty() {
-        return Err(failed(
-            run,
-            format!("the refused read paid {paid:?} before its refusal, which is decided before any listing or wake"),
-        ));
     }
     Ok(())
 }

@@ -4,12 +4,12 @@ by: v2-observability
 why: S-CLUSTER-02, B-06: the door lists the actor's files on every request, though its node has already seen them this life, so each request to an awake actor pays a listing in the bucket and tells a door.listing span.
 
 diff --git a/crates/temper-host/src/door.rs b/crates/temper-host/src/door.rs
-index 026c1bb24b..fd4f454aaa 100644
+index 8cdc1995c2..194ea6a225 100644
 --- a/crates/temper-host/src/door.rs
 +++ b/crates/temper-host/src/door.rs
-@@ -160,9 +160,8 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
-         }
-         return AskEnded::Replied(refused);
+@@ -116,9 +116,8 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
+         adopt_grants(io, grants, &ask).await;
+         stage("door.policy", now_ms);
      }
 -    let listed = if io.knows_files(actor) {
 -        Some(true)

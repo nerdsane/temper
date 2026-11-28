@@ -281,21 +281,6 @@ pub(crate) fn read_of_nothing(
     }
 }
 
-/// Is this caller refused a read of every record of this type, whatever any of them holds, by the door asked of any
-/// record ([`crate::policy::PolicyDoor::of_any_record`])? A door that can't say, or can't decide, refuses nothing here.
-pub(crate) fn refused_on_any_record(
-    (record, id): (&Name, &OpaqueId),
-    caller: &Principal,
-    at: ReadAt<'_>,
-    under: &UnderPolicy,
-) -> bool {
-    let Some(any) = under.door.of_any_record().map(crate::commit::DoorOfAnyRecord::door) else {
-        return false;
-    };
-    let asked = request_of_nothing(record, id, caller, at, under);
-    matches!(any.readable(&asked), ReadAnswer::Fields(readable) if readable.is_empty())
-}
-
 /// What decided a read of a record that isn't there, which is all its refusal may say of it (S-POLICY-06).
 pub(crate) fn decided_read_of_nothing(
     (record, id): (&Name, &OpaqueId),

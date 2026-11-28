@@ -17,7 +17,7 @@ use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::record::Stamp;
 use temper_ir::limits::{Count, DepthLeft, POLICY_REQUEST_DEPTH, POLICY_REQUEST_VALUES, POLICY_WORK};
 use temper_ir::values::{Name, Time, Value};
-use temper_kernel::commit::{DoorOfAnyRecord, DoorOfNothing, MoveMachine, Serving};
+use temper_kernel::commit::{DoorOfNothing, MoveMachine, Serving};
 use temper_kernel::policy::{
     ActingFor, Authority, ChangeRequest, DecidedBy, MakesDoors, PartRequest, PolicyAnswer, PolicyDoor, PolicyRequest,
     ReadAnswer, ReadRequest, RequestPrincipal, RequestResource,
@@ -81,9 +81,6 @@ struct Compiled {
 enum AskedOf {
     ARecord,
     Nothing,
-    /// Any record of the type, the record unknown: each permit's condition holds and each forbid with a condition stops
-    /// no one, so what this refuses no record's state could let through (S-CLUSTER-02).
-    AnyRecord,
 }
 
 impl Compiled {
@@ -101,18 +98,6 @@ impl Compiled {
         let mut reads_the_record = BTreeSet::new();
         let built_in = built_in_statements();
         for statement in app.policy.statements.iter().chain(&built_in) {
-            let relaxed;
-            let statement = match (asked_of, &statement.condition, statement.decision) {
-                (AskedOf::AnyRecord, Some(_), temper_ir::kinds::policy::Decision::Forbid) => continue,
-                (AskedOf::AnyRecord, Some(_), temper_ir::kinds::policy::Decision::Permit) => {
-                    relaxed = temper_ir::kinds::policy::Statement {
-                        condition: None,
-                        ..statement.clone()
-                    };
-                    &relaxed
-                }
-                _ => statement,
-            };
             let of_it = statement.condition.as_ref().map(of_the_record);
             if asked_of == AskedOf::Nothing && of_it.is_some_and(|of_it| of_it.reads_it && !of_it.has_no_form) {
                 continue;
@@ -163,7 +148,7 @@ impl Compiled {
             };
             by_action.insert(action, group);
         }
-        let declared = (asked_of != AskedOf::ARecord).then(|| declared_fields(app));
+        let declared = (asked_of == AskedOf::Nothing).then(|| declared_fields(app));
         Ok(Self {
             types,
             groups,
@@ -220,8 +205,6 @@ pub struct CedarDoor {
     budget: Count,
     converted: Vec<Name>,
     of_nothing: Option<Box<Self>>,
-    /// This policy asked of any record of a type, the record unknown ([`PolicyDoor::of_any_record`]).
-    of_any: Option<Box<Self>>,
 }
 
 struct Asked<'a> {
@@ -359,20 +342,17 @@ impl CedarDoor {
 
     fn named_in(app: &App, budget: Count, serving_in: &str) -> Self {
         let converted: Vec<Name> = app.converters.iter().map(|one| one.record.clone()).collect();
-        let asked_of = |asked_of| Self {
-            compiled: Compiled::of(app, serving_in, asked_of),
+        let of_nothing = Self {
+            compiled: Compiled::of(app, serving_in, AskedOf::Nothing),
             budget,
             converted: converted.clone(),
             of_nothing: None,
-            of_any: None,
         };
-        let (of_nothing, of_any) = (asked_of(AskedOf::Nothing), asked_of(AskedOf::AnyRecord));
         Self {
             compiled: Compiled::of(app, serving_in, AskedOf::ARecord),
             budget,
             converted,
             of_nothing: Some(Box::new(of_nothing)),
-            of_any: Some(Box::new(of_any)),
         }
     }
 
@@ -658,11 +638,6 @@ impl PolicyDoor for CedarDoor {
             Some(door) => door.as_ref(),
             None => self,
         })
-    }
-
-    fn of_any_record(&self) -> Option<DoorOfAnyRecord<'_>> {
-        let door: &dyn PolicyDoor = self.of_any.as_deref()?;
-        Some(DoorOfAnyRecord::new(door))
     }
 }
 
