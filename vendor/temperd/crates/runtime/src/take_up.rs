@@ -64,8 +64,8 @@ struct FirstRun {
 enum Part {
     Waiting,
     Running(u64),
-    /// The run returned, and its outcome waits for its ownership check.
-    Held,
+    /// The run returned, and its outcome waits for its ownership check: under this ticket once its commit holds it.
+    Held(Option<u64>),
 }
 
 const fn stage_name(stage: Stage) -> &'static str {
@@ -107,7 +107,7 @@ impl TakeUp {
                         actor,
                         format_args!("first-run {}ms", self.now_ms.saturating_sub(run.since_ms)),
                     );
-                    run.part = Part::Held;
+                    run.part = Part::Held(None);
                     run.since_ms = self.now_ms;
                 }
             }
@@ -174,8 +174,9 @@ impl TakeUp {
                             run.part = Part::Running(*work);
                             run.since_ms = now;
                         }
-                        // A run with no caller and nothing due commits with no ticket, so no release follows it.
-                        Part::Held => {
+                        // Its commit held no ticket (nothing was due, or it rolled back), so no release follows it.
+                        // One that holds a ticket waits for that ticket's release, as the next run may start first.
+                        Part::Held(None) => {
                             say(
                                 &activation.actor,
                                 format_args!(
@@ -186,7 +187,7 @@ impl TakeUp {
                             );
                             self.first_run.remove(&activation.actor);
                         }
-                        Part::Running(_) => {}
+                        Part::Held(Some(_)) | Part::Running(_) => {}
                     }
                 }
             }
@@ -219,9 +220,23 @@ impl TakeUp {
                     loading.rechecked = loading.rechecked.or(Some((now, *still_owner)));
                 }
             }
-            Output::Owner(Effect::Release { activation, .. }) => {
+            Output::Held {
+                activation, ticket, ..
+            } => {
+                if let Some(run) = self.first_run.get_mut(&activation.actor)
+                    && run.part == Part::Held(None)
+                {
+                    run.part = Part::Held(Some(*ticket));
+                }
+            }
+            Output::Owner(Effect::Release {
+                activation,
+                replies,
+                ..
+            }) => {
                 if let Some(run) = self.first_run.get(&activation.actor)
-                    && run.part == Part::Held
+                    && let Part::Held(Some(ticket)) = run.part
+                    && replies.contains(&ticket)
                 {
                     say(
                         &activation.actor,
@@ -271,10 +286,12 @@ impl TakeUp {
                 ends.0.map(str::to_owned),
                 ends.1.map(str::to_owned),
             );
+            // The queue adds only at its back, so what it holds that is not followed yet is its tail.
             self.heard.extend(
                 execution
                     .queued()
-                    .filter(|actor| !self.loading.contains_key(*actor))
+                    .rev()
+                    .take_while(|actor| !self.loading.contains_key(*actor))
                     .map(str::to_owned),
             );
         }
