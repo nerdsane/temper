@@ -55,29 +55,17 @@ use temper_kernel::asks::Asks;
 use temper_kernel::commit::RefusedFor;
 use temper_kernel::outcome::{WriteOutcome, write_outcome};
 use temper_kernel::start::{Holding, StartStatus};
-use temper_sim::{ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, Event, Failure, NodeView, WIDEST_SKEW_MS};
+use temper_sim::{Event, Failure, NodeView};
 use temper_step::Planned;
 use temper_step::interpret::declared_wait;
 
 use super::invariant::{NothingAsked, Observed, ServedLog};
-use super::storm::Run;
+use super::storm::{Run, wait_bound_ms};
 use crate::client::To;
-
-/// Leases each wait here may take, as temperd's own quiet phase allows ("each within 12 leases plus twice the widest
-/// skew", vendor/temperd/crates/dst/src/scenarios/quiet.rs).
-const LEASES_TO_SETTLE: u64 = 12;
-
-/// How long on the run's clock each wait here may take, the end of the faults (`Sim::quiet`) as one of them: twelve of the
-/// run's leases and twice the widest skew a node's clock is set off by (`WIDEST_SKEW_MS`), as temperd's quiet phase
-/// allows, and one ask's whole wait, as a node promises its caller (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS`, the
-/// simulator's statement of `Node::ask`'s limits).
-pub fn bound_ms(run: &Run) -> u64 {
-    LEASES_TO_SETTLE * run.sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
-}
 
 /// The faults stop, and then what was promised comes, each within its bound.
 pub fn settle(run: &mut Run) -> Result<(), Failure> {
-    let bound = bound_ms(run);
+    let bound = wait_bound_ms(run);
     let stopping = run.sim.world().elapsed_ms();
     run.sim.quiet(&mut run.judge)?;
     // What a written schedule left in flight at the nodes' fronts goes on to its end through them, the faults stopped,

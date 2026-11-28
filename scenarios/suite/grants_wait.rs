@@ -78,8 +78,7 @@ use std::collections::BTreeMap;
 
 use super::apps::{self, Place};
 use super::invariant::Heard;
-use super::quiet;
-use super::storm::{Run, move_of};
+use super::storm::{Run, move_of, wait_bound_ms};
 use crate::Ending;
 use crate::client::To;
 use temper_ir::kinds::principal::CallerKind;
@@ -619,7 +618,7 @@ pub fn run_of(seed: u64) -> Result<Run, Ending> {
 /// it was first seen: whether one did before the cut ended or the requests did. Each ask made meanwhile is said in
 /// `seen`, for a try that says why it reached nothing.
 ///
-/// A cut that waits on this holds for the suite's bound on any wait (`quiet::bound_ms`: twelve leases, twice the widest
+/// A cut that waits on this holds for the suite's bound on any wait (`wait_bound_ms`: twelve leases, twice the widest
 /// skew and one ask's whole wait, as temperd's own quiet phase allows each wait), not for a drawn time: how long a
 /// request's shell takes over its asks before its counter's under the seed's faults is the faults', and a fixed cut
 /// mostly ended first (15 s at seed 1, 485a0f54e0, where a request was still in those asks 85 s after it began). A cut
@@ -691,7 +690,7 @@ fn last_try(
     let counters: Vec<(String, String)> = counters.into_iter().take(OUT).collect();
     let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
     run.judge.watch = Some(Watch::held(node, names));
-    let until = run.sim.world().elapsed_ms().saturating_add(quiet::bound_ms(run));
+    let until = run.sim.world().elapsed_ms().saturating_add(wait_bound_ms(run));
     run.sim.cut_connections((node, control_on), until);
     run.apply(Step::Crash(node))?;
     // The seed's schedule may bring it back first, as a supervisor does.
@@ -824,7 +823,7 @@ fn a_try(
     run.judge.watch = Some(Watch::of(restarted, names));
     let from = run.sim.world().transition();
     let cut_ms = CUTS_MS[draw.choose(CUTS_MS.len())];
-    let holds = run.sim.world().elapsed_ms().saturating_add(quiet::bound_ms(run));
+    let holds = run.sim.world().elapsed_ms().saturating_add(wait_bound_ms(run));
     run.sim.cut_connections((restarted, control_on), holds);
     run.apply(Step::Crash(restarted))?;
     // The seed's schedule may bring it back first, as a supervisor does.

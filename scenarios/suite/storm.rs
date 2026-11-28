@@ -32,8 +32,8 @@ use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::PlatformMachine;
 use temper_sim::outside::{Answer, Outside, Turn};
 use temper_sim::{
-    BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options, OutsideWork, Request, Scenario, Schedule, Sim,
-    Step, VaultAt, WIDEST_SKEW_MS, World,
+    ASK_HEAR_ITS_END_MS, ASK_WITHIN_MS, BundleStore, Event, Failure, Focus, HeldPass, ModulesStore, Options,
+    OutsideWork, Request, Scenario, Schedule, Sim, Step, VaultAt, WIDEST_SKEW_MS, World,
 };
 
 use super::apps::{self, Loaded, Place};
@@ -137,6 +137,19 @@ const DESK_SET: &str = "Desk";
 const RUNNER_SET: &str = "Runner";
 /// The pager's record type.
 const PAGE_SET: &str = "Page";
+
+/// Leases each wait on a run may take, as temperd's own quiet phase allows ("each within 12 leases plus twice the widest
+/// skew", vendor/temperd/crates/dst/src/scenarios/quiet.rs).
+const LEASES_TO_SETTLE: u64 = 12;
+
+/// How long on the run's clock any wait on it may take: twelve of the run's leases and twice the widest skew a node's
+/// clock is set off by (`WIDEST_SKEW_MS`), as temperd's quiet phase allows, and one ask's whole wait, as a node promises
+/// its caller (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS`, the simulator's statement of `Node::ask`'s limits). The quiet
+/// phase bounds each of its waits by it, the end of the faults (`Sim::quiet`) among them, and a scenario that holds a
+/// cut until something happens bounds the cut by it, so neither is a drawn time.
+pub fn wait_bound_ms(run: &Run) -> u64 {
+    LEASES_TO_SETTLE * run.sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
+}
 /// Where the pager's one destination answers, in the run's one outside world: keeper.declared.example, as pager.qnt
 /// declares it.
 const KEEPER: (&str, [u8; 4]) = ("keeper.declared.example", [93, 184, 216, 60]);
