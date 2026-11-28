@@ -24,6 +24,10 @@ use super::invariant::{LogUnread, RowsRead, Seen, Sees};
 /// One node's log of one actor, as a look read it: the node, the actor, and each row as the node serves it.
 pub type Read = (u64, String, RowsRead);
 
+/// A read of one node's log of one actor, by node and actor, as a look makes it: its rows, none when the node holds no
+/// log of it, or how the read failed.
+pub type ReadsALog<'a> = dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread> + 'a;
+
 /// Each node's log of an actor that a look could not read, with why, for every later look and the run's end.
 #[derive(Debug, Default)]
 pub struct Unread {
@@ -88,7 +92,7 @@ impl Unread {
     pub fn look_reading(
         &self,
         seen: &dyn Sees,
-        rows: &dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread>,
+        rows: &ReadsALog<'_>,
     ) -> Result<Vec<Read>, String> {
         self.read(None, seen, |_| None, rows)
     }
@@ -117,7 +121,7 @@ impl Unread {
         new: Option<&Seen<'_>>,
         seen: &dyn Sees,
         no_look: impl Fn(u64) -> Option<String>,
-        rows: &dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread>,
+        rows: &ReadsALog<'_>,
     ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
