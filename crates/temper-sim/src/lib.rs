@@ -1188,6 +1188,7 @@ trait Peek {
     fn rows(&self, node: u64, actor: &str, prefix: &[u8]) -> Rows;
     fn commit_now(&self, node: u64, actor: &str) -> Option<u64>;
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
+    fn reopened_rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure;
     fn let_go_damaged(&self, node: u64, actor: &str) -> bool;
     fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64>;
     fn timers(&self, node: u64, actor: &str) -> Result<Option<Vec<String>>, String>;
@@ -1293,6 +1294,10 @@ impl<A: SimActor> Peek for Peeked<A> {
     fn rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.observed_rows_or_failure(node, &self.runtime(actor), prefix)
             .map_err(ReadFailure::from)
+    }
+    /// The same, read as the node would read them on its next claim (`Cluster::reopened_rows_or_failure`).
+    fn reopened_rows_or_failure(&self, node: u64, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        Cluster::reopened_rows_or_failure(&self.cluster, node, &self.runtime(actor), prefix).map_err(ReadFailure::from)
     }
     /// The node unloaded its last copy of this actor because its storage of it failed (`Cluster::let_go_damaged`).
     fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
@@ -1464,6 +1469,12 @@ impl NodeView<'_> {
     /// the node's disk refused the read.
     pub fn rows_or_failure(&self, actor: &str, prefix: &[u8]) -> RowsOrFailure {
         self.cluster.rows_or_failure(self.id, actor, prefix)
+    }
+    /// As [`Self::rows_or_failure`], read as this node would read them were it to let the actor go and claim it again:
+    /// its files opened by production's reuse, and the actor restored from the bucket by production's install where
+    /// they read as damage (`Cluster::reopened_rows_or_failure`).
+    pub fn reopened_rows_or_failure(&self, actor: &str, prefix: &[u8]) -> RowsOrFailure {
+        self.cluster.reopened_rows_or_failure(self.id, actor, prefix)
     }
     /// The timers committed here, by name. `None` while a handler has the database open.
     pub fn timers(&self, actor: &str) -> Result<Option<Vec<String>>, String> {

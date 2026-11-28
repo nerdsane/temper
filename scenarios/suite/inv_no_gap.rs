@@ -10,7 +10,12 @@
 //! a commit left, as the assertion library holds), is deferred, never skipped (scenarios/suite/unread.rs): read again
 //! at every later look and judged whole at the first that reads it. At the run's end, after the quiet phase, it judges
 //! every log a node serves, and one still unread breaks this, a log that left its node before a read of it there
-//! succeeded among them. A log changed with no commit or restore heard, by a restore before its report or by a fault on
+//! succeeded among them. That end look reads each log as its node would read it were it to let the actor go and claim it
+//! again, never the node's file as it lies (`Observed::reopened_log_rows`): production's reuse opens a copy of the
+//! node's files, and where that reads as damage, production's install restores the actor from the bucket, as the next
+//! claim does. So a page that rotted where it lay on a quiet actor is judged as the bucket holds it, as the node would
+//! serve it; a reuse that fails any other way, or a bucket whose copy does not restore whole, still breaks this (hub for
+//! Rita, 28 November; t-v2-corrupt-is-damage). A log changed with no commit or restore heard, by a restore before its report or by a fault on
 //! its node's disk, is read at every look while that lasts (`Seen::changed`).
 //!
 //! An app's index is a view the kernel runs, and its log starts at its latest checkpoint: each of its commits takes out
@@ -45,13 +50,17 @@ impl Invariant for NoGap {
         &[]
     }
     fn saw(&self, new: &Seen<'_>, now: &Observed<'_>) -> Result<(), Broken> {
-        self.look(Some(new), now)
+        self.look(new, now)
     }
     fn check(&self, _seen: &Observed<'_>) -> Result<(), Broken> {
         Ok(())
     }
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
-        self.look(None, seen)?;
+        let read = self
+            .unread
+            .look_reading(seen, &|node, actor| seen.reopened_log_rows(node, actor))
+            .map_err(|what| self.broken(what))?;
+        self.judge(seen, &read)?;
         self.unread.none_left().map_err(|what| self.broken(what))
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
@@ -73,16 +82,13 @@ impl NoGap {
         }
     }
 
-    /// One look: while the run goes on (`new`), each log a commit or a restore of this transition changed, and each
-    /// kept from an earlier look, read from their nodes now; at the run's end, each log every node serves, and each
-    /// kept. Each judged.
-    fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
-        let no_look = |_| None;
-        let read = match new {
-            None => self.unread.look(seen, no_look),
-            Some(new) => self.unread.look_at(new, seen, no_look),
-        }
-        .map_err(|what| self.broken(what))?;
+    /// One look while the run goes on: each log a commit or a restore of this transition changed, and each kept from an
+    /// earlier look, read from their nodes now. Each judged. The run's end looks as `at_the_end` says.
+    fn look(&self, new: &Seen<'_>, seen: &dyn Sees) -> Result<(), Broken> {
+        let read = self
+            .unread
+            .look_at(new, seen, |_| None)
+            .map_err(|what| self.broken(what))?;
         self.judge(seen, &read)
     }
 

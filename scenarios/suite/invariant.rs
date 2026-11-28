@@ -826,17 +826,21 @@ impl<'a> Observed<'a> {
     /// storage's own failure. No cause is weighed here: an invariant keeps a log whose read failed for its later looks
     /// and the run's end (scenarios/suite/unread.rs).
     pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
-        self.log_read(node, actor).map_err(|failed| match failed {
-            ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
-                "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
-            )),
-            ReadFailure::Storage(failure) => {
-                LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
-            }
-            ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its log read back what that node never wrote: {failure}"
-            )),
-        })
+        self.log_read(node, actor)
+            .map_err(|failed| log_unread(node, actor, failed))
+    }
+
+    /// This node's rows of this actor's log as the node would read them were it to let the actor go and claim it again
+    /// (`NodeView::reopened_rows_or_failure`): its files opened by production's reuse, and the actor restored from the
+    /// bucket by production's install where they read as damage, as its next claim restores it. `None` if the node holds
+    /// no such log now, and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap
+    /// reads each log so (inv_no_gap.rs).
+    pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        let read = match self.view(node) {
+            Some(view) => view.reopened_rows_or_failure(actor, LOG_PREFIX).map(|rows| rows.map(Rc::new)),
+            None => Ok(None),
+        };
+        read.map_err(|failed| log_unread(node, actor, failed))
     }
 
     /// This node's log of this actor as it serves it, each row by the key it is under and the commit it holds, as
@@ -1000,6 +1004,23 @@ struct NodeSeen {
     served: BTreeMap<String, ServedRows>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
+    /// The same logs as the node would read them on its next claim, as `Observed::reopened_log_rows` read them.
+    reopened: BTreeMap<String, LogRows>,
+}
+
+/// How a read of this node's log of this actor failed, as an invariant keeps it (`Sees::log_rows`).
+fn log_unread(node: u64, actor: &str, failed: ReadFailure) -> LogUnread {
+    match failed {
+        ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
+            "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
+        )),
+        ReadFailure::Storage(failure) => {
+            LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
+        }
+        ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
+            "{actor} on node {node}: its log read back what that node never wrote: {failure}"
+        )),
+    }
 }
 
 /// How a read of one actor's log came out: its rows, none when the node holds no log of it, or why it did not read.
@@ -1157,6 +1178,14 @@ impl Snapshot {
                         (name, rows)
                     })
                     .collect();
+                let reopened = seen
+                    .held(id)
+                    .into_iter()
+                    .map(|name| {
+                        let rows = seen.reopened_log_rows(id, &name);
+                        (name, rows)
+                    })
+                    .collect();
                 // Each log read once, as `served_log` reads it, and decoded as it decodes it.
                 let served: BTreeMap<String, ServedRows> = named(id)
                     .into_iter()
@@ -1181,6 +1210,7 @@ impl Snapshot {
                     logs,
                     served,
                     rows,
+                    reopened,
                 }
             })
             .collect();
@@ -1256,6 +1286,14 @@ impl Snapshot {
 
     fn node(&self, node: u64) -> Option<&NodeSeen> {
         self.each_node.iter().find(|seen| seen.id == node)
+    }
+
+    /// This node's rows of this actor's log as the node would read them on its next claim, as `Sees::log_rows` gives
+    /// them (`Observed::reopened_log_rows`): `None` for an actor it has no place for.
+    pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        self.node(node)
+            .and_then(|seen| seen.reopened.get(actor).cloned())
+            .unwrap_or(Ok(None))
     }
 }
 

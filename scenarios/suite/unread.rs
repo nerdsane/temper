@@ -80,7 +80,17 @@ impl Unread {
     /// shows nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once.
     /// One kept whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
-        self.read(None, seen, no_look)
+        self.read(None, seen, no_look, &|node, actor| seen.log_rows(node, actor))
+    }
+
+    /// A look as `look` makes, each log read by `rows` rather than as its node serves it now: at the run's end, as its
+    /// node would read it on its next claim (inv_no_gap.rs).
+    pub fn look_reading(
+        &self,
+        seen: &dyn Sees,
+        rows: &dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread>,
+    ) -> Result<Vec<Read>, String> {
+        self.read(None, seen, |_| None, rows)
     }
 
     /// A look at the logs this transition's events changed (`new`), as `Changed` names them, and each one an earlier
@@ -92,7 +102,7 @@ impl Unread {
         seen: &dyn Sees,
         no_look: impl Fn(u64) -> Option<String>,
     ) -> Result<Vec<Read>, String> {
-        self.read(Some(new), seen, no_look)
+        self.read(Some(new), seen, no_look, &|node, actor| seen.log_rows(node, actor))
     }
 
     /// A log a look read that its invariant can't judge yet, as its app is not known yet: read again at every later
@@ -107,6 +117,7 @@ impl Unread {
         new: Option<&Seen<'_>>,
         seen: &dyn Sees,
         no_look: impl Fn(u64) -> Option<String>,
+        rows: &dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread>,
     ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
@@ -117,7 +128,7 @@ impl Unread {
                 kept.insert((node, actor), why);
                 continue;
             }
-            match seen.log_rows(node, &actor) {
+            match rows(node, actor.as_str()) {
                 Ok(Some(rows)) => {
                     kept.remove(&(node, actor.clone()));
                     self.changed.read(seen, (node, &actor), true)?;
