@@ -100,7 +100,8 @@ const fn described(path: &'static str, operation: &'static str) -> KernelRoute {
     }
 }
 
-/// A grant given or taken: by whom the policy of the version the app serves permits, or by the platform.
+/// A grant given or taken: by a caller who may change the app whom the policy of the version the app serves permits,
+/// or by the platform.
 const fn granting(path: &'static str, operation: &'static str, by_the_platform: bool) -> KernelRoute {
     KernelRoute {
         method: POST,
@@ -109,7 +110,7 @@ const fn granting(path: &'static str, operation: &'static str, by_the_platform: 
         principal: if by_the_platform {
             "the platform, which the library's built-in statements permit"
         } else {
-            "whom the policy of the version the app serves permits"
+            "a person, or an agent for one under a binding that manages apps, whom the policy of the version the app serves permits"
         },
         takes_key: true,
         body: RouteBody::Json,
