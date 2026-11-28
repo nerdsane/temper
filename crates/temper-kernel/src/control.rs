@@ -1171,10 +1171,6 @@ struct Proposal {
     parent: Parent,
     outcome: AdmissionOutcome,
     source: Option<String>,
-    /// Who proposed it: the principal of its first row's commit.
-    proposer: Principal,
-    /// When it was journaled: its first row's commit time.
-    at: Time,
 }
 
 /// A control actor's log as the transaction sees it.
@@ -1227,8 +1223,6 @@ impl ControlLog {
             parent: Parent::parse(&text_of(fields, PARENT)?)?,
             outcome,
             source: text_of(fields, SOURCE),
-            proposer: first.principal.clone(),
-            at: first.commit_time.clone(),
         })
     }
 
