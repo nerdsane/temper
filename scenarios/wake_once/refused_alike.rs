@@ -3,14 +3,15 @@
 //! is the same for a record that is there as for one that is not.
 //!
 //! The relay's policy lets a person open, move and read a desk and lets an agent do none of it. A person opens one desk,
-//! every node starts again, so no life of a node has seen that desk's files, and the person opens a desk of its own on
-//! each node, so each node has its app's grants and pointer and its control actor awake, as any node that has served the
-//! app has. Then an agent acting for that person, in a trace of its own each time:
+//! every node starts again, so no life of a node has seen that desk's files. Then, first at each node's front in turn,
+//! the person reads a desk of that node's own that was never opened, so the node has its app's grants and pointer and
+//! its control actor awake, as any node that has served the app has, and an agent acting for that person, in a trace of
+//! its own each time:
 //! - reads the desk that is there, and one that never was;
 //! - opens each of them again.
 //!
 //! What it holds the run to:
-//! - each read is told 403, and the two answers' bodies are the same once each record's id is taken out;
+//! - each read is told 403, and every answer's body is the same once its record's id is taken out;
 //! - each move is told 403;
 //! - no node's door listed either desk's files from the first of those asks on (`World::doors_listed`);
 //! - no read of either desk holds a listing, a claim or a restore;
@@ -47,63 +48,61 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
         format!("wo-{seed}-gone"),
         format!("wo-{seed}-warm"),
     );
-    // Each node opens a desk of its own for the person, so each has its app's grants and pointer, and its control
-    // actor awake, as any node that has served the app has.
+    let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(|node| node.id()).collect();
+    let mut answers = Vec::new();
+    let mut traces = 0_u8;
     for node in nodes {
-        let warm = format!("{warm}-{node}");
-        let principal = apps::caller(relay.tenant, CallerKind::Person);
-        let request = apps::a_move(
-            relay,
-            (DESK, &warm),
-            ("open_desk", vec![]),
-            principal,
-            &format!("{warm}-open"),
-        )
-        .map_err(|why| failed(run, why))?;
-        let told = run.ask_with(To::Prefer(node), &request, &[])?.told;
-        if told != Some(200) {
+        // The person reads a desk of this node's own that was never opened, first at this node's front, so the node
+        // that takes the agent's asks there has its app's grants and pointer, and its control actor awake, as any node
+        // that has served the app has.
+        let first = run
+            .read_at(To::Prefer(node), (relay, DESK, &format!("{warm}-{node}")), false, &[])?
+            .map(|answer| answer.status);
+        if first != Some(404) {
             return Err(failed(
                 run,
-                format!("the person's open_desk of {warm} on node {node} was told {told:?}, not 200"),
+                format!("the person's read of {warm}-{node}, never opened, was told {first:?}, not 404"),
             ));
         }
+        for id in [&here, &gone] {
+            traces = traces.saturating_add(1);
+            let headers = traced(seed, traces);
+            let read = run.read_at(To::Prefer(node), (relay, DESK, id), true, &headers)?;
+            let Some(read) = read.filter(|answer| answer.status == 403) else {
+                return Err(failed(
+                    run,
+                    format!("the agent's read of {id} at node {node} was not told 403"),
+                ));
+            };
+            answers.push(String::from_utf8_lossy(&read.body).replace(id.as_str(), "<id>"));
+        }
+        for id in [&here, &gone] {
+            let principal = apps::caller(relay.tenant, CallerKind::AgentForPerson);
+            let request = apps::a_move(
+                relay,
+                (DESK, id),
+                ("open_desk", vec![]),
+                principal,
+                &format!("{id}-agent-{node}"),
+            )
+            .map_err(|why| failed(run, why))?;
+            traces = traces.saturating_add(1);
+            let headers = traced(seed, traces);
+            let told = run.ask_with(To::Prefer(node), &request, &headers)?.told;
+            if told != Some(403) {
+                return Err(failed(
+                    run,
+                    format!("the agent's open_desk of {id} at node {node} was told {told:?}, not 403"),
+                ));
+            }
+        }
     }
-    run.drain()?;
-    let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
-    let mut answers = Vec::new();
-    for (at, id) in [&here, &gone].into_iter().enumerate() {
-        let headers = traced(seed, u8::try_from(at).unwrap_or(u8::MAX));
-        let read = run.read_with((relay, DESK, id), true, &headers)?;
-        let Some(read) = read.filter(|answer| answer.status == 403) else {
-            return Err(failed(run, format!("the agent's read of {id} was not told 403")));
-        };
-        answers.push(String::from_utf8_lossy(&read.body).replace(id.as_str(), "<id>"));
-    }
-    if answers.first() != answers.last() {
+    if answers.iter().any(|answer| Some(answer) != answers.first()) {
         return Err(failed(
             run,
             format!("the agent's refused reads say whether the desk is there: {answers:?}"),
         ));
-    }
-    for (at, id) in [&here, &gone].into_iter().enumerate() {
-        let principal = apps::caller(relay.tenant, CallerKind::AgentForPerson);
-        let request = apps::a_move(
-            relay,
-            (DESK, id),
-            ("open_desk", vec![]),
-            principal,
-            &format!("{id}-agent"),
-        )
-        .map_err(|why| failed(run, why))?;
-        let headers = traced(seed, u8::try_from(at + 2).unwrap_or(u8::MAX));
-        let told = run.ask_with(To::Any, &request, &headers)?.told;
-        if told != Some(403) {
-            return Err(failed(
-                run,
-                format!("the agent's open_desk of {id} was told {told:?}, not 403"),
-            ));
-        }
     }
     let listed: Vec<String> = run
         .sim
