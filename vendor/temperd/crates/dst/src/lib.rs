@@ -483,6 +483,10 @@ impl Clock for NoClockHere {
     }
 }
 
+/// Where each node keeps its actors' files, on its own disk, and where a copy of them is opened to be read as the node
+/// would read them (`Cluster::reopened_rows_or_failure`).
+const NODE_ROOT: &str = "data";
+
 /// What a draw outside every node's scope says, under the simulator: it would have drawn from the machine the run is on.
 const NO_ENTROPY_HERE: &str = "entropy was drawn outside every node's scope under the simulator, which draws from the machine";
 
@@ -1402,14 +1406,18 @@ impl<A: SimActor> Cluster<A> {
     }
     /// This node's rows of this actor under a prefix, as the node would read them were it to let the actor go and claim
     /// it again (v2's own patch, decision 188; t-v2-corrupt-is-damage). The node's database file and log, as its disk
-    /// holds them now, are copied to a disk of their own, which draws no fault, and opened there by production's reuse
-    /// (`LocalActors::reuse_held_to`), held at its first snapshot to the pages the node's capturer keeps, as a reuse is
-    /// held to what its database kept when it was let go; then read. Where the reuse or the read finds the copy damaged
-    /// (it fails as the disk's, on a disk that draws no fault, or the read met what was never written), the actor is
-    /// restored from the bucket by production's plan and install, as the next claim restores it, and read there. Any
-    /// other failure is the read's. `None` where [`Self::observed_rows_or_failure`] gives none; a read the node's disk
-    /// fails now fails as that one does. Nothing of the node's own is read but its disk's images, as the observer reads
-    /// them, and the copy is gone once read.
+    /// holds them now, are copied to a disk of their own, which draws no fault, opened there by production's reuse
+    /// (`LocalActors::reuse_held_to`), and read. On a disk a landed fault changed where it lay (`Self::disk_changed`),
+    /// the reuse is held at its first snapshot to the pages the node's capturer keeps, as a reuse is held to what its
+    /// database kept when it was let go, and where the reuse or the read finds the copy damaged (it fails as the disk's,
+    /// on a disk that draws no fault, or the read met what was never written), the actor is restored from the bucket by
+    /// production's plan and install, as the next claim restores it, and read there; what that restore holds must be
+    /// what the node's process committed under the prefix (`Writer::holds_committed`), or the read is `Damaged`. On any
+    /// other disk nothing is excused: the files are opened as they lie, held to nothing kept, and any failure is the
+    /// read's, as it is on a changed disk for a failure that is not damage. `None` where the node holds no database of
+    /// the actor to read, as [`Self::observed_rows_or_failure`] says, or no activation of it; a read the node's disk
+    /// fails now fails as that one does. It reads the node's disk images, its capturer's kept pages, its record of what
+    /// it committed and the bucket, and the copy is gone once read.
     pub fn reopened_rows_or_failure(
         &self,
         node: u64,
@@ -1417,7 +1425,6 @@ impl<A: SimActor> Cluster<A> {
         prefix: &[u8],
     ) -> Result<Option<Vec<Row>>, ReadFailed> {
         use temperd_storage::failure::{Failure, FailureKind};
-        use temperd_storage::names::{list_prefix, object_key, parse_key, plan_restore};
         let Some(slot) = self
             .slot_to_read(node, actor)
             .map_err(ReadFailed::Storage)?
@@ -1443,9 +1450,10 @@ impl<A: SimActor> Cluster<A> {
         if let Some(failed) = read_goes_wrong(disk) {
             return Err(failed);
         }
+        let changed = self.disk_changed(node);
         let clock: Arc<dyn Clock> = clock.clone();
         let copy = SimDisk::new("temperd-dst-reopened", node, clock);
-        let local = LocalActors::new(local_disk(&copy), "data", self.config);
+        let local = LocalActors::new(local_disk(&copy), NODE_ROOT, self.config);
         for path in [
             temperd_storage::db::ActorDb::path(&h.local.dir(actor)),
             h.local.log_path(actor),
@@ -1462,36 +1470,59 @@ impl<A: SimActor> Cluster<A> {
                 rows => rows,
             }
         };
+        let kept = if changed { slot.kept_pages() } else { None };
         let reused = local
-            .reuse_held_to(&activation, slot.kept_pages(), self.wall)
+            .reuse_held_to(&activation, kept, self.wall)
             .and_then(|_| read(&local));
         let rows = match reused {
-            Err(failure) if failure.kind == FailureKind::DiskRefused => {
-                let listed: Vec<_> = self
-                    .bucket
-                    .under(&list_prefix(actor))
-                    .filter_map(|(key, _)| parse_key(actor, key))
-                    .collect();
-                let plan = plan_restore(&listed);
-                let objects: Vec<Vec<u8>> = plan
-                    .iter()
-                    .flat_map(|plan| plan.objects.iter())
-                    .filter_map(|name| {
-                        let key = object_key(actor, *name);
-                        self.bucket
-                            .under(&key)
-                            .find(|(at, _)| *at == key)
-                            .map(|(_, bytes)| bytes.to_vec())
+            Err(failure) if changed && failure.kind == FailureKind::DiskRefused => {
+                self.restored_rows(&local, &activation, prefix)
+                    .and_then(|rows| {
+                        let sums: Vec<u64> = rows.iter().map(|(_, value)| temperd_storage::written::sum(value)).collect();
+                        let read: Vec<(&[u8], u64)> =
+                            rows.iter().zip(&sums).map(|((key, _), sum)| (key.as_slice(), *sum)).collect();
+                        slot.writer()?.holds_committed(prefix, &read)?;
+                        Ok(rows)
                     })
-                    .collect();
-                local
-                    .install(&activation, plan.as_ref(), &objects, self.wall)
-                    .and_then(|_| read(&local))
+                    .map_err(|failure| match failure.kind {
+                        FailureKind::DiskRefused => ReadFailed::Damaged(failure),
+                        _ => ReadFailed::Storage(failure),
+                    })
             }
-            reused => reused,
+            reused => reused.map_err(ReadFailed::Storage),
         };
         local.close_all();
-        rows.map(Some).map_err(ReadFailed::Storage)
+        rows.map(Some)
+    }
+    /// This actor's rows under a prefix, restored into `local` from the bucket as a claim restores it: production's plan
+    /// over the bucket's listing of the actor's files, the objects it names, and production's install.
+    fn restored_rows(
+        &self,
+        local: &LocalActors,
+        activation: &Activation,
+        prefix: &[u8],
+    ) -> std::result::Result<Vec<Row>, temperd_storage::failure::Failure> {
+        use temperd_storage::names::{list_prefix, object_key, parse_key, plan_restore};
+        let actor = activation.actor.as_str();
+        let listed: Vec<_> = self
+            .bucket
+            .under(&list_prefix(actor))
+            .filter_map(|(key, _)| parse_key(actor, key))
+            .collect();
+        let plan = plan_restore(&listed);
+        let objects: Vec<Vec<u8>> = plan
+            .iter()
+            .flat_map(|plan| plan.objects.iter())
+            .filter_map(|name| {
+                let key = object_key(actor, *name);
+                self.bucket
+                    .under(&key)
+                    .find(|(at, _)| *at == key)
+                    .map(|(_, bytes)| bytes.to_vec())
+            })
+            .collect();
+        local.install(activation, plan.as_ref(), &objects, self.wall)?;
+        local.slot(actor)?.observe(|txn| txn.list(prefix))
     }
     /// As [`Self::committed_rows`], read as an observer reads it ([`Self::observed_rows_or_failure`]).
     pub fn observed_rows(
@@ -2483,7 +2514,7 @@ impl<A: SimActor> Cluster<A> {
                 node: runner,
                 shared,
                 release: self.node_release.get(&node).copied(),
-                local: LocalActors::new(local, "data", self.config),
+                local: LocalActors::new(local, NODE_ROOT, self.config),
                 exec: exec::Exec::default(),
                 clock,
                 sources,
@@ -3174,10 +3205,6 @@ fn owns(a: &Activation, response: &Response) -> bool {
         .is_ok_and(|owner| owner.holder == Some(a.holder) && owner.epoch == a.epoch)
 }
 
-/// What a reader of a database finds in it: its file's pages, each overlaid by the last committed frame of that page in
-/// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums, and
-/// no frame from one of page 0 on), and cut to the size the last commit gives it, or the file's own, rounded up to a
-/// whole page as SQLite rounds it (v2's own patch, decision 217).
 /// How a read of a node's files fails now, as SQLite reports a read its disk fails (`SimDisk::reads_go_wrong`), for an
 /// observer of that disk: `None` while its reads go right.
 fn read_goes_wrong(disk: &SimDisk) -> Option<ReadFailed> {
@@ -3193,6 +3220,10 @@ fn read_goes_wrong(disk: &SimDisk) -> Option<ReadFailed> {
     }
 }
 
+/// What a reader of a database finds in it: its file's pages, each overlaid by the last committed frame of that page in
+/// its write-ahead log, as SQLite's recovery counts frames (`temperd_storage::wal::Wal`, its salts and checksums, and
+/// no frame from one of page 0 on), and cut to the size the last commit gives it, or the file's own, rounded up to a
+/// whole page as SQLite rounds it (v2's own patch, decision 217).
 fn committed_image(db: &[u8], log: &[u8]) -> Vec<u8> {
     use temperd_storage::ltx::PAGE_SIZE;
     let wal = temperd_storage::wal::Wal::parse(log);

@@ -203,9 +203,8 @@ impl Slot {
         capturer.note_log(&log);
         capturer.held_to(seq, log_frames, in_handler)
     }
-    /// What the capturer's files so far make this database, for a reuse of it in this process.
-    /// What this database's capturer's files make it, as a reuse of its files is held to once it is let go: `None`
-    /// while a pass holds the capturer.
+    /// What the capturer's files so far make this database, as a reuse of its files is held to once it is let go:
+    /// `None` while a pass holds the capturer.
     #[must_use]
     pub fn kept_pages(&self) -> Option<PageSums> {
         // A pass still going holds the lock: then nothing is kept, and a reuse's first snapshot takes the file as
