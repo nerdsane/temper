@@ -1706,7 +1706,7 @@ impl Default for PlatformMachine {
             running: None,
             read_at_start: Ok(ReadAnswer::Absent),
             read_by_start: StartRead { rows: 0, bytes: 0 },
-            apps: ServedMachine::default(),
+            apps: ServedMachine::empty(),
         }
     }
 }
