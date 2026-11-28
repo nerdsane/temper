@@ -658,14 +658,6 @@ pub struct Cluster<A: SimActor = TestActor> {
     /// What an observer last read of each node's database of each actor (`observed_rows_or_failure`): the files it
     /// read and the rows they held, read again only once a file is not as it was.
     observed: RefCell<BTreeMap<(u64, String), ObservedFiles>>,
-    /// Each node's copy of an actor that the node unloaded because its storage failed (`OwnerEvent::StorageFailed`:
-    /// the node's own word that its copy is bad), until that node installs or reuses a copy of the actor again.
-    let_go_damaged: BTreeSet<(u64, String)>,
-    /// The epoch each node holds each actor under, from its restore until it lets the actor go.
-    held_epochs: BTreeMap<(u64, String), u64>,
-    /// Each node's copy of an actor that left because the node stopped (`Effect::Stopped`, or `Effect::Lost` as it
-    /// stops), with the epoch it held it under, until that node installs or reuses a copy of the actor again.
-    left_on_stop: BTreeMap<(u64, String), u64>,
     /// The probe bits `coverage` has the names of, for each node.
     probes_noted: BTreeMap<u64, ProbeBits>,
     boots: BTreeMap<u64, u64>,
@@ -824,9 +816,6 @@ impl<A: SimActor> Cluster<A> {
             bucket: MemoryBucket::default(),
             owners_read: RefCell::default(),
             observed: RefCell::default(),
-            let_go_damaged: BTreeSet::new(),
-            held_epochs: BTreeMap::new(),
-            left_on_stop: BTreeMap::new(),
             probes_noted: BTreeMap::new(),
             boots: BTreeMap::new(),
             io: BTreeMap::new(),
@@ -1284,23 +1273,39 @@ impl<A: SimActor> Cluster<A> {
         };
         Ok(Some(slot.observe(|txn| txn.list(prefix))?))
     }
-    /// This node's last copy of this actor (by its runtime name) was unloaded because the node's storage of it failed,
-    /// and the node has installed or reused none since: the node dropped it as bad, so no read of it there is to come.
+    /// The epoch the next claim of this actor (by its runtime name) takes: one above the owner record's, as ownership
+    /// proposes it (`Ownership::propose_owner`), or 1 where no record is written yet.
     #[must_use]
-    pub fn let_go_damaged(&self, node: u64, actor: &str) -> bool {
-        self.let_go_damaged.contains(&(node, actor.to_owned()))
+    pub fn next_claim_epoch(&self, actor: &str) -> u64 {
+        self.owner_of(actor)
+            .map_or(0, |owner| owner.epoch)
+            .saturating_add(1)
     }
-    /// The epoch this node held its last copy of this actor (by its runtime name) under, when that copy left because
-    /// the node stopped, if the node has installed or reused none since.
+    /// This node's next claim of this actor (by its runtime name) would reuse the local files its process let go, by
+    /// production's own rule (`Storage::reuses`): its process evicted the actor at the epoch just below the next
+    /// claim's, so nobody claimed it since. A node that is not up has no process, and a process starts with nothing to
+    /// reuse (a stop clears it), so its next claim restores from the bucket.
     #[must_use]
-    pub fn left_on_stop(&self, node: u64, actor: &str) -> Option<u64> {
-        self.left_on_stop.get(&(node, actor.to_owned())).copied()
+    pub fn next_claim_reuses(&self, node: u64, actor: &str) -> bool {
+        self.nodes.get(&node).is_some_and(|h| {
+            h.node
+                .storage()
+                .reuses(actor, self.next_claim_epoch(actor))
+        })
     }
-    /// A copy installed or reused on this node is a new copy: none of its earlier copies' ways of leaving holds.
-    pub(crate) fn opened_again(&mut self, node: u64, actor: &str) {
-        let at = (node, actor.to_owned());
-        self.let_go_damaged.remove(&at);
-        self.left_on_stop.remove(&at);
+    /// This node's last copy of this actor (by its runtime name) is gone for good (v2's own patch, decision 188; hub
+    /// for Rita, 28 November): the node holds no database of the actor open and is bringing none in, and its next claim
+    /// would not reuse what it let go ([`Self::next_claim_reuses`]), so that claim restores from the bucket over it and
+    /// no read of that copy there is to come. One rule, production's: a copy the node dropped as bad, one its node's
+    /// process ended under (stopped, crashed or lost with its disk) and one another claim has fenced off since are
+    /// all such copies.
+    #[must_use]
+    pub fn gone_for_good(&self, node: u64, actor: &str) -> bool {
+        let in_use = self
+            .nodes
+            .get(&node)
+            .is_some_and(|h| h.local.has(actor) || h.node.activation(actor).is_some());
+        !in_use && !self.next_claim_reuses(node, actor)
     }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
     #[must_use]
@@ -1468,19 +1473,16 @@ impl<A: SimActor> Cluster<A> {
             if !changed || disk.image(&files[0]).is_empty() {
                 return Ok(None);
             }
-            let Some(owner) = self.owner_of(actor) else {
+            if !self.next_claim_reuses(node, actor) {
                 return Ok(None);
-            };
+            }
             // Its next claim's, as the owner record stands once claims have settled (the run's end, after its quiet
             // phase): a claim in flight that the record does not show yet is not read here.
             let activation = Activation {
                 actor: actor.to_owned(),
                 holder: h.node.process(),
-                epoch: owner.epoch.saturating_add(1),
+                epoch: self.next_claim_epoch(actor),
             };
-            if h.node.storage().reuse_marker(actor) != Some(owner.epoch) {
-                return Ok(None);
-            }
             (activation, h.local.let_go_pages(actor))
         };
         if let Some(failed) = read_goes_wrong(disk) {
@@ -2474,8 +2476,6 @@ impl<A: SimActor> Cluster<A> {
         }
         let boot = self.boots.entry(node).or_default();
         *boot += 1;
-        // A copy the last life held when it ended without stopping did not leave on a stop.
-        self.held_epochs.retain(|(n, _), _| *n != node);
         let boots = *boot;
         if boots > 1 {
             self.coverage.insert("restart");
@@ -2802,9 +2802,6 @@ impl<A: SimActor> Cluster<A> {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     let stamp = h.now().wall_ms;
                     let result = h.local.install(&activation, plan.as_ref(), &objects, stamp);
-                    if result.is_ok() {
-                        self.opened_again(node, &activation.actor);
-                    }
                     let input = match result {
                         Ok(file) => Input::Installed {
                             activation,
@@ -2820,9 +2817,6 @@ impl<A: SimActor> Cluster<A> {
                     let h = self.nodes.get_mut(&node).ok_or("node not booted")?;
                     let stamp = h.now().wall_ms;
                     let result = h.local.reuse(&activation, stamp);
-                    if result.is_ok() {
-                        self.opened_again(node, &activation.actor);
-                    }
                     let input = match result {
                         Ok(file) => Input::Installed {
                             activation,
@@ -2879,35 +2873,6 @@ impl<A: SimActor> Cluster<A> {
             }
         }
         self.notices.push((node, effect.clone()));
-        match &effect {
-            Effect::Restore(a) => {
-                self.held_epochs.insert((node, a.actor.clone()), a.epoch);
-            }
-            Effect::Unload { actor, .. } => {
-                self.held_epochs.remove(&(node, actor.clone()));
-            }
-            Effect::HandedOff(a) | Effect::Evicted(a) => {
-                self.held_epochs.remove(&(node, a.actor.clone()));
-            }
-            Effect::Lost(a) => {
-                self.held_epochs.remove(&(node, a.actor.clone()));
-                self.left_on_stop.insert((node, a.actor.clone()), a.epoch);
-            }
-            Effect::Stopped(_) => {
-                let held: Vec<(u64, String)> = self
-                    .held_epochs
-                    .keys()
-                    .filter(|(n, _)| *n == node)
-                    .cloned()
-                    .collect();
-                for at in held {
-                    if let Some(epoch) = self.held_epochs.remove(&at) {
-                        self.left_on_stop.insert(at, epoch);
-                    }
-                }
-            }
-            _ => {}
-        }
         let host = self.nodes.get_mut(&node).ok_or("node not booted")?;
         // A handler still running loses its database with the actor's.
         let unloaded: Vec<u64> = match &effect {
@@ -2936,10 +2901,6 @@ impl<A: SimActor> Cluster<A> {
             }
             Effect::Unload { actor, reason } => {
                 views.remove(&actor);
-                // The reason ownership gives an unload on `OwnerEvent::StorageFailed`.
-                if reason == "storage failed" {
-                    self.let_go_damaged.insert((node, actor));
-                }
                 if reason.contains("ownership check") {
                     self.coverage.insert("check fenced an owner");
                 }

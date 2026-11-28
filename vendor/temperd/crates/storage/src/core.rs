@@ -194,6 +194,12 @@ pub struct Storage {
     reached: Reached<Probe>,
 }
 
+/// A claim at `epoch` reuses the local files a process evicted at `marker`: every claim raises the epoch by one, so a
+/// match means nobody claimed since.
+fn reuses(marker: Option<u64>, epoch: u64) -> bool {
+    marker.is_some_and(|evicted| evicted.checked_add(1) == Some(epoch))
+}
+
 impl Storage {
     #[must_use]
     pub const fn new(process: Process, config: Config) -> Self {
@@ -256,6 +262,12 @@ impl Storage {
     #[must_use]
     pub fn reuse_marker(&self, actor: &str) -> Option<u64> {
         self.reuse.get(actor).copied()
+    }
+    /// A claim of `actor` at `epoch` would reuse this process's local files of it rather than restore from the bucket,
+    /// by the rule `activate` claims by. For observers only.
+    #[must_use]
+    pub fn reuses(&self, actor: &str, epoch: u64) -> bool {
+        reuses(self.reuse.get(actor).copied(), epoch)
     }
     /// A handler may run: this activation has its database and has not begun closing.
     #[must_use]
@@ -380,9 +392,7 @@ impl Storage {
     // ---- Restore ----
 
     fn activate(&mut self, now: Now, a: Activation) {
-        let marker = self.reuse.remove(&a.actor);
-        // Every claim raises the epoch by one, so a match means nobody claimed since.
-        let reusable = marker.is_some_and(|e| e.checked_add(1) == Some(a.epoch));
+        let reusable = reuses(self.reuse.remove(&a.actor), a.epoch);
         self.discard(&a.actor);
         let stage = if reusable {
             Stage::Installing

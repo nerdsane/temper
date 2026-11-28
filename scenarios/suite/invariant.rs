@@ -235,8 +235,8 @@ pub trait Sees {
     /// This node's rows of this actor's log as it serves them, undecoded: `None` if the node holds no such log, and how
     /// the read failed if it failed (`Observed::log_rows`).
     fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread>;
-    /// This node's last copy of this actor is gone for good, and it has opened none since (`World::let_go_for_good`):
-    /// no read of that copy there is to come.
+    /// This node's last copy of this actor is gone for good: its next claim cannot reuse it (`World::let_go_for_good`),
+    /// so no read of that copy there is to come.
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
     /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
     /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.

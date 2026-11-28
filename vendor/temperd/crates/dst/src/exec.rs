@@ -1351,10 +1351,6 @@ impl<A: SimActor> Cluster<A> {
                 }
             }
         };
-        // A copy installed or reused here is a new copy: its node has not dropped it.
-        if let Done::Installed { activation, .. } = &done {
-            self.opened_again(node, &activation.actor);
-        }
         self.finish_job(node, work, done)
     }
     fn finish_job(&mut self, node: u64, work: u64, done: Done) -> Result<(), String> {

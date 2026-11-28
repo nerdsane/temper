@@ -11,10 +11,11 @@
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end,
-//! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node unloaded because its
-//! storage of it failed, as production drops a copy it finds bad and no caller can have that node read it again (Rita,
-//! hub chat, 23 November 2026, Track A); and one that left because its node stopped, once another node holds the
-//! actor at a later epoch (Rita, hub chat, 23 November 2026, lease-lost). Any other copy that left still breaks.
+//! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node's next claim cannot
+//! reuse, by production's own rule (`Storage::reuses`), so that claim restores from the bucket over it and no caller
+//! can have that node read it again (hub for Rita, 28 November 2026, widening her 23 November rulings, a copy dropped
+//! as bad and one left on a stop once another node holds the actor later, to the rule they were cases of). A copy that
+//! left which its node's next claim would reuse still breaks.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
