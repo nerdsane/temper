@@ -11,7 +11,8 @@
 //! so that everything else about the sighting is still what the run really showed.
 //!
 //! A property that broke on one seed may still see little of the rest, so the report also counts what it
-//! reads: every reply's own write must be held as owed, and no commit may go unread.
+//! reads: every reply's own write must be held as owed, or excused only by a checkpoint an answered commit named that
+//! it sits before, and no commit may go unread.
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -514,6 +515,9 @@ struct Seen {
     /// Replies that rest on a write, and those whose write the library has as owed by then.
     answers: u64,
     owed: u64,
+    /// Replies whose write sits before a checkpoint a later answered commit named, which is all `owes` may excuse, each
+    /// by its actor, write and that checkpoint (t-v2-actor-db-cap: a record actor's log is trimmed at its checkpoints).
+    excused: Vec<String>,
     /// Commits whose rows could not be read, which no property can judge.
     commits_unread: u64,
     /// Rollbacks whose database read, at the run's start and at its report.
@@ -523,6 +527,7 @@ impl Seen {
     fn add(&mut self, other: &Self) {
         self.answers += other.answers;
         self.owed += other.owed;
+        self.excused.extend(other.excused.iter().cloned());
         self.commits_unread += other.commits_unread;
         self.rollbacks += other.rollbacks;
     }
@@ -569,6 +574,10 @@ impl GuestListening {
                 if let Some(write) = (self.own_write)(body, reply) {
                     self.seen.answers += 1;
                     self.seen.owed += u64::from(self.hyp.owes(actor, &write));
+                    // Counted apart from owed, so a write both owed and excused, or neither, breaks the sum.
+                    if let Some(kept) = self.hyp.excused_by(actor, &write) {
+                        self.seen.excused.push(format!("{actor} {write} before {kept}"));
+                    }
                 }
             }
             Event::Committing { rows: None, .. } => self.seen.commits_unread += 1,
@@ -732,15 +741,22 @@ fn every_answer_is_owed(machine: &str, seen: &Seen, report: &mut Report) {
     let Seen {
         answers,
         owed,
+        ref excused,
         commits_unread,
         ..
     } = *seen;
+    let excused_count = u64::try_from(excused.len()).unwrap_or(u64::MAX);
     report.lines.push(format!(
-        "answered {machine}: replies={answers} owed={owed} commits_unread={commits_unread}"
+        "answered {machine}: replies={answers} owed={owed} excused={excused_count} commits_unread={commits_unread}"
     ));
-    if answers == 0 || owed != answers {
+    // A reply's write goes un-owed only by the one excuse `owes` takes, a checkpoint an answered commit named that it
+    // sits before, each named here; every other must be owed (t-v2-actor-db-cap).
+    for one in excused {
+        report.lines.push(format!("excused {machine}: {one}"));
+    }
+    if answers == 0 || owed.checked_add(excused_count) != Some(answers) {
         report.broken.push(format!(
-            "{machine}: the library holds {owed} of {answers} replies' own writes as owed"
+            "{machine}: the library holds {owed} of {answers} replies' own writes as owed and excuses {excused_count}"
         ));
     }
     if commits_unread != 0 {
