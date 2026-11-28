@@ -188,6 +188,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 ("scenarios/status/mod.rs", "a_status_wait_hears_its_apps_adoption"),
+                                                # A deploy adopted while a restarted node settles its older life (task
+                                                # t-v2-adopt-settle, a production node's deploy at 40, 27 November).
+                                                ("scenarios/status/older_life.rs",
+                                                 "a_node_adopts_a_deploy_while_it_settles_an_older_life"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),

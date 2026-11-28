@@ -34,7 +34,7 @@ use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
 use crate::modules::{CachedDoor, FoundBundles, cached_door};
-use crate::pointers::board_key;
+use crate::pointers::{board_key, told_key};
 use crate::scope::{name_under, running_scope};
 
 /// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
@@ -525,7 +525,7 @@ impl OnNode for HandlerTxn<'_> {
         board_of(self).get(&key)
     }
     fn tell_node(&mut self, row: NodeRow, value: &[u8]) {
-        if let Some(key) = self.running().and_then(|running| board_key(running, row)) {
+        if let Some(key) = self.running().and_then(|running| told_key(running, row, value)) {
             board_of(self).put(&key, value);
         }
     }
