@@ -105,22 +105,36 @@ pub(super) fn parent_of<'a>(line: &Line<'a>) -> Option<&'a str> {
     line.fields.get("parent_span_id").copied()
 }
 
-/// Each stage a door or a wake paid inside an ask of any request told from `from` on.
-pub(super) fn paid_under_requests(run: &Run, from: usize) -> Vec<String> {
-    let lines = lines_from(run, from);
+/// Each ask that read a record, of a request told from `from` on, each with the node that told it: the record's own
+/// asks, apart from those its shell made first of its app's control actor or of its tenant, which a node's life lists
+/// and wakes once, whatever their request asks of the record.
+pub(super) fn record_reads<'a>(lines: &'a [(u64, Line<'a>)]) -> Vec<(u64, &'a Line<'a>)> {
     let requests: Vec<Option<&str>> = lines
         .iter()
         .filter(|(_, line)| line.what == "request")
         .map(|(_, line)| span_of(line))
         .collect();
-    let asks: Vec<Option<&str>> = lines
+    lines
         .iter()
-        .filter(|(_, line)| matches!(line.what, "read" | "actor.ask") && requests.contains(&parent_of(line)))
+        .filter(|(_, line)| {
+            line.what == "read"
+                && line.fields.get("name").copied() == Some("record")
+                && requests.contains(&parent_of(line))
+        })
+        .map(|(node, line)| (*node, line))
+        .collect()
+}
+
+/// Each stage a door or a wake paid inside a record's own read of any request told from `from` on.
+pub(super) fn paid_by_record_reads(run: &Run, from: usize) -> Vec<String> {
+    let lines = lines_from(run, from);
+    let reads: Vec<Option<&str>> = record_reads(&lines)
+        .into_iter()
         .map(|(_, line)| span_of(line))
         .collect();
     lines
         .iter()
-        .filter(|(_, line)| PAID.contains(&line.what) && asks.contains(&parent_of(line)))
+        .filter(|(_, line)| PAID.contains(&line.what) && reads.contains(&parent_of(line)))
         .map(|(node, line)| format!("{} on node {node}", line.what))
         .collect()
 }

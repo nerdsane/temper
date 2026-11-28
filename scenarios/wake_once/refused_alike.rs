@@ -13,12 +13,17 @@
 //! - each read is told 403, and the two answers' bodies are the same once each record's id is taken out;
 //! - each move is told 403;
 //! - no node's door listed either desk's files from the first of those asks on (`World::doors_listed`);
-//! - no ask under any of those requests holds a listing, a claim or a restore.
+//! - no read of either desk holds a listing, a claim or a restore;
+//! - no node holds either desk once they are told, so nothing woke it: every node started again after the one was
+//!   opened, and the other never was.
+//!
+//! The asks a request's shell makes first, of the app's control actor or of its tenant, go on as ever: a node whose life
+//! has not listed them yet lists and wakes them once, whatever the request asks of a desk.
 //!
 //! check = "a_refusal_says_nothing_of_existence"
 //! covers = ["S-CLUSTER-02", "S-READ-02"]
 //! route = "dst"
-use super::{DESK, failed, paid_under_requests, quiet_with_a_desk, traced};
+use super::{DESK, failed, paid_by_record_reads, quiet_with_a_desk, traced};
 use crate::Ending;
 use crate::client::To;
 use crate::suite::apps;
@@ -102,11 +107,30 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
             format!("a refusal no record could escape listed its actor's files first: {listed:?}"),
         ));
     }
-    let paid = paid_under_requests(run, said_from);
+    let paid = paid_by_record_reads(run, said_from);
     if !paid.is_empty() {
         return Err(failed(
             run,
-            format!("a refused request paid {paid:?} before its refusal, which is decided before any listing or wake"),
+            format!("a refused read paid {paid:?} before its refusal, which is decided before any listing or wake"),
+        ));
+    }
+    let held: Vec<String> = run
+        .sim
+        .world()
+        .nodes()
+        .iter()
+        .flat_map(|node| {
+            let id = node.id();
+            node.actors()
+                .into_iter()
+                .filter(|actor| actor.contains(&here) || actor.contains(&gone))
+                .map(move |actor| format!("node {id} holds {actor}"))
+        })
+        .collect();
+    if !held.is_empty() {
+        return Err(failed(
+            run,
+            format!("a refusal no record could escape woke its desk: {held:?}"),
         ));
     }
     Ok(())
