@@ -334,7 +334,10 @@ fn passes_asked_under_current_grants(run: &mut Run, place: Place) -> Result<(), 
     pass(run, 2 * INDEX_PASS_EVERY.value().0 + A_PASS_MS)?;
     let listened = run.judge.listened.take().unwrap_or_default();
     // A pass asks the index first which actors it is behind on: a feed of a commit is no pass.
-    let (index, behind) = (place.actor(INDEX_ACTOR), behind_ask(&[]).ok().and_then(|ask| ask.first().copied()));
+    let (index, behind) = (
+        place.actor(INDEX_ACTOR),
+        behind_ask(&[]).ok().and_then(|ask| ask.first().copied()),
+    );
     let (mut asks, mut passes, mut refused) = (0_usize, 0_usize, vec![]);
     for (transition, _, event) in &listened {
         let (node, actor, why) = match event {
