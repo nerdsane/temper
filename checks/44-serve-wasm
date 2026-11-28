@@ -59,6 +59,9 @@ done
 FIRST_RUN_PORT=$listen tools/first-run/wasm.sh "$work/run" "$endpoint" run \
     "$work/secrets/keys" "$work/write-the-bundle" "$pinned" >"$work/printed" 2>&1
 ended=$?
+# Admission that will not run (a tool, its key or its store is not here) tested nothing: exit 2, as every check that
+# could not run does (the same rule as checks/85-suite-verdicts-are-admissions).
+grep -m1 '^admission: will not run' "$work/printed" && exit 2
 [ "$ended" = 0 ] || wrong "the run ended $ended"
 grep -q '^admission: admitted ' "$work/printed" || wrong "admission did not admit the sample module's bundle"
 # A reviewer's version is its own text, so the verdict holds it in hex.

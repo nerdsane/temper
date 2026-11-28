@@ -24,6 +24,8 @@ dst="$own/release/temperd-dst"
 status=$?
 if [ $status -ne 0 ]; then
   grep -m1 '^seed ' "$run/soak.log" || tail -5 "$run/soak.log"
+  # 126 and 127: the soak did not start, so no seed ran.
+  case $status in 126|127) echo "temperd-storm: the soak could not start (exit $status), so this can't run"; exit 2 ;; esac
   exit 1
 fi
 echo "temperd storm: 400 seeds of 1000 steps, audit clean"

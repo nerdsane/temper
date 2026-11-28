@@ -300,7 +300,7 @@ fn sent(r: &Request) -> MoveRequest {
 /// A write's body: a pinned one is conditional.
 fn write_body(r: &Request) -> Result<Vec<u8>, MachineError> {
     match r.if_match {
-        Some(pin) => Conditional { request: sent(r), if_match: Some(u64::from(pin)), pinned: None }.to_bytes(),
+        Some(pin) => Conditional { request: sent(r), if_match: Some(u64::from(pin)), pinned: None, under: 0 }.to_bytes(),
         None => sent(r).to_bytes(),
     }
 }
@@ -427,7 +427,7 @@ impl Real {
     }
 
     fn asked(&mut self, r: &Request) -> Result<AskedAnswer, String> {
-        let body = AskedMove { request: sent(r), repeat_only: false }.to_bytes().map_err(|why| format!("{why:?}"))?;
+        let body = AskedMove { request: sent(r), repeat_only: false, under: 0 }.to_bytes().map_err(|why| format!("{why:?}"))?;
         let mut rows = self.rows.clone();
         let reply = self.machine.ask(&body, &mut rows).map_err(|why| format!("the machine could not ask {r:?}: {why:?}"))?;
         if rows != self.rows {

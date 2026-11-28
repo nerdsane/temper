@@ -27,7 +27,7 @@ use temper_ir::values::{Int, Time};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_step::TransitionTable;
 
-use crate::commit::{MoveMachine, Serving, blamed_on_a_row, commits_of_the_tail};
+use crate::commit::{MoveMachine, Serving, blamed_on_a_row, built_under, commits_of_the_tail};
 use crate::control::{ByDoors, ControlRequest, NoDoor, NodeHolds, is_control_actor, run_control, serving_of_row};
 use crate::grants::{AdoptedGrants, reads_grants};
 use crate::overdue::{OverduePace, StatedOverdue};
@@ -111,6 +111,12 @@ impl Scoped for HeldBundle {
 }
 
 impl HeldBundle {
+    /// The bundle this is, and the position of its app's control log it serves under.
+    #[must_use]
+    pub fn serving(&self) -> &Serving {
+        &self.serving
+    }
+
     /// What the one loader returned, as this bundle under this position of the app's control log.
     pub fn of(app: App, serving: Serving) -> Self {
         Self {
@@ -338,6 +344,9 @@ impl FindsTables for NodeBundles {
 /// What a caller's request its node may no longer decide under the grants it holds is told (DST-FINDINGS 209).
 const PAST_ITS_WINDOW: &str = "this node last asked for its app's grants more than their window ago";
 
+/// What a caller's write built under a later deploy than its holder serves is told (DST findings 296).
+const BEHIND_ITS_REQUEST: &str = "this node serves an older deploy of its app than the request was built under";
+
 /// The one production machine for an actor of whichever app its name is in, serving what its node was started with for
 /// that app. It decides nothing itself: a request of its app's control actor goes to [`control`](crate::control), and
 /// every other request to a [`MoveMachine`].
@@ -366,7 +375,8 @@ pub struct ServedMachine {
 }
 
 impl ServedMachine {
-    /// One that serves nothing yet.
+    /// One that serves nothing yet. A literal, not the derived `Default`: 45-app-input reads a call named `default`
+    /// inside `PlatformMachine::default` as that function calling itself.
     pub(crate) const fn empty() -> Self {
         Self {
             moves: None,
@@ -395,13 +405,7 @@ impl ServedMachine {
         Self {
             moves: Some(moves),
             holds: Some(holds),
-            unreadable: None,
-            control_read: None,
-            follows: false,
-            grants: None,
-            past_window: false,
-            overdue: None,
-            starting: false,
+            ..Self::empty()
         }
     }
 
@@ -444,6 +448,20 @@ impl ServedMachine {
         let past = matches!(self.grants, Some(Some(_))) && self.past_window;
         let callers = !matches!(request.first(), Some(b'd' | b'o' | b'k' | b'u' | b'q' | b'v' | b'e'));
         (past && callers).then(|| MachineError(String::from(PAST_ITS_WINDOW)))
+    }
+
+    /// The position a caller's write was built under (`Conditional::under`), if the deploy this serves is older: its node
+    /// adopted the pointer before a later deploy, and nothing made it read the pointer again, as a deploy commits only
+    /// its app's control actor (DST findings 296). No move of that write runs here until the node has read it. A machine
+    /// that follows no pointer serves its one bundle for good, so it is behind nothing, as its start waits for nothing
+    /// (`can_serve`).
+    fn behind(&self, request: &[u8]) -> Option<u64> {
+        if !self.follows {
+            return None;
+        }
+        let under = built_under(request);
+        let serving = self.moves.as_ref()?.serving().control_position;
+        (under > serving).then_some(under)
     }
 
     fn moves(&mut self) -> Result<&mut MoveMachine, MachineError> {
@@ -595,6 +613,14 @@ impl ActorMachine for ServedMachine {
             self.hand_in(given, txn.running(), true);
             return None;
         }
+        // A write built under a later deploy than this serves is stopped before its key, and its node told to read the
+        // pointer, as a start waits for it (`can_serve`): the caller's ask again finds it read. Nothing waits here, so a
+        // node that can't reach the control actor holds no run for it. A control actor's own requests carry no deploy.
+        if let Some(under) = self.behind(request).filter(|_| !is_control_actor(txn.running())) {
+            txn.tell_node(NodeRow::Wants, &under.to_be_bytes());
+            let why = MachineError(String::from(BEHIND_ITS_REQUEST));
+            return Some(MoveMachine::before_its_key(request, why));
+        }
         let nothing = NodeHolds::nothing();
         let holds = self.holds.as_ref().unwrap_or(&nothing);
         let follows = self.follows;
@@ -659,8 +685,9 @@ impl ActorMachine for ServedMachine {
     /// control actor answers what leaves nothing, a read of its pointer among it, and what tried to leave something goes
     /// to the actor, which claims as ever. Any other actor is the moves', under what its node has adopted of its app's
     /// grants, as the actor's own would be, since the policy decides first (Sesh, decision 99). Until the node has adopted
-    /// any, it goes to the actor, which says so. What its moves can't read is no reason to claim it. Neither is anything
-    /// asked of an app with no bundle here, but for its control actor, which is how a bundle gets deployed.
+    /// any, it goes to the actor, which says so, and so does a write built under a later deploy than its node adopted.
+    /// What its moves can't read is no reason to claim it. Neither is anything asked of an app with no bundle here, but
+    /// for its control actor, which is how a bundle gets deployed.
     fn told_on_nothing(
         &mut self,
         running: Option<&RunningScope>,
@@ -680,7 +707,10 @@ impl ActorMachine for ServedMachine {
             let reply = run_control(holds, (&none, None, false), &NoDoor, request, &mut stored)?;
             return Ok((!stored.wrote).then_some(reply));
         }
-        if matches!(self.grants, Some(None)) || self.past_its_window(request).is_some() {
+        if matches!(self.grants, Some(None))
+            || self.past_its_window(request).is_some()
+            || self.behind(request).is_some()
+        {
             return Ok(None);
         }
         self.decide_under_the_grants(now_ms)?;

@@ -151,7 +151,10 @@ pub struct AppReading {
     /// deploy's caller waits for (S-EVOLVE-03, decision 191 (o)): none while one of them serves none of its bundles,
     /// or while no node serves it at all. A node that holds none of its actors decides nothing for it, so it doesn't
     /// count. With none holding any, what the node holding its control actor has adopted, if the read asked it
-    /// (decision 198 (d)): never a position no node has adopted.
+    /// (decision 198 (d)): never a position no node has adopted. Every node means every node whose report the reading
+    /// is given: a status read gives the answering node's alone (`temper_api::shell::ShellsNode::reports`), named in its
+    /// `nodes`, so there it says what that node serves under and nothing of the rest of the cluster (DST findings 296:
+    /// a node that read 6 here while another, holding only counters, served under 3).
     pub adopted_through: Option<u64>,
     /// The earliest timer any node knows of among its actors. An actor no node holds has none to say.
     pub next_due_ms: Option<u64>,

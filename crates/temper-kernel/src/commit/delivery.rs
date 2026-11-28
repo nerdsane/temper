@@ -45,7 +45,7 @@ use super::{
 };
 use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
 use crate::dedup::{Settled, minted_id, outcome_key};
-use crate::log::{Reader, put_bytes, put_text, read_value, write_value};
+use crate::log::{Reader, malformed, put_bytes, put_text, read_value, write_value};
 use crate::{MachineError, Txn};
 
 /// A time as the seam's milliseconds. A commit's time comes from the seam's clock, so it can say one.
@@ -231,38 +231,24 @@ impl Copy {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'd' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a copy of a message's kind",
-            }
-            .into());
-        };
+        reader.kind(b'd', "a copy of a message's kind")?;
         let from = reader.text()?;
         let sender = read_value(&mut reader)?;
         if !matches!(sender, Value::Id { .. }) {
-            return Err(InputError::Malformed {
-                reading: "a copy of a message's sender",
-            }
-            .into());
+            return Err(malformed("a copy of a message's sender").into());
         }
         let sent_at = reader.number()?;
         let step = reader.number()?;
         let key = CommitKey::read(&mut reader)?;
         let Value::Time(at) = read_value(&mut reader)? else {
-            return Err(InputError::Malformed {
-                reading: "a copy of a message's time",
-            }
-            .into());
+            return Err(malformed("a copy of a message's time").into());
         };
         let control_position = reader.number()?;
         let asks = match reader.byte()? {
             b'm' => Asks::Move(Box::new(MoveRequest::from_bytes(&reader.bytes()?)?)),
             b'u' => Asks::GiveUp(Slot(reader.bytes()?)),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "what a copy of a message asks",
-                }
-                .into());
+                return Err(malformed("what a copy of a message asks").into());
             }
         };
         reader.finished()?;
@@ -295,12 +281,7 @@ impl Answer {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'o' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a message's answer's kind",
-            }
-            .into());
-        };
+        reader.kind(b'o', "a message's answer's kind")?;
         let key = CommitKey::read(&mut reader)?;
         let outcome = MessageOutcome::read(&mut reader)?;
         reader.finished()?;
