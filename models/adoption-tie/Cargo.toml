@@ -1,0 +1,18 @@
+[package]
+name = "adoption-tie"
+version = "0.1.0"
+edition = "2024"
+description = "Walks the adoption model against production's PointerTurns on a real NodeBoard, and replays the model's stalls through it"
+
+[dependencies]
+small = { path = "../kernel/stateright/small" }
+stateright = "0.31.0"
+temper-host = { path = "../../crates/temper-host" }
+temper-ir = { path = "../../crates/temper-ir" }
+temper-kernel = { path = "../../crates/temper-kernel" }
+temperd-execution = { path = "../../vendor/temperd/crates/execution" }
+
+[workspace]
+
+[profile.dev]
+opt-level = 1
