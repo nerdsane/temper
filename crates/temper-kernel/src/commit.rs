@@ -99,9 +99,9 @@ use crate::effects::{
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
-    put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write,
-    write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, malformed, put_bytes, put_count, put_list,
+    put_option, put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value,
+    write, write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -218,10 +218,7 @@ impl MoveRequest {
             None
         } else {
             let Value::Blob(blob) = read_value(&mut reader)? else {
-                return Err(InputError::Malformed {
-                    reading: "an upload's stored bytes",
-                }
-                .into());
+                return Err(malformed("an upload's stored bytes").into());
             };
             Some(blob)
         };
@@ -436,9 +433,7 @@ impl KernelCause {
                 deploy: reader.number()?,
             }),
             b'x' => Ok(Self::Index { at: reader.number()? }),
-            _ => Err(InputError::Malformed {
-                reading: "why the kernel made a commit",
-            }),
+            _ => Err(malformed("why the kernel made a commit")),
         }
     }
 }
@@ -774,9 +769,7 @@ impl RefusedFor {
             b'C' => Self::KeyConflict,
             b'M' => Self::RecordMoved,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "why a move was refused",
-                });
+                return Err(malformed("why a move was refused"));
             }
         })
     }
@@ -886,10 +879,7 @@ impl MoveReply {
                 Ok(head)
             }
             b'r' | b'b' => Ok(None),
-            _ => Err(InputError::Malformed {
-                reading: "a move's reply",
-            }
-            .into()),
+            _ => Err(malformed("a move's reply").into()),
         }
     }
 
@@ -913,10 +903,7 @@ impl MoveReply {
             }
             b'b' => (Self::BeforeItsKey { why: reader.text()? }, None, None),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a move's reply",
-                }
-                .into());
+                return Err(malformed("a move's reply").into());
             }
         };
         reader.finished()?;
@@ -981,9 +968,7 @@ impl CommitKey {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's key",
-            }),
+            _ => Err(malformed("a commit's key")),
         }
     }
 }
@@ -1061,9 +1046,7 @@ impl MessageOutcome {
             },
             b'u' => MessageEnded::Unknown,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a message ended",
-                });
+                return Err(malformed("how a message ended"));
             }
         };
         Ok(Self { sent_at, step, ended })
@@ -1154,9 +1137,7 @@ fn cause_from_tag(tag: u8) -> Result<Cause, InputError> {
         b'm' => Ok(Cause::Message),
         b'a' => Ok(Cause::ModuleAnswer),
         b'e' => Ok(Cause::EffectAnswer),
-        _ => Err(InputError::Malformed {
-            reading: "a commit's cause",
-        }),
+        _ => Err(malformed("a commit's cause")),
     }
 }
 
@@ -1175,9 +1156,7 @@ impl CommitCause {
         match reader.byte()? {
             b'M' => Ok(Self::Move(cause_from_tag(reader.byte()?)?)),
             b'K' => Ok(Self::Kernel(KernelCause::read(reader)?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's cause",
-            }),
+            _ => Err(malformed("a commit's cause")),
         }
     }
 }

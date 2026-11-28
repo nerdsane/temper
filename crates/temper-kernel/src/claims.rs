@@ -36,7 +36,7 @@ use crate::commit::{
     AskedOfASet, ClaimId, CommitKey, CommitRecord, Conditional, MoveReply, MoveRequest, NeededClaim, RefusedFor, Slot,
     WrittenRecord,
 };
-use crate::log::{Reader, feed, put_bytes, put_list, put_text, write, write_value};
+use crate::log::{Reader, feed, malformed, put_bytes, put_list, put_text, write, write_value};
 use crate::read::StoredRecord;
 
 /// The bare name of the registry actor its app, record type and key name. The app is what the name sits under, and
@@ -759,10 +759,7 @@ impl ClaimAnswer {
                 attempt: reader.number()?,
             },
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a claim's answer",
-                }
-                .into());
+                return Err(malformed("a claim's answer").into());
             }
         };
         reader.finished()?;
@@ -1025,9 +1022,7 @@ impl ClaimFact {
                 key: CommitKey::read(reader)?,
             },
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "what a commit says of a claim",
-                });
+                return Err(malformed("what a commit says of a claim"));
             }
         })
     }

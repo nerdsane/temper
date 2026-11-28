@@ -6,11 +6,10 @@
 use alloc::vec::Vec;
 
 use temper_ir::encoding::write_u64;
-use temper_ir::errors::InputError;
 
 use crate::MachineError;
 use crate::commit::{MoveReply, MoveRequest, RefusedFor};
-use crate::log::{Reader, put_bytes, put_position, read_position};
+use crate::log::{Reader, malformed, put_bytes, put_position, read_position};
 
 /// A move asked about.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,10 +102,7 @@ impl AskedAnswer {
             b'p' => Self::Repeat(MoveReply::from_bytes(&reader.bytes()?)?),
             b'n' => Self::NotARepeat,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "what an actor says of an asked move",
-                }
-                .into());
+                return Err(malformed("what an actor says of an asked move").into());
             }
         };
         reader.finished()?;

@@ -308,7 +308,7 @@ impl From<InputError> for MachineError {
     }
 }
 
-const fn malformed(reading: &'static str) -> InputError {
+pub(crate) const fn malformed(reading: &'static str) -> InputError {
     InputError::Malformed { reading }
 }
 
