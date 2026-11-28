@@ -1300,12 +1300,11 @@ impl<A: SimActor> Cluster<A> {
     /// all such copies.
     #[must_use]
     pub fn gone_for_good(&self, node: u64, actor: &str) -> bool {
-        let in_use = self
-            .nodes
-            .get(&node)
-            .is_some_and(|h| {
-                h.local.has(actor) || h.node.activation(actor).is_some() || h.node.ownership().claims(actor)
-            });
+        let in_use = self.nodes.get(&node).is_some_and(|h| {
+            h.local.has(actor)
+                || h.node.activation(actor).is_some()
+                || h.node.ownership().claims(actor)
+        });
         !in_use && !self.next_claim_reuses(node, actor)
     }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
