@@ -463,7 +463,9 @@ fn literal_fits(record: &Record, comparison: &Comparison) -> bool {
         Type::Text | Type::Sum(_) | Type::Id(_) | Type::ForeignId(_) | Type::User => {
             comparison.literal == Literal::Text
         }
-        Type::Blob | Type::Record(_) | Type::List(_) | Type::Set(_) | Type::Map(..) | Type::Principal => false,
+        Type::Blob | Type::Bytes | Type::Record(_) | Type::List(_) | Type::Set(_) | Type::Map(..) | Type::Principal => {
+            false
+        }
     }
 }
 
@@ -840,6 +842,7 @@ fn expansion_target<'a>(app: &'a App, record: &Record, name: &str) -> Option<&'a
         | Type::Time
         | Type::Milliseconds
         | Type::Blob
+        | Type::Bytes
         | Type::Record(_)
         | Type::List(_)
         | Type::Set(_)

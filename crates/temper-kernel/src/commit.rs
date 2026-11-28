@@ -86,7 +86,7 @@ use crate::chain::{CommitRange, head_at, head_before, range_bytes};
 use crate::claims::{
     ClaimAnswer, ClaimCheck, ClaimDecision, ClaimFact, ClaimParts, ClaimRequest, ClaimRuling, ClaimWake, ClaimsSoFar,
     GrantedMove, KeyChanges, WhoClaimed, WhoHolds, actor_at_the_door, actor_of_record, claim_commit_key, claim_id,
-    gives_up, is_actor_of, key_changes, names_a_registry,
+    gives_up, is_actor_of, key_changes, name_at_the_door, names_a_registry,
 };
 use crate::dedup::{
     DedupEntry, Mark, fingerprint, follow_on_key, give_up_key, is_minted_form, kernel_move_key, move_digest,
@@ -99,9 +99,9 @@ use crate::effects::{
 use crate::facts::{CallerKey, Fact, TraceContext};
 use crate::history::{HistoryReply, HistoryRequest, history_page};
 use crate::log::{
-    LOG_PREFIX, Reader, commit_rows, commit_rows_from, log_key, put_bytes, put_count, put_list, put_option,
-    put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value, write,
-    write_follow_on, write_optional, write_value,
+    LOG_PREFIX, Reader, SchemaRead, commit_rows, commit_rows_from, log_key, malformed, put_bytes, put_count, put_list,
+    put_option, put_position, put_schema_version, put_text, read_follow_on, read_optional, read_position, read_value,
+    write, write_follow_on, write_optional, write_value,
 };
 use crate::module_call::{
     AskedModule, CallLimits, CallsSoFar, DoorEntry, DoorGoAhead, DoorHeard, DoorReply, DoorRequest, FailedCall,
@@ -122,6 +122,7 @@ use crate::refusal::{self, TypedRefusal, put_told, read_told};
 use crate::scope::{AppId, RunningScope};
 use crate::served::ServedMachine;
 use crate::served::{LoadedBundle, share_bundle};
+use crate::snapshot::{ActorSnapshot, SnapshotAsk, SnapshotReply};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
@@ -204,12 +205,7 @@ impl MoveRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'm' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a move request's kind",
-            }
-            .into());
-        };
+        reader.kind(b'm', "a move request's kind")?;
         let action = reader.name()?;
         let record = reader.id()?;
         let input = read_input(&mut reader)?;
@@ -222,10 +218,7 @@ impl MoveRequest {
             None
         } else {
             let Value::Blob(blob) = read_value(&mut reader)? else {
-                return Err(InputError::Malformed {
-                    reading: "an upload's stored bytes",
-                }
-                .into());
+                return Err(malformed("an upload's stored bytes").into());
             };
             Some(blob)
         };
@@ -279,12 +272,7 @@ impl AskedOfASet {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'j' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a route asks of a set",
-            }
-            .into());
-        };
+        reader.kind(b'j', "what a route asks of a set")?;
         let set = reader.name()?;
         let asked = reader.bytes()?;
         reader.finished()?;
@@ -312,6 +300,9 @@ pub struct Conditional {
     pub if_match: Option<u64>,
     /// The hash of the bundle the request was built for.
     pub pinned: Option<String>,
+    /// The position of its app's control log its front read the pointer at, which it was built under: a holder that
+    /// serves an older deploy runs no move of it (DST findings 296). Zero names no deploy, so no holder is behind it.
+    pub under: u64,
 }
 
 impl Conditional {
@@ -325,28 +316,53 @@ impl Conditional {
             None => out.push(0),
         }
         put_option(self.pinned.as_deref(), &mut out, put_text)?;
+        write_u64(self.under, &mut out);
         put_bytes(&self.request.to_bytes()?, &mut out)?;
         Ok(out)
     }
 
+    /// Its form has one version, and nothing reads another: it is asked, never journaled, stored or put in a delivery
+    /// (a front's write task, `crate::claims::ClaimedMove`, which dies with its node, builds it, and its actor reads it).
+    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
+    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
+    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
-        let mut reader = Reader::over(bytes);
-        let b'c' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a conditional write's kind",
-            }
-            .into());
-        };
-        let if_match = reader.optional(Reader::number)?;
-        let pinned = reader.optional(Reader::text)?;
+        let (mut reader, if_match, pinned, under) = Self::head_of(bytes)?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         reader.finished()?;
         Ok(Self {
             request,
             if_match,
             pinned,
+            under,
         })
     }
+
+    /// What comes before its move: what it depends on and the position it was built under, with the reader at its move.
+    fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, Option<u64>, Option<String>, u64), MachineError> {
+        let mut reader = Reader::over(bytes);
+        reader.kind(b'c', "a conditional write's kind")?;
+        let if_match = reader.optional(Reader::number)?;
+        let pinned = reader.optional(Reader::text)?;
+        let under = reader.number()?;
+        Ok((reader, if_match, pinned, under))
+    }
+}
+
+/// The position of its app's control log a caller's write was built under (`Conditional::under`): of a conditional
+/// write, asked of its record's set or not, a move asked about (`AskedMove`) or one with its claims (`GrantedMove`), read
+/// with no more of it than that. Zero, which names no deploy, for every other request.
+#[must_use]
+pub fn built_under(request: &[u8]) -> u64 {
+    let of_a_set = AskedOfASet::from_bytes(request).ok();
+    let asked = of_a_set.as_ref().map_or(request, |of_a_set| of_a_set.asked.as_slice());
+    let under = match asked.first() {
+        Some(b'c') => Conditional::head_of(asked).map(|(_, _, _, under)| under),
+        Some(b'a') => AskedMove::head_of(asked).map(|(_, _, under)| under),
+        Some(b'g') => GrantedMove::head_of(asked).map(|(_, under)| under),
+        _ => return 0,
+    };
+    under.unwrap_or(0)
 }
 
 /*@ data { @*/
@@ -417,9 +433,7 @@ impl KernelCause {
                 deploy: reader.number()?,
             }),
             b'x' => Ok(Self::Index { at: reader.number()? }),
-            _ => Err(InputError::Malformed {
-                reading: "why the kernel made a commit",
-            }),
+            _ => Err(malformed("why the kernel made a commit")),
         }
     }
 }
@@ -439,12 +453,7 @@ impl KernelMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'k' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a kernel move",
-            }
-            .into());
-        };
+        reader.kind(b'k', "a kernel move")?;
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })
@@ -760,9 +769,7 @@ impl RefusedFor {
             b'C' => Self::KeyConflict,
             b'M' => Self::RecordMoved,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "why a move was refused",
-                });
+                return Err(malformed("why a move was refused"));
             }
         })
     }
@@ -872,10 +879,7 @@ impl MoveReply {
                 Ok(head)
             }
             b'r' | b'b' => Ok(None),
-            _ => Err(InputError::Malformed {
-                reading: "a move's reply",
-            }
-            .into()),
+            _ => Err(malformed("a move's reply").into()),
         }
     }
 
@@ -899,10 +903,7 @@ impl MoveReply {
             }
             b'b' => (Self::BeforeItsKey { why: reader.text()? }, None, None),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a move's reply",
-                }
-                .into());
+                return Err(malformed("a move's reply").into());
             }
         };
         reader.finished()?;
@@ -967,9 +968,7 @@ impl CommitKey {
         match reader.byte()? {
             b'c' => Ok(Self::Caller(reader.text()?)),
             b'k' => Ok(Self::Kernel(reader.bytes()?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's key",
-            }),
+            _ => Err(malformed("a commit's key")),
         }
     }
 }
@@ -1047,9 +1046,7 @@ impl MessageOutcome {
             },
             b'u' => MessageEnded::Unknown,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a message ended",
-                });
+                return Err(malformed("how a message ended"));
             }
         };
         Ok(Self { sent_at, step, ended })
@@ -1113,6 +1110,10 @@ pub struct CommitRecord {
     /// What it journals of a calling module's run's door calls, each journaled before it is sent and again when it ends
     /// (S-MODULE-11).
     pub door_journal: Vec<DoorEntry>,
+    /// The record its move was on, by its type and id, or for a give-up the record whose timer gave up: what its timer
+    /// rows arm and cancel, so siblings in one actor each keep their own arming of a timer (S-WORK-01). Nothing for a
+    /// kernel move on no record, and for a row of log schema 5, which kept none.
+    pub moved: Option<(Name, OpaqueId)>,
 }
 
 /*@ } @*/
@@ -1136,9 +1137,7 @@ fn cause_from_tag(tag: u8) -> Result<Cause, InputError> {
         b'm' => Ok(Cause::Message),
         b'a' => Ok(Cause::ModuleAnswer),
         b'e' => Ok(Cause::EffectAnswer),
-        _ => Err(InputError::Malformed {
-            reading: "a commit's cause",
-        }),
+        _ => Err(malformed("a commit's cause")),
     }
 }
 
@@ -1157,9 +1156,7 @@ impl CommitCause {
         match reader.byte()? {
             b'M' => Ok(Self::Move(cause_from_tag(reader.byte()?)?)),
             b'K' => Ok(Self::Kernel(KernelCause::read(reader)?)),
-            _ => Err(InputError::Malformed {
-                reading: "a commit's cause",
-            }),
+            _ => Err(malformed("a commit's cause")),
         }
     }
 }
@@ -1206,13 +1203,17 @@ impl CommitRecord {
         put_door_journal(&self.door_journal, &mut out)?;
         put_option(self.message_outcome.as_ref(), &mut out, |outcome, out| outcome.put(out))?;
         put_bytes(&self.previous_hash, &mut out)?;
+        put_option(self.moved.as_ref(), &mut out, |(record, id), out| {
+            write(record, out)?;
+            write(id, out)
+        })?;
         Ok(out)
     }
 
     /// Reads a commit from its row's value.
     pub fn from_row(row: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(row);
-        reader.schema_version()?;
+        let version = reader.schema_version()?;
         let position = reader.number()?;
         let action = reader.name()?;
         let cause = CommitCause::read(&mut reader)?;
@@ -1254,6 +1255,11 @@ impl CommitRecord {
         let door_journal = read_door_journal(&mut reader)?;
         let message_outcome = reader.optional(MessageOutcome::read)?;
         let previous_hash = reader.bytes()?;
+        // Version 5's row ends here: the one thing version 6 adds is the record the move was on.
+        let moved = match version {
+            SchemaRead::Ours => reader.optional(|reader| Ok((reader.name()?, reader.id()?)))?,
+            SchemaRead::Before => None,
+        };
         reader.finished()?;
         Ok(Self {
             position,
@@ -1282,6 +1288,7 @@ impl CommitRecord {
             asked_modules,
             module_journal,
             door_journal,
+            moved,
         })
     }
 }
@@ -1433,7 +1440,8 @@ spec fn timer_row(change: TimerChange<'_>) -> (bool, Seq<char>) {
 @*/
 
 /// What these follow-ons do to the actor's timers, in order, or the first timer due at a time the seam can't
-/// hold. So the seam's timers are exactly the timer rows of the commit that holds these (S-COMMIT-01).
+/// hold. So the seam's timers follow the timer rows of the commit that holds these, each under its record's row, with
+/// a record-less row of log schema 5 its timer ends (S-COMMIT-01).
 fn timer_changes(follow_ons: &[Planned<Value>]) -> Result<Vec<TimerChange<'_>>, &Name> /*@ named changes @*/
 /*@
     ensures
@@ -1483,8 +1491,10 @@ struct LogSoFar {
     records: ActorRecords,
     next_position: u64,
     last_time: Option<Time>,
-    /// The timers its commits left armed.
-    timers: BTreeMap<Name, ArmedTimer>,
+    /// The timers its commits left armed, each by the record that armed it and its name: siblings in one actor each
+    /// keep their own (S-WORK-01). An arming a row of log schema 5 left names no record, and keeps that version's
+    /// meaning of one per name until it fires, gives up or a cancel of its timer ends it.
+    timers: BTreeMap<(Option<(Name, OpaqueId)>, Name), ArmedTimer>,
     /// The dedup index: each key's last commit (S-COMMIT-03).
     seen: BTreeMap<CommitKey, DedupEntry>,
     /// The position of the last commit that wrote each record, which an If-Match reads (S-READ-03).
@@ -1510,8 +1520,6 @@ struct LogSoFar {
 
 /// A timer a commit left armed.
 struct ArmedTimer {
-    /// Its name as its commit armed it, which an early delivery arms it again under.
-    name: Name,
     due: Time,
     /// The position of that commit.
     armed_at: u64,
@@ -1562,8 +1570,9 @@ impl LogSoFar {
         self.claims.fold(&commit.claims);
         let changes = timer_changes(&commit.follow_ons)
             .map_err(|_| MachineError(format!("the commit at {} holds a timer no seam takes", commit.position)))?;
-        self.spend_arming(commit.fired.as_ref());
-        self.follow_timers(&changes, &commit.follow_ons, commit.position, &commit.follow_on_keys)?;
+        self.spend_arming(commit.fired.as_ref().zip(commit.caused_by));
+        let armed = (commit.position, commit.moved.as_ref());
+        self.follow_timers(&changes, &commit.follow_ons, armed, &commit.follow_on_keys)?;
         let copies = matches!(commit.cause, CommitCause::Kernel(KernelCause::Index { .. }));
         for written in &commit.written {
             // An index's commit holds copies of other actors' records, each a record of the kernel's own, which the
@@ -1623,21 +1632,36 @@ impl LogSoFar {
         Ok(Some(log))
     }
 
-    /// A fire spends its timer's arming before anything its move arms, which may be that timer again. Comes
-    /// back with that arming, if the log holds one.
-    fn spend_arming(&mut self, fired: Option<&Name>) -> Option<ArmedTimer> {
-        self.timers.remove(fired?)
+    /// A fire spends its timer's arming before anything its move arms, which may be that timer again: the arming of
+    /// that timer by the commit at that position, which is one, since a commit moves one record. Comes back with that
+    /// arming, if the log holds one.
+    fn spend_arming(&mut self, fired: Option<(&Name, u64)>) -> Option<ArmedTimer> {
+        let key = self.arming_of(fired?)?.clone();
+        self.timers.remove(&key)
     }
 
-    /// What the commit at this position does to the actor's timers, each arming under the key that commit stored.
-    /// Its changes are its follow-ons' timer rows in order (`timer_changes`), so each has its follow-on's step.
+    /// Where the log keeps the arming of this timer by the commit at this position, if it holds one.
+    fn arming_of(&self, (timer, armed_at): (&Name, u64)) -> Option<&(Option<(Name, OpaqueId)>, Name)> {
+        let mut armings = self.timers.iter();
+        armings
+            .find(|((_, name), armed)| name == timer && armed.armed_at == armed_at)
+            .map(|(key, _)| key)
+    }
+
+    /// What the commit at this position, on this record, does to the actor's timers, each arming under the key that
+    /// commit stored. Its changes are its follow-ons' timer rows in order (`timer_changes`), so each has its follow-on's
+    /// step. An arming replaces only that record's arming of its timer. A cancel ends that record's. Either ends the
+    /// arming of its timer a row of log schema 5 left, whose meaning is one per name, as a later arming or cancel of
+    /// that name did under schema 5; comes back with the timers of each of those it ended, whose seam rows are named by
+    /// the timer alone.
     fn follow_timers(
         &mut self,
         changes: &[TimerChange<'_>],
         follow_ons: &[Planned<Value>],
-        armed_at: u64,
+        (armed_at, record): (u64, Option<&(Name, OpaqueId)>),
         keys: &[CommitKey],
-    ) -> Result<(), MachineError> {
+    ) -> Result<Vec<Name>, MachineError> {
+        let mut unnamed_ended = Vec::new();
         let steps = follow_ons
             .iter()
             .enumerate()
@@ -1651,23 +1675,22 @@ impl LogSoFar {
                         )));
                     };
                     let due = (*due).clone();
-                    let name = (*timer).clone();
-                    self.timers.insert(
-                        (*timer).clone(),
-                        ArmedTimer {
-                            name,
-                            due,
-                            armed_at,
-                            key,
-                        },
-                    );
+                    // A record's arming ends one of its name that names no record, as it replaced it under schema 5.
+                    if record.is_some() && self.timers.remove(&(None, (*timer).clone())).is_some() {
+                        unnamed_ended.push((*timer).clone());
+                    }
+                    self.timers
+                        .insert((record.cloned(), (*timer).clone()), ArmedTimer { due, armed_at, key });
                 }
                 TimerChange::Cancel { timer } => {
-                    self.timers.remove(*timer);
+                    self.timers.remove(&(record.cloned(), (*timer).clone()));
+                    if self.timers.remove(&(None, (*timer).clone())).is_some() {
+                        unnamed_ended.push((*timer).clone());
+                    }
                 }
             }
         }
-        Ok(())
+        Ok(unnamed_ended)
     }
 
     /// The entry of this key that still answers a move at this time, if one does.
@@ -1684,11 +1707,14 @@ impl LogSoFar {
         commit_time_after(self.last_time.as_ref(), clock_ms)
     }
 
-    /// G-LIVE: this timer's arming, if the log holds this very arming live. Not one it has fired, cancelled or
-    /// replaced since, which a late delivery still names.
+    /// G-LIVE: this timer's arming, if the log holds this very arming live: the one its delivery's key names by the
+    /// position that armed it (`fire_key`). Not one it has fired, cancelled or replaced since, which a late delivery
+    /// still names.
     fn live_arming(&self, timer: &Name, delivered: &MoveRequest) -> Option<&ArmedTimer> {
-        let armed = self.timers.get(timer)?;
-        (delivered.key == fire_key(armed.armed_at, timer)).then_some(armed)
+        let mut armings = self.timers.iter();
+        let found =
+            armings.find(|((_, name), armed)| name == timer && delivered.key == fire_key(armed.armed_at, timer));
+        found.map(|(_, armed)| armed)
     }
 
     /// When the actor's soonest timer is due, its wake-up behind pending work among them (S-WORK-01).
@@ -1758,6 +1784,7 @@ struct Stored {
     refused: Option<RefusedFor>,
     fired: Option<Name>,
     caused_by: Option<u64>,
+    moved: Option<(Name, OpaqueId)>,
     message_outcome: Option<MessageOutcome>,
     next_due: Option<Time>,
     claims: Vec<ClaimFact>,
@@ -1796,6 +1823,7 @@ impl Stored {
             refused: None,
             fired: None,
             caused_by: None,
+            moved: None,
             message_outcome: None,
             next_due,
             claims: Vec::new(),
@@ -1880,6 +1908,7 @@ impl CommitRecord {
             asked_modules: stored.asked_modules,
             module_journal: stored.module_journal,
             door_journal: stored.door_journal,
+            moved: stored.moved,
         }
     }
 }
@@ -1895,6 +1924,21 @@ fn fire_retries() -> u32 {
 /// armings share it and no retry works it out again.
 pub fn fire_key(armed_at: u64, timer: &Name) -> String {
     format!("fire/{armed_at}/{}", timer.as_str())
+}
+
+/// The seam's row of this timer as this request's record arms it: the timer, then the door's name of the record, so
+/// siblings in one actor each have a row of their own (S-WORK-01). A timer's name holds no `/` (`Name::parse`).
+fn seam_row(timer: &Name, request: &MoveRequest) -> String {
+    format!(
+        "{}/{}",
+        timer.as_str(),
+        name_at_the_door(&request.set, request.record.as_str())
+    )
+}
+
+/// The timer a seam row is of: its name up to the first `/`, or all of it for a row an arming of log schema 5 set.
+fn timer_of_row(row: &str) -> Result<Name, MachineError> {
+    Ok(Name::parse(row.split_once('/').map_or(row, |(timer, _)| timer))?)
 }
 
 /// The key and cause of a kernel commit about a claim: what it makes (`b'c'`, `b'a'`, `b'b'` or `b'r'`) and which.
@@ -2600,6 +2644,40 @@ impl MoveMachine {
         answer.to_bytes()
     }
 
+    /// The actor's records whole at the position its log stands at, for a simulation (S-READ-10): read as a read of
+    /// one record reads them, each as this bundle's converters map it, and nothing of that is kept. An ask that names a
+    /// reader is answered them only if the door lets that reader read every one of them, every field.
+    fn run_snapshot(&self, asked: &SnapshotAsk, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+        let mut log = LogSoFar::read(self.table.app(), txn)?;
+        let now = log.commit_time(txn.now());
+        if let Some(converted) = self.conversions(log.next_position, &log, &now)? {
+            log.records = converted.moved().next_records().clone();
+        }
+        if let Some(reader) = &asked.reader {
+            let at = ReadAt {
+                cause: Cause::Request,
+                now: &now,
+            };
+            let app = self.table.app();
+            let mut each = app.records.iter().flat_map(|declared| {
+                let ids: Vec<OpaqueId> = log.records.ids_of(&declared.name).cloned().collect();
+                ids.into_iter().filter_map(|id| log.stored(&declared.name, &id))
+            });
+            let withheld = each.any(|stored| {
+                let fields = stored.fields.len();
+                match AuthorizedRead::mint(stored, reader, at, self.door.as_ref()) {
+                    Minted::Read(read) => read.fields().len() != fields,
+                    Minted::Refused | Minted::Undecided { .. } => true,
+                }
+            });
+            if withheld {
+                return SnapshotReply::Withheld.to_bytes();
+            }
+        }
+        let snapshot = ActorSnapshot::of(log.last_position(), self.table.app(), &log.records);
+        SnapshotReply::Whole(snapshot).to_bytes()
+    }
+
     /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
     /// caller may hear it.
     fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
@@ -2613,32 +2691,27 @@ impl MoveMachine {
         }
     }
 
-    /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
-    /// depends on, if anything.
+    /// A caller's write, as its form asks: a move naming an id no record can have is refused first, and then it runs
+    /// with what it depends on, if anything.
     fn run_asked_write(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        if names_an_invalid_id(request) {
-            return MoveReply::Refused {
-                reason: RefusedFor::InvalidId,
+        // A conditional write's id is read by its decoder, which fails on one no record can have, as on any bytes no
+        // caller's encoder makes: `MoveRequest::to_bytes` writes no such id.
+        let (asked, if_match) = match request.first() {
+            Some(b'c') => Conditional::from_bytes(request).map(|asked| (asked.request, asked.if_match))?,
+            _ if names_an_invalid_id(request) => {
+                return MoveReply::Refused {
+                    reason: RefusedFor::InvalidId,
+                }
+                .to_bytes(None);
             }
-            .to_bytes(None);
-        }
-        if request.first() == Some(&b'c') {
-            let asked = Conditional::from_bytes(request)?;
-            let log = match LogSoFar::read(self.table.app(), txn) {
-                Ok(log) => log,
-                Err(why) => return Self::before_its_key(request, why),
-            };
-            let log = self.converted_first(log.next_position, log, txn)?;
-            let reply = self.run_write(log.next_position, log, &asked.request, asked.if_match, txn)?;
-            return self.replying(&asked.request, reply, txn);
-        }
-        let asked = MoveRequest::from_bytes(request)?;
+            _ => (MoveRequest::from_bytes(request)?, None),
+        };
         let log = match LogSoFar::read(self.table.app(), txn) {
             Ok(log) => log,
             Err(why) => return Self::before_its_key(request, why),
         };
         let log = self.converted_first(log.next_position, log, txn)?;
-        let reply = self.run_write(log.next_position, log, &asked, None, txn)?;
+        let reply = self.run_write(log.next_position, log, &asked, if_match, txn)?;
         self.replying(&asked, reply, txn)
     }
 
@@ -2849,7 +2922,7 @@ impl MoveMachine {
         log: LogSoFar,
         request: &MoveRequest,
         cause: Cause,
-        fired: Option<&Name>,
+        fired: Option<(&Name, u64)>,
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
         self.commit_journaling(
@@ -2870,7 +2943,7 @@ impl MoveMachine {
         position: u64,
         mut log: LogSoFar,
         (request, cause, answers, carried): (&MoveRequest, Cause, Option<u64>, Option<Carried>),
-        fired: Option<&Name>,
+        fired: Option<(&Name, u64)>,
         (journal, calls_ended): (Vec<EffectEntry>, Vec<ModuleEntry>),
         txn: &mut impl Txn,
     ) -> Result<(MoveReply, Option<u64>), MachineError> {
@@ -2894,8 +2967,9 @@ impl MoveMachine {
         }
         stored.effect_journal = journal;
         stored.module_journal = calls_ended;
-        stored.fired = fired.cloned();
+        stored.fired = fired.map(|(timer, _)| timer.clone());
         stored.caused_by = caused_by;
+        stored.moved = Some((request.set.clone(), request.record.clone()));
         let at = (request, position, time_ms);
         let mut told = None;
         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
@@ -2955,7 +3029,8 @@ impl MoveMachine {
                 let keys: Vec<CommitKey> = steps
                     .map(|(step, _)| follow_on_key(&sender, &stored.key, position, step))
                     .collect();
-                log.follow_timers(&changes, moved.follow_ons(), position, &keys)?;
+                let armed = (position, stored.moved.as_ref());
+                let unnamed_ended = log.follow_timers(&changes, moved.follow_ons(), armed, &keys)?;
                 for change in &changes {
                     match change {
                         TimerChange::Set {
@@ -2965,10 +3040,13 @@ impl MoveMachine {
                             ..
                         } => {
                             let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
-                            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
+                            txn.set_timer(&seam_row(timer, request), *deadline_ms, &fires, fire_retries())?;
                         }
-                        TimerChange::Cancel { timer } => txn.cancel_timer(timer.as_str())?,
+                        TimerChange::Cancel { timer } => txn.cancel_timer(&seam_row(timer, request))?,
                     }
+                }
+                for timer in &unnamed_ended {
+                    txn.cancel_timer(timer.as_str())?;
                 }
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
                 stored.claims = claims
@@ -3042,6 +3120,7 @@ impl MoveMachine {
                             key: call.asked.key.clone(),
                             module: call.module.clone(),
                             input: call.input.clone(),
+                            trace: call.trace_context.clone(),
                         };
                         alloc::vec![(call.asked.record.clone(), work)]
                     },
@@ -3187,6 +3266,17 @@ impl MoveMachine {
             };
             self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
             return Ok(DoorGoAhead::Reply(DoorReply::Refused));
+        }
+        // A module admitted under IR 18 or before that asks for a key names no place for it, and no bundle says one now
+        // (S-DOOR-10), so nothing is sent, and the journal says why.
+        if !request.old_form_keys.is_empty() {
+            let refused = DoorEntry::Ended {
+                key: run.asked.key.clone(),
+                place,
+                reply: DoorReply::KeyWithoutMiddleware,
+            };
+            self.journal_door(position, log, &run, (b'c', place), alloc::vec![started, refused], txn)?;
+            return Ok(DoorGoAhead::Reply(DoorReply::KeyWithoutMiddleware));
         }
         let go = DoorGoAhead::Send {
             key: door_call_key(&run.asked.key, place)?,
@@ -3386,6 +3476,7 @@ impl MoveMachine {
             refused_path: effect.paths.refused.clone(),
             deadline: deadline_of(declared),
             window_left: (attempt > 1).then(|| Milliseconds(effect.window_left(now_ms, declared))),
+            trace: effect.trace_context.clone(),
         };
         let started = EffectEntry::Started {
             key: effect.asked.key.clone(),
@@ -4311,6 +4402,7 @@ impl ActorMachine for MoveMachine {
                 self.run_read(Ok(&ReadRequest::from_bytes(request)?), &tail, txn)
             }
             Some(b'a') => self.run_asked(&AskedMove::from_bytes(request)?, txn),
+            Some(b's') => self.run_snapshot(&SnapshotAsk::from_bytes(request)?, txn),
             Some(b'G') => self.run_range(request, txn),
             Some(b'd') => self.receive(request, txn),
             Some(b'o') => self.hear(request, txn),
@@ -4379,7 +4471,7 @@ impl ActorMachine for MoveMachine {
             return self.on_wake(txn);
         }
         let request = MoveRequest::from_bytes(&timer.payload)?;
-        let fired = Name::parse(&timer.name)?;
+        let fired = timer_of_row(&timer.name)?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         let Some(armed) = log.live_arming(&fired, &request) else {
             return Ok(());
@@ -4389,10 +4481,18 @@ impl ActorMachine for MoveMachine {
         if log.commit_time(txn.now()) < armed.due {
             let deadline_ms = seam_ms(&armed.due)
                 .ok_or_else(|| MachineError(format!("{} is due at a time no seam takes", timer.name)))?;
-            return txn.set_timer(armed.name.as_str(), deadline_ms, &timer.payload, fire_retries());
+            return txn.set_timer(&timer.name, deadline_ms, &timer.payload, fire_retries());
         }
+        let armed_at = armed.armed_at;
         let log = self.converted_first(log.next_position, log, txn)?;
-        self.commit_move(log.next_position, log, &request, Cause::TimerFire, Some(&fired), txn)?;
+        self.commit_move(
+            log.next_position,
+            log,
+            &request,
+            Cause::TimerFire,
+            Some((&fired, armed_at)),
+            txn,
+        )?;
         Ok(())
     }
 
@@ -4409,16 +4509,17 @@ impl ActorMachine for MoveMachine {
             return Ok(true);
         }
         let delivered = MoveRequest::from_bytes(&timer.payload)?;
-        let given_up = Name::parse(&timer.name)?;
+        let given_up = timer_of_row(&timer.name)?;
         let mut log = LogSoFar::read(self.table.app(), txn)?;
         let Some(arming) = log.live_arming(&given_up, &delivered).map(|armed| armed.armed_at) else {
             return Ok(true);
         };
-        log.spend_arming(Some(&given_up));
+        log.spend_arming(Some((&given_up, arming)));
         let key = give_up_key(arming, &given_up);
         let mut stored = Stored::at(key, log.commit_time(txn.now()), log.next_due());
         stored.fired = Some(given_up);
         stored.caused_by = Some(arming);
+        stored.moved = Some((delivered.set, delivered.record));
         let request = kernel_request(delivered.trace_context)?;
         let cause = CommitCause::Kernel(KernelCause::GiveUp { arming });
         Self::append_commit(&self.serving, &request, cause, log.next_position, stored, txn)?;

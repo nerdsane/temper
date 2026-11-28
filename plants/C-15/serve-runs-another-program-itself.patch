@@ -1,0 +1,16 @@
+check: 44-admission-out-of-serve
+line: a way to run a program other than the simulation program beside it
+why: C-15: serve runs no program but the simulation program shipped beside it. Here serve's own code starts a program by a path one directory over, past the I/O crate's one simulation program.
+
+diff --git a/crates/temper-serve/src/bin/temper-serve.rs b/crates/temper-serve/src/bin/temper-serve.rs
+index 87a203f..75b8f75 100644
+--- a/crates/temper-serve/src/bin/temper-serve.rs
++++ b/crates/temper-serve/src/bin/temper-serve.rs
+@@ -1161,6 +1161,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
+ }
+ 
+ fn main() -> ExitCode {
++    drop(std::process::Command::new("../temper-sim-app").arg("simulate").status());
+     let args = arguments();
+     if matches!(args.as_slice(), [only] if only == "--built-from") {
+         say(&format!("serve: {}", built_from::said()));

@@ -184,3 +184,20 @@ impl fmt::Display for SeedStepError {
         }
     }
 }
+
+/// Why a simulation request is no request to run (S-READ-10): the words its caller is told with the 400, which name the
+/// part of the request at fault, and which no code reads back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotSimulable(pub String);
+
+impl From<String> for NotSimulable {
+    fn from(why: String) -> Self {
+        Self(why)
+    }
+}
+
+impl From<&str> for NotSimulable {
+    fn from(why: &str) -> Self {
+        Self(String::from(why))
+    }
+}

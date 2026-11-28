@@ -1,0 +1,16 @@
+check: 49-one-log-schema
+line: std::fs::OpenOptions::open in 2 places, and the I/O crate's writers take 1: another way to write a file is another store
+why: S-LOG-04: a second file the I/O crate opens to add to, beside serve's span file (Lines::open), which is the one place it may; here inside write_text, so only the pin on how many places catches it.
+
+diff --git a/crates/temper-io/src/lib.rs b/crates/temper-io/src/lib.rs
+index 7fad1b012b..4f14866b18 100644
+--- a/crates/temper-io/src/lib.rs
++++ b/crates/temper-io/src/lib.rs
+@@ -98,6 +98,7 @@ pub fn read_text(path: &str) -> Result<String, IoFailure> {
+ }
+ 
+ pub fn write_text(path: &str, text: &str) -> Result<(), IoFailure> {
++    drop(fs::OpenOptions::new().create(true).append(true).open(format!("{path}.added")));
+     fs::write(path, text).map_err(failed("writing a file"))
+ }
+ 

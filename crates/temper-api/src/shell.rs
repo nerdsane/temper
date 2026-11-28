@@ -75,6 +75,8 @@ pub trait ShellsNode {
     fn verdicts_of(&self, asked: &Admitting, hash: &str) -> Option<Vec<VerdictRecord>>;
     fn heard_no_verdict(&self, asked: &Admitting, hash: &str);
     fn heard_a_move(&self, actor: &str, ended: CallEnded<'_>);
+    /// What this node alone says of these apps' actors it holds: a status read's `adopted_through` and `nodes` are of
+    /// these reports, so of the answering node, never the whole cluster's.
     fn reports(&self, apps: &[String]) -> Option<Vec<NodeReport>>;
     /// Holds until something the node hears may have moved what this wait reads, or until the longest a wait is held.
     /// For each app a status wait reads (`Asking::status_waits_on`), by the prefix of its actors' names, the node asks
@@ -98,6 +100,10 @@ pub trait ShellsNode {
     /// a delivery that does not verify, or a key that holds no value that opens; `None` is a vault that could not be read
     /// now, or a node that keeps none.
     fn verifies(&self, control: &str, version: u64, check: &HookCheck) -> impl Future<Output = Option<bool>>;
+    /// Runs the simulation program on this request, in a process apart from every serving process (S-READ-10, C-15),
+    /// as serve's shell runs `temper-sim-app simulate` with the request on its standard input: what it answered, or none
+    /// if it did not end, for no free slot, a run past its time or a crash, which the route answers as unavailable.
+    fn simulate(&self, request: &[u8]) -> impl Future<Output = Option<Vec<u8>>>;
 }
 
 pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> ApiAnswer {
@@ -117,6 +123,10 @@ pub async fn answer(api: &Api, node: &impl ShellsNode, request: &ApiRequest) -> 
                     None => None,
                 };
                 turn = api.hook_checked(asking, said);
+            }
+            Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Simulate) => {
+                let answered = node.simulate(&asking.body).await;
+                turn = api.simulated(asking, answered);
             }
             Turn::Ask(asking) if asking.of_the_node() == Some(NodeAsk::Change) => {
                 node.hold_until(asking.status_waits_on(), &|heard| asking.moved_by(heard))

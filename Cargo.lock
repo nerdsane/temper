@@ -3449,6 +3449,7 @@ dependencies = [
  "temper-ir",
  "temper-kernel",
  "temper-step",
+ "temper-wasm",
 ]
 
 [[package]]
@@ -3542,6 +3543,7 @@ dependencies = [
  "temper-kernel",
  "temper-policy",
  "temper-sim",
+ "temper-simulate",
  "temper-step",
  "temper-wasm",
 ]
@@ -3597,6 +3599,19 @@ dependencies = [
  "temper-egress",
  "temper-host",
  "temper-io",
+ "temper-ir",
+ "temper-kernel",
+ "temper-policy",
+ "temper-simulate",
+ "temper-step",
+ "temper-wasm",
+]
+
+[[package]]
+name = "temper-simulate"
+version = "0.1.0"
+dependencies = [
+ "temper-api",
  "temper-ir",
  "temper-kernel",
  "temper-policy",

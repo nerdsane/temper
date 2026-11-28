@@ -29,7 +29,7 @@ rustc --edition 2024 -o "$built/loads" -L "dependency=$shared/debug/deps" \
     --extern "temper_quint=$debug/libtemper_quint.rlib" \
     --extern "temper_ir=$debug/libtemper_ir.rlib" \
     checks/moves-by-type/loads.rs || exit 2
-"$built/loads" "$PWD/checks/moves-by-type" || exit 1
+"$built/loads" "$PWD/checks/moves-by-type" || exit $?  # its own code: 1 a finding, 2 it could not run
 rustc --edition 2024 -o "$built/routes" -L "dependency=$shared/debug/deps" \
     --extern "temper_api=$debug/libtemper_api.rlib" \
     --extern "temper_check=$debug/libtemper_check.rlib" \

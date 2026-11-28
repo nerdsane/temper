@@ -153,6 +153,8 @@ pub enum Effect {
         seq: u64,
         /// What the run behind it noted.
         notes: Vec<Vec<u8>>,
+        /// When its run started, returned, asked to commit, committed and was confirmed, on the node's wall clock.
+        times: CommitTimes,
     },
     // To the executor.
     Build {
@@ -282,6 +284,18 @@ enum Part {
     Disk,
 }
 
+/// When a commit's run started, its handler returned, it asked to commit (after a timer entry the bucket had to hold,
+/// if any), it committed, and it passed its ownership check with its files in the bucket, in wall-clock ms. Telemetry
+/// reads it to show where a move's time went; nothing decides by it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CommitTimes {
+    pub started_ms: u64,
+    pub returned_ms: u64,
+    pub asked_ms: u64,
+    pub committed_ms: u64,
+    pub confirmed_ms: u64,
+}
+
 #[derive(Debug)]
 struct Running {
     work: u64,
@@ -311,6 +325,8 @@ struct Running {
     returned: Option<(Vec<u8>, Vec<Outgoing>, Vec<Vec<u8>>)>,
     /// The handler failed, or its commit did, and its rollback has not reported.
     failed: Option<String>,
+    /// When it started, returned and asked to commit, so far.
+    times: CommitTimes,
 }
 
 #[derive(Debug)]
@@ -325,6 +341,8 @@ struct Ticket {
     retire: Vec<String>,
     /// The commit this ticket stands on.
     seq: u64,
+    /// Its run's times up to its commit.
+    times: CommitTimes,
 }
 
 #[derive(Debug)]
@@ -1315,6 +1333,10 @@ impl Execution {
             cancelled: false,
             returned: None,
             failed: None,
+            times: CommitTimes {
+                started_ms: self.wall_ms,
+                ..CommitTimes::default()
+            },
         });
         let now_wall = self.wall_ms;
         self.out.push(match (kind, message) {
@@ -1375,6 +1397,8 @@ impl Execution {
         };
         let Some(run) = s.run.as_mut() else { return };
         s.in_flight.insert((work, Part::Disk));
+        run.times.returned_ms = self.wall_ms;
+        run.times.asked_ms = self.wall_ms;
         run.firing = timers.firing;
         run.change = timers.change;
         match result {
@@ -1496,6 +1520,10 @@ impl Execution {
                 notes,
                 retire: retire.clone(),
                 seq,
+                times: CommitTimes {
+                    committed_ms: self.wall_ms,
+                    ..run.times
+                },
             },
         );
         self.out.push(Effect::Hold {
@@ -1559,6 +1587,7 @@ impl Execution {
         };
         if run.holding_entry {
             run.holding_entry = false;
+            run.times.asked_ms = self.wall_ms;
             let current = run.current.clone();
             self.out.push(Effect::Commit {
                 work,
@@ -1622,6 +1651,7 @@ impl Execution {
                         notes: vec![],
                         retire: vec![],
                         seq,
+                        times: run.times,
                     },
                 );
                 self.out.push(Effect::Hold {
@@ -1667,6 +1697,10 @@ impl Execution {
                         activation: a.clone(),
                         seq: t.seq,
                         notes: t.notes,
+                        times: CommitTimes {
+                            confirmed_ms: self.wall_ms,
+                            ..t.times
+                        },
                     });
                 }
                 // A caller that has the reply can rely on the sends having left.

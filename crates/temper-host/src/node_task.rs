@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use temper_egress::effects::{DoorCall, DoorCalling, attempt_heard, status_heard};
+use temper_egress::effects::{DoorCall, DoorCalling, DoorSeen, attempt_hears, ended, status_hears};
 use temper_ir::limits::{
     ASK_BODY, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
     INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
@@ -30,12 +30,16 @@ use temper_kernel::commit::index::{
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
 use temper_kernel::keys::{KeyId, VaultKey};
-use temper_kernel::module_call::{DoorGoAhead, DoorHeard, DoorReply, DoorRequest, ModuleEnded, RunStopped};
+use temper_kernel::module_call::{
+    DoorGoAhead, DoorHeard, DoorMethod, DoorReply, DoorRequest, FailedCall, InputRefusedFor, ModuleEnded, RunStopped,
+};
 use temper_kernel::platform::{vault_entry_ask, vault_entry_version};
 use temper_kernel::scope::{ActorId, ActorScope, AppScope, RunningScope, ScopeHandle, Scoped, ScopedMap};
+use temper_wasm::Signer;
 use temperd_execution::facts::{NodeReads, newest_under};
 
 use crate::modules::{FoundApp, FoundIn, found_app};
+use crate::told::{DOOR_CALLED, DOOR_FAILED, MODULE_FAILED, MODULE_RAN, ToldStep};
 
 /// An ask that found no answer. What it did is not known, so nothing reads it as having happened or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +79,12 @@ pub trait NodeSeam: Send + Sync {
     fn now_ms(&self) -> u64;
     /// Randomness for a backoff's jitter, which the core takes as input (C-02).
     fn random(&self) -> u64;
+    /// Fresh random bytes for this actor's signing module at a send, which no one off the node, and no other app's
+    /// module, can work out, and which nothing journals.
+    fn fresh_bytes(&self, actor: &str) -> temper_kernel::seal::KeyBytes;
+    /// The signing module of this destination of this actor's app, if the destination names one and the app's module
+    /// loaded, and the keys the destination lists (S-DOOR-10).
+    fn signing(&self, actor: &str, destination: &Name) -> Option<(Signer, Vec<Name>)>;
     /// This node keeps this actor loaded, or stops doing so, however long it is idle. It unloads an actor only when nothing
     /// is pending but its armings (S-CLUSTER-06), which only this work knows of what it carries out.
     fn keep_loaded(&self, actor: &str, keep: bool);
@@ -102,9 +112,14 @@ pub trait NodeSeam: Send + Sync {
     /// store, with no fallback to any other key (S-DOOR-03) (`temper_egress::vault::Vault::key`). A node that keeps no
     /// vault holds no value, so the call goes as it is.
     fn read_key<'a>(&'a self, key: &'a VaultKey, version: u64, call: DoorCall) -> Keying<'a>;
-    /// The bundle of this app this life of the node found in its store, if it found one: what its own reads kept
-    /// (`crate::modules::FoundBundles`), which nothing else writes.
-    fn found_bundle(&self, app: &ScopeHandle<AppScope>) -> Option<(String, temper_kernel::served::LoadedBundle)>;
+    /// This bundle of this app as this life of the node loads it from this store, once a life
+    /// (`crate::modules::FoundBundles`), or `None` if the store did not answer or the node finds nothing there.
+    fn found_bundle(
+        &self,
+        app: &ScopeHandle<AppScope>,
+        bundle: &str,
+        store: &crate::BundleStore,
+    ) -> Option<temper_kernel::served::LoadedBundle>;
     /// Each actor of the app under this key prefix that the node's store holds files of, with its newest file's place,
     /// as one listing of the store names them, if this node holds that app's index now ([`files_for_the_index`]).
     fn files_for_the_index<'a>(&'a self, prefix: &'a str) -> Listing<'a>;
@@ -249,18 +264,33 @@ impl<S: NodeSeam + Clone + 'static> NodeWork<S> {
 /// One app's work on a node: every name of it starts with its prefix.
 struct AppsWork<S> {
     prefix: String,
+    /// The bundle whose doors and modules its work's seam is over, if this node knows its name: an app it was started
+    /// with under a bundle no `--app` named has none, until its pointer names one this node loads.
+    bundle: Option<String>,
+    /// The bundle this node was started with for the app and the seam it was started over, if it was, so its work goes
+    /// back to that seam when the app's pointer names that bundle again, without loading it again.
+    started: Option<(String, S)>,
     work: NodeWork<S>,
     /// Its index's feed from the commits this node confirms (S-READ-04).
     index: IndexFeed<S>,
 }
 
 impl<S: NodeSeam + Clone + 'static> AppsWork<S> {
-    fn of(prefix: String, seam: S) -> Self {
+    fn of(prefix: String, bundle: Option<String>, seam: S) -> Self {
         Self {
             index: IndexFeed::new(seam.clone(), format!("{prefix}{INDEX_ACTOR}")),
             work: NodeWork::new(seam),
+            started: None,
+            bundle,
             prefix,
         }
+    }
+
+    /// Its work goes on over this seam, of this bundle, from here on. Each step already under way keeps the seam it
+    /// began with, so a call in flight under the old bundle ends there, and every look and step after is the new one's.
+    fn over(&mut self, bundle: &str, seam: S) {
+        self.work.seam = seam;
+        self.bundle = Some(bundle.to_owned());
     }
 }
 
@@ -914,49 +944,62 @@ async fn all_of<T>(mut going: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>)
 pub struct OutsideWork<S> {
     apps: Vec<AppsWork<S>>,
     finding: Option<Finding<S>>,
+    /// The bundle each app's pointer on this node's board names, by the app's key prefix ([`Self::pointed`]).
+    serving: BTreeMap<String, String>,
     /// Each app's index's passes ([`catch_up`]), by the app's key prefix, with the epoch of the index's holding here that
     /// began them, if a commit of the index did: one for every app this node serves, over the seam they ask through.
     passes: BTreeMap<String, (Option<u64>, Passing)>,
     passing_over: Option<S>,
 }
 
-/// How a node's outside work finds an app it was not started with (DST findings 184): what this life has found in its
-/// store, where that store is, a seam of this node to load each app's own from, and the bundle of each app it has tried,
-/// by its key prefix, so it tries each bundle of an app once a life.
+/// How a node's outside work finds an app it was not started with (DST findings 184), or a bundle of an app it has work
+/// for that the app's pointer has come to name since: what this life has found in its store, where that store is, a seam
+/// of this node over no doors and no modules, to load each app's own from, and the bundle of each app with no work here
+/// whose outside work this node refused to load, by its key prefix, so it is not tried again until another is named.
 struct Finding<S> {
     found_in: FoundIn,
     seam: S,
-    tried: BTreeMap<String, String>,
+    refused: BTreeMap<String, String>,
+}
+
+/// What a node makes of a bundle's outside work: a seam over its doors and modules; none, as what it found of a module
+/// is not what the verdict named, its verdict's module line does not read, or no engine runs them (C-15); or none yet,
+/// as its store did not answer or did not hand over a file the verdict names, which a later commit looks for again.
+enum Loads<S> {
+    Seam(S),
+    Refused,
+    Unread,
 }
 
 impl<S: NodeSeam + Clone + 'static> Finding<S> {
-    /// The work of the app this actor is of, if this life found that app in its store under a bundle it has not tried
-    /// yet, and that bundle has outside work this node can load.
-    fn work_of(&mut self, actor: &str) -> Option<AppsWork<S>> {
-        let app = self.seam.app_of(actor)?;
-        let (bundle, loaded) = self.seam.found_bundle(&app)?;
-        let prefix = app.app_key_prefix();
-        if self.tried.get(&prefix) == Some(&bundle) {
-            return None;
+    /// This bundle of this app's outside work, as this node loads it.
+    fn loads(&self, app: &ScopeHandle<AppScope>, bundle: &str) -> Loads<S> {
+        let Some(loaded) = self.seam.found_bundle(app, bundle, &self.found_in.store) else {
+            return Loads::Unread;
+        };
+        match found_app((&self.found_in.store, &self.found_in.modules), app, bundle, &loaded) {
+            Ok(Some(found)) => self.seam.load_app(&found).map_or(Loads::Refused, Loads::Seam),
+            Ok(None) => Loads::Unread,
+            Err(_) => Loads::Refused,
         }
-        self.tried.insert(prefix, bundle.clone());
-        let found = found_app((&self.found_in.store, &self.found_in.modules), &app, &bundle, &loaded)?;
-        let seam = self.seam.load_app(&found)?;
-        Some(AppsWork::of(found.prefix, seam))
     }
 }
 
 impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// The work of each of these apps, by its key prefix, each over its own seam. Every app has work off its handlers on a
     /// node, since each node feeds its app's index from the commits it confirms (S-READ-04).
-    pub fn new(apps: impl IntoIterator<Item = (String, S)>) -> Self {
+    pub fn new(apps: impl IntoIterator<Item = (String, Option<String>, S)>) -> Self {
         let apps = apps
             .into_iter()
-            .map(|(prefix, seam)| AppsWork::of(prefix, seam))
+            .map(|(prefix, bundle, seam)| AppsWork {
+                started: bundle.clone().map(|bundle| (bundle, seam.clone())),
+                ..AppsWork::of(prefix, bundle, seam)
+            })
             .collect();
         Self {
             apps,
             finding: None,
+            serving: BTreeMap::new(),
             passes: BTreeMap::new(),
             passing_over: None,
         }
@@ -968,6 +1011,16 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     pub fn passing_over(mut self, seam: S) -> Self {
         self.passing_over = Some(seam);
         self
+    }
+
+    /// What this node's board says now of each app's pointer it has adopted: the bundle that pointer names, which the
+    /// app's actors here serve, as they follow it before each run (`temper_kernel::served`), and so the one its work runs
+    /// under from its next commit here ([`Self::heard`]). Its node tells it before each commit it hears.
+    pub fn pointed(&mut self, board: &[Row]) {
+        self.serving = crate::status::served_on_board(board)
+            .into_iter()
+            .map(|app| (app.actors, app.serving.bundle))
+            .collect();
     }
 
     /// The apps this node serves now, by key prefix, as its board says (`temper_host::status::served_on_board`): each
@@ -993,7 +1046,7 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
         self.finding = Some(Finding {
             found_in,
             seam,
-            tried: BTreeMap::new(),
+            refused: BTreeMap::new(),
         });
         self
     }
@@ -1018,13 +1071,16 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
     /// confirmed. Its app's work hears it, if its app has any and it is not that app's control actor. An app this node
     /// found as it ran gets its work here first, if it has any. The commit says this node holds the actor under that
     /// epoch, as its take-up does ([`Self::took_up`]).
+    ///
+    /// An app's outside work runs under the bundle its pointer on this node's board names, which its actors here serve
+    /// ([`Self::pointed`]): once that is one whose doors and modules its work is not over, through an evolve or a rollback
+    /// after this node began or after it found the app, its work goes on over a seam of that bundle. Before this, a later
+    /// bundle's doors and modules never loaded within a node's life, so its module calls ended `CouldNotCall` with
+    /// nothing run; and then, followed by the bundle this life loaded last, a bundle a deploy only checked it could load
+    /// (a deploy refused, `Conflict`) ran in its stead, and a rollback to the bundle the node was started with did not.
     pub fn heard(&mut self, actor: &str, epoch: u64) {
         self.took_up(actor, epoch);
-        if !self.apps.iter().any(|app| actor.starts_with(&app.prefix))
-            && let Some(work) = self.finding.as_mut().and_then(|finding| finding.work_of(actor))
-        {
-            self.apps.push(work);
-        }
+        self.follow_the_pointer(actor);
         let its_app = self.apps.iter_mut().find(|app| actor.starts_with(&app.prefix));
         // Which of its app's actors this is, the kernel says from the scope the runtime holds it under.
         if let Some(app) = its_app {
@@ -1033,6 +1089,49 @@ impl<S: NodeSeam + Clone + 'static> OutsideWork<S> {
                 app.work.heard(actor, epoch);
                 app.index.heard(actor);
             }
+        }
+    }
+
+    /// The work of the app this actor is of goes on over the bundle its pointer here names, if it is not over it yet.
+    /// A bundle whose outside work this node refuses to load (C-15) leaves work it had over no doors and no modules, so
+    /// its calls end there, typed, and never run another bundle's; and an app with no work here gets none. A bundle this
+    /// node has not read yet leaves work it had over no doors and no modules too, under no bundle, so its next commit
+    /// looks for it again, and an app with no work here none yet.
+    fn follow_the_pointer(&mut self, actor: &str) {
+        let Some(finding) = self.finding.as_mut() else {
+            return;
+        };
+        let Some(app) = finding.seam.app_of(actor) else {
+            return;
+        };
+        let prefix = app.app_key_prefix();
+        let Some(bundle) = self.serving.get(&prefix) else {
+            return;
+        };
+        match self.apps.iter_mut().find(|work| actor.starts_with(&work.prefix)) {
+            Some(work) if work.bundle.as_ref() == Some(bundle) => {}
+            Some(work) => match &work.started {
+                Some((started, seam)) if started == bundle => {
+                    let seam = seam.clone();
+                    work.over(bundle, seam);
+                }
+                _ => match finding.loads(&app, bundle) {
+                    Loads::Seam(seam) => work.over(bundle, seam),
+                    Loads::Refused => work.over(bundle, finding.seam.clone()),
+                    Loads::Unread => {
+                        work.work.seam = finding.seam.clone();
+                        work.bundle = None;
+                    }
+                },
+            },
+            None if finding.refused.get(&prefix) == Some(bundle) => {}
+            None => match finding.loads(&app, bundle) {
+                Loads::Seam(seam) => self.apps.push(AppsWork::of(prefix, Some(bundle.clone()), seam)),
+                Loads::Refused => {
+                    finding.refused.insert(prefix, bundle.clone());
+                }
+                Loads::Unread => {}
+            },
         }
     }
 
@@ -1080,9 +1179,29 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             destination,
             path,
             deadline,
+            trace,
         } => {
-            let call = DoorCall::of_status(&destination, (&path, &key));
-            let done = status_heard(seam.send(call), seam.after(deadline)).await;
+            let step = ToldStep::of(&trace, (actor, &key, "query", u64::from(attempt)));
+            let started = seam.now_ms();
+            let call = in_trace(DoorCall::of_status(&destination, (&path, &key)), step.as_ref());
+            let method = call.method();
+            let (done, seen) = match signed(seam, actor, call).await {
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (status_hears(outcome), seen)
+                }
+                // Nothing was sent, which says nothing was done.
+                None => (None, DoorSeen::not_sent("keys_unread")),
+            };
+            // A status query's non-2xx says only that the effect is not done yet, which every poll may say.
+            let logged = seen.status.is_none();
+            tell_door(
+                seam,
+                step.as_ref(),
+                (&destination, Some(method), started),
+                (seen, logged),
+            );
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1091,22 +1210,33 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             };
             ask_again(seam, actor, &asked).await
         }
-        EffectWork::RunModule { key, module, input } => {
-            run_module(seam.clone(), actor, (key, module, input), epoch).await
+        EffectWork::RunModule {
+            key,
+            module,
+            input,
+            trace,
+        } => {
+            let step = ToldStep::of(&trace, (actor, &key, "module", 0));
+            run_module(seam.clone(), actor, (key, module, input), (epoch, step)).await
         }
     }
 }
 
 /// Runs one module call, or one calling module's run, and journals how it ended. A run told not to go on journals nothing,
-/// since what it came to is what its journal says already, or what a later life of it finds there.
+/// since what it came to is what its journal says already, or what a later life of it finds there. A run in a request's
+/// trace is told as its step once it ends, and its door calls as steps inside it.
 async fn run_module<S: NodeSeam + Clone + 'static>(
     seam: S,
     actor: &str,
     (key, module, input): (String, Name, Value),
-    epoch: u64,
+    (epoch, step): (u64, Option<ToldStep>),
 ) -> Result<Vec<u8>, AskFailed> {
-    let door = runs_door(seam.clone(), actor.to_owned(), key.clone(), epoch);
-    let Ok((ended, instructions)) = seam.run_module(actor, &module, &input, door).await else {
+    let started = seam.now_ms();
+    let door = runs_door(seam.clone(), actor.to_owned(), (key.clone(), step.clone()), epoch);
+    let ran = seam.run_module(actor, &module, &input, door).await;
+    let told = ran.as_ref().ok().map(|(ended, instructions)| (ended, *instructions));
+    tell_module(&seam, step.as_ref(), (&module, started), told);
+    let Ok((ended, instructions)) = ran else {
         return Ok(Vec::new());
     };
     let asked = EffectAsk::ModuleEnded {
@@ -1118,12 +1248,153 @@ async fn run_module<S: NodeSeam + Clone + 'static>(
     ask_again(&seam, actor, &asked).await
 }
 
+/// How a module's run ended, as its span shows it, a child of its step's: `wasm <module> <how>`, where `how` is
+/// `answered` or the kind of its failure or refusal, with how it ended, that kind and the instructions it ran as
+/// attributes, and any ending but an answer marked an error (S-OBSERVE-04). One that did not answer is also a line of the
+/// node's log, in a trace or not. A run told to stop (`None`) closes its span as `wasm <module> stopped` and writes no
+/// line: what it came to is its journal's.
+fn tell_module(
+    seam: &dyn NodeSeam,
+    step: Option<&ToldStep>,
+    (module, started): (&Name, u64),
+    told: Option<(&ModuleEnded, Count)>,
+) {
+    let Some((ended, Count(instructions))) = told else {
+        // A run told to stop still closes its span, which its door calls' spans name as their parent, but it is no
+        // failure: what it came to is its journal's.
+        if let Some(step) = step {
+            let stopped = Name::parse("stopped").ok();
+            let mut fields = vec![("name", Shown::Name(module))];
+            fields.extend(stopped.as_ref().map(|stopped| ("name", Shown::Name(stopped))));
+            fields.push(("temper.module", Shown::Name(module)));
+            fields.extend(
+                stopped
+                    .as_ref()
+                    .map(|stopped| ("temper.module.ended", Shown::Name(stopped))),
+            );
+            fields.push(("success", Shown::Flag(false)));
+            step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+        }
+        return;
+    };
+    let (how, kind) = match ended {
+        ModuleEnded::Answered(_) => ("answered", None),
+        ModuleEnded::Failed(failed) => (
+            "failed",
+            Some(match failed {
+                FailedCall::Trapped => "trapped",
+                FailedCall::OutOfInstructions => "out_of_instructions",
+                FailedCall::OverMemory => "over_memory",
+                FailedCall::PastDeadline => "past_deadline",
+                FailedCall::AnswerDidNotDecode => "answer_did_not_decode",
+                FailedCall::CouldNotCall => "could_not_call",
+                FailedCall::PastMostCalls => "past_most_calls",
+                FailedCall::RequestDiffered => "request_differed",
+            }),
+        ),
+        ModuleEnded::Refused(refused) => (
+            "refused",
+            Some(match refused.why {
+                InputRefusedFor::NoValue => "no_value",
+                InputRefusedFor::ReadRefused => "read_refused",
+                InputRefusedFor::ResponseDidNotDecode => "response_did_not_decode",
+                InputRefusedFor::NotItsType => "not_its_type",
+                InputRefusedFor::OverInputLimit(_) => "over_input_limit",
+            }),
+        ),
+    };
+    let how = Name::parse(how).ok();
+    let kind = kind.and_then(|kind| Name::parse(kind).ok());
+    let mut fields = vec![("name", Shown::Name(module))];
+    fields.extend(kind.as_ref().or(how.as_ref()).map(|said| ("name", Shown::Name(said))));
+    fields.push(("temper.module", Shown::Name(module)));
+    fields.extend(how.as_ref().map(|how| ("temper.module.ended", Shown::Name(how))));
+    fields.extend(kind.as_ref().map(|kind| ("error.type", Shown::Name(kind))));
+    fields.push(("temper.module.instructions", Shown::Number(instructions)));
+    let answered = matches!(ended, ModuleEnded::Answered(_));
+    fields.push(("success", Shown::Flag(answered)));
+    if !answered {
+        fields.push(("error", Shown::Flag(true)));
+        seam.tell(&View {
+            what: MODULE_FAILED,
+            fields: &fields,
+        });
+    }
+    if let Some(step) = step {
+        step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
+}
+
 /// A calling module's run's way to the door (S-MODULE-11), each call of which is [`door_call`]'s, owning what it asks with.
-fn runs_door<S: NodeSeam + Clone + 'static>(seam: S, actor: String, key: String, epoch: u64) -> RunsDoor {
+fn runs_door<S: NodeSeam + Clone + 'static>(
+    seam: S,
+    actor: String,
+    (key, run): (String, Option<ToldStep>),
+    epoch: u64,
+) -> RunsDoor {
     Box::new(move |place, request, instructions| {
         let (seam, actor, key) = (seam.clone(), actor.clone(), key.clone());
-        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions)).await })
+        let step = run
+            .as_ref()
+            .map(|run| run.child((&actor, &key, "place", u64::from(place))));
+        Box::pin(async move { door_call(&seam, (&actor, &key, epoch), (place, request, instructions), step).await })
     })
+}
+
+/// This call, carrying the traceparent of its step if it is in a request's trace.
+fn in_trace(call: DoorCall, step: Option<&ToldStep>) -> DoorCall {
+    match step {
+        Some(step) => call.in_trace(step.traceparent()),
+        None => call,
+    }
+}
+
+/// How a door call ended, as its span shows it, a child of its step's: `door <destination> <method> <status>`, or the
+/// kind of its failure in place of a status it never got, with its method, status, body size and error kind as
+/// attributes, and an ending with no 2xx marked an error (S-OBSERVE-04). One that ended so is also a line of the node's
+/// log, in a trace or not, if `logged`. Its host is its destination's, which the bundle declares under that name, and a
+/// call that could not be built has no method.
+fn tell_door(
+    seam: &dyn NodeSeam,
+    step: Option<&ToldStep>,
+    (destination, method, started): (&Name, Option<DoorMethod>, u64),
+    (seen, logged): (DoorSeen, bool),
+) {
+    let method = method.and_then(|method| Name::parse(method.word()).ok());
+    let error = seen.error.and_then(|kind| Name::parse(kind).ok());
+    let status = seen.status.map(u64::from);
+    let mut fields = vec![("name", Shown::Name(destination))];
+    fields.extend(method.as_ref().map(|method| ("name", Shown::Name(method))));
+    match (status, &error) {
+        (Some(status), _) => fields.push(("name", Shown::Number(status))),
+        (None, Some(error)) => fields.push(("name", Shown::Name(error))),
+        (None, None) => {}
+    }
+    fields.push(("temper.destination", Shown::Name(destination)));
+    fields.extend(
+        method
+            .as_ref()
+            .map(|method| ("http.request.method", Shown::Name(method))),
+    );
+    fields.extend(status.map(|status| ("http.status_code", Shown::Number(status))));
+    fields.extend(
+        seen.body_bytes
+            .map(|size| ("http.response.body.size", Shown::Number(size))),
+    );
+    fields.extend(error.as_ref().map(|error| ("error.type", Shown::Name(error))));
+    fields.push(("success", Shown::Flag(seen.error.is_none())));
+    if seen.error.is_some() {
+        fields.push(("error", Shown::Flag(true)));
+        if logged {
+            seam.tell(&View {
+                what: DOOR_FAILED,
+                fields: &fields,
+            });
+        }
+    }
+    if let Some(step) = step {
+        step.tell(DOOR_CALLED, (started, seam.now_ms()), &fields, |view| seam.tell(view));
+    }
 }
 
 /// One door call of a run: it asks its actor through the seam, and the rechecked reply is what the module is handed, a
@@ -1135,6 +1406,7 @@ async fn door_call(
     seam: &dyn NodeSeam,
     (actor, key, epoch): (&str, &str, u64),
     (place, request, instructions): (u32, DoorRequest, Count),
+    step: Option<ToldStep>,
 ) -> Result<DoorReply, RunStopped> {
     let asked = EffectAsk::DoorCall {
         key: key.to_owned(),
@@ -1150,14 +1422,30 @@ async fn door_call(
         DoorGoAhead::Stop => return Err(RunStopped),
         DoorGoAhead::Send { key, deadline } => (key, deadline),
     };
-    let heard = match DoorCall::of_module_call(&request, &call_key) {
-        Some(call) => match keyed(seam, actor, call).await {
-            Some(call) => DoorCall::heard_by_a_module(seam.send(call), seam.after(deadline)).await,
-            // Nothing was sent: a failure with no status, as a call that made no connection is.
-            None => DoorHeard::Failed { status: 0 },
-        },
-        None => DoorHeard::Refused,
+    let started = seam.now_ms();
+    let (heard, seen) = match DoorCall::of_module_call(&request, &call_key) {
+        Some(call) => {
+            let method = call.method();
+            let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (DoorCall::module_hears(outcome), seen)
+                }
+                // Nothing was sent: a failure with no status, as a call that made no connection is.
+                None => (DoorHeard::Failed { status: 0 }, DoorSeen::not_sent("keys_unread")),
+            };
+            (heard, Some((method, seen)))
+        }
+        None => (DoorHeard::Refused, None),
     };
+    let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
+    tell_door(
+        seam,
+        step.as_ref(),
+        (&request.destination, Some(method), started),
+        (seen, true),
+    );
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,
@@ -1170,28 +1458,32 @@ async fn door_call(
     }
 }
 
-/// This call with the values of the keys it asks for, none if it asks for none (decision 173): for each, its app's own key
-/// under that handle, at the version its tenant's log names, read from this node's vault (S-DOOR-03), for the door to
-/// attach only where the app's bundle binds that handle to the call's destination (S-DOOR-10). The app's deployed bundle
-/// is the only permission: its declared destination and that binding (decision 191 (q)). Only a key scoped to the app is
-/// read, never a user's. A key the log or the vault holds no value for, or none that opens, is left without one, and the
-/// door refuses a call missing any key `no_key` with nothing sent; a call that asks for none goes as it is. `None` is a
+/// This call as it goes: as it was made, to a destination that names no signing module; or to be signed by the one its
+/// destination names, with the values of that destination's keys and the time and fresh random bytes of the send, none
+/// of which is journaled, so each attempt is signed anew (S-DOOR-10). Each key is its app's own under that handle, at the
+/// version its tenant's log names, read from this node's vault (S-DOOR-03). The app's deployed bundle is the only
+/// permission: its declared destination, its signing module at the hash of its source, and the keys it lists (decision
+/// 191 (q)). Only a key scoped to the app is read, never a user's. A key the log or the vault holds no value for, or none
+/// that opens, is left without one, and the door refuses a call missing any key `no_key` with nothing sent. `None` is a
 /// call that can't go yet: what its app's tenant's log or vault holds of one of its keys could not be read now, so
 /// nothing was sent, and the same call can go again.
-async fn keyed(seam: &dyn NodeSeam, actor: &str, mut call: DoorCall) -> Option<DoorCall> {
-    let handles: Vec<Name> = call.handles().cloned().collect();
-    let Some(app) = seam.app_of(actor).filter(|_| !handles.is_empty()) else {
+async fn signed(seam: &dyn NodeSeam, actor: &str, call: DoorCall) -> Option<DoorCall> {
+    let Some((signer, keys)) = seam.signing(actor, call.destination()) else {
         return Some(call);
     };
-    for handle in handles {
-        let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
-        let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
-        let version = vault_entry_version(&said)?;
-        if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
-            call = seam.read_key(&key, version, call).await?;
+    let mut call = call.signed_by(signer, &keys);
+    if !keys.is_empty() {
+        let app = seam.app_of(actor)?;
+        for handle in keys {
+            let ask = vault_entry_ask(app.scope().app(), &handle).ok()?;
+            let said = seam.ask(&app.tenant().platform_log_name(), ask).await.ok()?;
+            let version = vault_entry_version(&said)?;
+            if let (Some(version), Some(key)) = (version, VaultKey::of_app(&KeyId::of_app(&app), handle)) {
+                call = seam.read_key(&key, version, call).await?;
+            }
         }
     }
-    Some(call)
+    Some(call.sent_at(seam.now_ms(), &seam.fresh_bytes(actor)))
 }
 
 /// How long since these readings of this node's monotonic and wall clocks, by whichever counts more: the monotonic one,
@@ -1242,20 +1534,38 @@ async fn attempt_once(
         refused_path,
         deadline,
         window_left,
+        trace,
     } = GoAhead::from_bytes(&said).map_err(|_| AskFailed)?
     else {
         return Ok(Vec::new());
     };
-    let heard = match DoorCall::of_attempt((&destination, &request), &key) {
-        Some(call) => match keyed(seam, actor, call).await {
-            // A resend whose window has run out: nothing is sent, as if no connection could be made.
-            Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => AttemptHeard::Transient,
-            Some(call) => attempt_heard(seam.send(call), refused_path.as_ref(), seam.after(deadline)).await,
-            // Nothing was sent, and the same attempt can go again.
-            None => AttemptHeard::Transient,
-        },
-        None => AttemptHeard::Failed,
+    let step = ToldStep::of(&trace, (actor, &key, "attempt", u64::from(attempt)));
+    let started = seam.now_ms();
+    let (heard, seen) = match DoorCall::of_attempt((&destination, &request), &key) {
+        Some(call) => {
+            let method = call.method();
+            let (heard, seen) = match signed(seam, actor, in_trace(call, step.as_ref())).await {
+                // A resend whose window has run out: nothing is sent, as if no connection could be made.
+                Some(_) if window_left.is_some_and(|left| since(seam, asked_at) > left.0) => {
+                    (AttemptHeard::Transient, DoorSeen::not_sent("window_passed"))
+                }
+                Some(call) => {
+                    let outcome = ended(seam.send(call), seam.after(deadline)).await;
+                    let seen = DoorSeen::of(outcome.as_ref());
+                    (attempt_hears(outcome, refused_path.as_ref()), seen)
+                }
+                // Nothing was sent, and the same attempt can go again.
+                None => (AttemptHeard::Transient, DoorSeen::not_sent("keys_unread")),
+            };
+            (heard, Some((method, seen)))
+        }
+        // A request stored in a form no door can send: nothing was sent.
+        None => (AttemptHeard::Failed, None),
     };
+    let (method, seen) = seen.map_or((None, DoorSeen::not_sent("node_refused")), |(method, seen)| {
+        (Some(method), seen)
+    });
+    tell_door(seam, step.as_ref(), (&destination, method, started), (seen, true));
     let ended = EffectAsk::End {
         key,
         attempt,

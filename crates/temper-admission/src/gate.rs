@@ -1,11 +1,14 @@
 //! The install checks' rule step, and the rest with it (S-VERIFY-01). What takes no tool is `temper_check::gate`; what
 //! needs the solvers is here, and the verdict with them reads no clock, variable or machine state (S-VERIFY-07).
 
+use core::cell::Cell;
+
 pub use temper_check::gate::STEPS;
 use temper_check::gate::{
     Judged, LastStep, ModuleSteps, ModuleTools, RULE_VERDICTS, STORED_RECORDS, judge, judge_with_modules,
     verdict_record_of,
 };
+use temper_io::telemetry::{self, Span};
 use temper_ir::kinds::App;
 use temper_ir::verdict_record::{PinnedTool, RuleOutcome, RuleVerdict, VerdictRecord};
 
@@ -61,12 +64,29 @@ fn rejected_with_its_fix(judged: &RuleJudgement) -> String {
 
 /// The second step, which needs an app the loader took and the solvers.
 fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
+    let mut span = telemetry::begin("admission.rules");
+    telemetry::count(
+        &mut span,
+        "temper.rules",
+        u64::try_from(app.rules.len()).unwrap_or(u64::MAX),
+    );
     let judged = match judge_rules(app, tools, &mut ProofStore::default()) {
         Ok(judged) => judged,
         Err(failure) => {
+            telemetry::failed(&mut span);
             return Judged::stopped_at(RULE_VERDICTS, format!("{RULE_VERDICTS}: it could not run: {failure:?}"));
         }
     };
+    let rejected = judged
+        .rules
+        .iter()
+        .filter(|rule| rule.verdict.outcome.is_rejected())
+        .count();
+    telemetry::count(
+        &mut span,
+        "temper.rules_rejected",
+        u64::try_from(rejected).unwrap_or(u64::MAX),
+    );
     let rules: Vec<RuleVerdict> = judged.rules.iter().map(|rule| rule.verdict.clone()).collect();
     let mut bounds: Vec<String> = judged.rules.iter().map(bounds_of).collect();
     // How each search of sends no rule's search holds ended, an app with no rule's every send among them.
@@ -100,7 +120,13 @@ fn judge_every_rule(app: &App, tools: &Tools) -> Judged {
 /// The last step: the vacuity checks, then the seeds if the seed program was named, on what admission compiled of each
 /// module these lines name. A step that refuses stops there.
 fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(String, Vec<u8>)]) -> LastStep {
-    let mut bounds = match vacuity_of(app) {
+    let mut vacuity = telemetry::begin("admission.vacuity");
+    let vacuous = vacuity_of(app);
+    if vacuous.is_err() {
+        telemetry::failed(&mut vacuity);
+    }
+    drop(vacuity);
+    let mut bounds = match vacuous {
         Ok(lines) => lines,
         Err(why) => {
             return LastStep {
@@ -115,7 +141,13 @@ fn last_step(app: &App, bundle: &[u8], seeds: Option<&SeedTools>, modules: &[(St
             ..LastStep::default()
         };
     };
-    match seeds_of(app, bundle, seeds, modules) {
+    let mut span = telemetry::begin("admission.seeds");
+    let seeded = seeds_of(app, bundle, seeds, modules);
+    if seeded.is_err() {
+        telemetry::failed(&mut span);
+    }
+    drop(span);
+    match seeded {
         Ok(lines) => {
             bounds.extend(lines);
             LastStep {
@@ -168,11 +200,25 @@ pub fn verdict_under_the_stand_in(
         reviewer: Some(&mut reviewer),
         stored: &[],
     };
+    // Loading the bundle runs inside the judge, before its rule step; the modules' steps and the evolution check run
+    // between the rule step and the last. Each span ends where the next step starts, and none is read.
+    let parse = Cell::new(Some(telemetry::begin("admission.parse")));
+    let between: Cell<Option<Span>> = Cell::new(None);
     let judged = judge_with_modules(
         bundle,
-        |app| judge_every_rule(app, tools),
+        |app| {
+            drop(parse.take());
+            let judged = judge_every_rule(app, tools);
+            between.set(Some(telemetry::begin("admission.modules_and_evolution")));
+            judged
+        },
         steps,
-        |app, modules| last_step(app, bundle, seeds, modules),
+        |app, modules| {
+            drop(between.take());
+            last_step(app, bundle, seeds, modules)
+        },
     );
+    drop((parse.take(), between.take()));
+    let _record = telemetry::begin("admission.record");
     verdict_record_of(bundle, judged, pinned_tools)
 }

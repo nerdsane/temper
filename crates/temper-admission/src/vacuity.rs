@@ -198,10 +198,12 @@ fn held(line: &str, bytes: &[u8]) -> Result<SeedModule, SeedStepError> {
 /// What one run of the seed program said, with these arguments, and whether every seed it ran passed. A run that ends
 /// any way but passing or failing a seed is one that could not run. It runs the program at the path the lock compared.
 fn answer_of(tools: &SeedTools, args: &[String], input: &str) -> Result<(SeedAnswer, bool), SeedStepError> {
+    let span = temper_io::telemetry::begin("admission.seed_program");
     let finished = run_with_input(&tools.seeds, args, input).map_err(|failure| SeedStepError::CouldNotStart {
         doing: failure.doing,
         kind: failure.kind.to_string(),
     })?;
+    drop(span);
     if !matches!(finished.code, Some(0 | 1)) {
         let said = finished
             .output

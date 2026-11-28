@@ -16,6 +16,8 @@ const APPS: &str = "apps";
 const BUNDLES: &str = "bundles";
 const RECORDS: &str = "tdata";
 const DECISIONS: &str = "decisions";
+/// Where a caller asks the node to simulate moves (S-READ-10): `/apps/{app}/simulations`.
+const SIMULATIONS: &str = "simulations";
 /// Where a held proposal's answers go (S-EVOLVE-06): `/apps/{app}/bundles/{proposal}/answers`.
 const ANSWERS: &str = "answers";
 /// Where an app's approver reads which of its proposals wait for an answer (S-EVOLVE-06): `/apps/{app}/holds`.
@@ -144,6 +146,11 @@ pub enum Route {
         what: &'static str,
     },
     Authorize,
+    /// Moves run on a snapshot of the app, off the serving path, answering what the door lets the caller read
+    /// (S-READ-10).
+    Simulate {
+        app: AppId,
+    },
     KernelRoutes,
     KernelOpenApi,
     KernelClient,
@@ -196,6 +203,7 @@ impl Route {
             | Self::List { app, .. }
             | Self::Events { app }
             | Self::NotServedYet { app, .. }
+            | Self::Simulate { app }
             | Self::AppStatus { app, .. } => Some(*app),
             Self::Status { app, .. } => *app,
             Self::MakeTenant
@@ -397,6 +405,7 @@ fn post_route(segments: &[&str]) -> Option<Route> {
         [APPS] => Some(Route::MakeApp),
         [APPS, id, BUNDLES] => Some(Route::ProposeBundle { app: app_named(id)? }),
         [APPS, id, DECISIONS] => Some(Route::AskDecision { app: app_named(id)? }),
+        [APPS, id, SIMULATIONS] => Some(Route::Simulate { app: app_named(id)? }),
         [APPS, id, BUNDLES, proposal, ANSWERS] => Some(Route::AnswerHold {
             app: app_named(id)?,
             proposal: proposal.parse().ok()?,

@@ -23,7 +23,7 @@ module thing_record {
   type GoIn = { amount: int, note: str, whom: ThingId }
   pure val record: RecordDecl = { name: "Thing", status: "status" }
   pure val moves: List[MoveDecl[Status]] = [{ name: "go", from: Statuses([On]) }]
-  pure val doors: List[DoorDecl] = [RouteDoor({ name: "in", path: "/in", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "k", event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })] // here 3 naming doors
+  pure val doors: List[DoorDecl] = [RouteDoor({ name: "in", path: "/in", verifier: SignedBody({ digest: HmacSha256, prefix: "sha256=", signed_time: None }), key: "k", header: "x-signature", event_id: None, moves: [{ when: [], move: "go", id: FromBody("/id"), inputs: [] }] })] // here 3 naming doors
   pure def go_guard(t: Row, i: GoIn, c: Ctx): bool = true
   pure def go_apply(t: Row, i: GoIn, c: Ctx): Move[Row, Do, Msg, Ask] = {
     next: t,

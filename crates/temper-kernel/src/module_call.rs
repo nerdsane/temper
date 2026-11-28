@@ -27,7 +27,7 @@ use temper_step::Planned;
 use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::effects::{effect_key_text, effect_step_key};
-use crate::log::{Reader, feed, put_bytes, put_count, put_list, put_text, read_value, write_value};
+use crate::log::{Reader, feed, malformed, put_bytes, put_count, put_list, put_text, read_value, write_value};
 use crate::outcome::ReadOutcome;
 
 /// What one call of a module runs under: what its bundle declares, and never more than the operator's ceiling. A
@@ -163,44 +163,62 @@ pub enum DoorMethod {
 }
 
 /// One door call a calling module's run makes, as the module asked it: a destination its contract declares, and below that
-/// destination's fixed prefix, the rest of the path and the query, the headers and the body, and the keys it goes with, by
-/// their handles, none if it asks for none (decision 173). It holds no secret, since a module can't read one: its node
-/// reads each key's value from the app's vault, and the door attaches each in the place the bundle binds it to for that
-/// destination, no two in one place (S-DOOR-10).
+/// destination's fixed prefix, the rest of the path and the query, the headers and the body, as bytes. It holds no
+/// secret, since a module can't read one: a destination that names a signing module has it sign the call at send time
+/// with the destination's keys (S-DOOR-10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorRequest {
     pub destination: Name,
     pub method: DoorMethod,
     pub path: String,
     pub headers: Vec<(String, String)>,
-    pub body: String,
-    pub keys: Vec<Name>,
+    pub body: Vec<u8>,
+    /// The keys a module admitted under IR 18 or before asked to go with, by their handles. Since IR 19 only a signing
+    /// module is handed a key, so a call that names any is refused with nothing sent, and its reply says why
+    /// ([`DoorReply::KeyWithoutMiddleware`]); one that names none goes as any other.
+    pub old_form_keys: Vec<Name>,
 }
 
 /// What the door's function returns to a calling module, as the run's journal holds it, and a replay hands back by place
 /// (S-MODULE-11). A status of 0 says there was no answer to read one from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorReply {
-    /// A 2xx, with its body as text.
-    Answered { status: u16, body: String },
-    /// Any other answer, or a 2xx whose body is not text.
+    /// What the far side answered, whatever its status: its headers, with nothing of any key in them (S-DOOR-02), and its
+    /// body as bytes.
+    Answered {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+    /// No answer came to read: nothing was sent, or nothing could be (status 0). A journal of a release before also holds
+    /// a non-2xx answer so, under its status.
     Failed { status: u16 },
     /// The door refused it, so nothing left on the hop it names, or its destination is not one its contract declares.
     Refused,
     /// What it did there is not known: the connection broke, the deadline came first, or the life that sent it is gone.
     Unknown,
-    /// A 2xx whose body is text longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its status and how
-    /// many bytes its body was, and none of the body. A module built against a door form with no such case is handed it
-    /// as `Failed` under its status, as it was before the case was there.
+    /// An answer whose headers and body are longer than a journal holds of one reply ([`MODULE_REPLY_JOURNALED`]): its
+    /// status and how many bytes they were, and none of them. A module built against a door form with no such case is
+    /// handed it as `Failed` under its status, as it was before the case was there.
     TooLarge { status: u16, bytes: u64 },
+    /// Refused with nothing sent: the module was admitted under IR 18 or before and asks for a key in its call
+    /// ([`DoorRequest::old_form_keys`]), which only a signing module is handed now, so its app must be admitted again with
+    /// a middleware destination. The module is handed `Refused`; the journal keeps why.
+    KeyWithoutMiddleware,
 }
 
 /// How a door call ended, as the node that sent it heard it. The body is undecoded here, so the machine is what first reads
 /// it, and what it journals is what the module gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorHeard {
-    Answered { status: u16, body: Vec<u8> },
-    Failed { status: u16 },
+    Answered {
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<u8>,
+    },
+    Failed {
+        status: u16,
+    },
     Refused,
     Unknown,
 }
@@ -260,7 +278,7 @@ impl DoorMethod {
     }
 }
 
-/// The tag a request's keys go under when it asks for two or more: after the yes (1) and the no (0) of one key at most.
+/// A request with two keys or more names them under a tag of its own, after none (0) and one (1).
 const MANY_KEYS: u8 = 2;
 
 impl DoorRequest {
@@ -272,11 +290,8 @@ impl DoorRequest {
             put_text(header, out)?;
             put_text(value, out)
         })?;
-        put_text(&self.body, out)?;
-        // No key and one key are written as they were when a call could ask for one at most, a yes or no and then the
-        // handle, so a release before this one reads every request that asks for fewer than two; more go under a tag of
-        // their own, a list.
-        match self.keys.as_slice() {
+        put_bytes(&self.body, out)?;
+        match self.old_form_keys.as_slice() {
             [] => {
                 out.push(0);
                 Ok(())
@@ -302,27 +317,23 @@ impl DoorRequest {
             method,
             path,
             headers,
-            body: reader.text()?,
-            keys: match reader.byte()? {
+            body: reader.bytes()?,
+            old_form_keys: match reader.byte()? {
                 0 => Vec::new(),
                 1 => alloc::vec![reader.name()?],
                 MANY_KEYS => reader.many(Reader::name)?,
                 _ => {
-                    return Err(InputError::Malformed {
-                        reading: "a door call's keys",
-                    });
+                    return Err(malformed("a door call's keys"));
                 }
             },
         })
     }
 
     /// What the journal holds of this request: a digest of all of it, each part framed so two can't read as one. A
-    /// request holds no secret, only keys' handles, so nothing here needs a handle in a secret's place. A key's handle
-    /// is fed last, and only when there is one, so a request that asks for no key has the digest it had before a call
-    /// could ask for one: its parts are the four, then two a header, then the body, an even count, and one with a handle
-    /// has an odd count, so the two can't read as one. Two keys or more are one last part too, which starts with a zero
-    /// byte that starts no handle, so a request with one key and one with many can't read as one either, and a request
-    /// with fewer than two keys has the digest it had before a call could ask for more.
+    /// request holds no secret, so nothing here needs a handle in a secret's place. Its parts are the four, then two a
+    /// header, then the body, an even count, as before bodies were bytes, so a run journaled by a release before replays
+    /// to the same digest; an old form's key's handle is fed last, an odd count, and two keys or more are one last part
+    /// that starts with a zero byte, which starts no handle.
     pub fn digest(&self) -> Vec<u8> {
         let mut fed = Vec::new();
         feed(self.destination.as_str().as_bytes(), &mut fed);
@@ -332,8 +343,8 @@ impl DoorRequest {
             feed(header.as_bytes(), &mut fed);
             feed(value.as_bytes(), &mut fed);
         }
-        feed(self.body.as_bytes(), &mut fed);
-        match self.keys.as_slice() {
+        feed(&self.body, &mut fed);
+        match self.old_form_keys.as_slice() {
             [] => {}
             [one] => feed(one.as_str().as_bytes(), &mut fed),
             many => {
@@ -351,9 +362,10 @@ impl DoorReply {
     /// its status and length, so a replay hands back the same whatever form of the door the module was built against.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         let heard = match self {
-            Self::Answered { status, body } => DoorHeard::Answered {
+            Self::Answered { status, headers, body } => DoorHeard::Answered {
                 status: *status,
-                body: body.as_bytes().to_vec(),
+                headers: headers.clone(),
+                body: body.clone(),
             },
             Self::Failed { status } => DoorHeard::Failed { status: *status },
             Self::Refused => DoorHeard::Refused,
@@ -364,18 +376,22 @@ impl DoorReply {
                 temper_ir::encoding::write_u64(*bytes, out);
                 return Ok(());
             }
+            // A tag no end a node hears has.
+            Self::KeyWithoutMiddleware => {
+                out.push(b'k');
+                return Ok(());
+            }
         };
         heard.put(out)
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        Ok(match DoorHeard::read_or_too_large(reader)? {
-            Ok(DoorHeard::Answered { status, body }) => Self::Answered {
-                status,
-                body: String::from_utf8(body).map_err(|_| InputError::Malformed {
-                    reading: "a door call's reply as text",
-                })?,
-            },
+        let tag = reader.byte()?;
+        if tag == b'k' {
+            return Ok(Self::KeyWithoutMiddleware);
+        }
+        Ok(match DoorHeard::read_or_too_large(tag, reader)? {
+            Ok(DoorHeard::Answered { status, headers, body }) => Self::Answered { status, headers, body },
             Ok(DoorHeard::Failed { status }) => Self::Failed { status },
             Ok(DoorHeard::Refused) => Self::Refused,
             Ok(DoorHeard::Unknown) => Self::Unknown,
@@ -385,11 +401,16 @@ impl DoorReply {
 }
 
 impl DoorHeard {
+    /// An answer is written with its headers under `b`; a release before wrote one with none under `a`, a 2xx alone.
     pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
         match self {
-            Self::Answered { status, body } => {
-                out.push(b'a');
+            Self::Answered { status, headers, body } => {
+                out.push(b'b');
                 temper_ir::encoding::write_u64(u64::from(*status), out);
+                put_list(headers, out, |(name, value), out| {
+                    put_text(name, out)?;
+                    put_text(value, out)
+                })?;
                 put_bytes(body, out)?;
             }
             Self::Failed { status } => {
@@ -403,25 +424,30 @@ impl DoorHeard {
     }
 
     pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
-        match Self::read_or_too_large(reader)? {
+        let tag = reader.byte()?;
+        match Self::read_or_too_large(tag, reader)? {
             Ok(heard) => Ok(heard),
-            Err(_) => Err(InputError::Malformed {
-                reading: "how a door call was heard to end",
-            }),
+            Err(_) => Err(malformed("how a door call was heard to end")),
         }
     }
 
     /// An end as a journal spells it: one a node hears, or, as `Err`, the status and length of a reply too large to hand
     /// over, which only a module's journal holds.
-    fn read_or_too_large(reader: &mut Reader<'_>) -> Result<Result<Self, (u16, u64)>, InputError> {
+    fn read_or_too_large(tag: u8, reader: &mut Reader<'_>) -> Result<Result<Self, (u16, u64)>, InputError> {
         let status = |reader: &mut Reader<'_>| {
             u16::try_from(reader.number()?).map_err(|_| InputError::Malformed {
                 reading: "a door call's status",
             })
         };
-        Ok(Ok(match reader.byte()? {
+        Ok(Ok(match tag {
             b'a' => Self::Answered {
                 status: status(reader)?,
+                headers: Vec::new(),
+                body: reader.bytes()?,
+            },
+            b'b' => Self::Answered {
+                status: status(reader)?,
+                headers: reader.many(|reader| Ok((reader.text()?, reader.text()?)))?,
                 body: reader.bytes()?,
             },
             b'f' => Self::Failed {
@@ -432,24 +458,24 @@ impl DoorHeard {
             // A reply too large to hand over, which no end a node hears has.
             b't' => return Ok(Err((status(reader)?, reader.number()?))),
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a door call was heard to end",
-                });
+                return Err(malformed("how a door call was heard to end"));
             }
         }))
     }
 
-    /// What the module is handed of this: an answer's body as text, within what a journal holds of one reply (C-04). A
-    /// body that is not text is a failure under its status, and text longer than that is too large, by how long it was.
+    /// What the module is handed of this: an answer whole, its headers and body within what a journal holds of one reply
+    /// (C-04), and one longer than that too large, by how long it was.
     pub fn as_the_module_reads_it(self) -> DoorReply {
         match self {
-            Self::Answered { status, body } => {
-                let bytes = u64::try_from(body.len()).unwrap_or(u64::MAX);
-                let fits = MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok();
-                match String::from_utf8(body) {
-                    Ok(body) if fits => DoorReply::Answered { status, body },
-                    Ok(_) => DoorReply::TooLarge { status, bytes },
-                    Err(_) => DoorReply::Failed { status },
+            Self::Answered { status, headers, body } => {
+                let held = headers.iter().fold(body.len(), |held, (name, value)| {
+                    held.saturating_add(name.len()).saturating_add(value.len())
+                });
+                let bytes = u64::try_from(held).unwrap_or(u64::MAX);
+                if MODULE_REPLY_JOURNALED.within(Bytes(bytes)).is_ok() {
+                    DoorReply::Answered { status, headers, body }
+                } else {
+                    DoorReply::TooLarge { status, bytes }
                 }
             }
             Self::Failed { status } => DoorReply::Failed { status },
@@ -522,9 +548,7 @@ pub(crate) fn read_door_journal(reader: &mut Reader<'_>) -> Result<Vec<DoorEntry
                 reply: DoorReply::read(reader)?,
             },
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "what a commit journals of a door call",
-                });
+                return Err(malformed("what a commit journals of a door call"));
             }
         })
     })?;
@@ -571,10 +595,7 @@ impl DoorGoAhead {
             },
             b'x' => Self::Stop,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a door call's go-ahead",
-                }
-                .into());
+                return Err(malformed("a door call's go-ahead").into());
             }
         };
         reader.finished()?;
@@ -605,9 +626,7 @@ fn failed_from_tag(tag: u8) -> Result<FailedCall, InputError> {
         b'c' => Ok(FailedCall::CouldNotCall),
         b'p' => Ok(FailedCall::PastMostCalls),
         b'x' => Ok(FailedCall::RequestDiffered),
-        _ => Err(InputError::Malformed {
-            reading: "how a module call failed",
-        }),
+        _ => Err(malformed("how a module call failed")),
     }
 }
 
@@ -658,23 +677,17 @@ impl ModuleEnded {
                     b'o' => match MODULE_CALL_INPUT_CEILING.within(Bytes(reader.number()?)) {
                         Err(reached) => InputRefusedFor::OverInputLimit(reached),
                         Ok(_) => {
-                            return Err(InputError::Malformed {
-                                reading: "an input past its limit that is not",
-                            });
+                            return Err(malformed("an input past its limit that is not"));
                         }
                     },
                     _ => {
-                        return Err(InputError::Malformed {
-                            reading: "why a module's input was refused",
-                        });
+                        return Err(malformed("why a module's input was refused"));
                     }
                 };
                 Self::Refused(InputRefused { module, input, why })
             }
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "how a module call ended",
-                });
+                return Err(malformed("how a module call ended"));
             }
         })
     }
@@ -935,6 +948,7 @@ impl DeclaredInputs {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(..)
             | Type::Set(..)
             | Type::Map(..)
@@ -967,6 +981,7 @@ impl DeclaredInputs {
             | Type::Time
             | Type::Milliseconds
             | Type::Blob
+            | Type::Bytes
             | Type::List(..)
             | Type::Set(..)
             | Type::Map(..)

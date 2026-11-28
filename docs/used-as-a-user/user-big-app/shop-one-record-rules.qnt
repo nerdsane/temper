@@ -287,7 +287,7 @@ module spoke_and_chain {
     DestinationDoor({
       name: "card_gateway", deadline: seconds(5), honours_keys: true, may_carry_personal_data: false, keeps_keys_for: Some(whole_days(1)),
       status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: PlainHttp, host: "127.0.0.1", port: 18099, path_prefix: "/charge", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "127.0.0.1", port: 18099, path_prefix: "/charge", streamed: None }),
     }),
   ]
 

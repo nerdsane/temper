@@ -48,15 +48,19 @@ const PAGER_SOURCE: &str = include_str!("pager.rs");
 const PAGER_VERDICT: &str = include_str!("pager.verdict");
 /// What admission compiled of the pager's module, as it writes it beside that verdict.
 const PAGER_ARTEFACT: &str = include_str!("pager.artefact");
-/// The keyed app's text: a calling module that calls its one destination once with the key its bundle binds there and
-/// once with none (S-DOOR-10, decision 173).
+/// The keyed app's text: a calling module that calls its one destination twice naming no key, and the signing module
+/// that destination names, which signs each call at send time with the destination's one key (S-DOOR-10).
 const KEYED: &str = include_str!("keyed.qnt");
-/// The keyed app's module's source.
+/// The keyed app's calling module's source.
 const KEYED_SOURCE: &str = include_str!("keyed.rs");
+/// The keyed app's signing module's source.
+const BEARER_SOURCE: &str = include_str!("bearer.rs");
 /// What admission journals on the keyed app.
 const KEYED_VERDICT: &str = include_str!("keyed.verdict");
-/// What admission compiles of the keyed app's module.
+/// What admission compiles of the keyed app's calling module.
 const KEYED_ARTEFACT: &str = include_str!("keyed.artefact");
+/// What admission compiles of the keyed app's signing module.
+const BEARER_ARTEFACT: &str = include_str!("bearer.artefact");
 /// The teller's text: moves that each ask one plain outside effect of one of five destinations, each declaring what a
 /// destination may of its target (S-WORK-07, S-DOOR-12).
 const TELLER: &str = include_str!("teller.qnt");
@@ -80,6 +84,10 @@ const WAITS_VERDICT: &str = include_str!("waits.verdict");
 const HELD_FIRST: &str = include_str!("held-first.qnt");
 /// What the production admission program journals on the first version's bundle.
 const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
+/// A tower and its four bells, each arming the same timer on itself (scenarios/simulate, S-WORK-01).
+const BELFRY: &str = include_str!("belfry.qnt");
+/// What the production admission program journals on the belfry's bundle.
+const BELFRY_VERDICT: &str = include_str!("belfry.verdict");
 /// The cards a V1 app's records come in as through its import action (scenarios/migrate, S-EVOLVE-05).
 const CARRIED: &str = include_str!("carried.qnt");
 /// What the production admission program journals on the cards' bundle.
@@ -88,6 +96,9 @@ const CARRIED_VERDICT: &str = include_str!("carried.verdict");
 const HELD_SECOND: &str = include_str!("held-second.qnt");
 /// What the production admission program journals on the second version's bundle, given the first's files.
 const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
+/// What the production admission program journals on the pager as the second version of a person's own app whose
+/// first is held-first.qnt, given that one's files (scenarios/lists/evolved_module.rs).
+const PAGER_OVER_HELD_VERDICT: &str = include_str!("pager-over-held.verdict");
 /// The filer's text, whose docs and notes are filed by an upload (scenarios/files/upload.rs), and what admission journals
 /// on it.
 const FILER: &str = include_str!("filer.qnt");
@@ -120,6 +131,11 @@ pub fn carried() -> Result<Loaded, String> {
 /// The relay, through the one generator and the one loader.
 pub fn relay() -> Result<Loaded, String> {
     loaded(("relay.qnt", RELAY), &[], (RELAY_VERDICT, &[]))
+}
+
+/// The belfry, through the one generator and the one loader.
+pub fn belfry() -> Result<Loaded, String> {
+    loaded(("belfry.qnt", BELFRY), &[], (BELFRY_VERDICT, &[]))
 }
 
 /// The waits, through the one generator and the one loader.
@@ -186,12 +202,12 @@ pub fn pager() -> Result<Loaded, String> {
     )
 }
 
-/// The keyed app and its module's source, one bundle, through the one generator and the one loader.
+/// The keyed app and its two modules' sources, one bundle, through the one generator and the one loader.
 pub fn keyed() -> Result<Loaded, String> {
     loaded(
         ("keyed.qnt", KEYED),
-        &[("keyed.rs", KEYED_SOURCE)],
-        (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT)]),
+        &[("keyed.rs", KEYED_SOURCE), ("bearer.rs", BEARER_SOURCE)],
+        (KEYED_VERDICT, &[("keyed", KEYED_ARTEFACT), ("bearer", BEARER_ARTEFACT)]),
     )
 }
 
@@ -210,15 +226,38 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
+/// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
+/// the one generator and the one loader. It is `held_versions`' first, factored out with the same bytes, so the evolved
+/// module's scenario can deploy the same first version under another second.
+pub fn held_first() -> Result<Loaded, String> {
+    loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
+}
+
 /// A person's own app's two versions, each through the one generator and the one loader: the first, and the second,
 /// whose bundle names the first as the version it replaces, as its author proposes it over that one (S-EVOLVE-06).
 pub fn held_versions() -> Result<(Loaded, Loaded), String> {
-    let first = loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))?;
+    let first = held_first()?;
     let second = loaded_over(
         Some(&first.hash),
         ("held-second.qnt", HELD_SECOND),
         &[],
         (HELD_SECOND_VERDICT, &[]),
+    )?;
+    Ok((first, second))
+}
+
+/// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
+/// counter, with no door and no module, and the second, the pager with its door and its calling module pager.rs, whose
+/// bundle names the first as the version it replaces, with what admission compiled of the module (S-EVOLVE-10). It is
+/// the evolve that adds a door and a module to a running app, which scenarios/lists/evolved_module.rs alone deploys: a
+/// test fixture, loaded through the one loader like every other, that loosens no check.
+pub fn evolved_pager_versions() -> Result<(Loaded, Loaded), String> {
+    let first = held_first()?;
+    let second = loaded_over(
+        Some(&first.hash),
+        ("pager.qnt", PAGER),
+        &[("pager.rs", PAGER_SOURCE)],
+        (PAGER_OVER_HELD_VERDICT, &[("pager", PAGER_ARTEFACT)]),
     )?;
     Ok((first, second))
 }
@@ -384,6 +423,12 @@ pub struct FoundIn(pub String);
 impl FindsBundles for FoundIn {
     fn verdicts(&self, actors: &str, bundle: &str) -> Vec<VerdictRecord> {
         verdicts_among(bundle, &journaled(&self.0, actors, bundle))
+    }
+
+    fn beside(&self, actors: &str, bundle: &str, file: &str) -> Option<Vec<u8>> {
+        let held = journaled(&self.0, actors, bundle);
+        held.into_iter()
+            .find_map(|(name, text)| (name == file).then(|| text.into_bytes()))
     }
 }
 

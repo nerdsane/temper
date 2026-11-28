@@ -53,7 +53,7 @@ module notes {
     DestinationDoor({
       name: "far", deadline: seconds(20), honours_keys: true, may_carry_personal_data: false,
       keeps_keys_for: None, status_query: None, at_most_once: false,
-      reach: ReachEndpoint({ scheme: PlainHttp, host: "far.invalid", port: 80, path_prefix: "/", streamed: None }),
+      middleware: None, params: [], keys: [], reach: ReachEndpoint({ scheme: PlainHttp, host: "far.invalid", port: 80, path_prefix: "/", streamed: None }),
     }),
   ]
   pure val statements: List[Statement] = [

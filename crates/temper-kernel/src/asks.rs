@@ -14,12 +14,13 @@ use crate::facts::CallerKey;
 use crate::history::HistoryRequest;
 use crate::outcome::ReadRequest;
 use crate::platform::PlatformRequest;
+use crate::snapshot::SnapshotAsk;
 
 /// What a request asks of its actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asks {
-    /// Nothing changed: a read of a record, a page of its history, a range of its commits, an ask about a move, or what a
-    /// control actor or a platform log says only reads.
+    /// Nothing changed: a read of a record, a page of its history, a range of its commits, an ask about a move, an actor's
+    /// snapshot, or what a control actor or a platform log says only reads.
     Nothing,
     /// A write under a caller's key the kernel takes, or a node-local task's kernel move under its cause's key, so a
     /// repeat of it is answered by its first receipt.
@@ -44,6 +45,7 @@ impl Asks {
             || HistoryRequest::from_bytes(body).is_ok()
             || AskedMove::from_bytes(body).is_ok()
             || CommitRange::from_bytes(body).is_ok()
+            || SnapshotAsk::from_bytes(body).is_ok()
         {
             return Self::Nothing;
         }

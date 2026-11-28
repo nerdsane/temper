@@ -2,15 +2,20 @@ pub mod listen;
 pub mod log;
 pub mod net;
 pub mod shared;
+pub mod telemetry;
 
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
 use std::num::NonZero;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
+
+use temper_ir::hash::sha256;
+use temper_ir::limits::{Milliseconds, PROGRAM_EXIT_LOOKED_AT_EVERY};
 
 pub use std::process::ExitCode;
 
@@ -33,24 +38,34 @@ pub(crate) fn failed(doing: &'static str) -> impl Fn(io::Error) -> IoFailure {
     }
 }
 
+/// How many CPUs this host gives the program, at least one.
+#[must_use]
+pub fn cpus_here() -> u64 {
+    u64::try_from(thread::available_parallelism().map_or(1, NonZero::get)).unwrap_or(u64::MAX)
+}
+
 pub fn at_once<T: Sync, A: Send>(items: &[T], work: impl Fn(&T) -> A + Sync) -> Vec<A> {
     let threads = thread::available_parallelism().map_or(1, NonZero::get).min(items.len());
     if threads <= 1 {
         return items.iter().map(work).collect();
     }
     let next = AtomicUsize::new(0);
+    // Each worker's spans are children of the span open where the work was handed out.
+    let carried = telemetry::carried();
     let mut answers: Vec<(usize, A)> = thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
                 scope.spawn(|| {
-                    let mut answers = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(item) = items.get(at) else {
-                            return answers;
-                        };
-                        answers.push((at, work(item)));
-                    }
+                    telemetry::within(carried, || {
+                        let mut answers = Vec::new();
+                        loop {
+                            let at = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(item) = items.get(at) else {
+                                return answers;
+                            };
+                            answers.push((at, work(item)));
+                        }
+                    })
                 })
             })
             .collect();
@@ -137,6 +152,59 @@ pub fn find_on_path(program: &str) -> Option<(String, String)> {
     ))
 }
 
+/// The simulation program's name, as a release lays it beside the serving program (S-READ-10, C-15).
+pub const SIMULATION_PROGRAM: &str = "temper-sim-app";
+/// The release's list of its files' SHA-256s, beside its programs, as `sha256sum` writes and checks it.
+pub const RELEASE_SUMS: &str = "SHA256SUMS";
+
+/// The one program a serving node runs (C-15): the simulation program at its path beside the program that runs it, as
+/// a release lays its programs side by side, and never one the search path or a caller names. When the release's
+/// SHA256SUMS beside it names the program, it runs only while its file is at that SHA-256, read before each run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimulationProgram {
+    path: PathBuf,
+    sums: PathBuf,
+}
+
+impl SimulationProgram {
+    /// The simulation program beside this one, if a file is there.
+    #[must_use]
+    pub fn beside_this_one() -> Option<Self> {
+        let directory = env::current_exe().ok()?.parent()?.to_path_buf();
+        let path = directory.join(SIMULATION_PROGRAM);
+        path.is_file().then(|| Self {
+            path,
+            sums: directory.join(RELEASE_SUMS),
+        })
+    }
+
+    /// What the program wrote on its standard output given this request on its standard input, run as
+    /// `temper-sim-app simulate`; none if its file is not at the SHA-256 the release names, or it did not exit 0
+    /// within this time, when it is killed.
+    #[must_use]
+    pub fn run(&self, request: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
+        if !self.at_the_release_sum() {
+            return None;
+        }
+        run_bytes_within(&self.path, request, within)
+    }
+
+    /// Whether the program's file is at the SHA-256 the release's SHA256SUMS names for it: so with no such list, or
+    /// one that names it not, and never when the list or the file can't be read.
+    fn at_the_release_sum(&self) -> bool {
+        let listed = match fs::read_to_string(&self.sums) {
+            Ok(listed) => listed,
+            Err(error) => return error.kind() == ErrorKind::NotFound,
+        };
+        let named = listed.lines().find_map(|line| {
+            let (sum, name) = line.split_once(char::is_whitespace)?;
+            let name = name.trim_start().trim_start_matches('*');
+            (name == SIMULATION_PROGRAM).then_some(sum)
+        });
+        named.is_none_or(|sum| fs::read(&self.path).is_ok_and(|bytes| sha256(&bytes).hex().eq_ignore_ascii_case(sum)))
+    }
+}
+
 pub fn files_in(directory: &str) -> Result<Vec<String>, IoFailure> {
     let doing = "listing a directory";
     let mut paths = Vec::new();
@@ -202,6 +270,49 @@ pub fn run_for_bytes(program: &str, args: &[String]) -> Result<FinishedBytes, Io
         output,
         errors: String::from_utf8_lossy(&errors).into_owned(),
     })
+}
+
+/// What the simulation program wrote on its standard output given these bytes on its standard input, or none if it did
+/// not exit 0 within this time, when it is killed ([`SimulationProgram::run`]).
+fn run_bytes_within(program: &Path, input: Vec<u8>, within: Duration) -> Option<Vec<u8>> {
+    let mut child = Command::new(program)
+        .arg("simulate")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdin = child.stdin.take();
+    let feeder = thread::spawn(move || {
+        if let Some(mut stdin) = stdin {
+            drop(stdin.write_all(&input));
+        }
+    });
+    let answer_pipe = child.stdout.take();
+    let reader = thread::spawn(move || {
+        let mut output = Vec::new();
+        if let Some(mut answer_pipe) = answer_pipe {
+            drop(io::Read::read_to_end(&mut answer_pipe, &mut output));
+        }
+        output
+    });
+    let deadline = Instant::now().checked_add(within)?;
+    let Milliseconds(every) = PROGRAM_EXIT_LOOKED_AT_EVERY.value();
+    let exited = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(every)),
+            Ok(None) | Err(_) => break None,
+        }
+    };
+    if exited.is_none() {
+        drop(child.kill());
+        drop(child.wait());
+    }
+    drop(feeder.join());
+    let output = reader.join().ok()?;
+    exited.filter(std::process::ExitStatus::success).map(|_| output)
 }
 
 fn run_under(program: &str, args: &[String], input: &str, settings: &[(&str, &str)]) -> Result<Finished, IoFailure> {

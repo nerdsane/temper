@@ -8,11 +8,10 @@
 # every single change of a fixture version that the strand definition speaks of: each status of each type dropped, with
 # and without the converter that would take its records on; each field's type changed, with and without one; a field
 # added with and without an initial value; each type regrouped, given a unique key or dropped; each action and the timer
-# that work an order's moves leave names, dropped; a rule changed; and the additive changes and the version itself,
+# that work an order's moves leave names, dropped; and a changed rule, the additive changes and the version itself,
 # which must pass naming what was not checked. Each refusal must name its type and what it fails. It is exhaustive over
 # that family of changes of that fixture, and proves nothing for any version: the two clauses that need the prover over
-# both versions, a new rule false for an old state and a state that can never move, are refused or named as not checked,
-# never claimed.
+# both versions, a new rule false for an old state and a state that can never move, are named as not checked, never claimed.
 #
 # Exit 1 means a change was judged otherwise than the strand definition says. Anything else that stops this exits 2.
 # covers = ["S-EVOLVE-02"]

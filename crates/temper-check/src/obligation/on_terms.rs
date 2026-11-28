@@ -468,7 +468,7 @@ impl OnTerms {
                 let id = self.text(id.as_str())?;
                 self.apply("id_named", vec![record, id])
             }
-            Value::Blob(_) | Value::ForeignId { .. } | Value::User(_) | Value::Principal(_) => {
+            Value::Blob(_) | Value::Bytes(_) | Value::ForeignId { .. } | Value::User(_) | Value::Principal(_) => {
                 Err(StepError::WrongType {
                     operation: "a literal no spec may write",
                 })

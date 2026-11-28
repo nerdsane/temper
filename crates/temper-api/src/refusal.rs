@@ -34,7 +34,9 @@ pub enum Status {
 }
 
 impl Status {
-    fn http_status(self) -> u16 {
+    /// The HTTP status this answers under.
+    #[must_use]
+    pub fn http_status(self) -> u16 {
         let word = match self {
             Self::Done => "200",
             Self::Accepted => "202",
@@ -64,6 +66,25 @@ pub fn answer(status: Status, fields: &[(&str, String)]) -> ApiAnswer {
         headers: vec![(JSON_TYPE.0.to_owned(), JSON_TYPE.1.to_owned())],
         body: object(fields),
     }
+}
+
+/// What the simulation program answered whole (S-READ-10): its JSON body under its status, if that is a status an API
+/// answer has.
+pub fn written_answer(status: u16, body: Vec<u8>) -> Option<ApiAnswer> {
+    let known = [
+        Status::Done,
+        Status::Malformed,
+        Status::NotAllowed,
+        Status::NotFound,
+        Status::Gone,
+        Status::BodyTooLong,
+        Status::Unavailable,
+    ];
+    known.iter().any(|one| one.http_status() == status).then(|| ApiAnswer {
+        status,
+        headers: vec![(JSON_TYPE.0.to_owned(), JSON_TYPE.1.to_owned())],
+        body,
+    })
 }
 
 /// A record's file, as bytes of no type of their own, since what an upload said its type was is never kept (S-READ-08),
@@ -132,7 +153,6 @@ pub fn of_caller(refusal: CallerRefusal) -> ApiAnswer {
         CallerRefusal::TenantHeadersDisagree => (Status::Malformed, "tenant_headers_disagree"),
         CallerRefusal::BoundToAnotherApp => (Status::NotAllowed, "bound_to_another_app"),
         CallerRefusal::NoDeclaredRoute => (Status::NotVerified, "no_credential"),
-        CallerRefusal::NoPermitForKind => (Status::NotAllowed, "not_allowed"),
     };
     refused(status, code)
 }

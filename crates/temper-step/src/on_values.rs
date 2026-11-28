@@ -1465,6 +1465,7 @@ fn plain_text(value: &Value) -> String {
         Value::Int(number) | Value::Milliseconds(number) | Value::Time(Time(number)) => integers::decimal(number),
         Value::Sum { variant, payload: None } => variant.as_str().to_string(),
         Value::Id { id, .. } | Value::ForeignId { id, .. } | Value::User(id) => id.to_string(),
+        Value::Bytes(bytes) => temper_ir::json::base64_of(bytes),
         other @ (Value::Blob(_)
         | Value::Record(_)
         | Value::List(_)
@@ -1482,6 +1483,7 @@ fn digits_in(value: &Value) -> usize {
         | Value::Text(_)
         | Value::Time(_)
         | Value::Blob(_)
+        | Value::Bytes(_)
         | Value::Record(_)
         | Value::List(_)
         | Value::Set(_)

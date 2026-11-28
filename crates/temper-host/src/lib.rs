@@ -15,6 +15,7 @@ use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
 use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
+use temper_ir::views::{SpanId, TraceId};
 use temper_kernel::policy::MakesDoors;
 use temper_kernel::seal::{KeyBytes, Nonce};
 use temper_kernel::{ActorMachine, DueTimer, MachineError, NodeRow, OnNode, Row, Txn};
@@ -33,7 +34,7 @@ use temper_step::TransitionTable;
 use temperd_execution::FailureKind;
 
 use crate::modules::{CachedDoor, FoundBundles, cached_door};
-use crate::pointers::board_key;
+use crate::pointers::{board_key, told_key};
 use crate::scope::{name_under, running_scope};
 
 /// What a node is told of each confirmed commit's moves, kept apart so the list below stays as it was.
@@ -265,6 +266,18 @@ pub fn request_nonce(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> Nonce
     Nonce(digest.first_chunk().copied().unwrap_or_default())
 }
 
+/// The trace a request that came with no traceparent starts at the node's edge (S-OBSERVE-04), and the id of its span
+/// there: a digest of the root key's file, this node, this life and how many came before, as its nonce is
+/// ([`request_nonce`]), under a word of its own, so no two requests share one and neither says anything of the other.
+#[must_use]
+pub fn request_trace(seed: &KeyBytes, node: u64, boot: u64, count: u64) -> (TraceId, SpanId) {
+    let mut framed = [b"trace".as_slice(), seed.as_slice()].concat();
+    for part in [node, boot, count] {
+        framed.extend_from_slice(&part.to_be_bytes());
+    }
+    (TraceId::drawn(&framed), SpanId::drawn(&framed))
+}
+
 /// The randomness a node's shell gives its vault, which draws its keys and nonces from it: a digest of the root key's
 /// seed, this node, this life of it (a number its shell drew as it booted) and how many draws came before, so only who
 /// holds the root can work it out, and no two lives draw alike, even one that began at an earlier life's millisecond on
@@ -304,7 +317,8 @@ impl Jitter {
     pub const fn from_seed(seed: KeyBytes) -> Self {
         Self(seed, AtomicU64::new(0))
     }
-    fn drawn(&self) -> KeyBytes {
+    /// The next draw, whole.
+    pub fn drawn(&self) -> KeyBytes {
         let count = self.1.fetch_add(1, Ordering::Relaxed).to_be_bytes();
         sha256(&[self.0.as_slice(), count.as_slice()].concat()).0
     }
@@ -383,12 +397,14 @@ struct UntilItCanServe<'w, 'c, M: ActorMachine> {
 impl<M: ActorMachine> Future for UntilItCanServe<'_, '_, M> {
     type Output = ();
 
+    /// It asks to be woken before it looks, as the node's turns take rows off on their own thread: a row taken off
+    /// between its look and its ask would wake no one (DST findings 296). A wake for nothing only looks again.
     fn poll(self: Pin<&mut Self>, waiting: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
+        board_of(this.txn).wake_me(waiting.waker());
         if this.machine.can_serve(this.txn) {
             return Poll::Ready(());
         }
-        board_of(this.txn).wake_me(waiting.waker());
         Poll::Pending
     }
 }
@@ -509,7 +525,7 @@ impl OnNode for HandlerTxn<'_> {
         board_of(self).get(&key)
     }
     fn tell_node(&mut self, row: NodeRow, value: &[u8]) {
-        if let Some(key) = self.running().and_then(|running| board_key(running, row)) {
+        if let Some(key) = self.running().and_then(|running| told_key(running, row, value)) {
             board_of(self).put(&key, value);
         }
     }

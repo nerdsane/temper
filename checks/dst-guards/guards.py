@@ -165,6 +165,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # t-v2-imported-times-review).
                                                 ("scenarios/migrate/before_the_epoch.rs",
                                                  "a_v1_record_from_before_the_epoch_comes_in_and_is_overdue_at_once"),
+                                                # The simulation's (S-READ-10, task t-v2-sim-anywhere, Rita via hub
+                                                # 26 Nov 3:34 PM ET: sim-anywhere in full): its two apps are installed
+                                                # before the faults, as its subject is forecasting, not installing.
+                                                ("scenarios/simulate/mod.rs", "a_forecast_is_what_the_moves_then_do"),
                                                 # The lists unit's three, as review rv-3be0f6e3 asked (21 November).
                                                 ("scenarios/lists/mod.rs", "lists_match_single_reads"),
                                                 ("scenarios/lists/waits.rs", "a_wait_answers_the_move_it_waits_for"),
@@ -184,6 +188,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The status wait's (task t-v2-dst-liveness, decision 221, focus-temper-v2,
                                                 # Forum a Forum post, 21 November).
                                                 ("scenarios/status/mod.rs", "a_status_wait_hears_its_apps_adoption"),
+                                                # A deploy adopted while a restarted node settles its older life (task
+                                                # t-v2-adopt-settle, a production node's deploy at 40, 27 November).
+                                                ("scenarios/status/older_life.rs",
+                                                 "a_node_adopts_a_deploy_while_it_settles_an_older_life"),
                                                 # A proposal's pinned ref, whose setup asked the install path under its
                                                 # faults until then (W-axia, DST-FINDINGS 244, 21 November).
                                                 ("scenarios/lists/sources.rs", "a_pinned_ref_names_one_commit"),
@@ -191,6 +199,14 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # focus-temper-v2, Forum a Forum post, 22 November).
                                                 ("scenarios/lists/approver.rs",
                                                  "a_held_version_waits_for_its_approver"),
+                                                # An evolved app's module answering on a running node (task
+                                                # t-v2-evolve-free, focus-temper-v2, Forum a Forum post, 27 November).
+                                                ("scenarios/lists/evolved_module.rs",
+                                                 "an_evolved_apps_module_answers_on_a_running_node"),
+                                                # A new record on a node left behind on an earlier deploy (DST
+                                                # findings 296, focus-temper-v2, Forum a Forum post, 27 November).
+                                                ("scenarios/lists/evolved_module.rs",
+                                                 "a_new_record_goes_under_the_deploy_its_node_has_not_read"),
                                                 # A file read back as it went in, its uploads under the faults (task
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
@@ -217,6 +233,9 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # Each committed move told once as a typed view (S-DOOR-09, task
                                                 # t-v2-typed-telemetry, Rita's approval of typed telemetry, 24 November).
                                                 ("scenarios/telemetry/mod.rs", "moves_are_told_once_as_typed_views"),
+                                                # One chain of work told as one trace, every span reachable from its
+                                                # root (S-OBSERVE-04; Rita via hub 26 Nov 9:41 PM ET).
+                                                ("scenarios/one_trace/mod.rs", "a_chain_is_one_trace"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),

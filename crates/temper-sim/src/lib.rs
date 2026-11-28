@@ -491,6 +491,10 @@ impl Sustained {
     }
 }
 
+/// An app with outside work on a node, as a node's program starts it: its key prefix, the doors it declares, and the
+/// bundle it is started under, if the run names one.
+pub(crate) type OutsideApp = (String, Vec<Door>, Option<String>);
+
 /// How one run goes.
 #[derive(Clone)]
 pub struct Options {
@@ -2370,7 +2374,7 @@ pub struct Sim<M: MakesMachine> {
     vaults: vault::Vaults,
     /// Each app of the run with outside work on a node, by its key prefix, and the doors it declares: as a node's program
     /// starts it, every app it is started with, since each node feeds its app's index (S-READ-04).
-    outside_apps: Vec<(String, Vec<Door>)>,
+    outside_apps: Vec<OutsideApp>,
     /// The names this cluster's API answers under, each a host alone, as each node's operator gave them.
     api_hosts: Vec<String>,
     /// The kernel commit each node says it runs, as `temper_host::status::kernel_commit` reads the options' at the start.
@@ -2958,7 +2962,7 @@ impl<M: MakesMachine> Sim<M> {
     /// list stands in for each such app's own (inventory row E-S6). This choice is the simulator's own, made from
     /// `Options` where serve makes it from its `--app` verdicts in `bundles_of`, and is fixed at the start, as serve starts
     /// its outside work once.
-    fn apps_with_outside_work(&self, modules: &ScopedMap<AppModules>) -> Vec<(String, Vec<Door>)> {
+    fn apps_with_outside_work(&self, modules: &ScopedMap<AppModules>) -> Vec<OutsideApp> {
         let Some(outside) = &self.options.outside else {
             return vec![];
         };
@@ -2980,6 +2984,24 @@ impl<M: MakesMachine> Sim<M> {
         let others = std::iter::once(runtime_name("the-one-app"))
             .chain(self.options.apps.iter().map(|(named, _)| named.clone()))
             .map(|named| (named, outside.doors.clone(), false));
+        // The bundle each app is started under, where the run names one: the run's own app's, each app a node is started
+        // with, and each stored app's, as serve's `--app` names each it starts with (`AppHeld::bundle`).
+        let mut started_under: BTreeMap<String, String> = BTreeMap::new();
+        let held = self
+            .options
+            .bundle
+            .iter()
+            .map(|held| (runtime_name("the-one-app"), held));
+        for (named, held) in held.chain(self.options.apps.iter().map(|(named, held)| (named.clone(), held))) {
+            if let Some(app) = app_of(&named) {
+                started_under.insert(app.app_key_prefix(), held.serving().bundle.clone());
+            }
+        }
+        for (named, _, serving) in &self.options.stored_apps {
+            if let Some(app) = app_of(named) {
+                started_under.insert(app.app_key_prefix(), serving.bundle.clone());
+            }
+        }
         let mut apps: Vec<(ScopeHandle<AppScope>, Vec<Door>, bool)> = vec![];
         for (named, doors, named_modules) in with_modules.chain(stored).chain(others) {
             let Some(app) = app_of(&named) else {
@@ -2999,7 +3021,9 @@ impl<M: MakesMachine> Sim<M> {
                 if named_modules && loaded.is_none() {
                     return None;
                 }
-                Some((app.app_key_prefix(), doors))
+                let prefix = app.app_key_prefix();
+                let bundle = started_under.get(&prefix).cloned();
+                Some((prefix, doors, bundle))
             })
             .collect()
     }
@@ -5811,6 +5835,9 @@ impl<M: MakesMachine> Sim<M> {
             }
             for (node, actor, epoch) in std::mem::take(&mut self.confirmed_heard) {
                 if self.cluster.booted(node) {
+                    // A commit is heard under the pointers its node's board names now, as serve's turn tells its work
+                    // its board before the commit it confirmed.
+                    self.outside_work.pointed(node, &self.cluster.board_rows(node));
                     self.outside_work.heard(node, &actor, epoch);
                 }
             }
@@ -5957,14 +5984,24 @@ impl<M: MakesMachine> Sim<M> {
             }
             // A node hears the commits it confirms only once its program has begun to run off its handlers, as a
             // production node's does after its start: one confirmed before then is told to no one.
-            if let (node, Output::Engine(EngineOutput::Confirmed { activation, notes, .. })) = output
+            if let (
+                node,
+                Output::Engine(EngineOutput::Confirmed {
+                    activation,
+                    notes,
+                    times,
+                    ..
+                }),
+            ) = output
                 && self.runs_off_handlers(*node)
             {
                 // Each move it noted, as serve's node writes it for its collector (`tell_the_collector`), said here so a
                 // scenario reads what the node told: at the node's wall clock as it heard the confirmation.
                 let mut told = Vec::new();
                 if let Some(now_ms) = self.wall_on(*node) {
-                    temper_host::told::tell_moves(&activation.actor, notes, now_ms, |view| told.push(view.to_string()));
+                    temper_host::told::tell_moves(&activation.actor, notes, (*times, now_ms), |view| {
+                        told.push(view.to_string())
+                    });
                 }
                 self.node_said.extend(told.into_iter().map(|line| (*node, line)));
                 self.confirmed_heard
