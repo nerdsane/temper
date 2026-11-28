@@ -419,6 +419,14 @@ impl<'a> Reader<'a> {
         self.read()
     }
 
+    /// The kind byte a form opens with, or the refusal of any other, as `reading` names the form.
+    pub(crate) fn kind(&mut self, kind: u8, reading: &'static str) -> Result<(), InputError> {
+        if self.byte()? != kind {
+            return Err(malformed(reading));
+        }
+        Ok(())
+    }
+
     pub(crate) fn number(&mut self) -> Result<u64, InputError> {
         self.read()
     }

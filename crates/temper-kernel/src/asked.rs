@@ -28,12 +28,7 @@ impl AskedMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'a' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "an asked move's kind",
-            }
-            .into());
-        };
+        reader.kind(b'a', "an asked move's kind")?;
         let repeat_only = reader.present()?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         reader.finished()?;

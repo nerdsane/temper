@@ -231,12 +231,7 @@ impl Copy {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'd' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a copy of a message's kind",
-            }
-            .into());
-        };
+        reader.kind(b'd', "a copy of a message's kind")?;
         let from = reader.text()?;
         let sender = read_value(&mut reader)?;
         if !matches!(sender, Value::Id { .. }) {
@@ -295,12 +290,7 @@ impl Answer {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'o' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a message's answer's kind",
-            }
-            .into());
-        };
+        reader.kind(b'o', "a message's answer's kind")?;
         let key = CommitKey::read(&mut reader)?;
         let outcome = MessageOutcome::read(&mut reader)?;
         reader.finished()?;

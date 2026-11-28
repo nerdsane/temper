@@ -205,12 +205,7 @@ impl MoveRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'm' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a move request's kind",
-            }
-            .into());
-        };
+        reader.kind(b'm', "a move request's kind")?;
         let action = reader.name()?;
         let record = reader.id()?;
         let input = read_input(&mut reader)?;
@@ -280,12 +275,7 @@ impl AskedOfASet {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'j' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a route asks of a set",
-            }
-            .into());
-        };
+        reader.kind(b'j', "what a route asks of a set")?;
         let set = reader.name()?;
         let asked = reader.bytes()?;
         reader.finished()?;
@@ -332,12 +322,7 @@ impl Conditional {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'c' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a conditional write's kind",
-            }
-            .into());
-        };
+        reader.kind(b'c', "a conditional write's kind")?;
         let if_match = reader.optional(Reader::number)?;
         let pinned = reader.optional(Reader::text)?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
@@ -440,12 +425,7 @@ impl KernelMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'k' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a kernel move",
-            }
-            .into());
-        };
+        reader.kind(b'k', "a kernel move")?;
         let cause = KernelCause::read(&mut reader)?;
         reader.finished()?;
         Ok(Self { cause })

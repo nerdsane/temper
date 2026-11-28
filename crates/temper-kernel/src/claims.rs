@@ -581,12 +581,7 @@ impl WhoClaimed {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'l' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a question of who holds a value's kind",
-            }
-            .into());
-        };
+        reader.kind(b'l', "a question of who holds a value's kind")?;
         let asked = Self {
             holder: reader.text()?,
             slot: Slot(reader.bytes()?),
@@ -644,12 +639,7 @@ impl WhoHolds {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'n' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a conflict asks's kind",
-            }
-            .into());
-        };
+        reader.kind(b'n', "what a conflict asks's kind")?;
         let asked = Self {
             record: reader.name()?,
             id: reader.id()?,
@@ -715,12 +705,7 @@ impl ClaimRequest {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'u' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim's kind",
-            }
-            .into());
-        };
+        reader.kind(b'u', "a claim's kind")?;
         let asked = Self {
             claim: ClaimId::of_digest(reader.text()?),
             claiming: reader.text()?,
@@ -802,12 +787,7 @@ impl GrantedMove {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'g' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a granted move's kind",
-            }
-            .into());
-        };
+        reader.kind(b'g', "a granted move's kind")?;
         let request = MoveRequest::from_bytes(&reader.bytes()?)?;
         let grants = reader.many(|reader| Ok(ClaimId::of_digest(reader.text()?)))?;
         reader.finished()?;
@@ -834,12 +814,7 @@ impl ClaimCheck {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'q' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim check's kind",
-            }
-            .into());
-        };
+        reader.kind(b'q', "a claim check's kind")?;
         let asked = Self {
             claim: ClaimId::of_digest(reader.text()?),
             holder: reader.text()?,
@@ -867,12 +842,7 @@ impl ClaimRuling {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'v' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "a claim ruling's kind",
-            }
-            .into());
-        };
+        reader.kind(b'v', "a claim ruling's kind")?;
         let ruled = Self {
             claim: ClaimId::of_digest(reader.text()?),
             bound: reader.present()?,
