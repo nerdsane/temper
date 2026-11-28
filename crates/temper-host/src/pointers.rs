@@ -17,7 +17,8 @@
 //! - The older life. A process that died may have left a write on its way to the bucket. So before this life gives
 //!   its first answer for an app, each actor an older life still names has been claimed and its first snapshot
 //!   stored, which puts that write where no restore reads it. Being asked for an answer is what starts this, an actor
-//!   no one asks for included, and it costs a listing and one owner read for each actor, once.
+//!   no one asks for included: one whole listing, a load of each actor still named, and an owner read for each one left
+//!   at each look.
 //! - The background pass. Under a bundle with converters, once it has had time to answer, this asks each actor of
 //!   the app in turn to commit its conversion, one at a time, so a record no one moves gets there too. An actor that
 //!   can't be reached is left for its next move, and for the pass of this node's next life.
@@ -30,7 +31,7 @@ use temper_kernel::commit::{KernelCause, KernelMove};
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{AppScope, RunningScope, ScopeHandle};
 use temper_kernel::{MachineError, NodeRow, Row};
-use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, open_work, standing, stored_under};
+use temperd_execution::facts::{NodeReads, Standing as Stands, held_under, newest_under, open_work, standing};
 
 use temper_ir::limits::{CONVERSION_PASS_AFTER, POINTER_ASK_AGAIN, POINTER_ASK_LASTS, POINTER_TURN_EVERY};
 
@@ -50,6 +51,14 @@ const fn kind_of(row: NodeRow) -> &'static str {
 fn key_of(row: NodeRow, under: &str) -> Vec<u8> {
     format!("{}{under}", kind_of(row)).into_bytes()
 }
+
+/// A row whose value is a position: its key ends with [`AT_POSITION`] and that position ([`told_key`]).
+const fn keyed_by_value(row: NodeRow) -> bool {
+    matches!(row, NodeRow::Wants | NodeRow::Pass)
+}
+
+/// What ends the app in the key of a row keyed by value, as no app's prefix holds it.
+const AT_POSITION: char = '@';
 
 /// How a row a status wait puts on its node's board starts its key: no handler names one, as no machine reads it.
 const WAITED_ON: &str = "waited:";
@@ -81,6 +90,18 @@ pub fn board_key(running: &RunningScope, row: NodeRow) -> Option<Vec<u8>> {
     })
 }
 
+/// The key a handler's tell of this row goes under: [`board_key`]'s, ending with its position for a row keyed by value.
+/// A turn takes off exactly the keys it read, so a newer position, on a key of its own, is never taken off unread (the
+/// adoption model's `a_turn_takes_off_only_the_rows_it_read`).
+#[must_use]
+pub fn told_key(running: &RunningScope, row: NodeRow, value: &[u8]) -> Option<Vec<u8>> {
+    let mut key = board_key(running, row)?;
+    if keyed_by_value(row) {
+        key.extend(format!("{AT_POSITION}{:016x}", position_on_board(value)?).bytes());
+    }
+    Some(key)
+}
+
 /// An app as a node's board holds it: by the key prefix of the handle minted for one of its moves, which the host wrote
 /// into the key of each row it keeps for that app. It is made only from such a handle or read back from such a key.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,7 +116,11 @@ impl BoardApp {
 
     /// The app a row of this kind is kept for, read back from the key the host wrote.
     pub(crate) fn in_key(key: &[u8], row: NodeRow) -> Option<Self> {
-        Self::under(key, kind_of(row))
+        let app = Self::under(key, kind_of(row))?;
+        if !keyed_by_value(row) {
+            return Some(app);
+        }
+        Some(Self(app.0.rsplit_once(AT_POSITION)?.0.to_owned()))
     }
 
     /// The app a row whose key starts with this kind is kept for.
@@ -197,8 +222,8 @@ pub trait NodeFacts {
     fn open_work(&self, actor: &str) -> OpenWork;
     /// The actors held here under this name's start.
     fn held_under(&self, prefix: &str) -> Vec<String>;
-    /// The actors the bucket has an owner record for under this name's start.
-    fn stored_under(&self, prefix: &str) -> Vec<String>;
+    /// The actors the bucket holds files of under this name's start, or `None` for a listing not taken whole.
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>>;
     fn standing(&self, actor: &str) -> Standing;
 }
 
@@ -222,8 +247,11 @@ impl<R: NodeReads + ?Sized> NodeFacts for FactsOf<'_, R> {
     fn held_under(&self, prefix: &str) -> Vec<String> {
         held_under(self.0, prefix)
     }
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
-        stored_under(self.0, prefix)
+    /// An actor with an owner record and no file yet is not named: no move of it can be on its way, as an app's actor
+    /// runs no handler before its first snapshot (`STARTS_ON_ITS_FIRST_SNAPSHOT`).
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        let newest = newest_under(self.0, prefix)?;
+        Some(newest.into_iter().map(|(actor, _)| actor).collect())
     }
     fn standing(&self, actor: &str) -> Standing {
         match standing(self.0, actor) {
@@ -300,8 +328,12 @@ struct OnNode {
     older: BTreeMap<String, Older>,
     /// The row was told to move on the last turn, so what is open has yet to be read, once it has.
     drain_unread: bool,
-    /// No older life's write can still land for this app.
-    older_life_settled: bool,
+    /// This life was asked for an answer (a Counts row), so it looks at the older life until that settles.
+    answer_asked: bool,
+    /// Once a listing was taken whole, each actor an older life named not yet seen `Clean` or `Stored`, and whether
+    /// this life loaded it. Empty once no older life's write can still land for this app.
+    older_life: Option<BTreeMap<String, bool>>,
+    look_again_ms: u64,
     passed: Option<u64>,
     pass: Option<Pass>,
     /// The last deploy a pass was begun for in this life.
@@ -337,7 +369,7 @@ impl Pointers {
                     let on = self.apps.entry(app).or_default();
                     on.wants = on.wants.max(Some(position));
                 }
-                Some(NodeSignal::Counts { app }) => self.settle_older_life(&app, facts, &mut work),
+                Some(NodeSignal::Counts { app }) => self.apps.entry(app).or_default().answer_asked = true,
                 Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
                 Some(NodeSignal::Pass { app, deploy }) => {
                     let on = self.apps.entry(app).or_default();
@@ -352,10 +384,13 @@ impl Pointers {
                     }
                 }
             }
+            // Exactly the key read: a newer Wants or Pass is on a key of its own (`told_key`). A repeat of a row with no
+            // value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
             work.push(NodeWork::Remove { key: key.clone() });
         }
         for (app, on) in &mut self.apps {
             on.ask_for_the_pointer(app, facts, &mut work);
+            on.look_at_the_older_life(app, facts, &mut work);
             on.give_the_answer(app, facts, &mut work);
             on.go_on_with_the_pass(app, facts, &mut work)?;
         }
@@ -393,27 +428,6 @@ impl Pointers {
             }
         }
         Ok(())
-    }
-
-    /// Each actor an older life still names is claimed, and the answer waits until its first snapshot is stored.
-    /// Asked again for an answer, this looks again at what it has not seen settled.
-    fn settle_older_life(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        let on = self.apps.entry(app.clone()).or_default();
-        if on.older_life_settled {
-            return;
-        }
-        let mut settled = true;
-        for actor in facts.stored_under(app.prefix()) {
-            match facts.standing(&actor) {
-                Standing::Clean | Standing::Stored => {}
-                Standing::Claimed => settled = false,
-                Standing::Older => {
-                    settled = false;
-                    work.push(NodeWork::Load { actor });
-                }
-            }
-        }
-        on.older_life_settled = settled;
     }
 }
 
@@ -485,6 +499,44 @@ impl OnNode {
         });
     }
 
+    /// Each actor an older life still names is loaded once, and the answer waits until each is `Clean` or its first
+    /// snapshot of this life is stored. A look reads the store once for each actor left, and an app can hold 24,000, so
+    /// it comes at most once each `POINTER_ASK_AGAIN`, and never while the node is behind or on a turn that moves the
+    /// row: the swap waits on none of it (on a production node the row stayed 6 minutes behind a deploy while each turn read).
+    fn look_at_the_older_life(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
+        let now_ms = facts.now_ms();
+        let row = key_of(NodeRow::Pointer, app.prefix());
+        let moves = work
+            .iter()
+            .any(|one| matches!(one, NodeWork::Put { key, .. } if *key == row));
+        let behind = self.wants > self.adopted || moves;
+        if !self.answer_asked || self.older_life_settled() || now_ms < self.look_again_ms || behind {
+            return;
+        }
+        self.look_again_ms = now_ms.saturating_add(POINTER_ASK_AGAIN.value().0);
+        if self.older_life.is_none() {
+            let named = facts.stored_under(app.prefix());
+            self.older_life = named.map(|named| named.into_iter().map(|actor| (actor, false)).collect());
+        }
+        let Some(left) = &mut self.older_life else {
+            return;
+        };
+        left.retain(|actor, loaded| match facts.standing(actor) {
+            Standing::Clean | Standing::Stored => false,
+            Standing::Claimed => true,
+            Standing::Older => {
+                if !std::mem::replace(loaded, true) {
+                    work.push(NodeWork::Load { actor: actor.clone() });
+                }
+                true
+            }
+        });
+    }
+
+    fn older_life_settled(&self) -> bool {
+        self.older_life.as_ref().is_some_and(BTreeMap::is_empty)
+    }
+
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
     fn give_the_answer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
         self.older
@@ -494,7 +546,7 @@ impl OnNode {
         };
         if !self.drain_unread
             && self.older.is_empty()
-            && self.older_life_settled
+            && self.older_life_settled()
             && self.passed.is_none_or(|passed| passed < adopted)
         {
             self.passed = Some(adopted);
@@ -521,12 +573,15 @@ impl OnNode {
         if asked_lately || now_ms < pass.due_ms || self.adopted.is_none_or(|adopted| adopted < pass.deploy) {
             return Ok(());
         }
-        let control = app.control();
-        let left = pass.left.get_or_insert_with(|| {
-            let mut actors = facts.stored_under(app.prefix());
-            actors.retain(|actor| *actor != control);
-            actors
-        });
+        if pass.left.is_none() {
+            let control = app.control();
+            // A listing not taken whole is taken again on the next turn.
+            let actors = facts.stored_under(app.prefix());
+            pass.left = actors.map(|actors| actors.into_iter().filter(|actor| *actor != control).collect());
+        }
+        let Some(left) = &mut pass.left else {
+            return Ok(());
+        };
         let Some(actor) = left.pop() else {
             self.pass = None;
             return Ok(());
@@ -558,9 +613,10 @@ pub struct PointerTurns {
 
 impl PointerTurns {
     /// A turn begins, on what the board holds now. A board with nothing on it, and nothing heard since the last turn,
-    /// has nothing to do.
+    /// has nothing to do, unless a position is wanted past what is adopted: a failed ask's retry is still owed.
     pub fn begin(&mut self, board: &[Row], facts: &impl NodeFacts) -> Result<(), MachineError> {
-        if board.is_empty() && self.replies.is_empty() {
+        let behind = self.pointers.apps.values().any(|on| on.wants > on.adopted);
+        if board.is_empty() && self.replies.is_empty() && !behind {
             return Ok(());
         }
         let heard = core::mem::take(&mut self.replies);

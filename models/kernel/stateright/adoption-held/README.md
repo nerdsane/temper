@@ -1,8 +1,9 @@
 # The adoption model, held
 
 One app on one node: how `temper-serve` adopts its app's deploys and answers them, step by step in the order the code takes
-them, at main `2a48059b22`. `--set AT_MAIN=1` is the code as it is. Without that, four rules the code lacks are in, the
-fixes this model says a fix must give (the `held` of its name). It is checked to a stated size and proves nothing past it.
+them, at main `2a48059b22`. `--set AT_MAIN=1` is the code at main. Without that, the five fixes are in, which the code holds
+since adopt-fix (the `held` of its name): the older life is looked at again from one whole listing, at most once a
+`POINTER_ASK_AGAIN`, each actor loaded once, and never while the node is behind or moving its row. It is checked to a stated size and proves nothing past it.
 `RESULTS.md` says what ran. `models/adoption-tie` walks it against production's `PointerTurns` on a real `NodeBoard`.
 
 ## The state machine
@@ -47,10 +48,11 @@ this model, time moves only to make a retry due, and every fault is bounded.
 
 | Rule | In the code? | Without it |
 |---|---|---|
-| `the_older_life_is_looked_at_again_each_turn` | no (the fix for the known stall) | `every_asked_deploy_is_answered` |
-| `a_turn_takes_off_only_the_rows_it_read` | no | `every_deploy_this_life_heard_of_is_adopted` |
-| `a_failed_listing_settles_nothing` | no | `no_answer_while_an_older_life_can_write` |
-| `a_node_behind_takes_its_turn_on_an_empty_board` | no | `every_deploy_this_life_heard_of_is_adopted` |
+| `the_older_life_is_looked_at_again_each_turn` | yes, since adopt-fix | `every_asked_deploy_is_answered` |
+| `a_turn_takes_off_only_the_rows_it_read` | yes, since adopt-fix | `every_deploy_this_life_heard_of_is_adopted` |
+| `a_failed_listing_settles_nothing` | yes, since adopt-fix | `no_answer_while_an_older_life_can_write` |
+| `a_node_behind_takes_its_turn_on_an_empty_board` | yes, since adopt-fix | `every_deploy_this_life_heard_of_is_adopted` |
+| `the_swap_waits_on_no_look_at_the_older_life` | yes, since adopt-fix | nothing here: a look's cost is not modelled; `models/adoption-tie` holds the code to no older-life store read before a swap |
 | `the_answer_waits_for_the_older_life` | yes, pointers.rs:497 | `no_answer_while_an_older_life_can_write` |
 | `the_answer_waits_for_the_drain` | yes, pointers.rs:495-496 | `no_answer_while_an_old_handler_is_open` |
 

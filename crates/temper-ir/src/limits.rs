@@ -332,6 +332,14 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
 );
 
+/// How long a turn at a node's pointers takes before its program says so: one turn holds every app's pointer ask, and
+/// a deploy's answer is waited for 40 s.
+pub const SLOW_POINTER_TURN: Limit<Milliseconds> = Limit::new(
+    "a turn at a node's pointers its program says took long",
+    Milliseconds(10_000),
+    Reason::Resource("one turn holds every app's pointer ask, and a deploy's answer is waited for 40 s"),
+);
+
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
 /// who asked for more should hear it did not get it (S-READ-03).
 pub const PAGE_ROWS: Limit<Count> = Limit::new(

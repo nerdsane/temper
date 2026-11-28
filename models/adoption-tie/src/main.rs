@@ -25,7 +25,7 @@ use model::{Adoption, Ended, FIXES, RULES, Standing, State, Step, Work};
 use small::Small;
 use stateright::Model;
 use std::process::ExitCode;
-use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing as Stands, barrier_key, board_key};
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing as Stands, barrier_key, board_key, told_key};
 use temper_ir::limits::POINTER_ASK_AGAIN;
 use temper_kernel::NodeRow;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
@@ -55,6 +55,8 @@ struct Facts<'a> {
     names: &'a [String],
     now_ms: u64,
     listing_fails: bool,
+    /// The store reads the turn made for the older life: its listing and each owner record.
+    reads: core::cell::Cell<usize>,
 }
 
 impl Facts<'_> {
@@ -77,15 +79,17 @@ impl NodeFacts for Facts<'_> {
         let held = |at: &usize| matches!(self.s.actors[*at], Standing::Claimed | Standing::Stored);
         (0..self.names.len()).filter(held).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect()
     }
-    /// A failed listing names none (facts.rs:104-108, :207-209).
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
+    /// A failed listing is none (`facts::newest_under`).
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        self.reads.set(self.reads.get() + 1);
         if self.listing_fails {
-            return vec![];
+            return None;
         }
         let named = |at: &usize| self.s.actors[*at] != Standing::Clean;
-        (0..self.names.len()).filter(named).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect()
+        Some((0..self.names.len()).filter(named).map(|at| self.names[at].clone()).filter(|name| name.starts_with(prefix)).collect())
     }
     fn standing(&self, actor: &str) -> Stands {
+        self.reads.set(self.reads.get() + 1);
         match self.at(actor).map(|at| self.s.actors[at]) {
             Some(Standing::Older) => Stands::Older,
             Some(Standing::Claimed) => Stands::Claimed,
@@ -105,6 +109,10 @@ struct Real {
     now_ms: u64,
     /// A wrong-kind reply is handed back for every other `NoReply`, a missing one for the rest.
     wrong_kind: bool,
+    /// How many Wants rows the turn begun read, each of which it takes off by its own key.
+    wants_read: usize,
+    /// The store reads the turn begun made for the older life before handing out any work.
+    older_reads: usize,
 }
 
 impl Real {
@@ -118,11 +126,23 @@ impl Real {
         let app = BoardApp::of(&handle.app());
         let mut names = vec![control_name];
         names.extend((1..actors).map(|at| format!("{prefix}member-{at}")));
-        Ok(Self { turns: PointerTurns::default(), board: NodeBoard::default(), control, app, names, now_ms: 1_000_000, wrong_kind: false })
+        Ok(Self { turns: PointerTurns::default(), board: NodeBoard::default(), control, app, names, now_ms: 1_000_000, wrong_kind: false, wants_read: 0, older_reads: 0 })
     }
 
     fn key(&self, row: NodeRow) -> Result<Vec<u8>, String> {
         board_key(&self.control, row).ok_or_else(|| String::from("the control actor has no board"))
+    }
+
+    /// The Wants rows on the board, each keyed by its position (`told_key`).
+    fn wants_rows(&self) -> Result<Vec<Vec<u8>>, String> {
+        let kind = self.key(NodeRow::Wants)?;
+        Ok(self.board.rows().into_iter().map(|(key, _)| key).filter(|key| key.starts_with(&kind)).collect())
+    }
+
+    /// The highest position the board's Wants rows name, as a turn reads them.
+    fn wants(&self) -> Result<Option<u8>, String> {
+        let named = self.wants_rows()?.into_iter().filter_map(|key| self.board.get(&key)).filter_map(|value| position_on_board(&value));
+        named.max().map(small_of).transpose()
     }
 
     fn position_of(&self, row: NodeRow) -> Result<Option<u8>, String> {
@@ -145,7 +165,8 @@ impl Real {
     /// `run_control`'s tell, as the control actor's handler makes it: Wants names the head while the pointer row is behind.
     fn control_tells(&self, head: u8) -> Result<(), String> {
         if self.position_of(NodeRow::Pointer)? < Some(head) {
-            self.board.put(&self.key(NodeRow::Wants)?, &u64::from(head).to_be_bytes());
+            let value = u64::from(head).to_be_bytes();
+            self.board.put(&told_key(&self.control, NodeRow::Wants, &value).ok_or("no key for a Wants row")?, &value);
         }
         Ok(())
     }
@@ -158,6 +179,12 @@ impl Real {
         let wants = self.key(NodeRow::Wants)?;
         let counts = self.key(NodeRow::Counts)?;
         let barrier = barrier_key(&self.app);
+        // The swap waits on no look at the older life: a turn that moves the row or asks for it read nothing for it first.
+        // A read is a store round trip, and one for each of an app's 24,000 actors held a production node's row 6 minutes behind.
+        let swap = matches!(&one, NodeWork::Ask { .. }) || matches!(&one, NodeWork::Put { key, .. } if *key == pointer);
+        if swap && self.older_reads > 0 {
+            return Err(format!("the turn that hands out {one:?} made {} store reads for the older life first", self.older_reads));
+        }
         Ok(match one {
             NodeWork::Put { key, value } if key == pointer => {
                 self.board.put(&key, &value);
@@ -175,8 +202,14 @@ impl Real {
                 self.board.remove(&key);
                 if key == counts {
                     Work::RemoveCounts
-                } else if key == wants {
-                    // What the turn read is the model's; the code takes the key off whatever it holds now.
+                } else if key.starts_with(&wants) {
+                    // The model's one step: each key the turn read goes, and nothing else, so nothing comes between them.
+                    for _ in 1..self.wants_read {
+                        match self.turns.next_work() {
+                            Some(NodeWork::Remove { key }) if key.starts_with(&wants) => self.board.remove(&key),
+                            other => return Err(format!("the turn read {} Wants rows and then does {other:?}", self.wants_read)),
+                        }
+                    }
                     Work::RemoveWants { read: 0 }
                 } else {
                     return Err(format!("the turn takes off {}", String::from_utf8_lossy(&key)));
@@ -252,7 +285,7 @@ fn kept(turns: &PointerTurns) -> Result<Kept, String> {
         wants: option_after(&text, "wants")?,
         passed: option_after(&text, "passed")?,
         drain_unread: flag_after(&text, "drain_unread")?,
-        settled: flag_after(&text, "older_life_settled")?,
+        settled: text.contains("older_life: Some({})"),
     })
 }
 
@@ -260,7 +293,7 @@ fn agree(t: &State, real: &Real) -> Result<(), String> {
     let rows = (
         real.position_of(NodeRow::Pointer)?,
         real.barrier()?,
-        real.position_of(NodeRow::Wants)?,
+        real.wants()?,
         real.board.get(&real.key(NodeRow::Counts)?).is_some(),
     );
     let model_rows = (t.board.pointer, t.board.barrier, t.board.wants, t.board.counts);
@@ -284,8 +317,10 @@ fn step_both(m: &Adoption, s: &State, step: Step, real: &mut Real) -> Result<Sta
     match step {
         Step::Turn { listing_fails } => {
             let board = real.board.rows();
-            let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails };
+            real.wants_read = real.wants_rows()?.len();
+            let facts = Facts { s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into() };
             real.turns.begin(&board, &facts).map_err(|why| format!("the code's turn said {}", why.0))?;
+            real.older_reads = facts.reads.get();
         }
         Step::Work(ended) => {
             let done = real.work(ended, s.head)?;
@@ -373,21 +408,11 @@ fn walks(without: &[&'static str]) -> Result<usize, String> {
 
 fn walk_command(named: &[String]) -> ExitCode {
     let mut failed = false;
-    match walks(&FIXES) {
-        Ok(steps) => println!("adoption-tie: at main (the fixes out of the model), {} walks at each of {} sizes agree with the code on each of {steps} steps", WALKS, SIZES.len()),
+    match walks(&[]) {
+        Ok(steps) => println!("adoption-tie: the held model, {} walks at each of {} sizes, agrees with the code on each of {steps} steps", WALKS, SIZES.len()),
         Err(why) => {
-            println!("adoption-tie: at main, the model and the code differ:\n  {why}");
+            println!("adoption-tie: the held model and the code differ:\n  {why}");
             failed = true;
-        }
-    }
-    for fix in FIXES {
-        let others: Vec<&'static str> = FIXES.into_iter().filter(|one| *one != fix).collect();
-        match walks(&others) {
-            Ok(_) => {
-                println!("adoption-tie: with {fix} in the model, the walks agree with the code: the code has it, or the walks don't reach it");
-                failed = true;
-            }
-            Err(why) => println!("adoption-tie: with {fix} in the model, the code differs (the code lacks it), shortest:\n  {why}"),
         }
     }
     for name in named {
@@ -395,9 +420,7 @@ fn walk_command(named: &[String]) -> ExitCode {
             println!("adoption-tie: {name} is no rule of the model");
             return ExitCode::from(1);
         };
-        let mut out = FIXES.to_vec();
-        out.push(rule.name);
-        match walks(&out) {
+        match walks(&[rule.name]) {
             Ok(_) => {
                 println!("adoption-tie: without {name}, the walks agree with the code: they don't hold the code to it");
                 failed = true;
@@ -408,21 +431,30 @@ fn walk_command(named: &[String]) -> ExitCode {
     if failed { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
-/// A counterexample, step by step through the code, and then the code alone, turning with time passing and every work item
-/// done, as fair scheduling at rest does. Says what the code owes at the end.
-fn replay(m: &Adoption, run: &[Step]) -> Result<(State, String), String> {
+/// A counterexample, step by step through the held model at its size and the code, which must agree at each step the held
+/// model can take, and then the code alone, turning with time passing and every work item done, as fair scheduling at rest
+/// does. Says what the code owes at the end.
+fn replay(size: &str, run: &[Step]) -> Result<(State, String), String> {
+    let m = Adoption::at(size, &[], None).ok_or_else(|| format!("no size {size}"))?;
     let mut s = m.init_states().remove(0);
     let mut real = Real::new(s.actors.len())?;
+    let mut skipped = 0;
     for (at, step) in run.iter().enumerate() {
-        s = step_both(m, &s, *step, &mut real).map_err(|why| format!("step {}: {step:?}: {why}", at + 1))?;
+        if m.next_state(&s, *step).is_none() {
+            skipped += 1;
+            continue;
+        }
+        s = step_both(&m, &s, *step, &mut real).map_err(|why| format!("step {}: {step:?}: {why}", at + 1))?;
     }
     let facts_state = s.clone();
     let mut asks = 0;
     for _ in 0..TURNS_ON {
         real.now_ms += POINTER_ASK_AGAIN.value().0 + 1;
         let board = real.board.rows();
-        let facts = Facts { s: &facts_state, names: &real.names, now_ms: real.now_ms, listing_fails: false };
+        real.wants_read = real.wants_rows()?.len();
+        let facts = Facts { s: &facts_state, names: &real.names, now_ms: real.now_ms, listing_fails: false, reads: 0.into() };
         real.turns.begin(&board, &facts).map_err(|why| why.0)?;
+        real.older_reads = facts.reads.get();
         while real.turns.is_turning() {
             if let Work::Ask { .. } = real.work(Ended::Done, s.head)? {
                 asks += 1;
@@ -431,17 +463,21 @@ fn replay(m: &Adoption, run: &[Step]) -> Result<(State, String), String> {
     }
     let code = kept(&real.turns)?;
     let said = format!(
-        "after {TURNS_ON} more turns of the code, {} s apart, with every actor as the model left it and {asks} asks for the pointer: the code's board names pointer {:?}, barrier {:?}, wants {:?}, counts {}; it keeps {code:?}; this life was told {:?}, the journal's head is {}, and the answer was asked for {:?}",
+        "{skipped} steps the held model can't take left out; after {TURNS_ON} more turns of the code, {} s apart, with every actor as the model left it and {asks} asks for the pointer: the code's board names pointer {:?}, barrier {:?}, wants {:?}, counts {}; it keeps {code:?}; this life was told {:?}, the journal's head is {}, and the answer was asked for {:?}",
         (POINTER_ASK_AGAIN.value().0 + 1) / 1000,
         real.position_of(NodeRow::Pointer)?,
         real.barrier()?,
-        real.position_of(NodeRow::Wants)?,
+        real.wants()?,
         real.board.get(&real.key(NodeRow::Counts)?).is_some(),
         s.told,
         s.head,
         s.asked,
     );
-    let red = real.position_of(NodeRow::Pointer)? < s.told || real.barrier()? < s.asked || s.answered_unsettled || s.answered_over_drain;
+    // The answer is owed once nothing may hold it: no older life's actor left unstored, as the actors stay as the run left
+    // them, and no handler open.
+    let owed = s.handler.is_none() && s.actors.iter().all(|one| matches!(one, Standing::Clean | Standing::Stored));
+    let unanswered = owed && real.barrier()? < s.asked;
+    let red = real.position_of(NodeRow::Pointer)? < s.told || unanswered || s.answered_unsettled || s.answered_over_drain;
     Ok((s, format!("{}: {said}", if red { "RED in the code" } else { "the code gets there" })))
 }
 
@@ -454,6 +490,7 @@ fn stalls_command() -> ExitCode {
         "no_answer_while_an_older_life_can_write",
         "no_answer_while_an_old_handler_is_open",
     ];
+    let mut differs = false;
     for size in STALL_SIZES {
         let Some(m) = Adoption::at(size, &[(String::from("AT_MAIN"), 1)], None) else {
             println!("adoption-tie: no size {size}");
@@ -466,12 +503,15 @@ fn stalls_command() -> ExitCode {
                     for (at, step) in run.iter().enumerate() {
                         println!("    {:>3}. {step:?}", at + 1);
                     }
-                    match replay(&m, &run) {
+                    match replay(size, &run) {
                         Ok((_, said)) => {
                             red |= said.starts_with("RED");
-                            println!("  through the code, every step agreed; {said}");
+                            println!("  through the held model and the code, every step agreed; {said}");
                         }
-                        Err(why) => println!("  through the code, the replay differs from the model: {why}"),
+                        Err(why) => {
+                            differs = true;
+                            println!("  through the held model and the code, the replay differs: {why}");
+                        }
                     }
                 }
                 Some((states, None)) => println!("adoption-tie: at main, size {size}: {property} holds over {states} states"),
@@ -486,26 +526,31 @@ fn stalls_command() -> ExitCode {
             println!("adoption-tie: no size {}", rule.size);
             return ExitCode::from(2);
         };
-        let property = rule.breaks[0];
+        let Some(&property) = rule.breaks.first() else {
+            continue;
+        };
         match small::shortest_run(&m, property) {
             Some((states, Some((run, _)))) => {
                 println!("adoption-tie: held but for {}, size {}: {property} FAILS in {} steps ({states} states):", rule.name, rule.size, run.len());
                 for (at, step) in run.iter().enumerate() {
                     println!("    {:>3}. {step:?}", at + 1);
                 }
-                match replay(&m, &run) {
+                match replay(rule.size, &run) {
                     Ok((_, said)) => {
                         red |= said.starts_with("RED");
-                        println!("  through the code, every step agreed; {said}");
+                        println!("  through the held model and the code, every step agreed; {said}");
                     }
-                    Err(why) => println!("  through the code, the replay differs from the model: {why}"),
+                    Err(why) => {
+                        differs = true;
+                        println!("  through the held model and the code, the replay differs: {why}");
+                    }
                 }
             }
             Some((states, None)) => println!("adoption-tie: held but for {}: {property} holds over {states} states", rule.name),
             None => println!("adoption-tie: {property}: no such property"),
         }
     }
-    if red { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    if red || differs { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
 fn main() -> ExitCode {

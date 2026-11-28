@@ -94,6 +94,16 @@ pub struct Node {
     pub older: bool,
     pub drain_unread: bool,
     pub settled: bool,
+    /// A Counts row was taken in this life, so the older life is looked at until it settles (`answer_asked`).
+    pub answer_asked: bool,
+    /// A look at the older life is not due yet (`now < look_again_ms`).
+    pub look_armed: bool,
+    /// A listing was taken whole (`older_life` is `Some`), and of the actors it named these are left (bits), not yet
+    /// seen `Clean` or `Stored`.
+    pub listed: bool,
+    pub left: u8,
+    /// The actors this life has loaded (bits).
+    pub loaded: u8,
     pub passed: Option<u8>,
     pub reply: Option<Reply>,
     pub work: Vec<Work>,
@@ -140,7 +150,7 @@ pub enum Step {
     Turn { listing_fails: bool },
     /// The turn's next work item.
     Work(Ended),
-    /// A second passes, so a failed ask's retry is due.
+    /// A second passes, so a failed ask's retry and a look at the older life are due.
     Tick,
     /// A deploy commits on the control actor.
     Deploy,
@@ -180,38 +190,46 @@ pub const FIX_LOOKS_AGAIN: &str = "the_older_life_is_looked_at_again_each_turn";
 pub const FIX_TAKES_OFF_WHAT_IT_READ: &str = "a_turn_takes_off_only_the_rows_it_read";
 pub const FIX_FAILED_LISTING: &str = "a_failed_listing_settles_nothing";
 pub const FIX_TURNS_WHILE_BEHIND: &str = "a_node_behind_takes_its_turn_on_an_empty_board";
+pub const FIX_SWAP_FIRST: &str = "the_swap_waits_on_no_look_at_the_older_life";
 pub const WAITS_FOR_OLDER_LIFE: &str = "the_answer_waits_for_the_older_life";
 pub const WAITS_FOR_DRAIN: &str = "the_answer_waits_for_the_drain";
 /// The rules the code at main does not have.
-pub const FIXES: [&str; 4] = [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND];
+pub const FIXES: [&str; 5] = [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND, FIX_SWAP_FIRST];
 
 pub const RULES: &[Rule] = &[
     Rule {
         name: FIX_LOOKS_AGAIN,
         entry: "S-EVOLVE-03, S-CLUSTER-01",
-        says: "a fix, not in the code: while the older life is unsettled and the node has adopted past what it answered, every turn looks at it again, not only a turn that takes a Counts row (pointers.rs:340, :400-417)",
+        says: "a fix, in the code since adopt-fix: once a Counts row is taken, a turn looks at the older life again while it is unsettled, at most once a POINTER_ASK_AGAIN, from one whole listing, loading each actor once (OnNode::look_at_the_older_life)",
         breaks: &["every_asked_deploy_is_answered"],
         size: "default",
     },
     Rule {
         name: FIX_TAKES_OFF_WHAT_IT_READ,
         entry: "S-EVOLVE-03",
-        says: "a fix, not in the code: a turn takes a Wants row off only while it still names what the turn read (pointers.rs:355 over NodeBoard::remove, actor.rs:144)",
+        says: "a fix, in the code since adopt-fix: a Wants row is keyed by its position (told_key), so a turn that takes off the keys it read never takes off a newer one",
         breaks: &["every_deploy_this_life_heard_of_is_adopted"],
         size: "default",
     },
     Rule {
         name: FIX_FAILED_LISTING,
         entry: "S-CLUSTER-01, section 0",
-        says: "a fix, not in the code: a listing of the bucket that failed leaves the older life unsettled (pointers.rs:405-416 over facts.rs:104-108, :207-209)",
+        says: "a fix, in the code since adopt-fix: a listing not taken whole is None (NodeFacts::stored_under over facts::newest_under) and settles nothing",
         breaks: &["no_answer_while_an_older_life_can_write"],
         size: "default",
     },
     Rule {
         name: FIX_TURNS_WHILE_BEHIND,
         entry: "S-EVOLVE-03",
-        says: "a fix, not in the code: a turn runs while the node is behind what it was told, even with nothing on its board and nothing heard, so a failed ask's retry is taken (pointers.rs:562-565)",
+        says: "a fix, in the code since adopt-fix: a turn runs while the node is behind what it was told, even with nothing on its board and nothing heard, so a failed ask's retry is taken (PointerTurns::begin)",
         breaks: &["every_deploy_this_life_heard_of_is_adopted"],
+        size: "default",
+    },
+    Rule {
+        name: FIX_SWAP_FIRST,
+        entry: "S-EVOLVE-03",
+        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that moves the row, since a look reads the store for each actor left and the swap waits on none of it; no property here counts a look's cost, so models/adoption-tie holds the code to it by its reads",
+        breaks: &[],
         size: "default",
     },
     Rule {
@@ -309,6 +327,37 @@ impl Adoption {
         false
     }
 
+    /// `OnNode::look_at_the_older_life`, once due: one whole listing, then only the actors left from it, each `Older` one
+    /// loaded once. Says whether a failed listing was used.
+    fn look(&self, t: &mut State, listing_fails: bool) -> bool {
+        t.node.look_armed = true;
+        let used = !t.node.listed && listing_fails;
+        if !t.node.listed {
+            // Without the fix a failed listing names none, and a look over none settles.
+            if listing_fails && self.has(FIX_FAILED_LISTING) {
+                return true;
+            }
+            t.node.listed = true;
+            let named = (0..self.actors()).filter(|at| !listing_fails && t.actors[usize::from(*at)] != Standing::Clean);
+            t.node.left = named.fold(0, |left, at| left | (1 << at));
+        }
+        let left: Vec<u8> = (0..self.actors()).filter(|at| t.node.left & (1 << at) != 0).collect();
+        for at in left {
+            match t.actors[usize::from(at)] {
+                Standing::Clean | Standing::Stored => t.node.left &= !(1 << at),
+                Standing::Claimed => {}
+                Standing::Older if t.node.loaded & (1 << at) == 0 => {
+                    t.node.loaded |= 1 << at;
+                    t.node.work.push(Work::Load(at));
+                }
+                Standing::Older => {}
+            }
+        }
+        t.node.settled = t.node.left == 0;
+        t.node.look_armed = !t.node.settled;
+        used
+    }
+
     /// `OnNode::adopt`.
     fn adopt(t: &mut State, position: u8) {
         if t.node.adopted >= Some(position) {
@@ -349,19 +398,25 @@ impl Adoption {
         }
         // The board as the turn read it, in key order: barrier, counts, pointer, wants.
         if s.board.counts {
-            used |= self.settle(&mut t, listing_fails);
+            if self.has(FIX_LOOKS_AGAIN) {
+                t.node.answer_asked = true;
+            } else {
+                used |= self.settle(&mut t, listing_fails);
+            }
             t.node.work.push(Work::RemoveCounts);
         }
         if let Some(read) = s.board.wants {
             t.node.wants = opt_max(t.node.wants, Some(read));
             t.node.work.push(Work::RemoveWants { read });
         }
-        if self.has(FIX_LOOKS_AGAIN) && !t.node.settled && t.node.adopted > t.node.passed {
-            used |= self.settle(&mut t, listing_fails);
-        }
         // ask_for_the_pointer
         if t.node.wants > t.node.adopted && !t.node.retry_armed {
             t.node.work.push(Work::Ask { wanted: t.node.wants });
+        }
+        let moves = t.node.work.iter().any(|one| matches!(one, Work::PutPointer(_)));
+        let behind = self.has(FIX_SWAP_FIRST) && (t.node.wants > t.node.adopted || moves);
+        if t.node.answer_asked && !t.node.settled && !t.node.look_armed && !behind {
+            used |= self.look(&mut t, listing_fails);
         }
         // give_the_answer
         if t.node.older && t.handler.is_none() {
@@ -480,7 +535,7 @@ impl Model for Adoption {
                 steps.extend([Step::Work(Ended::NeverRan), Step::Work(Ended::NoReply)]);
             }
         }
-        if s.node.retry_armed {
+        if s.node.retry_armed || s.node.look_armed {
             steps.push(Step::Tick);
         }
         if s.deploys < self.size.deploys {
@@ -524,7 +579,10 @@ impl Model for Adoption {
         match step {
             Step::Turn { listing_fails } => return self.turn(s, listing_fails),
             Step::Work(ended) => return self.work(s, ended),
-            Step::Tick => t.node.retry_armed = false,
+            Step::Tick => {
+                t.node.retry_armed = false;
+                t.node.look_armed = false;
+            }
             Step::Deploy => {
                 t.deploys += 1;
                 Self::start_control(&mut t);

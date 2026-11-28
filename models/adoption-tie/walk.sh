@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# walk.sh walk [rule ...] | walk.sh stalls: builds models/adoption-tie and runs it, by hand. It is in no row of
-# checks/models-of-the-rest/walks.txt: at main the code lacks the four fixes the model holds (README.md), so `walk`
-# must find them apart, and `stalls` replays the model's counterexamples at main through the code, red.
+# walk.sh walk [rule ...] | walk.sh stalls: builds models/adoption-tie and runs it. checks/79-models-of-the-rest walks
+# its row of checks/models-of-the-rest/walks.txt; `stalls` replays the model's counterexamples at main through the held
+# model and the code, which must get there.
 # On a workspace, never on the laptop. Exit 1: the two differ, or a stall is red in the code; 2: it could not run.
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
