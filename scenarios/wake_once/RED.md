@@ -23,3 +23,16 @@ scenario=a_wake_is_told_once seed=0 commit=eb155dfc0eb62003fd68baae9b74bead294c6
 scenario=a_wake_is_told_once seed=1 commit=eb155dfc0eb62003fd68baae9b74bead294c6e74 assertion=transition 9612: a wake's actor.restore on node 1 starting at Some(122844000000) ns was told 2 times, under the asks ["9fbf5033c3d19bc9", "a5bfc3928705b113"]
 scenario=a_wake_is_told_once seed=2 commit=eb155dfc0eb62003fd68baae9b74bead294c6e74 assertion=transition 13358: a wake's actor.restore on node 1 starting at Some(186116000000) ns was told 2 times, under the asks ["56a4098d19d1c5d5", "99fa7b7b60bc50ce"]
 scenario=a_wake_is_told_once seed=3 commit=eb155dfc0eb62003fd68baae9b74bead294c6e74 assertion=transition 13469: a wake's actor.restore on node 1 starting at Some(157260000000) ns was told 5 times, under the asks ["a7cc3c83020677eb", "e012f16e5e5de7ad", "dafb2467562656c8", "1ba060cd845d93ee", "7f37c743d8447182"]
+
+## A wake built again after a run rolled back is told again (S-OBSERVE-04, S-CLUSTER-02, B-06)
+
+`a_wake_is_told_once` (told_once.rs) at 524d6e9153, its red commit for its second part (a sleeping wait's close and read
+begun together at its holder's front, that node's disk left with no room from the wait's build until the close's run
+ends), on the warm pool, 28 November 2026, before the engine stopped pushing `Effect::Woke` from a rebuild. Seeds 0 and 1
+failed: the close took the wake, the rebuild after its rollback put the same wake back, and the read took it again. Seeds
+2 and 3 passed there, with the close told a failure and both asks holding the wait's claim: most likely the close ended after the
+rebuild, which would let it take the rebuild's copy and leave the read none (not traced). The red lines from eb155dfc0e above name the scenario's
+code before this part, so they count for nothing by themselves now.
+
+scenario=a_wake_is_told_once seed=0 commit=524d6e9153ad09612dbc0bc91e7608516a894ff4 assertion=transition 15110: a wake's actor.restore on node 1 starting at Some(169476000000) ns was told 2 times, under the asks ["b96bed5bed39f63d", "693bef87071f1aab"]
+scenario=a_wake_is_told_once seed=1 commit=524d6e9153ad09612dbc0bc91e7608516a894ff4 assertion=transition 10289: a wake's actor.restore on node 1 starting at Some(133390000000) ns was told 2 times, under the asks ["9913eb88b615a3bc", "f4caf8c9374fdcdf"]
