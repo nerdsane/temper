@@ -1445,7 +1445,9 @@ impl<A: SimActor> Cluster<A> {
             return Ok(None);
         }
         let changed = self.disk_changed(node);
-        let held = self.slot_to_read(node, actor).map_err(ReadFailed::Storage)?;
+        let held = self
+            .slot_to_read(node, actor)
+            .map_err(ReadFailed::Storage)?;
         let files = [
             temperd_storage::db::ActorDb::path(&h.local.dir(actor)),
             h.local.log_path(actor),
@@ -1496,7 +1498,9 @@ impl<A: SimActor> Cluster<A> {
                 .and_then(|_| {
                     let (rows, seen) = local.slot(actor)?.observe_seen(|txn| txn.list(prefix));
                     match rows {
-                        Err(failure) if seen => Err(Failure::new(FailureKind::DiskRefused, failure.said)),
+                        Err(failure) if seen => {
+                            Err(Failure::new(FailureKind::DiskRefused, failure.said))
+                        }
                         rows => rows,
                     }
                 })
