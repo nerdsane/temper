@@ -1044,8 +1044,9 @@ fn restored_from(actor: &str, rows: &[(Vec<u8>, Vec<u8>)]) -> u64 {
         .filter(|(key, _)| key.starts_with(CHECKPOINT_ROWS))
         .map(|(key, _)| key.clone())
         .collect();
-    let commit = |row: Option<&(Vec<u8>, Vec<u8>)>| row.and_then(|(_, row)| CommitRecord::from_row(row).ok());
-    match (commit(first), commit(last)) {
+    // Not `commit`, a phase file's function, which only the entry may call (60-no-phase-without-faults reads names).
+    let commit_of_row = |row: Option<&(Vec<u8>, Vec<u8>)>| row.and_then(|(_, row)| CommitRecord::from_row(row).ok());
+    match (commit_of_row(first), commit_of_row(last)) {
         (Some(first), Some(last)) => log_starts_at(actor, &first, &last, &checkpoints).unwrap_or(0),
         _ => 0,
     }
