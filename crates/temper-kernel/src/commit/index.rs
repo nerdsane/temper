@@ -1126,7 +1126,7 @@ impl IndexView {
     /// what the index would hold is a copy for each record and a place for each actor, so a start folds at most about
     /// 1 + 10 times that. A place costs a fold as a copy does, so a rule that counted copies alone would let places that
     /// no move came with pile up past every checkpoint (DST-FINDINGS 249); and the bytes since are counted too, since the
-    /// copies that move most can be the largest (DST-FINDINGS 295).
+    /// copies that move most can be the largest (DST-FINDINGS 299).
     fn checkpoint_due(&self) -> bool {
         let copies: usize = self.copies.values().map(BTreeMap::len).sum();
         let holds = u64::try_from(copies.saturating_add(self.stored_at.len())).unwrap_or(u64::MAX);

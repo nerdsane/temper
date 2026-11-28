@@ -20,6 +20,10 @@ if [ -z "$tools" ]; then
     echo "proof-gate-says-no: TEMPER_V2_SOLVERS does not say where the solver tools are" >&2
     exit 2
 fi
+for tool in cvc5 z3 ethos logos; do
+    [ -x "$tools/$tool" ] || { echo "proof-gate-says-no: no $tool in $tools, so this can't run" >&2; exit 2; }
+done
+[ -f "$tools/cpc/Cpc.eo" ] || { echo "proof-gate-says-no: no cpc/Cpc.eo in $tools, so this can't run" >&2; exit 2; }
 scratch="$(mktemp -d)" || exit 2
 trap 'rm -rf "$scratch"' EXIT
 ulimit -c 0

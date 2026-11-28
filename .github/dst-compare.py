@@ -1,6 +1,7 @@
 """Compares a DST smoke run at a commit with the same run at its base: what passed at the base must pass at the commit.
 
 usage: python3 -I .github/dst-compare.py <base output> <head output>
+       python3 -I .github/dst-compare.py reds <head output>   (from the base's tree: the scenarios its run needs)
 
 Each output is what `temper-v2 dst all --seeds 1 --twice` printed. A seed's line is `<scenario> seed <n> trace <hash>`,
 a storm's receipts after that, and ` FAILED: <assertion>` last when it failed. Exit 1 when a seed that passed at the
@@ -10,6 +11,7 @@ forward.
 """
 
 import re
+import subprocess
 import sys
 
 # A seed's verdict has had two forms, and a base older than the commit can print the other one, so both read alike. From
@@ -91,5 +93,21 @@ def main(base_path, head_path):
     return 1 if new_reds else 0
 
 
+def declared_here(scenario):
+    # As dst-red-seeds.py reads it: a scenario this tree has is a name its scenarios/ code says, outside the RED.md files.
+    found = subprocess.run(["git", "grep", "-q", "-w", "-F", scenario, "--", "scenarios", ":(exclude)**/RED.md"])
+    return found.returncode == 0
+
+
+def reds(head_path):
+    # The scenarios with a red seed in the commit's run that this tree (the base's, the cwd) declares, with commas: the
+    # base's run of them is all main() reads of the base.
+    names = sorted({scenario for (scenario, _), (passed, _) in seeds(head_path).items() if not passed})
+    print(",".join(name for name in names if declared_here(name)))
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["reds"]:
+        sys.exit(reds(sys.argv[2]))
     sys.exit(main(*sys.argv[1:3]))

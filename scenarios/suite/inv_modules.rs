@@ -338,8 +338,11 @@ struct Log {
 /// the commits before P out (S-LOG-10), and the journal judges read those commits as the looks before saw them.
 #[derive(Debug, Default)]
 struct History {
-    seen_logs: RefCell<BTreeMap<(u64, String), Vec<Rc<Vec<CommitRecord>>>>>,
+    seen_logs: RefCell<BTreeMap<(u64, String), SeenLogs>>,
 }
+
+/// The logs the looks read of one node's log of one actor, oldest first, named for clippy's type_complexity.
+type SeenLogs = Vec<Rc<Vec<CommitRecord>>>;
 
 /// The logs a look saw of one node's log below where it now starts, oldest first, each with the position its reading
 /// stops before: the next one's start, or where the log now starts.

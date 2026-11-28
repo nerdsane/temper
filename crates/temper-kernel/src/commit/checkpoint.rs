@@ -4,7 +4,7 @@
 //! before its own row goes in, takes out every commit before it, so the log holds at most about 1 + 10 checkpoints and
 //! its last commit, and a move folds that and no more. On 26 November a World actor on Rita's node wrote 4,023 commits in
 //! 18 hours, each with its whole 120-180 KiB record, until its database reached `ACTOR_DATABASE` and every move on it
-//! failed; and each move folded all of it (DST-FINDINGS 296).
+//! failed; and each move folded all of it (DST-FINDINGS 300).
 //!
 //! It holds all the fold keeps: each record and the position that last wrote it, with the bundle that wrote it, so a
 //! converter of the bundle it is read under takes it as a fold from the first commit would; the timers armed; the dedup

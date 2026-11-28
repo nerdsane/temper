@@ -51,7 +51,8 @@ use crate::commit::{
 use crate::dedup::{fingerprint, move_digest};
 use crate::facts::{BundleHash, CallerKey, Ended, Fact, GrantGives, GrantRow, Parent, PinnedSource, RefusedWhy};
 use crate::log::{
-    Reader, put_list, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional, write_value,
+    Reader, malformed, put_list, put_text, read_grantable, read_optional, read_value, write_grantable, write_optional,
+    write_value,
 };
 use crate::platform::field_in;
 use crate::policy::{
@@ -99,10 +100,7 @@ impl GrantAsked {
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
         let Value::User(holder) = read_value(reader)? else {
-            return Err(InputError::Malformed {
-                reading: "a grant's holder",
-            }
-            .into());
+            return Err(malformed("a grant's holder").into());
         };
         Ok(Self {
             holder,
@@ -725,9 +723,7 @@ impl ControlRefusal {
             b'r' => Self::NotItsAnswerer,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a control refusal",
-                });
+                return Err(malformed("a control refusal"));
             }
         })
     }
@@ -756,9 +752,7 @@ impl AdmissionOutcome {
             b'h' => Self::Held,
             b'u' => Self::Unknown,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "an admission's outcome",
-                });
+                return Err(malformed("an admission's outcome"));
             }
         })
     }
@@ -882,10 +876,7 @@ impl ControlReply {
             },
             b'y' => Self::Permitted,
             _ => {
-                return Err(InputError::Malformed {
-                    reading: "a control reply's form",
-                }
-                .into());
+                return Err(malformed("a control reply's form").into());
             }
         };
         let head = head_named_after(&mut reader)?;
@@ -923,16 +914,10 @@ impl HeldProposal {
         let bundle = reader.text()?;
         let parent = reader.text()?;
         let Value::Principal(proposer) = read_value(reader)? else {
-            return Err(InputError::Malformed {
-                reading: "who proposed a held proposal",
-            }
-            .into());
+            return Err(malformed("who proposed a held proposal").into());
         };
         let Value::Time(at) = read_value(reader)? else {
-            return Err(InputError::Malformed {
-                reading: "when a held proposal was journaled",
-            }
-            .into());
+            return Err(malformed("when a held proposal was journaled").into());
         };
         Ok(Self {
             proposal,
@@ -1012,9 +997,7 @@ fn read_source(reader: &mut Reader<'_>) -> Result<Option<String>, InputError> {
     match read_optional(reader)? {
         None => Ok(None),
         Some(Value::Text(source)) => Ok(Some(source.to_string())),
-        Some(_) => Err(InputError::Malformed {
-            reading: "a proposal's source",
-        }),
+        Some(_) => Err(malformed("a proposal's source")),
     }
 }
 
@@ -1075,10 +1058,7 @@ impl Grant {
     fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
         let asked = GrantAsked::read(reader)?;
         let Value::Principal(given_by) = read_value(reader)? else {
-            return Err(InputError::Malformed {
-                reading: "who gave a grant",
-            }
-            .into());
+            return Err(malformed("who gave a grant").into());
         };
         Ok(Self {
             holder: asked.holder,

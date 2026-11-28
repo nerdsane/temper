@@ -481,12 +481,7 @@ impl EffectAsk {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let mut reader = Reader::over(bytes);
-        let b'e' = reader.byte()? else {
-            return Err(InputError::Malformed {
-                reading: "what a node asks of an effect",
-            }
-            .into());
-        };
+        reader.kind(b'e', "what a node asks of an effect")?;
         let asked = match reader.byte()? {
             b'n' => Self::Next,
             b'b' => Self::Begin {
