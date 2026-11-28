@@ -5,7 +5,7 @@ crates/temper-sim/src/admission_seeds.rs CLIENTS sha256:af8860ea8739227c | base
 crates/temper-sim/src/admission_seeds.rs STEPS_PER_SEED 6_000 | base
 crates/temper-sim/src/admission_seeds.rs WORK_BETWEEN_FAULTS 7 | base
 crates/temper-sim/src/admission_seeds.rs run_seed.steps STEPS_PER_SEED | base
-crates/temper-sim/src/assertions/properties.rs PROPERTIES sha256:ed55891072d0c752 | decision 222; W-SPEC-LOG-10: a_restore_holds_every_answered_write owes no write of a view's log before the checkpoint an answered commit names, and a second broken_by case holds the checkpoint's own write owed (DST-FINDINGS 255)
+crates/temper-sim/src/assertions/properties.rs PROPERTIES sha256:0a992e5255b797e5 | decision 222; W-SPEC-LOG-10: a_restore_holds_every_answered_write owes no write of a view's log before the checkpoint an answered commit names, and a second broken_by case holds the checkpoint's own write owed (DST-FINDINGS 255); t-v2-actor-db-cap (Rita's overnight mandate, 26 Nov): a third holds an answered write after a checkpoint the restore holds owed, though that checkpoint's run's end went unheard
 crates/temper-sim/src/assertions/report.rs KERNEL_SEEDS 16 | base
 crates/temper-sim/src/assertions/report.rs FULL_NAME_SEEDS 8 | new: seeds of the plain machine whose caller names each actor in full, as the storm names its apps' actors, held to keep every property (DST-FINDINGS 178)
 crates/temper-sim/src/assertions/report.rs SEEDS 64 | base

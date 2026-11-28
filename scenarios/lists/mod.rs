@@ -51,7 +51,9 @@ mod after_reads;
 mod checkpoints;
 mod converges;
 mod evolved_module;
+mod heavy;
 mod passes;
+mod record_logs;
 mod restarts;
 mod searches;
 mod sources;
@@ -121,6 +123,14 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_search_of_every_field_reads_only_text_fields",
         run: text_only::a_search_of_every_field_reads_only_text_fields,
+    },
+    Entry {
+        name: "an_index_checkpoints_by_bytes_too",
+        run: heavy::an_index_checkpoints_by_bytes_too,
+    },
+    Entry {
+        name: "an_actor_s_log_stays_within_its_checkpoints",
+        run: record_logs::an_actor_s_log_stays_within_its_checkpoints,
     },
 ];
 

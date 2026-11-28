@@ -28,7 +28,7 @@
 mod under_the_door;
 mod delivered;
 
-use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on};
+use delivered::{FixtureLog, INSTRUCTIONS, MODULE, SENDER, deliver_follow_on, log_span};
 use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -47,12 +47,13 @@ use temper_ir::values::{Int, Name, OpaqueId, Time, Type, Value};
 use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::commit::{
     CommitCause, CommitKey, CommitRecord, MoveMachine, MoveReply, MoveRequest, RefusedFor, Serving, WrittenRecord,
-    fire_key,
+    checkpoint_of, fire_key,
 };
 use temper_kernel::effects::{AttemptEnd, EffectEntry, EffectOutcome, WAKE_TIMER};
 use temper_kernel::journal::JournalWriter;
 use temper_kernel::log::{LOG_PREFIX, log_key};
 use temper_kernel::module_call::{ModuleEnded, ModuleEntry};
+use temper_kernel::read_models::checkpoint_key;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::interpret::Refusal;
 use temper_step::rule_checks::Reads;
@@ -751,6 +752,9 @@ struct Rows {
     sent: Vec<String>,
     /// Each timer set or cancelled, by name, in order.
     timers: Vec<String>,
+    /// The commit rows a checkpoint took out of the log (S-LOG-10), so the fixture still names the records its
+    /// earlier moves wrote.
+    taken: BTreeMap<Vec<u8>, Vec<u8>>,
 }
 
 impl Txn for Rows {
@@ -772,7 +776,9 @@ impl Txn for Rows {
     }
 
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
-        self.rows.remove(key);
+        if let Some(row) = self.rows.remove(key).filter(|_| key.starts_with(LOG_PREFIX)) {
+            self.taken.insert(key.to_vec(), row);
+        }
         Ok(())
     }
 
@@ -799,7 +805,11 @@ impl Txn for Rows {
 
 impl FixtureLog for Rows {
     fn next_position(&self) -> u64 {
-        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+        log_span(&self.rows).1
+    }
+
+    fn first_position(&self) -> u64 {
+        log_span(&self.rows).0
     }
 
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {
@@ -809,6 +819,13 @@ impl FixtureLog for Rows {
 
     fn commit_at(&self, position: u64) -> Result<CommitRecord, MachineError> {
         commit_at(self, position)
+    }
+
+    fn history(&self) -> Result<Vec<CommitRecord>, MachineError> {
+        let logged = self.taken.iter().chain(&self.rows).filter(|(key, _)| key.starts_with(LOG_PREFIX));
+        let mut commits = logged.map(|(_, row)| CommitRecord::from_row(row)).collect::<Result<Vec<_>, _>>()?;
+        commits.sort_by_key(|commit| commit.position);
+        Ok(commits)
     }
 }
 
@@ -1125,8 +1142,19 @@ fn refused_on_the_machine(
             // A receiver answers the message's sender, and an effect's attempt keeps the actor's one wake-up.
             let answered: Vec<String> = (cause == Cause::Message).then(|| SENDER.to_string()).into_iter().collect();
             let only_kernel_timers = rows.timers.iter().all(|timer| timer == WAKE_TIMER);
-            let rows_in_the_log = u64::try_from(rows.rows.len()).unwrap_or(u64::MAX);
-            if rows.next_position() != at + 1 || rows_in_the_log != at + 1 || rows.sent != answered || !only_kernel_timers {
+            // Its rows are the log's commits through its own and the checkpoint the log starts at, which a log past 0
+            // has, its own move's included when one fell due: the fold of the log through it and nothing else (S-LOG-10).
+            let first = rows.first_position();
+            let checkpoint = checkpoint_key(first);
+            let history = rows.history()?;
+            let through: Vec<CommitRecord> = history.into_iter().filter(|commit| commit.position <= first).collect();
+            let folded = match rows.rows.get(&checkpoint) {
+                Some(row) => *row == checkpoint_of(table.app(), &through)?,
+                None => first == 0,
+            };
+            let kept = (first..=at).map(log_key).chain(rows.rows.contains_key(&checkpoint).then_some(checkpoint));
+            let only_its_journal = folded && rows.rows.keys().cloned().eq(kept.collect::<BTreeSet<_>>());
+            if rows.next_position() != at + 1 || !only_its_journal || rows.sent != answered || !only_kernel_timers {
                 broken.push(format!("{action}'s refused move under {cause:?} did more than journal its outcome"));
             }
         }
