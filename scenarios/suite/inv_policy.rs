@@ -1976,10 +1976,25 @@ const KINDS: Table = Table {
     ],
 };
 
+/// The first version of a person's own app (held-first.qnt): the counter's record and its one statement on moves, and
+/// statements that let its people propose and deploy, which no move of a record reads, so the counter's rows, passes
+/// and guards are its own. scenarios/status/older_life.rs moves its records, and deploys over it a version of the same
+/// IR, which this table holds too, as a stored bundle of the same app (`stored_bundle`).
+const HELD_FIRST: Table = Table {
+    name: "held-first",
+    loaded: held_first,
+    ..COUNTER
+};
+
+/// The first version of a person's own app, as the scenarios that deploy it load it.
+fn held_first() -> Result<Loaded, String> {
+    apps::held_versions().map(|(first, _)| first)
+}
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 14] = [
+const TABLES: [&Table; 15] = [
     &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
-    &BELFRY,
+    &BELFRY, &HELD_FIRST,
 ];
 
 /// A table, with the bundle the storm loads it as.
