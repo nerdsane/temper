@@ -2050,7 +2050,7 @@ const KINDS: Table = Table {
 /// move; it holds that counter's moves to exactly the kinds counter's rows, and judges no grant change.
 const OWNED: Table = Table {
     name: "owned kinds",
-    loaded: crate::app_scope::kinds_counter,
+    loaded: apps::owned_kinds_counter,
     ..KINDS
 };
 
