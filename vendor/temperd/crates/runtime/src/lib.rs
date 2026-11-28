@@ -20,8 +20,10 @@
 //! See `docs/execution.md`, and `docs/messaging.md` for the transport.
 pub mod net;
 pub mod node;
+pub mod said;
 pub mod spawn;
 pub mod store_choice;
+mod take_up;
 
 use std::collections::BTreeMap;
 use std::io;
@@ -552,6 +554,9 @@ fn core_thread<A: Actor>(
 ) {
     let step = |brain: &mut Brain, executor: &mut Executor<A>, input: Routed| {
         let now = Now::sample();
+        executor
+            .take_up
+            .begin(now, &input, brain.engine().execution());
         match brain {
             Brain::Engine(engine) => {
                 // Only a node with a router has anything but the engine's own inputs.
@@ -575,6 +580,11 @@ fn core_thread<A: Actor>(
             }
             Brain::Router(router) => {
                 for output in router.step(now, input) {
+                    if let RouterOutput::Received(message) = &output {
+                        executor
+                            .take_up
+                            .received(&message.actor, router.engine().execution());
+                    }
                     executor.carry_out_routed(output);
                 }
                 if let Ok(mut counts) = counts.lock() {
@@ -582,6 +592,7 @@ fn core_thread<A: Actor>(
                 }
             }
         }
+        executor.take_up.end(brain.engine().execution());
         let took = Now::sample().mono_ms.saturating_sub(now.mono_ms);
         longest.fetch_max(took, Ordering::Relaxed);
     };
@@ -684,6 +695,8 @@ struct Executor<A: Actor> {
     transport: Option<net::Transport>,
     wakes: Arc<Mutex<WakeCounts>>,
     shared: Shared,
+    /// Where each actor's take-up spends its time, said on stderr (v2's own patch, decision 188).
+    take_up: take_up::TakeUp,
 }
 
 fn pool(name: &str, threads: usize) -> io::Result<Tokio> {
@@ -737,6 +750,7 @@ impl<A: Actor> Executor<A> {
             transport,
             wakes,
             shared: options.shared.clone(),
+            take_up: take_up::TakeUp::default(),
         })
     }
     fn control(&self) -> Handle {
@@ -832,8 +846,9 @@ impl<A: Actor> Executor<A> {
         match output {
             RouterOutput::Engine(
                 Output::Reply { .. } | Output::Refuse { .. } | Output::Deliver { .. },
-            )
-            | RouterOutput::Received(_) => {}
+            ) => {}
+            // The core thread's step showed it to the take-up already, as only it can read the stage.
+            RouterOutput::Received(_) => {}
             RouterOutput::Engine(output) => self.carry_out(output),
             RouterOutput::Open { peer, address } => {
                 if let Some(transport) = &mut self.transport {
@@ -890,6 +905,7 @@ impl<A: Actor> Executor<A> {
     }
 
     fn carry_out(&mut self, output: Output) {
+        self.take_up.saw(&output);
         match output {
             Output::Send(id, operation) => {
                 let store = self.store.clone();
@@ -984,8 +1000,10 @@ impl<A: Actor> Executor<A> {
             } => {
                 let local = self.local.clone();
                 let to_core = self.to_core.clone();
+                let sent = Now::sample();
                 self.restore.run(move || {
-                    let stamp = Now::sample().wall_ms;
+                    let began = Now::sample();
+                    let stamp = began.wall_ms;
                     let done = match local.install(&activation, plan.as_ref(), &objects, stamp) {
                         Ok(file) => Done::Installed {
                             work,
@@ -1000,14 +1018,18 @@ impl<A: Actor> Executor<A> {
                             reason,
                         },
                     };
+                    let said = on_the_lane(&done);
                     Self::report(&to_core, done);
+                    say_on_the_lane(said, "install", sent, began);
                 });
             }
             Work::Reuse { work, activation } => {
                 let local = self.local.clone();
                 let to_core = self.to_core.clone();
+                let sent = Now::sample();
                 self.restore.run(move || {
-                    let done = match local.reuse(&activation, Now::sample().wall_ms) {
+                    let began = Now::sample();
+                    let done = match local.reuse(&activation, began.wall_ms) {
                         Ok(file) => Done::Installed {
                             work,
                             activation,
@@ -1021,7 +1043,9 @@ impl<A: Actor> Executor<A> {
                             reason,
                         },
                     };
+                    let said = on_the_lane(&done);
                     Self::report(&to_core, done);
+                    say_on_the_lane(said, "reuse", sent, began);
                 });
             }
             Work::Build { work, activation } => self.build(work, activation),
@@ -1127,9 +1151,16 @@ impl<A: Actor> Executor<A> {
             } => {
                 let slot = self.local.slot(&activation.actor);
                 let to_core = self.to_core.clone();
+                // A capture while its actor is taken up builds its first snapshot.
+                let sent = self.take_up.loading(&activation.actor).then(Now::sample);
                 self.restore.run(move || {
+                    let began = Now::sample();
                     let done = capture(work, activation, txid, snapshot, slot);
+                    let said = sent.and_then(|_| on_the_lane(&done));
                     Self::report(&to_core, done);
+                    if let Some(sent) = sent {
+                        say_on_the_lane(said, "snapshot", sent, began);
+                    }
                 });
             }
             Work::Checkpoint { work, activation } => {
@@ -1469,4 +1500,31 @@ fn capture(
             reason,
         },
     }
+}
+
+/// Whose take-up's work on the restore lane this was, and whether it was done or failed (v2's own patch, decision 188).
+fn on_the_lane(done: &Done) -> Option<(String, &'static str)> {
+    match done {
+        Done::Installed { activation, .. }
+        | Done::CaptureBuilt { activation, .. }
+        | Done::NoFile { activation, .. } => Some((activation.actor.clone(), "done")),
+        Done::InstallFailed { activation, .. } | Done::CaptureFailed { activation, .. } => {
+            Some((activation.actor.clone(), "failed"))
+        }
+        _ => None,
+    }
+}
+
+/// Says how long that work waited for the restore lane and ran there, once its result is on its way to the core.
+fn say_on_the_lane(whose: Option<(String, &'static str)>, what: &str, sent: Now, began: Now) {
+    let Some((actor, ended)) = whose else {
+        return;
+    };
+    let ended_ms = Now::sample().mono_ms;
+    said::line(format_args!(
+        "take-up {actor} {what} {}ms, {ended}: restore lane wait {}ms, run {}ms",
+        ended_ms.saturating_sub(sent.mono_ms),
+        began.mono_ms.saturating_sub(sent.mono_ms),
+        ended_ms.saturating_sub(began.mono_ms)
+    ));
 }

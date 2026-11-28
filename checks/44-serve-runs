@@ -131,7 +131,7 @@ grep -q '"nodes_confirmed":true' "$work/printed" || wrong "a running node took u
 grep -q 'said Refused { reason: PolicyRefused }' "$log" || wrong "the agent's move was not the policy door's to refuse"
 [ "$(grep -c 'no verdict lets this node load' "$log")" = 2 ] || wrong "a node loaded an app with no verdict"
 grep -q 'code":"admission_unknown"' "$work/printed" || wrong "an app with no verdict was not told so"
-grep -q '^node: stopped: ' "$log" || wrong "a node whose bucket has gone did not say it stopped"
+grep -Eq '^node: [^ ]+ \+[0-9]+\.[0-9]{3}s stopped: ' "$log" || wrong "a node whose bucket has gone did not say it stopped"
 grep -q 'the node ended by itself, exit 1' "$work/printed" || wrong "a node whose bucket has gone did not end its process"
 
 if [ "$broken" = 0 ]; then

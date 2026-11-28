@@ -45,7 +45,10 @@
 //!   by its first end (`Watch::judged`, at the run's end). Told it never ran, failed, or nothing at all, is no ready
 //!   actor's answer, since what the faults did is over and grants once heard are no failure of its start's; told unknown
 //!   is allowed only where S-COMMIT-02 puts it, "its holder lost the actor": its node's life ended, or a later start of
-//!   its counter began, before that end. If none was in flight so, the run's end says "nothing tested" and fails.
+//!   its counter began, before that end. An ask told unknown on its own door, whose life, begun before the cut ended,
+//!   ended after that and by that end, is not judged: its caller went with that node, as a roll's drain takes it
+//!   (`Step::Shutdown`, which no `Event::Stopped` tells), so no answer could reach it (hub for Rita, 28 Nov). If none
+//!   is left in flight so, the run's end says "nothing tested" and fails.
 //!
 //! When the restarted node could first have heard its app's grants is read from what an observer sees: the first
 //! connection any life of it opened after the restart to the node that held the control actor, the only way there for
@@ -137,6 +140,8 @@ pub struct Watch {
     handed_over: Option<usize>,
     lifted: Option<usize>,
     across: Vec<Across>,
+    /// Each node up as the cut ended, by its boots then, and the transition its life ended after that, if it has.
+    lives: BTreeMap<u64, (u64, Option<usize>)>,
     /// What was in flight as the cut ended, and what the look before it found in its hook, in words, for a run that
     /// says nothing was tested.
     at_its_end: String,
@@ -150,8 +155,9 @@ struct Across {
     at: usize,
     /// The node's life ended, or a start of the actor began, before its end: its holder lost the actor.
     lost: bool,
-    /// Its first end, as the caller's node heard it.
+    /// Its first end, as the caller's node heard it, and the transition it came at.
     end: Option<Event>,
+    ended_at: Option<usize>,
 }
 
 impl Watch {
@@ -187,6 +193,12 @@ impl Watch {
                 hooked.map(|report| report.actor).collect()
             })
             .unwrap_or_default();
+        for (node, (boots, ended)) in &mut self.lives {
+            let up = nodes.iter().find(|view| view.id() == *node);
+            if ended.is_none() && up.is_none_or(|view| view.boots() != *boots) {
+                *ended = Some(now);
+            }
+        }
         let before = self.looks.last().map(|(_, last)| last.clone()).unwrap_or_default();
         if self.looks.last().is_none_or(|(_, last)| *last != hooked) {
             self.looks.push((now, hooked));
@@ -196,6 +208,7 @@ impl Watch {
             return;
         }
         self.lifted = Some(now);
+        self.lives = nodes.iter().map(|view| (view.id(), (view.boots(), None))).collect();
         let waiting = asking.iter().filter(|ask| before.contains(&ask.actor));
         self.across = waiting
             .filter_map(|ask| {
@@ -205,6 +218,7 @@ impl Watch {
                     at: now,
                     lost: false,
                     end: None,
+                    ended_at: None,
                 })
             })
             .collect();
@@ -214,7 +228,7 @@ impl Watch {
     }
 
     /// An event at this transition.
-    pub fn heard(&mut self, event: &Event, _at: usize) {
+    pub fn heard(&mut self, event: &Event, at: usize) {
         for across in self.across.iter_mut().filter(|across| across.end.is_none()) {
             match event {
                 Event::RestoreBegan { actor, .. } if *actor == across.actor => across.lost = true,
@@ -223,10 +237,22 @@ impl Watch {
                     if *actor == across.actor && move_of(body).is_some_and(|asked| asked.key == across.key) =>
                 {
                     across.end = Some(event.clone());
+                    across.ended_at = Some(at);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// Its first end was unknown, heard on its door, a node up as the cut ended whose life ended after that and by
+    /// that end: its caller went with that node, so it says nothing of the ready actor's answer. An unknown heard on a
+    /// door that lives is judged.
+    fn caller_went(&self, across: &Across) -> bool {
+        let (Some(end @ Event::NotAnswered { node, .. }), Some(at)) = (&across.end, across.ended_at) else {
+            return false;
+        };
+        let went = self.lives.get(node).and_then(|(_, ended)| *ended);
+        matches!(told(end), Some(Told::Unknown(_))) && went.is_some_and(|ended| ended <= at)
     }
 
     /// The schedule hands the run over now, its faults still on.
@@ -242,15 +268,20 @@ impl Watch {
             return Ok(());
         }
         let in_the_quiet_phase = matches!((self.handed_over, self.lifted), (Some(over), Some(lifted)) if lifted > over);
-        if !in_the_quiet_phase || self.across.is_empty() {
+        let judged: Vec<&Across> = self.across.iter().filter(|across| !self.caller_went(across)).collect();
+        if !in_the_quiet_phase || judged.is_empty() {
             return Err(format!(
                 "nothing tested: no ask was in flight at a start in its hook on node {} as its cut ended once the \
-                 faults were over (the run handed over at transition {:?}, the cut ended at {:?}; {}): the liveness \
-                 clause tested nothing",
-                self.node, self.handed_over, self.lifted, self.at_its_end
+                 faults were over (the run handed over at transition {:?}, the cut ended at {:?}; {}; {} told unknown \
+                 as their door's life ended): the liveness clause tested nothing",
+                self.node,
+                self.handed_over,
+                self.lifted,
+                self.at_its_end,
+                self.across.len() - judged.len()
             ));
         }
-        for across in &self.across {
+        for across in judged {
             let told = across.end.as_ref().and_then(told);
             match &told {
                 Some(Told::Decided(_)) => {}
