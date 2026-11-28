@@ -27,7 +27,7 @@ use temperd_s3::{Bucket, PlainSettings};
 use temperd_storage::names::{Listed, Listing};
 use tokio::runtime::Handle;
 
-use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, spawn};
+use crate::{Event, Failure, MessagingOptions, Options, Runtime, Threads, Tls, said, spawn};
 use temperd_execution::FailureKind;
 
 /// How long one ask waits, its goes again included, and how long past that its caller waits to hear so: the budget its
@@ -337,9 +337,9 @@ fn hear_events(
                 message,
                 result: Err(why),
                 ..
-            } => eprintln!("node: message {message} from {from} ended: {why:?}"),
+            } => said::line(format_args!("message {message} from {from} ended: {why:?}")),
             Event::Stopped(reason) => {
-                eprintln!("node: stopped: {reason}");
+                said::line(format_args!("stopped: {reason}"));
                 std::process::exit(1);
             }
             Event::StoreFailed {
@@ -347,7 +347,7 @@ fn hear_events(
                 epoch,
                 reason,
             } => {
-                eprintln!("node: the store gave up on {actor}: {reason}");
+                said::line(format_args!("the store gave up on {actor}: {reason}"));
                 tell_start(StartHeard::StoreFailed {
                     actor,
                     epoch,
@@ -360,7 +360,7 @@ fn hear_events(
                 ended,
             } => {
                 if let Err(why) = &ended {
-                    eprintln!("node: the start of {actor} failed: {why}");
+                    said::line(format_args!("the start of {actor} failed: {why}"));
                 }
                 tell_start(StartHeard::Ended {
                     actor,
@@ -400,7 +400,7 @@ fn files_for_actors(beside: u64) -> io::Result<u64> {
         .find(|line| line.starts_with("Max open files"))
         .ok_or_else(|| io::Error::other("/proc/self/limits says nothing of open files"))?;
     let words: Vec<&str> = line.split_whitespace().collect();
-    eprintln!("node: {}", words.join(" "));
+    said::line(format_args!("{}", words.join(" ")));
     let soft = match words.get(3) {
         Some(&"unlimited") => u64::MAX,
         Some(number) => number
@@ -434,14 +434,15 @@ impl<A: Actor> Node<A> {
         given: A::Given,
         hear: Option<Box<dyn FnMut(StartHeard) + Send>>,
     ) -> io::Result<Self> {
+        said::node_starts();
         let beside = settings
             .files_beside_actors
             .saturating_add(settings.bucket_requests_at_once);
         let mut execution = Config::of_a_node_holding(files_for_actors(beside)?);
-        eprintln!(
-            "node: keeps at most {} actors loaded",
+        said::line(format_args!(
+            "keeps at most {} actors loaded",
             execution.loaded_limit
-        );
+        ));
         execution.timers.scan_ms = settings.scan_ms;
         let listener = bound(&settings.messaging.listen)?;
         let options = Options {
@@ -602,15 +603,15 @@ impl<A: Actor> Node<A> {
         match ended.recv_timeout(Duration::from_millis(within)) {
             Ok(Ok(reply)) => Asked::Replied(reply),
             Ok(Err(SendError::Handler(why))) => {
-                eprintln!("node: a handler of {actor} failed: {why}");
+                said::line(format_args!("a handler of {actor} failed: {why}"));
                 Asked::HandlerFailed
             }
             Ok(Err(SendError::NeverRan(why))) => {
-                eprintln!("node: an ask of {actor} never ran: {why:?}");
+                said::line(format_args!("an ask of {actor} never ran: {why:?}"));
                 Asked::NeverRan
             }
             Ok(Err(SendError::Unknown(why))) => {
-                eprintln!("node: the end of an ask of {actor} is unknown: {why}");
+                said::line(format_args!("the end of an ask of {actor} is unknown: {why}"));
                 Asked::MayHaveRun
             }
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {

@@ -636,6 +636,12 @@ impl Execution {
     pub fn actors(&self) -> impl Iterator<Item = &str> {
         self.actors.keys().map(String::as_str)
     }
+    /// This actor's stage, if Execution has a slot for it: what [`Self::view`] says of it, without copying the rest, for
+    /// a node that follows each actor's take-up after every step (v2's own patch, decision 188).
+    #[must_use]
+    pub fn stage(&self, actor: &str) -> Option<Stage> {
+        self.actors.get(actor).map(|s| s.stage)
+    }
     #[must_use]
     pub fn view(&self, actor: &str) -> Option<View> {
         let s = self.actors.get(actor)?;
