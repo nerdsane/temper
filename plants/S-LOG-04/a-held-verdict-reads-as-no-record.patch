@@ -1,6 +1,6 @@
 check: 49-one-log-schema-frozen
 line: one-log-schema-frozen: checks/held-before/held-second.verdict, a verdict a release before journaled, reads as no record
-why: S-EVOLVE-06: the verdict reader drops the `held-for approver` line a release before 27 Nov wrote, so a verdict it journaled on a bundle its approver answered reads as no record, and a node refuses to load the bundle the app serves (hold-path delete, focus-temper-v2, Forum a Forum post).
+why: S-LOG-04 (S-EVOLVE-06's retired holds): the verdict reader drops the `held-for approver` line a release before 27 Nov wrote, so a verdict it journaled on a bundle its approver answered reads as no record, and a node refuses to load the bundle the app serves (hold-path delete, focus-temper-v2, Forum a Forum post).
 
 diff --git a/crates/temper-ir/src/verdict_record.rs b/crates/temper-ir/src/verdict_record.rs
 index 2577b462f2..715f4959fd 100644

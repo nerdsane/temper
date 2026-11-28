@@ -1357,7 +1357,6 @@ fn input_of(body: &[u8]) -> Option<Vec<(String, Value)>> {
         .collect()
 }
 
-/// The bundle's hash an answer to a hold names, which must be what the proposal would put live (S-POLICY-05).
 fn ask_of(body: &[u8]) -> Option<(Asked, OpaqueId)> {
     let (mut asked, mut record) = (None, None);
     for (key, value) in fields_of(body)? {
