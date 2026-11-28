@@ -2043,8 +2043,19 @@ const KINDS: Table = Table {
     ],
 };
 
+/// The kinds counter app_scope's a_pass_acts_only_in_its_app installs, by its own loader: it declares the role `owner`
+/// and lets it give the app's grants, a change of the app no move reads, so the kinds counter's rows hold.
+/// Why it is here: that scenario's red for a pass bound to one app giving grants in it (t-v2-run-pass-grants, focus
+/// a Forum post) needs an owner who may give grants, and a bundle with no table breaks policy_holds on its first
+/// move; it holds that counter's moves to exactly the kinds counter's rows, and judges no grant change.
+const OWNED: Table = Table {
+    name: "owned kinds",
+    loaded: crate::app_scope::kinds_counter,
+    ..KINDS
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 15] = [
+const TABLES: [&Table; 16] = [
     &COUNTER,
     &RELAY,
     &PAGER,
@@ -2060,6 +2071,7 @@ const TABLES: [&Table; 15] = [
     &TEXTS,
     &HELD_FIRST,
     &BELFRY,
+    &OWNED,
 ];
 
 /// A table, with the bundle the storm loads it as.
