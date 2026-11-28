@@ -2416,6 +2416,17 @@ impl Run {
     /// too, as a reader in a caller's trace carries its traceparent (scenarios/one_trace): its last try's answer, or none.
     pub fn read_with(
         &mut self,
+        asked: (Place, &str, &str),
+        agent: bool,
+        headers: &[(String, String)],
+    ) -> Result<Option<temper_api::ApiAnswer>, Failure> {
+        self.read_at(To::Any, asked, agent, headers)
+    }
+
+    /// [`Self::read_with`], its first try at this node's front, as a scenario that warms a node asks it there.
+    pub fn read_at(
+        &mut self,
+        first: To,
         (place, set, record): (Place, &str, &str),
         agent: bool,
         headers: &[(String, String)],
@@ -2435,7 +2446,7 @@ impl Run {
             request.headers.extend(headers.iter().cloned());
             request
         });
-        self.at_a_front(To::Any, None, request)
+        self.at_a_front(first, None, request)
     }
 
     /// Where a made tenant's app is asked at the front, from the ids the API named them by, and the issuer bound to that
