@@ -10,8 +10,8 @@
 //! a commit left, as the assertion library holds), is deferred, never skipped (scenarios/suite/unread.rs): read again
 //! at every later look and judged whole at the first that reads it. At the run's end, after the quiet phase, it judges
 //! every log a node serves, and one still unread breaks this, a log that left its node before a read of it there
-//! succeeded among them. That end look reads each log as its node would read it were it to let the actor go and claim it
-//! again, never the node's file as it lies (`Observed::reopened_log_rows`): production's reuse opens a copy of the
+//! succeeded among them. That end look reads each log as its node would read it on its next claim of the actor, never
+//! the node's file as it lies (`Observed::reopened_log_rows`): production's reuse opens a copy of the
 //! node's files, and where that reads as damage, production's install restores the actor from the bucket, as the next
 //! claim does. So a page that rotted where it lay on a quiet actor is judged as the bucket holds it, as the node would
 //! serve it; a reuse that fails any other way, or a bucket whose copy does not restore whole, still breaks this (hub for

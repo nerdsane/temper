@@ -1471,10 +1471,11 @@ impl<A: SimActor> Cluster<A> {
             let Some(owner) = self.owner_of(actor) else {
                 return Ok(None);
             };
-            // Its next claim's. Production's local store reads nothing of an activation but its actor.
+            // Its next claim's, as the owner record stands once claims have settled (the run's end, after its quiet
+            // phase): a claim in flight that the record does not show yet is not read here.
             let activation = Activation {
                 actor: actor.to_owned(),
-                holder: Process { node, boot: 0 },
+                holder: h.node.process(),
                 epoch: owner.epoch.saturating_add(1),
             };
             if h.node.storage().reuse_marker(actor) != Some(owner.epoch) {
@@ -1499,7 +1500,9 @@ impl<A: SimActor> Cluster<A> {
             .and_then(|_| {
                 let (rows, seen) = local.slot(actor)?.observe_seen(|txn| txn.list(prefix));
                 match rows {
-                    Err(failure) if seen => Err(Failure::new(FailureKind::DiskRefused, failure.said)),
+                    Err(failure) if seen => {
+                        Err(Failure::new(FailureKind::DiskRefused, failure.said))
+                    }
                     rows => rows,
                 }
             });
