@@ -21,7 +21,7 @@
 //! left idle between tries unloads), the node holding the most of them is restarted once more, under a cut that holds
 //! as a try's does, and a request to each of its counters, up to `OUT`, is begun at another node's front and left in
 //! flight (`Run::begin`, the front carrying several at once). Once one of them is in flight at its counter's start on
-//! that node, in its hook, with the cut still on, the cut is set to end a wire's turn later and the run is handed over to
+//! that node, in its hook, with the cut still on, the cut is set to end `LAST_CUT_MS` later and the run is handed over to
 //! the suite's entry, which runs the quiet phase (quiet.rs): the faults stop, and the faults' own end waits the cut out
 //! as it waits out a partition (`Sim::quiet`), so the cut ends inside the quiet phase, which draws no fault, with those
 //! requests still waiting. A last try that doesn't come to that within the bound drains its requests under the faults
@@ -85,7 +85,7 @@ use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, WriteOutcome};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, Failure, Schedule, Step, WIRE_TURN_MS, World};
+use temper_sim::{Event, Failure, Schedule, Step, World};
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";
@@ -99,6 +99,11 @@ const CUTS_MS: [u64; 2] = [2_000, 5_000];
 const SENDS: usize = 8;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
+/// How long the last try's cut lasts once a request waits at its counter's start, the faults stopping then: half a
+/// hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't vary), so the request waits as through an
+/// outage, and its start has the other half once its node can hear. A wire's turn is no wait: a door that tells an
+/// answer seconds late unknown (the S-CLUSTER-03 plant) passed it at seed 1, 5d9d449686.
+const LAST_CUT_MS: u64 = 15_000;
 /// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
 const OUT: usize = 2;
 
@@ -655,7 +660,7 @@ fn until_one_waits(run: &mut Run, node: u64, keys: &[String], seen: &mut Vec<Str
 /// the most of them is restarted once more, under a cut of its connections to the control actor's node, and a request to
 /// each of its counters, up to `OUT`, is begun at another node's front and left in flight. The cut holds until the
 /// node's status has one of those counters' starts in its hook while that request's ask of it is in flight
-/// (`until_one_waits`): then the cut is set to end a wire's turn later and the run is handed over, with the requests in
+/// (`until_one_waits`): then the cut is set to end `LAST_CUT_MS` later and the run is handed over, with the requests in
 /// flight, for the quiet phase, whose own end of the faults waits out the cut (`Sim::quiet`), and the run's judge holds
 /// each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What did not come to that is drained, under the
 /// faults, and why is said.
@@ -698,9 +703,9 @@ fn last_try(
     }
     let mut seen: Vec<String> = vec![];
     if until_one_waits(run, node, &keys, &mut seen)? {
-        // The faults stop at this moment on the run's clock (`Sim::quiet` clears them first), so a cut that ends a
-        // wire's turn from now ends inside the quiet phase, with the waiting start's hook limit nearly all left.
-        let ends = run.sim.world().elapsed_ms().saturating_add(WIRE_TURN_MS);
+        // The faults stop at this moment on the run's clock (`Sim::quiet` clears them first), so the cut ends inside the
+        // quiet phase.
+        let ends = run.sim.world().elapsed_ms().saturating_add(LAST_CUT_MS);
         run.sim.cut_connections((node, control_on), ends);
         return Ok(Ok(()));
     }
