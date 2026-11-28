@@ -428,8 +428,9 @@ impl RunsIssuer {
     }
 }
 
-/// The guarded counter, its agent kind declared and its start permitted to a `fixer` too.
-fn kinds_counter() -> Result<Loaded, String> {
+/// The guarded counter, its agent kind declared and its start permitted to a `fixer` too, and its role `owner` declared,
+/// which may give its grants. The policy judge holds its moves to this bundle (inv_policy.rs, `OWNED`).
+pub fn kinds_counter() -> Result<Loaded, String> {
     apps::edited(("guarded.qnt", GUARDED, &apps::guarded()?), |text| {
         (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
             text.replacen(ROLES, &format!("{OWNED_ROLES}{KINDS}"), 1).replacen(

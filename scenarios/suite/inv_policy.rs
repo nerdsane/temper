@@ -1976,10 +1976,18 @@ const KINDS: Table = Table {
     ],
 };
 
+/// The kinds counter app_scope's a_pass_acts_only_in_its_app installs, by its own loader: it declares the role `owner`
+/// and lets it give the app's grants, a change of the app no move reads, so the kinds counter's rows hold.
+const OWNED: Table = Table {
+    name: "owned kinds",
+    loaded: crate::app_scope::kinds_counter,
+    ..KINDS
+};
+
 /// Every fixture bundle's table.
-const TABLES: [&Table; 14] = [
+const TABLES: [&Table; 15] = [
     &COUNTER, &RELAY, &PAGER, &LEDGER, &GUARDED, &WAITS, &KEYED, &TELLER, &FILER, &CARRIED, &KINDS, &NOTES, &TEXTS,
-    &BELFRY,
+    &BELFRY, &OWNED,
 ];
 
 /// A table, with the bundle the storm loads it as.
