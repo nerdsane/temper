@@ -374,14 +374,8 @@ impl Pointers {
             match node_signal(key, value) {
                 None => continue,
                 Some(NodeSignal::Wants { app, position }) => {
-                    let on = self.apps.entry(app.clone()).or_default();
+                    let on = self.apps.entry(app).or_default();
                     on.wants = on.wants.max(Some(position));
-                    // What wants no more than this node has adopted was told before the adoption's row landed: a start
-                    // can look between a turn's read and its work, after the read and before the row (grants seed 30).
-                    // Its wait is taken off with its Wants row, so neither stands without the other.
-                    if on.adopted >= Some(position) {
-                        go_on_waiting(&app, board, &mut work);
-                    }
                 }
                 Some(NodeSignal::Counts { app }) => self.apps.entry(app).or_default().answer_asked = true,
                 Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
@@ -401,6 +395,14 @@ impl Pointers {
             // Exactly the key read: a newer Wants or Pass is on a key of its own (`told_key`). A repeat of a row with
             // no value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
             work.push(NodeWork::Remove { key: key.clone() });
+        }
+        // A start waits while its node is behind what it wants. One that waits on a node that is not was told before
+        // the row it waits for landed: it looked between a turn's read and its work (grants seed 30), or its Wants row
+        // went with another start's of the same key (`told_key`). Its wait ends on the node's state, not on a row of its.
+        for (app, on) in &self.apps {
+            if on.adopted.is_some() && on.wants <= on.adopted {
+                go_on_waiting(app, board, &mut work);
+            }
         }
         for (app, on) in &mut self.apps {
             on.ask_for_the_pointer(app, facts, &mut work);
@@ -473,10 +475,9 @@ impl Pointers {
     }
 }
 
-/// Every start of this app the board says waits for its pointer goes on and looks again, once its node has adopted what
-/// it may want: each `Waiting` row read is taken off, which wakes it. A turn takes off only the rows it read (the adoption
-/// model's `a_turn_takes_off_only_the_rows_it_read`), so a start that looked after this turn's read is the next turn's,
-/// where its `Wants` row, told after its `Waiting` row, is read with it. A start that still wants more tells both again.
+/// Every start of this app the board says waits for its pointer goes on and looks again: each `Waiting` row read is taken
+/// off, which wakes it. A turn takes off only the rows it read (the adoption model's `a_turn_takes_off_only_the_rows_it_read`),
+/// so a start that looked after this turn's read is the next turn's. A start that still wants more tells both rows again.
 fn go_on_waiting(app: &BoardApp, board: &[Row], work: &mut Vec<NodeWork>) {
     let waiting = waiting_key(app.prefix());
     for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
