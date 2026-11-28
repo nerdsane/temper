@@ -28,6 +28,11 @@ Since adopt-fix the code holds the model's six fixes, so the tie walks the held 
   `OLDER_LIFE_READS_PER_TURN` (every app's swap waits on them), the deploy's ask must come on the next turn, and the looks
   must still load every actor. The model counts no reads, so this holds the code to what a production node showed: 24,000 actors
   read in one go held the row 6 minutes behind a deploy.
+  It counts the facts' calls, not store requests: the tie's facts are the model's state, not `FactsOf` over a store, so
+  an actor's standing is one read here and 2 requests in production, which the limit's reason counts.
+- `walk.sh pass-listing`, which `walk` runs too: a conversion pass for an adopted deploy whose listing never comes back
+  whole lists once over a `POINTER_ASK_AGAIN` of 50 ms turns, not on each turn (each listing pages the store, and the
+  turn's asks wait on it).
 - `walk.sh stalls`: each liveness and answer property's shortest counterexample in the model at main, and each fix's own,
   replayed step by step through the held model and the code, which must agree at each step the held model can take; then
   the code alone takes 200 more turns, a retry's wait apart, and the tie prints what the code owes at the end. Exit 1 if any

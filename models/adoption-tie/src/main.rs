@@ -21,6 +21,8 @@
 //! while the first look reads. Each turn's store reads must stay within `OLDER_LIFE_READS_PER_TURN`, since every app's swap
 //! waits on them (a production node: 24,000 actors, its row 6 minutes behind a deploy), the deploy's ask must come on the next turn,
 //! and the looks must still load every actor. Exit 1 if not.
+//! `pass-listing` (and `walk`): a conversion pass whose listing never comes back whole lists at most once a
+//! `POINTER_ASK_AGAIN`, not on each turn, since each listing pages the store and the turn's asks wait on it. Exit 1 if not.
 #[path = "../../kernel/stateright/adoption-held/src/model.rs"]
 mod model;
 #[path = "../../kernel/stateright/adoption-held/src/props.rs"]
@@ -31,7 +33,7 @@ use small::Small;
 use stateright::Model;
 use std::process::ExitCode;
 use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, PointerTurns, Standing as Stands, barrier_key, board_key, told_key};
-use temper_ir::limits::{OLDER_LIFE_READS_PER_TURN, POINTER_ASK_AGAIN};
+use temper_ir::limits::{CONVERSION_PASS_AFTER, OLDER_LIFE_READS_PER_TURN, POINTER_ASK_AGAIN};
 use temper_kernel::NodeRow;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest, position_on_board};
 use temper_kernel::scope::{RunningScope, mint_running};
@@ -468,17 +470,55 @@ fn long_look() -> Result<String, String> {
     Ok(format!("{actors} actors, {first} store reads in the turn a deploy was told during, its ask on the next turn, every actor loaded in {turns} turns of at most {bound} reads each"))
 }
 
-fn long_look_holds() -> bool {
-    let held = long_look();
+/// A pass for a deploy adopted, its listing never whole: the turns over one `POINTER_ASK_AGAIN` list at most once.
+fn pass_listing() -> Result<String, String> {
+    let m = Adoption::at("default", &[], None).ok_or("no size default")?;
+    let s = m.init_states().remove(0);
+    let mut real = Real::new(s.actors.len())?;
+    let reply = ControlReply::Pointer { bundle: bundle(1), position: 1 }.to_bytes().map_err(|why| format!("{why:?}"))?;
+    // One turn of the code, its work done on the board, every ask answered with the pointer at 1: its listings.
+    let turn = |real: &mut Real, listing_fails: bool| -> Result<usize, String> {
+        let facts = Facts { s: &s, names: &real.names, now_ms: real.now_ms, listing_fails, reads: 0.into() };
+        real.turns.begin(&real.board.rows(), &facts).map_err(|why| why.0)?;
+        while let Some(one) = real.turns.next_work() {
+            match one {
+                NodeWork::Put { key, value } => real.board.put(&key, &value),
+                NodeWork::Remove { key } => real.board.remove(&key),
+                NodeWork::Load { .. } => {}
+                NodeWork::Ask { .. } => real.turns.heard(Some(reply.clone())),
+            }
+        }
+        real.now_ms += PointerTurns::every_ms();
+        Ok(facts.reads.get())
+    };
+    real.control_tells(1)?;
+    turn(&mut real, false)?;
+    turn(&mut real, false)?;
+    let deploy = 1_u64.to_be_bytes();
+    real.board.put(&told_key(&real.control, NodeRow::Pass, &deploy).ok_or("no key for a Pass row")?, &deploy);
+    turn(&mut real, false)?;
+    real.now_ms += CONVERSION_PASS_AFTER.value().0;
+    let (until, mut listings, mut turns) = (real.now_ms + POINTER_ASK_AGAIN.value().0, 0, 0);
+    while real.now_ms < until {
+        listings += turn(&mut real, true)?;
+        turns += 1;
+    }
+    let said = format!("{listings} listings in {turns} turns over {} ms, its listing never whole", POINTER_ASK_AGAIN.value().0);
+    if listings == 1 { Ok(said) } else { Err(said) }
+}
+
+fn holds(name: &str, check: fn() -> Result<String, String>) -> bool {
+    let held = check();
     match &held {
-        Ok(said) => println!("adoption-tie: long-look: {said}"),
-        Err(why) => println!("adoption-tie: long-look RED in the code: {why}"),
+        Ok(said) => println!("adoption-tie: {name}: {said}"),
+        Err(why) => println!("adoption-tie: {name} RED in the code: {why}"),
     }
     held.is_ok()
 }
 
 fn walk_command(named: &[String]) -> ExitCode {
-    let mut failed = !long_look_holds();
+    let looks = holds("long-look", long_look);
+    let mut failed = !holds("pass-listing", pass_listing) || !looks;
     match walks(&[]) {
         Ok(steps) => println!("adoption-tie: the held model, {} walks at each of {} sizes, agrees with the code on each of {steps} steps", WALKS, SIZES.len()),
         Err(why) => {
@@ -625,9 +665,10 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("walk") => walk_command(&args[1..]),
         Some("stalls") => stalls_command(),
-        Some("long-look") => if long_look_holds() { ExitCode::SUCCESS } else { ExitCode::from(1) },
+        Some(name @ "long-look") => ExitCode::from(u8::from(!holds(name, long_look))),
+        Some(name @ "pass-listing") => ExitCode::from(u8::from(!holds(name, pass_listing))),
         _ => {
-            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls | adoption-tie long-look");
+            eprintln!("usage: adoption-tie walk [rule ...] | adoption-tie stalls | adoption-tie long-look | adoption-tie pass-listing");
             ExitCode::from(2)
         }
     }
