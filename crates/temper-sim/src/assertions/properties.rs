@@ -219,6 +219,16 @@ impl Shown {
                 .get(actor)
                 .is_some_and(|kept| before_the_checkpoint(write, kept))
     }
+    /// The answered checkpoint this answered write sits before, which is the one excuse `owes` may take. Written apart
+    /// from `owes`, so the report can hold every reply's write to owed or excused by exactly this (t-v2-actor-db-cap).
+    pub(super) fn excused_by(&self, actor: &str, write: &str) -> Option<&str> {
+        let answered = self
+            .answered
+            .get(actor)
+            .is_some_and(|writes| writes.contains_key(write));
+        let kept = self.answered_kept.get(actor)?;
+        (answered && before_the_checkpoint(write, kept)).then_some(kept.as_str())
+    }
     fn note(&mut self, sighting: &Sighting<'_>) {
         match *sighting {
             Sighting::Holder { node, actor, epoch } => {
