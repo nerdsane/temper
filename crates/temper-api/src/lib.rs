@@ -2252,18 +2252,8 @@ impl Api {
                 Self::ask_its_log(&caller, app, at)
             }
             Job::ReadProposal { app, proposal } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let asked = PlatformRequest {
-                    key: 0,
-                    action: PlatformAction::ReadAppToChange,
-                    input: vec![(field::APP.to_owned(), app_value(app))],
-                    principal: caller.principal,
-                    verified_under: caller.verified_under,
-                };
-                let principal = asked.principal.clone();
-                Self::ask_log(&log, &asked, At::ProposalToRead { proposal, principal })
+                let principal = caller.principal.clone();
+                Self::ask_its_log_to_change(&caller, app, At::ProposalToRead { proposal, principal })
             }
             Job::ReadHolds { app } => {
                 let principal = caller.principal.clone();
@@ -2409,25 +2399,15 @@ impl Api {
                 wait_ms,
                 source,
             } => {
-                let Some(log) = caller.tenant_log().map(str::to_owned) else {
-                    return not_allowed();
-                };
-                let asked = PlatformRequest {
-                    key: 0,
-                    action: PlatformAction::ReadAppToChange,
-                    input: vec![(field::APP.to_owned(), app_value(app))],
-                    principal: caller.principal.clone(),
-                    verified_under: caller.verified_under,
-                };
                 let at = At::AppToChange {
-                    principal: caller.principal,
+                    principal: caller.principal.clone(),
                     key,
                     bundle,
                     check_only,
                     wait_ms,
                     source,
                 };
-                Self::ask_log(&log, &asked, at)
+                Self::ask_its_log_to_change(&caller, app, at)
             }
             Job::Move {
                 app,
@@ -3303,7 +3283,8 @@ impl Api {
 
     /// The app read as its caller changes it (`ReadAppToChange`): only a caller whose standing may change an app, a
     /// person or an agent under a binding that manages apps, is answered, so a credential of a pair bound to one app
-    /// changes none of its grants (S-AUTH-02: such a pair can't make or change an app), though it acts in that app.
+    /// proposes no bundle, reads no proposal and changes no grant (S-AUTH-02: such a pair can't make or change an app),
+    /// though it acts in that app.
     fn ask_its_log_to_change(caller: &VerifiedCaller, app: AppId, at: At) -> Turn {
         let Some(log) = caller.tenant_log().map(str::to_owned) else {
             return not_allowed();
