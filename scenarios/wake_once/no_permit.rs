@@ -38,7 +38,7 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Int, Name, OpaqueId, Text, Time, Type, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::{MoveRequest, Serving, move_of};
+use temper_kernel::commit::{AskedOfASet, MoveRequest, Serving, move_of};
 use temper_kernel::control::Grant;
 use temper_kernel::grants::AdoptedGrants;
 use temper_kernel::outcome::ReadRequest;
@@ -417,7 +417,8 @@ impl std::fmt::Display for Asked {
     }
 }
 
-/// A read and each move of this document by this caller, each as the bytes its door hands its actor.
+/// A read and each move of this document by this caller, each as the bytes its door hands its actor: a move as a
+/// kernel's caller asks it, and as a route of the API asks it of the document's set.
 fn requests(principal: &Principal, id: &str) -> Result<Vec<(Asked, Vec<u8>)>, String> {
     let read = ReadRequest {
         record: name(DOC),
@@ -438,7 +439,13 @@ fn requests(principal: &Principal, id: &str) -> Result<Vec<(Asked, Vec<u8>)>, St
             stored_bytes: None,
         };
         let body = request.to_bytes().map_err(|why| format!("{why:?}"))?;
-        each.push((Asked::Move(Box::new(request)), body));
+        let routed = AskedOfASet {
+            set: name(DOC),
+            asked: body.clone(),
+        };
+        let routed = routed.to_bytes().map_err(|why| format!("{why:?}"))?;
+        each.push((Asked::Move(Box::new(request.clone())), body));
+        each.push((Asked::Move(Box::new(request)), routed));
     }
     Ok(each)
 }

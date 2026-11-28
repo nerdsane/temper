@@ -4421,11 +4421,11 @@ impl ActorMachine for MoveMachine {
 
     /// A caller's read or write that the door asked of any record refuses, under the grants this machine decides under,
     /// is told what the step tells a caller it refuses on a record that isn't there, with no position: its refusal says
-    /// nothing of whether the record is there (S-CLUSTER-02, S-POLICY-06). A write is decided so before its input is read,
-    /// its key looked up or its claims named, so what such a caller sends hears that refusal and nothing of its form.
-    /// Everything else goes on: a request of an index, of a registry, of an action or record type the bundle doesn't
-    /// declare, under an id no record can have, an ask for a repeat alone, what is no caller's read or write, and all of it
-    /// on a machine no host has handed a door that can say this.
+    /// nothing of whether the record is there (S-CLUSTER-02, S-POLICY-06). A write is decided so before its input is
+    /// read, its key looked up or its claims named, so what such a caller sends hears that refusal and nothing of its
+    /// form. Everything else goes on: a request of an index, of a registry, of an action or record type the bundle
+    /// doesn't declare, a route's move off its path's set, under an id no record can have, an ask for a repeat alone,
+    /// what is no caller's read or write, and all of it on a machine no host has handed a door that can say this.
     fn refused_before_it_wakes(
         &mut self,
         running: Option<&RunningScope>,
@@ -4457,6 +4457,17 @@ impl ActorMachine for MoveMachine {
             }
             Some(b'm') => (MoveRequest::from_bytes(request)?, told_as_a_write),
             Some(b'c') => (Conditional::from_bytes(request)?.request, told_as_a_write),
+            // A route's move, as a caller's write comes from the API: one whose path's set is not the record its action
+            // moves goes on, for the step's own refusal of it (S-COMMIT-04).
+            Some(b'j') => {
+                let routed = AskedOfASet::from_bytes(request)?;
+                let asked = routed.request()?;
+                let off_its_route = |declared: &Action| declared.record != routed.set;
+                if app.action(&asked.set, &asked.action).is_some_and(off_its_route) {
+                    return Ok(None);
+                }
+                (asked, told_as_a_write)
+            }
             Some(b'g') => (GrantedMove::from_bytes(request)?.request, told_as_a_write),
             Some(b'a') => match AskedMove::from_bytes(request)? {
                 AskedMove {
