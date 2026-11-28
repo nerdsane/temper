@@ -392,16 +392,17 @@ impl Pointers {
                     }
                 }
             }
-            // Exactly the key read: a newer Wants or Pass is on a key of its own (`told_key`). A repeat of a row with no
-            // value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
+            // Exactly the key read: a newer Wants or Pass is on a key of its own (`told_key`). A repeat of a row with
+            // no value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
             work.push(NodeWork::Remove { key: key.clone() });
         }
         for (app, on) in &mut self.apps {
             on.ask_for_the_pointer(app, facts, &mut work);
         }
         // No look while any app's pointer ask is out or due, or a pointer moves: the turn's reads come before its work.
-        // Not while one backs off after a failed ask: a control actor failing for good would hold every answer. The slip:
-        // a backing-off app's retry may wait at most one look, `OLDER_LIFE_READS_PER_TURN` actors, about 1 s.
+        // Not while one backs off after a failed ask: a control actor failing for good would hold every answer. The
+        // slip: a backing-off app's retry waits at most one turn's `OLDER_LIFE_READS_PER_TURN` reads, as that limit
+        // states.
         let now_ms = facts.now_ms();
         let moves = |one: &NodeWork| matches!(one, NodeWork::Ask { .. } | NodeWork::Put { .. });
         let asking = |on: &OnNode| on.wants > on.adopted && (on.asking_since_ms.is_some() || now_ms >= on.ask_again_ms);
@@ -535,11 +536,11 @@ impl OnNode {
     }
 
     /// Each actor an older life still names is loaded, at each look until this life holds it, since a load the node
-    /// turned away or an actor let go before it stored leaves it named still; and the answer waits until each is `Clean`
-    /// or its first snapshot of this life is stored. A look reads the store for each actor left, and an app can hold
-    /// 24,000, so a turn reads at most `OLDER_LIFE_READS_PER_TURN` and the next goes on from there; a look begins again
-    /// a `POINTER_ASK_AGAIN` after the last one ended, never while a pointer ask is out or due (on a production node the row
-    /// stayed 6 minutes behind a deploy while one turn read).
+    /// turned away or an actor let go before it stored leaves it named still; and the answer waits until each is
+    /// `Clean` or its first snapshot of this life is stored. A look reads the store for each actor left, and an app can
+    /// hold 24,000, so a turn reads at most `OLDER_LIFE_READS_PER_TURN` and the next goes on from there; a look begins
+    /// again a `POINTER_ASK_AGAIN` after the last one ended, never while a pointer ask is out or due (on a production node the
+    /// row stayed 6 minutes behind a deploy while one turn read).
     fn look_at_the_older_life(
         &mut self,
         app: &BoardApp,
