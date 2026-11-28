@@ -1,0 +1,16 @@
+check: 49-bundle-hash
+line: temper-policy: statements::built_in_statements: builds kinds::policy::Policy
+why: S-EVOLVE-08 under S-POLICY-09: the library's built-in statements build a policy besides them, so a power other than the library's fixed statements is made outside an admitted bundle.
+
+diff --git a/crates/temper-policy/src/statements.rs b/crates/temper-policy/src/statements.rs
+index 1c577270e6..428b5e71e5 100644
+--- a/crates/temper-policy/src/statements.rs
++++ b/crates/temper-policy/src/statements.rs
+@@ -424,6 +424,7 @@ fn the_kind_forbidden(types: &Types, kind: &Name) -> cedar::Expr {
+ }
+ 
+ pub fn built_in_statements() -> Vec<Statement> {
++    let _ = temper_ir::kinds::policy::Policy { groups: Vec::new(), roles: Vec::new(), statements: Vec::new() };
+     let the_platform = |what| Statement {
+         decision: Decision::Permit,
+         who: Who::Caller(CallerKind::Platform),
