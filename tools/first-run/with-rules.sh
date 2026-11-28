@@ -83,7 +83,7 @@ up() { # <arguments for the node>
             sleep 0.2
         done
         if kill -0 "$pid" 2>/dev/null; then echo "the node did not come up"; exit 1; fi
-        ended=$(grep 'node: stopped' "$out/node.log" | tail -n 1)
+        ended=$(grep -E '^node: [^ ]+ \+[0-9]+\.[0-9]{3}s stopped' "$out/node.log" | tail -n 1)
         echo "start $try ended: $ended"
         case "$ended" in *"conditional-write probe failed"*) ;; *) tail -n 20 "$out/node.log"; exit 1 ;; esac
     done
