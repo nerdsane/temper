@@ -1526,11 +1526,9 @@ struct LogSoFar {
     /// Each record a converter of this bundle takes, by the bundle it was last written under, and that converter's place
     /// among them.
     converts: BTreeMap<(Name, OpaqueId), usize>,
-    /// The bundle each record was last written under, which a checkpoint keeps so a fold from it sets `converts` again.
-    wrote_under: BTreeMap<(Name, OpaqueId), String>,
-    /// The fields each record's last commit wrote, which a checkpoint keeps alone, so a later bundle gives each field
-    /// it never held as a fold from the first commit would: its own declared start (S-LOG-10).
-    wrote_fields: BTreeMap<(Name, OpaqueId), BTreeSet<Name>>,
+    /// The bundle each record was last written under and the fields that commit wrote, which a checkpoint keeps, so a
+    /// fold from it sets `converts` again and a later bundle gives each field it never held its declared start (S-LOG-10).
+    wrote_as: BTreeMap<(Name, OpaqueId), (String, BTreeSet<Name>)>,
     /// The position of the checkpoint this fold started from, if it started from one (S-LOG-10).
     checkpoint: Option<u64>,
     /// That checkpoint's row, in bytes.
@@ -1576,11 +1574,13 @@ impl LogSoFar {
     /// since a checkpoint holds the fold as of its commit (S-LOG-10).
     fn read(app: &App, txn: &mut impl Txn) -> Result<Self, MachineError> {
         let (mut log, from) = match latest_checkpoint(txn)? {
-            Some((at, row)) => {
+            Some(row) => {
                 let mut log = Self::from_checkpoint(app, &row)?;
-                log.checkpoint = Some(at);
+                // The row holds the fold through its commit, so its next position is the first commit after it.
+                log.checkpoint = log.next_position.checked_sub(1);
                 log.checkpoint_bytes = u64::try_from(row.len()).unwrap_or(u64::MAX);
-                (log, at.saturating_add(1))
+                let from = log.next_position;
+                (log, from)
             }
             None => (Self::default(), 0),
         };
@@ -1640,9 +1640,7 @@ impl LogSoFar {
                     self.converts.insert((record.clone(), id.clone()), at);
                 }
             }
-            self.wrote_under
-                .insert((record.clone(), id.clone()), commit.bundle.clone());
-            self.wrote_fields.insert((record.clone(), id.clone()), named);
+            self.wrote_as.insert((record.clone(), id.clone()), (commit.bundle.clone(), named));
             self.wrote.insert((record, id), commit.position);
         }
         self.seen.insert(commit.key.clone(), DedupEntry::of(commit)?);

@@ -1255,11 +1255,7 @@ pub const CHECKPOINT_ROOM: Limit<Bytes> = Limit::new(
     Reason::Resource("half of an actor's database leaves the other half for one commit and SQLite's pages"),
 );
 
-const _: [(); 1] = [(); if CHECKPOINT_ROOM.value().0.saturating_mul(2) == ACTOR_DATABASE.value().0 {
-    1
-} else {
-    0
-}];
+const _: () = assert!(CHECKPOINT_ROOM.value().0.saturating_mul(2) == ACTOR_DATABASE.value().0);
 
 /// The transaction of a holder's first file in its epoch, the snapshot it stores before its first reply (S-READ-04): a
 /// pass that takes an actor up takes that snapshot for where its files stand, so the next pass does not take the actor

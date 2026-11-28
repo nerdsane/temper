@@ -72,17 +72,12 @@ impl LogSoFar {
             write(record, out)?;
             write(id, out)?;
             write_u64(*at, out);
-            put_text(
-                self.wrote_under
-                    .get(&(record.clone(), id.clone()))
-                    .map_or("", String::as_str),
-                out,
-            )?;
+            let wrote_as = self.wrote_as.get(&(record.clone(), id.clone()));
+            put_text(wrote_as.map_or("", |(bundle, _)| bundle.as_str()), out)?;
             // The fields its last commit wrote, and no start a bundle gave the rest: a fold from here fills those under
             // the bundle it is read under, as one from the first commit does.
-            let named = self.wrote_fields.get(&(record.clone(), id.clone()));
             let mut fields = self.records.record(record, id).unwrap_or_default();
-            fields.retain(|name, _| named.is_some_and(|named| named.contains(name)));
+            fields.retain(|name, _| wrote_as.is_some_and(|(_, named)| named.contains(name)));
             write_value(&Value::Record(fields.into()), out)
         })?;
         // A timer is keyed by the record whose move armed it, when one did (sibling timers, log schema 6), and its name.
@@ -148,8 +143,7 @@ impl LogSoFar {
                 .into());
             };
             let fields: BTreeMap<Name, Value> = fields.into_entries().into_iter().collect();
-            log.wrote_fields
-                .insert((record.clone(), id.clone()), fields.keys().cloned().collect());
+            let named = fields.keys().cloned().collect();
             let fields = under_this_bundle_fields(app, &record, fields);
             let records = core::mem::take(&mut log.records);
             log.records = records.with_stored(&record, &id, fields);
@@ -158,7 +152,7 @@ impl LogSoFar {
                     log.converts.insert((record.clone(), id.clone()), place);
                 }
             }
-            log.wrote_under.insert((record.clone(), id.clone()), bundle);
+            log.wrote_as.insert((record.clone(), id.clone()), (bundle, named));
             log.wrote.insert((record, id), at);
         }
         for _ in 0..reader.number()? {

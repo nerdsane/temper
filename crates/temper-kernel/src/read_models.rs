@@ -50,18 +50,10 @@ pub fn rows_of(position: u64, checkpoint: Option<&[u8]>) -> Vec<Row> {
     rows
 }
 
-/// The latest checkpoint of this actor's log, its position and its row, if it has one. A commit that stores one takes
-/// out the one before it, so there is at most one.
-pub(crate) fn latest_checkpoint(txn: &mut impl Txn) -> Result<Option<(u64, Vec<u8>)>, MachineError> {
-    let Some((key, row)) = txn.list(CHECKPOINT_PREFIX, b"", 1)?.into_iter().next() else {
-        return Ok(None);
-    };
-    let digits = key.get(CHECKPOINT_PREFIX.len()..).unwrap_or_default();
-    let position = core::str::from_utf8(digits)
-        .ok()
-        .and_then(|digits| digits.parse::<u64>().ok())
-        .ok_or_else(|| MachineError(alloc::string::String::from("a checkpoint's key names no position")))?;
-    Ok(Some((position, row)))
+/// The latest checkpoint of this actor's log, its row, which names its own position, if it has one. A commit that stores
+/// one takes out the one before it, so there is at most one.
+pub(crate) fn latest_checkpoint(txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+    Ok(txn.list(CHECKPOINT_PREFIX, b"", 1)?.into_iter().next().map(|(_, row)| row))
 }
 
 /// The position a read of the log's end starts from: at most [`LOG_TAIL_COMMITS`] commits before the end.
