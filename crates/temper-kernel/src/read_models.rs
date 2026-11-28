@@ -53,7 +53,8 @@ pub fn rows_of(position: u64, checkpoint: Option<&[u8]>) -> Vec<Row> {
 /// The latest checkpoint of this actor's log, its row, which names its own position, if it has one. A commit that stores
 /// one takes out the one before it, so there is at most one.
 pub(crate) fn latest_checkpoint(txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
-    Ok(txn.list(CHECKPOINT_PREFIX, b"", 1)?.into_iter().next().map(|(_, row)| row))
+    let mut first = txn.list(CHECKPOINT_PREFIX, b"", 1)?;
+    Ok(first.pop().map(|(_, row)| row))
 }
 
 /// The position a read of the log's end starts from: at most [`LOG_TAIL_COMMITS`] commits before the end.
