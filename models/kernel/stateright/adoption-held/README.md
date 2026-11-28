@@ -1,9 +1,12 @@
 # The adoption model, held
 
 One app on one node: how `temper-serve` adopts its app's deploys and answers them, step by step in the order the code takes
-them, at main `2a48059b22`. `--set AT_MAIN=1` is the code at main. Without that, the five fixes are in, which the code holds
-since adopt-fix (the `held` of its name): the older life is looked at again from one whole listing, at most once a
-`POINTER_ASK_AGAIN`, each actor loaded once, and never while the node is behind or moving its row. It is checked to a stated size and proves nothing past it.
+them. `--set AT_MAIN=1` is the code at main `2a48059b22`. Without that, the six fixes are in, which the code holds since
+adopt-fix (the `held` of its name): the older life is looked at again from one whole listing, a `POINTER_ASK_AGAIN` after the
+last look ended, each actor still `Older` loaded at every look (a load can be turned away, and an actor starts only on a
+load), and never while the node is behind or asking for or moving its row. How many reads a look makes is not modelled:
+the code reads at most `OLDER_LIFE_READS_PER_TURN` a turn, and `models/adoption-tie`'s `long-look` holds it to that. It is
+checked to a stated size and proves nothing past it.
 `RESULTS.md` says what ran. `models/adoption-tie` walks it against production's `PointerTurns` on a real `NodeBoard`.
 
 ## The state machine
@@ -19,7 +22,8 @@ since adopt-fix (the `held` of its name): the older life is looked at again from
 | The ask | `Node::ask` holds the turn's thread up to 60 s + 5 s (vendor/temperd/crates/runtime/src/node.rs:590-621; messaging/src/retry.rs:12-14); the reply goes back with `heard` | `Work` on an `Ask`: `Done`, `NoReply`, `NeverRan` |
 | A failed ask | no reply, another kind, a handler failure or the timeout: only `ask_again_ms` = now + 1 s (pointers.rs:377-381, `POINTER_ASK_AGAIN`), and pointers.rs logs nothing; `Node::ask` logs a handler failure, a send that never ran and an unknown end (node.rs:603-614), but not its timeout (node.rs:616-619), and a reply of another kind is logged nowhere | `NoReply` / `NeverRan` set `retry_armed`; `Tick` is the second passing |
 | Adoption | `adopt` moves the row only forward, and marks the drain on a swap (pointers.rs:423-438); a reply clears what it says was never committed (:383-386) | `adopt` |
-| The older life | looked at on a turn that takes a Counts row, and only then; settled once every listed actor is `Clean` or `Stored`; `Older` ones are loaded (pointers.rs:340, :400-417) | `settle` |
+| The older life | at main, looked at on a turn that takes a Counts row, and only then; since adopt-fix, at each look until settled (`OnNode::look_at_the_older_life`); settled once every listed actor is `Clean` or `Stored`; `Older` ones are loaded | `settle` at main, `look` held |
+| A load | `NodeWork::Load` hands the actor to the runtime, which may turn it away; an actor an older life names starts on this life on a load | `Work` on a `Load`: `Done` leaves it pending, `NeverRan` turns it away; `Starts` needs it pending |
 | Standing | `Older` until this life holds it at its owner's epoch, `Claimed` until its first snapshot is listed, then `Stored` (vendor/temperd/crates/execution/src/facts.rs:169-195); a failed listing names no actor (:104-108, :199-215) | `Starts`, `Stores`, `Stops`; `Turn { listing_fails }` |
 | The answer | the barrier row moves once the drain is read and ended and the older life is settled (pointers.rs:489-506) | `give_the_answer` |
 | A restart | a new process: empty board, new `Pointers`, every actor an owner record names is an older life's | `Restart` |
@@ -37,12 +41,13 @@ and the barrier at most the row), `the_row_never_moves_back` (adoption follows t
 `no_answer_while_an_old_handler_is_open`.
 
 Liveness, read where the node is at rest (`Adoption::at_rest`: every step fair scheduling must take, the node's turns and
-work, time, every actor's start and store and a handler's end, changes nothing): `every_deploy_this_life_heard_of_is_adopted`
+work, time, every actor's start and store and a handler's end, changes nothing once a second has passed, other than arming the
+next retry or look; so a node that looks each second and loads nothing is at rest): `every_deploy_this_life_heard_of_is_adopted`
 (every position a Wants row named in this life is on the row) and `every_asked_deploy_is_answered` (every deploy whose answer
 was asked in this life is answered). Requests, faults, restarts, stops and handlers are what may never come again, so a
 state at rest owing either is a run where the node turns forever and never gives it. A life that no request reached owes
-nothing: it heard of no deploy and was asked for no answer. A cycle of progress steps that never rests is not caught: in
-this model, time moves only to make a retry due, and every fault is bounded.
+nothing: it heard of no deploy and was asked for no answer. Any other cycle of progress steps that never rests is not caught:
+in this model, time moves only to make a retry or a look due, and every fault is bounded.
 
 ## Rules
 

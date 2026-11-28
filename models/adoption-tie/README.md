@@ -16,13 +16,18 @@ After every step the two must agree on the board's four rows (pointer, barrier, 
 has work, and on what the code's `Pointers` keeps for the app, read off its `Debug`: adopted, wants, passed, the drain and the
 older life.
 
-Since adopt-fix the code holds the model's five fixes, so the tie walks the held model:
+Since adopt-fix the code holds the model's six fixes, so the tie walks the held model:
 
 - `walk.sh walk [rule ...]`: 400 seeded walks at each of five sizes, 80 steps each, of the held model, which must agree with
   the code on every step; then with each rule named taken out, which must find the two apart. checks/79 runs it from its
   row in checks/models-of-the-rest/walks.txt. On every step it also holds the code to what the model counts no cost for: a
   turn that hands out the pointer ask or moves the pointer row made no store read for the older life first (on a production node a
   turn's owner reads, one for each of 24,000 actors, held the row 6 minutes behind a deploy).
+- `walk.sh long-look`, which `walk` runs first: an older life naming three times the actors a turn may read, the answer
+  asked, and a deploy told while the first look reads. Every turn's store reads for the older life must stay within
+  `OLDER_LIFE_READS_PER_TURN` (every app's swap waits on them), the deploy's ask must come on the next turn, and the looks
+  must still load every actor. The model counts no reads, so this holds the code to what a production node showed: 24,000 actors
+  read in one go held the row 6 minutes behind a deploy.
 - `walk.sh stalls`: each liveness and answer property's shortest counterexample in the model at main, and each fix's own,
   replayed step by step through the held model and the code, which must agree at each step the held model can take; then
   the code alone takes 200 more turns, a retry's wait apart, and the tie prints what the code owes at the end. Exit 1 if any

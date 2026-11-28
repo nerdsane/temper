@@ -1,7 +1,7 @@
 //! One app on one node: how `temper-serve` adopts its deploys and answers them, step by step as the code takes them.
 //!
-//! What it states is the code at main 2a48059b22, with four rules beside it that the code does not have (the fixes, the
-//! `held` part of this model's name), each removable. `--set AT_MAIN=1` takes all four out, and then each step is the code's:
+//! What it states is the code at adopt-fix's head, with the fixes it made to main 2a48059b22 (the `held` part of this
+//! model's name), each removable. `--set AT_MAIN=1` takes them all out, and then each step is main's:
 //!
 //! - Handlers write the node's board as they run (`HandlerTxn::tell_node`, crates/temper-host/src/lib.rs:525). The control
 //!   actor writes a Wants row naming its head on every request while the board's pointer row is behind it
@@ -18,10 +18,14 @@
 //! - The older life is looked at on a turn that takes a Counts row, and only then (pointers.rs:340, :400-417). The answer
 //!   waits for it, for the drain and for the row's move (pointers.rs:489-506).
 //! - A restart is a new life: an empty board and new `Pointers`, and each actor an owner record names is an older life's.
+//! - An actor an older life names starts on this life only on a load the node handed out (`Starts` needs one pending), and
+//!   the runtime may turn a load away (`Work(NeverRan)` on a `Load`), so the next look must load it again.
 //!
 //! What it leaves out: status waits (`waited:` rows), the background pass, more than one app or node, a store read that says
-//! nothing of an actor's standing (it reads as `Older`, which only loads it again), and an actor whose start never ends. Time
-//! is only the retry's wait. Actor 0 is the app's control actor.
+//! nothing of an actor's standing (it reads as `Older`, which only loads it again), an actor whose start never ends, a member
+//! started by a request of its own (which only settles sooner), and how many reads a look makes: the code reads at most
+//! `OLDER_LIFE_READS_PER_TURN` a turn, more than any size here names, and `models/adoption-tie`'s `long-look` holds it to
+//! that. Time is only the retry's wait. Actor 0 is the app's control actor.
 
 use small::{Rule, Small};
 use stateright::{Model, Property};
@@ -102,7 +106,7 @@ pub struct Node {
     /// seen `Clean` or `Stored`.
     pub listed: bool,
     pub left: u8,
-    /// The actors this life has loaded (bits).
+    /// The actors this life has loaded (bits), which only the code before 2f70f8ad1e read: it loaded each once.
     pub loaded: u8,
     pub passed: Option<u8>,
     pub reply: Option<Reply>,
@@ -121,6 +125,8 @@ pub struct State {
     pub older_named: Vec<bool>,
     /// This life has stored a first snapshot of it.
     pub stored_once: Vec<bool>,
+    /// A load of it was handed to the runtime and has not started it yet.
+    pub pending: Vec<bool>,
     /// A handler is open on actor 1, with this id.
     pub handler: Option<u8>,
     /// The row the open handler began under.
@@ -158,7 +164,7 @@ pub enum Step {
     AskAnswer,
     /// Any other request of the control actor.
     Request,
-    /// An actor an older life names starts on this life.
+    /// An actor an older life names starts on this life, on a load pending.
     Starts(u8),
     /// A starting actor's first snapshot is stored.
     Stores(u8),
@@ -191,16 +197,18 @@ pub const FIX_TAKES_OFF_WHAT_IT_READ: &str = "a_turn_takes_off_only_the_rows_it_
 pub const FIX_FAILED_LISTING: &str = "a_failed_listing_settles_nothing";
 pub const FIX_TURNS_WHILE_BEHIND: &str = "a_node_behind_takes_its_turn_on_an_empty_board";
 pub const FIX_SWAP_FIRST: &str = "the_swap_waits_on_no_look_at_the_older_life";
+pub const FIX_LOADS_AGAIN: &str = "a_look_loads_what_is_still_named";
 pub const WAITS_FOR_OLDER_LIFE: &str = "the_answer_waits_for_the_older_life";
 pub const WAITS_FOR_DRAIN: &str = "the_answer_waits_for_the_drain";
 /// The rules the code at main does not have.
-pub const FIXES: [&str; 5] = [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND, FIX_SWAP_FIRST];
+pub const FIXES: [&str; 6] =
+    [FIX_LOOKS_AGAIN, FIX_TAKES_OFF_WHAT_IT_READ, FIX_FAILED_LISTING, FIX_TURNS_WHILE_BEHIND, FIX_SWAP_FIRST, FIX_LOADS_AGAIN];
 
 pub const RULES: &[Rule] = &[
     Rule {
         name: FIX_LOOKS_AGAIN,
         entry: "S-EVOLVE-03, S-CLUSTER-01",
-        says: "a fix, in the code since adopt-fix: once a Counts row is taken, a turn looks at the older life again while it is unsettled, at most once a POINTER_ASK_AGAIN, from one whole listing, loading each actor once (OnNode::look_at_the_older_life)",
+        says: "a fix, in the code since adopt-fix: once a Counts row is taken, a turn looks at the older life again while it is unsettled, a POINTER_ASK_AGAIN after the last look ended, from one whole listing, loading each actor still Older (OnNode::look_at_the_older_life)",
         breaks: &["every_asked_deploy_is_answered"],
         size: "default",
     },
@@ -228,8 +236,15 @@ pub const RULES: &[Rule] = &[
     Rule {
         name: FIX_SWAP_FIRST,
         entry: "S-EVOLVE-03",
-        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that moves the row, since a look reads the store for each actor left and the swap waits on none of it; no property here counts a look's cost, so models/adoption-tie holds the code to it by its reads",
+        says: "a fix, in the code since adopt-fix: no look at the older life while the node is behind or on a turn that asks for or moves the row, since a look reads the store for each actor left and the swap waits on none of it; no property here counts a look's cost, so models/adoption-tie's long-look holds the code to at most OLDER_LIFE_READS_PER_TURN a turn",
         breaks: &[],
+        size: "default",
+    },
+    Rule {
+        name: FIX_LOADS_AGAIN,
+        entry: "S-CLUSTER-01, section 0",
+        says: "a fix, in the code since 2f70f8ad1e: each look loads every actor still Older, not only the first time, since a load turned away or a let-go before its snapshot leaves it named, and it starts only on a load",
+        breaks: &["every_asked_deploy_is_answered"],
         size: "default",
     },
     Rule {
@@ -262,7 +277,7 @@ pub struct Size {
     pub handlers: u8,
     /// The first life begins with each actor named by an older life, as every life after a node's first does.
     pub older_life: bool,
-    /// The four fixes out: the code at main.
+    /// The fixes out: the code at main.
     pub at_main: bool,
 }
 
@@ -346,7 +361,7 @@ impl Adoption {
             match t.actors[usize::from(at)] {
                 Standing::Clean | Standing::Stored => t.node.left &= !(1 << at),
                 Standing::Claimed => {}
-                Standing::Older if t.node.loaded & (1 << at) == 0 => {
+                Standing::Older if self.has(FIX_LOADS_AGAIN) || t.node.loaded & (1 << at) == 0 => {
                     t.node.loaded |= 1 << at;
                     t.node.work.push(Work::Load(at));
                 }
@@ -464,13 +479,18 @@ impl Adoption {
                 t.faults += 1;
                 t.node.reply = Some(Reply { wanted, heard: None });
             }
+            // The runtime turned the load away: nothing is pending.
+            (Work::Load(_), Ended::NeverRan) if s.faults < self.size.faults => t.faults += 1,
             (_, Ended::NoReply | Ended::NeverRan) => return None,
             (Work::PutPointer(position), Ended::Done) => {
                 t.row_went_back |= t.board.pointer > Some(position);
                 t.board.pointer = Some(position);
             }
             (Work::PutBarrier(position), Ended::Done) => t.board.barrier = Some(position),
-            (Work::Load(_), Ended::Done) => {}
+            (Work::Load(at), Ended::Done) => {
+                let at = usize::from(at);
+                t.pending[at] |= t.actors[at] == Standing::Older;
+            }
             (Work::RemoveCounts, Ended::Done) => t.board.counts = false,
             (Work::RemoveWants { read }, Ended::Done) => {
                 if !self.has(FIX_TAKES_OFF_WHAT_IT_READ) || t.board.wants == Some(read) {
@@ -481,12 +501,23 @@ impl Adoption {
         Some(t)
     }
 
-    /// Nothing fair scheduling must take changes anything: the node turns forever as it is.
+    /// Nothing fair scheduling must take changes anything: the node turns forever as it is. Read once a second has passed
+    /// (no retry or look waits), and a step that only sets one of those waits again changes nothing: a node that looks each
+    /// second and loads nothing is at rest.
     #[must_use]
     pub fn at_rest(&self, s: &State) -> bool {
+        let unarmed = |t: &State| {
+            let mut t = t.clone();
+            (t.node.retry_armed, t.node.look_armed) = (false, false);
+            t
+        };
+        let ticked = unarmed(s);
         let mut steps = vec![];
-        self.actions(s, &mut steps);
-        steps.into_iter().filter(|step| step.is_progress()).all(|step| self.next_state(s, step).is_none_or(|t| t == *s))
+        self.actions(&ticked, &mut steps);
+        steps
+            .into_iter()
+            .filter(|step| step.is_progress())
+            .all(|step| self.next_state(&ticked, step).is_none_or(|t| unarmed(&t) == ticked))
     }
 }
 
@@ -505,6 +536,7 @@ impl Model for Adoption {
             actors: vec![first; actors],
             older_named: vec![self.size.older_life; actors],
             stored_once: vec![false; actors],
+            pending: vec![false; actors],
             handler: None,
             handler_row: None,
             asked: None,
@@ -534,6 +566,9 @@ impl Model for Adoption {
             if matches!(s.node.work[0], Work::Ask { .. }) && s.faults < self.size.faults {
                 steps.extend([Step::Work(Ended::NeverRan), Step::Work(Ended::NoReply)]);
             }
+            if matches!(s.node.work[0], Work::Load(_)) && s.faults < self.size.faults {
+                steps.push(Step::Work(Ended::NeverRan));
+            }
         }
         if s.node.retry_armed || s.node.look_armed {
             steps.push(Step::Tick);
@@ -549,7 +584,8 @@ impl Model for Adoption {
         }
         for at in 0..self.actors() {
             match s.actors[usize::from(at)] {
-                Standing::Older => steps.push(Step::Starts(at)),
+                Standing::Older if s.pending[usize::from(at)] => steps.push(Step::Starts(at)),
+                Standing::Older => {}
                 Standing::Claimed => steps.push(Step::Stores(at)),
                 Standing::Clean | Standing::Stored => {}
             }
@@ -603,7 +639,13 @@ impl Model for Adoption {
                 Self::start_control(&mut t);
                 Self::tell_wants(&mut t);
             }
-            Step::Starts(at) => t.actors[usize::from(at)] = Standing::Claimed,
+            Step::Starts(at) => {
+                if !s.pending[usize::from(at)] || s.actors[usize::from(at)] != Standing::Older {
+                    return None;
+                }
+                t.actors[usize::from(at)] = Standing::Claimed;
+                t.pending[usize::from(at)] = false;
+            }
             Step::Stores(at) => {
                 t.actors[usize::from(at)] = Standing::Stored;
                 t.stored_once[usize::from(at)] = true;
@@ -630,6 +672,7 @@ impl Model for Adoption {
                     let named = t.actors[at] != Standing::Clean;
                     t.older_named[at] = named;
                     t.stored_once[at] = false;
+                    t.pending[at] = false;
                     if named {
                         t.actors[at] = Standing::Older;
                     }
@@ -716,7 +759,7 @@ impl Small for Adoption {
             s.stops,
             s.handlers,
             s.older_life,
-            if s.at_main { ", at main: without the four fixes" } else { "" },
+            if s.at_main { ", at main: without the fixes" } else { "" },
             if self.without.is_empty() { String::new() } else { format!(", without {}", self.without.join(" ")) },
         )
     }

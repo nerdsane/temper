@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# walk.sh walk [rule ...] | walk.sh stalls: builds models/adoption-tie and runs it. checks/79-models-of-the-rest walks
+# walk.sh walk [rule ...] | walk.sh stalls | walk.sh long-look: builds models/adoption-tie and runs it. checks/79-models-of-the-rest walks
 # its row of checks/models-of-the-rest/walks.txt; `stalls` replays the model's counterexamples at main through the held
 # model and the code, which must get there.
 # On a workspace, never on the laptop. Exit 1: the two differ, or a stall is red in the code; 2: it could not run.

@@ -340,6 +340,14 @@ pub const SLOW_POINTER_TURN: Limit<Milliseconds> = Limit::new(
     Reason::Resource("one turn holds every app's pointer ask, and a deploy's answer is waited for 40 s"),
 );
 
+/// How many store reads one turn at a node's pointers makes for its apps' older lives: a listing, or one actor's owner
+/// record with what the node holds. A look goes on from where the last one stopped.
+pub const OLDER_LIFE_READS_PER_TURN: Limit<Count> = Limit::new(
+    "store reads for older lives in one turn at a node's pointers",
+    Count(64),
+    Reason::Resource("a swap waits on the turn's reads, about 15 ms each on a production node: 64 keep a turn near a second"),
+);
+
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
 /// who asked for more should hear it did not get it (S-READ-03).
 pub const PAGE_ROWS: Limit<Count> = Limit::new(

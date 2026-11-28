@@ -709,7 +709,9 @@ impl Model for Board {
                 }
                 next.open.clear();
                 for actor in &mut next.actors {
-                    actor.named_by_an_older_life = actor.claimed || actor.named_by_an_older_life;
+                    // Only an actor with a stored snapshot ran a handler (`STARTS_ON_ITS_FIRST_SNAPSHOT`), and only its files
+                    // are listed (`facts::newest_under`).
+                    actor.named_by_an_older_life = (actor.claimed || actor.named_by_an_older_life) && actor.stored_by.is_some();
                     actor.claimed = false;
                     actor.snapshot = false;
                 }

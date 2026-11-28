@@ -240,13 +240,11 @@ impl NodeFacts for Facts<'_> {
         let actors = self.actors.iter().enumerate().filter(|(at, _)| self.s.actors[*at].claimed).map(|(_, name)| name.clone());
         control.into_iter().chain(actors).filter(|name| name.starts_with(prefix)).collect()
     }
-    /// What some life has claimed, which an owner record names.
+    /// What some life has stored a snapshot of: the actors the bucket holds files of (`facts::newest_under`). One claimed
+    /// and never stored has none, and ran no handler (`STARTS_ON_ITS_FIRST_SNAPSHOT`).
     fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
-        let control = (self.s.control.claimed || self.s.node.life > 0).then(|| self.control.to_owned());
-        let actors = self.actors.iter().enumerate().filter(|(at, _)| {
-            let held = &self.s.actors[*at];
-            held.claimed || held.named_by_an_older_life
-        });
+        let control = self.s.control.stored_by.is_some().then(|| self.control.to_owned());
+        let actors = self.actors.iter().enumerate().filter(|(at, _)| self.s.actors[*at].stored_by.is_some());
         Some(control.into_iter().chain(actors.map(|(_, name)| name.clone())).filter(|name| name.starts_with(prefix)).collect())
     }
     fn standing(&self, actor: &str) -> Standing {
@@ -493,8 +491,7 @@ struct Reached {
     answers: usize,
     waits: usize,
     loads: usize,
-    /// Looks the code took at an older life, which wait for the row to have caught up, so the walk's own claims mostly
-    /// come first and few find an actor to load.
+    /// Looks the code took at an older life, which wait for the row to have caught up.
     looks: usize,
     /// Positions the code's control actor told its node, ahead of what the model's node knows (finding F-4).
     told_ahead: usize,
@@ -913,11 +910,16 @@ fn walk((size, sets): (&str, &[(&str, u32)]), seed: u64, without: Option<&'stati
     // Half the walks hold a restart until a deploy has landed, so that a later life has a deploy to answer while an older one
     // names what it held.
     let restart_late = seed % 2 == 0;
+    // A third leave each actor an older life names to the node's look, which claims it, so a look finds one to load.
+    let looks_claim = seed % 3 == 0;
     for _ in 0..LONGEST_WALK {
         let mut steps = vec![];
         m.actions(&s, &mut steps);
         if restart_late && !s.control.log.iter().any(|entry| matches!(entry, Entry::Deploy { .. })) {
             steps.retain(|step| *step != Step::Restart);
+        }
+        if looks_claim {
+            steps.retain(|step| !matches!(step, Step::Claim(at) if s.actors[usize::from(*at)].named_by_an_older_life));
         }
         // Mostly what can go on, so a walk gets somewhere, and sometimes anything, so a refusal and an idle turn are asked for too.
         let can_go: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some_and(|t| t != s)).collect();
@@ -961,7 +963,7 @@ fn main() -> ExitCode {
         SIZES.len()
     );
     // Walks that never got there would agree with anything.
-    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || looks < 10;
+    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || looks < 10 || loads < 1;
     if failed {
         println!("board-row-tie: that says too little");
     }

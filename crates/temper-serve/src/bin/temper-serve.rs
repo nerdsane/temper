@@ -834,6 +834,9 @@ fn keep_the_pointers(
                 NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
+        for line in turns.said() {
+            say(&line);
+        }
         let took = turn_began.elapsed();
         if took.as_millis() >= u128::from(SLOW_POINTER_TURN.value().0) {
             say(&format!(
