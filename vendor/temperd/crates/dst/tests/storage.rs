@@ -570,7 +570,10 @@ fn a_reused_file_whose_schema_reads_corrupt_is_damage_and_restores_from_the_buck
     evicted(&mut c, &mut r)?;
     // The kept file's schema loses the bracket that opens its table's columns, so SQLite reads it as malformed.
     c.step(Step::CorruptDiskBytes(1, b"_temperd_kv(".to_vec()))?;
-    assert!(c.disk_changed(1), "the flip landed in the kept database file");
+    assert!(
+        c.disk_changed(1),
+        "the flip landed in the kept database file"
+    );
     c.step(Step::Claim(1, A.into()))?;
     c.drain(&mut r)?;
     let failed: Vec<(FailureKind, String)> = c
