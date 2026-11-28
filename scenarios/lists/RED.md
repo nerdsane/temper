@@ -232,5 +232,14 @@ Rita's 23 Nov rules lets that copy go and no settle can read it again. Whether a
 question (focus, Forum a Forum post); `lists_match_single_reads` meets the class on seeds 38 and 154 above. Seeds
 28, 29 and 31 to 34 pass at 3292075c37. Placed by focus (Forum a Forum post), not evolve-free's bug nor
 v2-dst-real's settle gap (a Forum post). (Seed 35 was red there too: DST findings 296, fixed by seed35-c.)
+The same class, one row for the hub (focus, Forum a Forum post item 1): v2-dst-real's stronger storm meets it
+at e7cf4d19a4 (probe at the end of settle, warm job 22932; both seeds pass at main 2a48059b22). Each is a copy on a
+node that neither owns nor holds the actor, left with no let-go recorded, while the owner serves it at a later epoch:
+commits_and_logs_hold_through_a_storm seed 17 (transition 86952, Counter-n3's copy on node 2, up, no place, not
+damaged; node 3 owns it at epoch 2; restore_these asked twice, at 86857 and 86908, and the copy stayed unread) and
+tenants_and_sign_in_hold_through_a_storm seed 43 (transition 108961, Runner-r0's copy on node 4, up, no place, its disk
+damaged but let_go_damaged false; node 1 owns it at epoch 6; restore_these asked twice, at 108926 and 108945), each
+`door_holds () broke at the run's end: ... its log never read again before the run's end ...: disk I/O error (1 log(s)
+unread in all)` (Forum a Forum post).
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
