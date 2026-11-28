@@ -332,6 +332,17 @@ pub const POINTER_TURN_EVERY: Limit<Milliseconds> = Limit::new(
     Reason::Resource("a turn reads the board and what is open, and a deploy waits on it"),
 );
 
+/// How many reads one turn at a node's pointers makes for its apps' older lives, a look going on from where the last
+/// stopped. A turn's reads delay its pointer asks by the store's round trip times its requests. One actor's standing is
+/// 2 requests: its owner record and, held here, its epoch's files. An app's listing counts as one read and costs
+/// ceil(keys under the app / 1,000) requests, plus one owner record per actor whose name the store shortened; it is
+/// taken once a life, and again at most once each `POINTER_ASK_AGAIN` while it does not come back whole.
+pub const OLDER_LIFE_READS_PER_TURN: Limit<Count> = Limit::new(
+    "reads for older lives in one turn at a node's pointers",
+    Count(32),
+    Reason::Resource("a pointer ask waits on a turn's reads: 32 actors, 64 store requests, about 1 s at 15 ms each"),
+);
+
 /// How many rows one page of a list may hold. A `$top` past it is refused and never cut down to it, since a caller
 /// who asked for more should hear it did not get it (S-READ-03).
 pub const PAGE_ROWS: Limit<Count> = Limit::new(
