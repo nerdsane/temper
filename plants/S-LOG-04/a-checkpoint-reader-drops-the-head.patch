@@ -4,12 +4,12 @@ by: v2-actor-db-cap
 why: S-LOG-10 and S-LOG-07, release 1 reads what release 2 writes: a checkpoint's reader reads each dedup entry's chain head and drops it, so a fold from that checkpoint, and the next checkpoint it writes, holds no head for a commit the log no longer has, and a repeat of its key could name none (t-v2-actor-db-cap, focus a Forum post).
 
 diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
-index b3f0fe3fb0..b75414cec3 100644
+index 88e54029bb..f3ccef3f88 100644
 --- a/crates/temper-kernel/src/commit/checkpoint.rs
 +++ b/crates/temper-kernel/src/commit/checkpoint.rs
-@@ -223,7 +223,7 @@ impl LogSoFar {
-                 }
-                 .into());
+@@ -225,7 +225,7 @@ impl LogSoFar {
+             if head.is_empty() {
+                 return Err(malformed("a checkpoint's chain head").into());
              }
 -            log.heads.insert(entry.position, head);
 +            let _ = head;

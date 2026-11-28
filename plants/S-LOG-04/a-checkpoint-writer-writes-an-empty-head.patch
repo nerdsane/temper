@@ -1,13 +1,13 @@
 check: 49-one-log-schema
 line: read and written again, is not the row it was
 by: v2-actor-db-cap
-why: S-LOG-07, a missing head is an error, never an empty head: the checkpoint writer loses a dedup entry's chain head and writes the row with an empty one, a row that only looks valid, so a repeat of that key after the log before it is taken out could name no head (t-v2-actor-db-cap, focus a Forum post).
+why: S-LOG-07, a missing head is never written as an empty head: the checkpoint writer writes a dedup entry's chain head empty, a row that only looks valid, so a repeat of that key after the log before it is taken out could name no head (t-v2-actor-db-cap, focus a Forum post).
 
 diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
-index b3f0fe3fb0..5e95117ea7 100644
+index 88e54029bb..77694e3f58 100644
 --- a/crates/temper-kernel/src/commit/checkpoint.rs
 +++ b/crates/temper-kernel/src/commit/checkpoint.rs
-@@ -144,7 +144,7 @@ impl LogSoFar {
+@@ -149,7 +149,7 @@ impl LogSoFar {
                      why.write(out)
                  }
              }?;
