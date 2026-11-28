@@ -45,7 +45,8 @@ pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, Mac
         .ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
     log.checkpoint_row(&last.commit_time, |position| {
         let at = commits.iter().find(|commit| commit.position == position);
-        at.map_or(Ok(Vec::new()), |commit| Ok(chain_head(&commit.previous_hash, &commit.to_row()?)))
+        let at = at.ok_or_else(|| no_head(position))?;
+        Ok(chain_head(&at.previous_hash, &at.to_row()?))
     })
 }
 
@@ -54,7 +55,13 @@ pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, Mac
 pub fn checkpoint_again(app: &App, row: &[u8]) -> Result<Vec<u8>, MachineError> {
     let log = LogSoFar::from_checkpoint(app, row)?;
     let now = log.last_time.clone().ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
-    log.checkpoint_row(&now, |_| Ok(Vec::new()))
+    log.checkpoint_row(&now, |position| Err(no_head(position)))
+}
+
+/// A checkpoint is refused, never written with an empty head, when a dedup entry's commit is in no log row it can
+/// read and no checkpoint before it kept its head: a repeat of that key could name no head (S-LOG-07).
+pub(super) fn no_head(position: u64) -> MachineError {
+    MachineError(alloc::format!("no chain head for the dedup entry at {position}: a checkpoint can't be written"))
 }
 
 /// The position a checkpoint row is the fold of the log at, read under this bundle, so a row of another form, or one
@@ -209,7 +216,14 @@ impl LogSoFar {
                     Settled::Applied
                 },
             };
-            log.heads.insert(entry.position, reader.bytes()?);
+            let head = reader.bytes()?;
+            if head.is_empty() {
+                return Err(InputError::Malformed {
+                    reading: "a checkpoint's chain head",
+                }
+                .into());
+            }
+            log.heads.insert(entry.position, head);
             log.seen.insert(key, entry);
         }
         log.claims = ClaimsSoFar::read(&mut reader)?;

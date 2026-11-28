@@ -4273,7 +4273,7 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
         if position == commit.position {
             return Ok(chain_head(&commit.previous_hash, &commit.to_row()?));
         }
-        Ok(head_at(position, txn)?.unwrap_or_default())
+        head_at(position, txn)?.ok_or_else(|| checkpoint::no_head(position))
     })?;
     index::taken_out_before(commit.position, txn)?;
     Ok(Some(checkpoint))
