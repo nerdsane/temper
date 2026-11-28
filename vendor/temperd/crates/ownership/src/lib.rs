@@ -432,6 +432,11 @@ impl Ownership {
     pub fn has_stopped(&self) -> bool {
         self.mode == Mode::Stopped
     }
+    /// This process is claiming `actor` or holds it, whatever stage its claim is at. For observers only.
+    #[must_use]
+    pub fn claims(&self, actor: &str) -> bool {
+        self.actors.contains_key(actor)
+    }
     #[must_use]
     pub fn may_handle(&self, a: &Activation) -> bool {
         matches!(self.actors.get(&a.actor), Some(Slot::Held(s)) if s.activation == *a && s.restored && !s.draining)

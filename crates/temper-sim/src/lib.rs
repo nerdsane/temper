@@ -1777,12 +1777,12 @@ impl World<'_> {
     pub fn handler_panics(&self) -> &[HandlerPanic] {
         self.panics
     }
-    /// This node's last copy of this actor is gone for good: the node holds none open and is bringing none in, and its
-    /// next claim cannot reuse what it let go, by production's own rule (`Storage::reuses`, `Cluster::gone_for_good`),
-    /// so that claim restores from the bucket over it and no read of it there is to come (hub for Rita, 28 November
-    /// 2026, widening the 23 November rulings to the rule they were cases of): a copy its node dropped as bad, one its
-    /// node's process ended under, stopped, crashed or lost with its disk, and one another claim has fenced off since.
-    /// A copy the node let go that its next claim would reuse is not gone for good.
+    /// This node's last copy of this actor is gone for good: the node holds none open and has no claim of it under way, and
+    /// its next claim cannot reuse what it let go, by production's own rule (`Storage::reuses`, `Cluster::gone_for_good`),
+    /// so that claim restores from the bucket over it and no read of it there is to come (hub for Rita, 28 November 2026,
+    /// widening the 23 November rulings to the rule they were cases of): a copy its node dropped as bad, one its node's
+    /// process ended under, stopped, crashed or lost with its disk, and one another claim has fenced off since. A copy the
+    /// node let go that its next claim would reuse is not gone for good.
     #[must_use]
     pub fn let_go_for_good(&self, node: u64, actor: &str) -> bool {
         self.cluster.gone_for_good(node, actor)

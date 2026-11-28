@@ -1292,9 +1292,10 @@ impl<A: SimActor> Cluster<A> {
             .is_some_and(|h| h.node.storage().reuses(actor, self.next_claim_epoch(actor)))
     }
     /// This node's last copy of this actor (by its runtime name) is gone for good (v2's own patch, decision 188; hub
-    /// for Rita, 28 November): the node holds no database of the actor open and is bringing none in, and its next claim
-    /// would not reuse what it let go ([`Self::next_claim_reuses`]), so that claim restores from the bucket over it and
-    /// no read of that copy there is to come. One rule, production's: a copy the node dropped as bad, one its node's
+    /// for Rita, 28 November): the node holds no database of the actor open and has no claim of it under way (its
+    /// ownership claims or holds it, or its storage is bringing it in), and its next claim would not reuse what it let
+    /// go ([`Self::next_claim_reuses`]), so that claim restores from the bucket over it and no read of that copy there
+    /// is to come. One rule, production's: a copy the node dropped as bad, one its node's
     /// process ended under (stopped, crashed or lost with its disk) and one another claim has fenced off since are
     /// all such copies.
     #[must_use]
@@ -1302,7 +1303,9 @@ impl<A: SimActor> Cluster<A> {
         let in_use = self
             .nodes
             .get(&node)
-            .is_some_and(|h| h.local.has(actor) || h.node.activation(actor).is_some());
+            .is_some_and(|h| {
+                h.local.has(actor) || h.node.activation(actor).is_some() || h.node.ownership().claims(actor)
+            });
         !in_use && !self.next_claim_reuses(node, actor)
     }
     /// A fault has changed this node's disk where it lay since the disk was last lost, by the records of what landed.
