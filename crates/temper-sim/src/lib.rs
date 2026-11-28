@@ -6470,8 +6470,10 @@ impl<M: MakesMachine> Sim<M> {
         asks_held.retain(|call| asks_out.contains_key(call));
         self.asked_of.retain(|call, _| asks_out.contains_key(call));
         self.asks_broken.retain(|call| asks_out.contains_key(call));
+        // The cheap clock test first: its_timer_waits reads the node's next wakeup, a walk over all its actors, so
+        // only an ask past its limit asks it. Both only read, so the order changes no answer (t-v2-sim-speed).
         let out_of_time = |out: &AskOut| {
-            !self.its_timer_waits(out.node) && waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node))
+            waited_out(out.asked_at_ms, self.cluster.mono_ms(out.node)) && !self.its_timer_waits(out.node)
         };
         let due: Vec<(u64, AskOut)> = self
             .asks_out
