@@ -29,7 +29,7 @@ use crate::chain::chain_head;
 use crate::claims::ClaimsSoFar;
 use crate::dedup::{DedupEntry, Settled, window_opens};
 use crate::effects::EffectsSoFar;
-use crate::log::{Reader, put_bytes, put_list, put_option, put_text, read_value, write, write_value};
+use crate::log::{Reader, malformed, put_bytes, put_list, put_option, put_text, read_value, write, write_value};
 use crate::module_call::CallsSoFar;
 
 /// The checkpoint a log that starts at its first commit keeps at the last of these commits, in order, folding from the
@@ -40,37 +40,39 @@ pub fn checkpoint_of(app: &App, commits: &[CommitRecord]) -> Result<Vec<u8>, Mac
     for commit in commits {
         log.fold_commit(app, commit)?;
     }
-    let last = commits
-        .last()
-        .ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
-    log.checkpoint_row(&last.commit_time, |position| {
+    let last = commits.last().ok_or_else(no_commit)?;
+    let row = log.checkpoint_row(&last.commit_time, |position| {
         let at = commits.iter().find(|commit| commit.position == position);
-        let at = at.ok_or_else(|| no_head(position))?;
-        Ok(chain_head(&at.previous_hash, &at.to_row()?))
-    })
+        at.map(|commit| commit.to_row().map(|row| chain_head(&commit.previous_hash, &row)))
+            .transpose()
+    })?;
+    row.map_err(no_head)
 }
 
 /// A checkpoint row read under this bundle and written again with no log beside it: the row itself, if each part of
 /// it reads back whole, the chain heads of its dedup entries among them, so the next release's rows read here.
 pub fn checkpoint_again(app: &App, row: &[u8]) -> Result<Vec<u8>, MachineError> {
     let log = LogSoFar::from_checkpoint(app, row)?;
-    let now = log.last_time.clone().ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))?;
-    log.checkpoint_row(&now, |position| Err(no_head(position)))
+    let now = log.last_time.clone().ok_or_else(no_commit)?;
+    log.checkpoint_row(&now, |_| Ok(None))?.map_err(no_head)
 }
 
-/// A checkpoint is refused, never written with an empty head, when a dedup entry's commit is in no log row it can
-/// read and no checkpoint before it kept its head: a repeat of that key could name no head (S-LOG-07).
-pub(super) fn no_head(position: u64) -> MachineError {
-    MachineError(alloc::format!("no chain head for the dedup entry at {position}: a checkpoint can't be written"))
+/// Why a check's checkpoint is refused, never written with an empty head: a dedup entry's commit is in no log row
+/// it can read and no checkpoint before it kept its head, so a repeat of that key could name no head (S-LOG-07).
+fn no_head(position: u64) -> MachineError {
+    MachineError(alloc::format!("no chain head for the dedup entry at {position}"))
 }
 
 /// The position a checkpoint row is the fold of the log at, read under this bundle, so a row of another form, or one
 /// that doesn't read whole, is refused.
 pub fn checkpoint_position(app: &App, row: &[u8]) -> Result<u64, MachineError> {
     let log = LogSoFar::from_checkpoint(app, row)?;
-    log.next_position
-        .checked_sub(1)
-        .ok_or_else(|| MachineError(String::from("a checkpoint of no commit")))
+    log.next_position.checked_sub(1).ok_or_else(no_commit)
+}
+
+/// Why a checkpoint of a log with no commit is refused: it would be the fold of nothing.
+fn no_commit() -> MachineError {
+    MachineError(String::from("a checkpoint of no commit"))
 }
 
 /// Whether a record actor's commit that is due a checkpoint writes it and takes out the log before it. Not in this
@@ -89,12 +91,13 @@ const fn checkpoint_form() -> u8 {
 impl LogSoFar {
     /// The checkpoint of the log as this fold holds it, at its last commit, whose time is `now`: what a fold of the log
     /// from there needs, and of the dedup index only the entries that still answer then, each with the chain head at
-    /// its commit, as the checkpoint this fold started from kept it or else as `head_of` reads it from the log.
+    /// its commit, as the checkpoint this fold started from kept it or else as `head_of` reads it from the log; or the
+    /// position of an entry whose head neither has, since a row with an empty head only looks valid.
     pub(super) fn checkpoint_row(
         &self,
         now: &Time,
-        mut head_of: impl FnMut(u64) -> Result<Vec<u8>, MachineError>,
-    ) -> Result<Vec<u8>, MachineError> {
+        mut head_of: impl FnMut(u64) -> Result<Option<Vec<u8>>, MachineError>,
+    ) -> Result<Result<Vec<u8>, u64>, MachineError> {
         let opens = window_opens(now)?;
         let mut out = alloc::vec![checkpoint_form()];
         write_u64(self.next_position, &mut out);
@@ -123,12 +126,14 @@ impl LogSoFar {
             write_u64(armed.armed_at, out);
             armed.key.put(out)
         })?;
-        let answering = self.seen.values().filter(|entry| entry.time >= opens);
-        let answering = answering.map(|entry| match self.heads.get(&entry.position) {
-            Some(head) => Ok((entry, head.clone())),
-            None => Ok((entry, head_of(entry.position)?)),
-        });
-        let answering: Vec<(&DedupEntry, Vec<u8>)> = answering.collect::<Result<_, MachineError>>()?;
+        let mut answering: Vec<(&DedupEntry, Vec<u8>)> = Vec::new();
+        for entry in self.seen.values().filter(|entry| entry.time >= opens) {
+            let head = self.heads.get(&entry.position).cloned();
+            let Some(head) = head.map_or_else(|| head_of(entry.position), |head| Ok(Some(head)))? else {
+                return Ok(Err(entry.position));
+            };
+            answering.push((entry, head));
+        }
         put_list(answering, &mut out, |(entry, head), out| {
             entry.key.put(out)?;
             write_u64(entry.position, out);
@@ -150,7 +155,7 @@ impl LogSoFar {
         put_list(self.pending.values(), &mut out, Pending::put)?;
         self.effects.put(&mut out)?;
         self.calls.put(&mut out)?;
-        Ok(out)
+        Ok(Ok(out))
     }
 
     /// The fold a checkpoint row holds, under this bundle: each record as a fold from the first commit would hold it read
@@ -218,10 +223,7 @@ impl LogSoFar {
             };
             let head = reader.bytes()?;
             if head.is_empty() {
-                return Err(InputError::Malformed {
-                    reading: "a checkpoint's chain head",
-                }
-                .into());
+                return Err(malformed("a checkpoint's chain head").into());
             }
             log.heads.insert(entry.position, head);
             log.seen.insert(key, entry);

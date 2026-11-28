@@ -4271,10 +4271,16 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
     }
     let checkpoint = log.checkpoint_row(&commit.commit_time, |position| {
         if position == commit.position {
-            return Ok(chain_head(&commit.previous_hash, &commit.to_row()?));
+            return Ok(Some(chain_head(&commit.previous_hash, &commit.to_row()?)));
         }
-        head_at(position, txn)?.ok_or_else(|| checkpoint::no_head(position))
+        head_at(position, txn)
     })?;
+    // A dedup entry whose head is in no row is no reason to refuse the move: it commits, with no checkpoint and
+    // nothing taken out, and the next commit due one tries again (focus a Forum post; reported in
+    // t-v2-checkpoint-miss-reported).
+    let Ok(checkpoint) = checkpoint else {
+        return Ok(None);
+    };
     index::taken_out_before(commit.position, txn)?;
     Ok(Some(checkpoint))
 }
