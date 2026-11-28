@@ -804,12 +804,17 @@ fn keep_the_pointers(
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
+        // Each turn that does work says so, with its time and each ask's, so a start that waited on this one thread can
+        // be placed beside it in serve.log, between the timed `node:` lines said around it (t-v2-cold-listing). A turn
+        // with nothing to do, every 50 ms, says nothing.
+        let (began_ms, mut works) = (temper_host::mono_ms(), 0_u32);
         if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
         }
         let mut moved_a_row = false;
         while let Some(one) = turns.next_work() {
+            works = works.saturating_add(1);
             match one {
                 NodeWork::Put { key, value } => {
                     node.board_put(&key, &value);
@@ -827,8 +832,18 @@ fn keep_the_pointers(
                     moved_a_row = true;
                 }
                 NodeWork::Load { actor } => node.load(&actor),
-                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
+                NodeWork::Ask { actor, body, .. } => {
+                    let asked_ms = temper_host::mono_ms();
+                    let reply = reply_of(node.ask(&actor, &body));
+                    let ms = temper_host::mono_ms().saturating_sub(asked_ms);
+                    say(&format!("serve: pointer-turn ask of {actor} {ms}ms"));
+                    turns.heard(reply);
+                }
             }
+        }
+        if works > 0 {
+            let ms = temper_host::mono_ms().saturating_sub(began_ms);
+            say(&format!("serve: pointer-turn {ms}ms, {works} pieces of work, asks included"));
         }
         for line in turns.said() {
             say(&line);
