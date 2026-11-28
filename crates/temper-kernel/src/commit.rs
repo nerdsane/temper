@@ -2712,10 +2712,11 @@ impl MoveMachine {
         }
     }
 
-    /// A caller's write, as its form asks: an id no record can have is refused first, and then it runs with what it
-    /// depends on, if anything.
+    /// A caller's write, as its form asks: a move naming an id no record can have is refused first, and then it runs
+    /// with what it depends on, if anything.
     fn run_asked_write(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        // A conditional write's id is read by its decoder, which refuses one no record can have.
+        // A conditional write's id is read by its decoder, which fails on one no record can have, as on any bytes no
+        // caller's encoder makes: `MoveRequest::to_bytes` writes no such id.
         let (asked, if_match) = match request.first() {
             Some(b'c') => Conditional::from_bytes(request).map(|asked| (asked.request, asked.if_match))?,
             _ if names_an_invalid_id(request) => {
