@@ -1412,6 +1412,215 @@ const BELFRY: Table = Table {
     guards: &[("ring", "Only its toll rings a bell.")],
 };
 
+/// The pens' moves (`scenarios/suite/apps/pens.qnt`): its wait's, the moves that write a note (its wait's `jot` and
+/// `add`, taking a pen's message; a note has no move of its own), and its pen's.
+const PEN_WAIT_MOVES: &[&str] = &["open", "jot", "add"];
+const PEN_NOTE_MOVES: &[&str] = &["jot", "add"];
+const PEN_PEN_MOVES: &[&str] = &["write", "write_more", "pen_landed", "pen_turned"];
+/// The pens' two statements of moves, in its module `waits` (its others are of reads, which no move is): the first
+/// permits the wait's `jot` and `add`, which write a note.
+const PENS_WAIT_STATEMENT: &str =
+    "the pens' first statement: Permit CallerPerson MovesOf Wait [open, jot, add] when Always";
+const PENS_NOTE_STATEMENT: &str = "the pens' first statement, for its wait's jot and add: Permit CallerPerson MovesOf Wait \
+                                   [open, jot, add] when Always";
+const PENS_PEN_STATEMENT: &str = "the pens' second statement: Permit CallerPerson MovesOf Pen [write, write_more, \
+                                  pen_landed, pen_turned] when Always";
+
+/// The pens (`scenarios/suite/apps/pens.qnt`, scenarios/lists' in_parts.rs).
+const PENS: Table = Table {
+    name: "pens",
+    loaded: apps::pens,
+    rows: &[
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PENS_WAIT_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: PEN_WAIT_MOVES,
+            record: "Wait",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PENS_NOTE_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: PEN_NOTE_MOVES,
+            record: "Note",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+        Row {
+            who: CallerKind::Person,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Permit,
+            because: PENS_PEN_STATEMENT,
+        },
+        Row {
+            who: CallerKind::AgentForPerson,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_AGENT,
+        },
+        Row {
+            who: CallerKind::App,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_APP,
+        },
+        Row {
+            who: CallerKind::Platform,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_PLATFORM,
+        },
+        Row {
+            who: CallerKind::Anonymous,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_ONE,
+        },
+        Row {
+            who: CallerKind::Hook,
+            holding: Holding::Any,
+            actions: PEN_PEN_MOVES,
+            record: "Pen",
+            from: FromState::Any,
+            says: Says::Refuse,
+            because: NO_HOOK,
+        },
+    ],
+    passes: &[
+        Passes {
+            actions: PEN_WAIT_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: PEN_NOTE_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+        Passes {
+            actions: PEN_PEN_MOVES,
+            by: PassBy::Kind(CallerKind::Person),
+            on_condition: false,
+        },
+    ],
+    guards: &[
+        ("jot", "A note comes by a pen's message."),
+        ("jot", "A note has a part."),
+        ("add", "A note comes by a pen's message."),
+        ("add", "A note is added to once it is there."),
+        ("pen_landed", "A pen lands by how its message ended."),
+        ("pen_turned", "A pen turns back by how its message ended."),
+    ],
+};
+
 /// The notes' moves: the waits', and `write`, which the edit adds to the waits' first statement.
 const NOTE_MOVES: &[&str] = &["open", "write", "poke", "settle", "reopen", "close", "lapse"];
 const NOTES_STATEMENT: &str = "the notes' first statement: Permit CallerPerson MovesOf Wait [open, write, poke, settle, \
@@ -2044,7 +2253,7 @@ const KINDS: Table = Table {
 };
 
 /// Every fixture bundle's table.
-const TABLES: [&Table; 15] = [
+const TABLES: [&Table; 16] = [
     &COUNTER,
     &RELAY,
     &PAGER,
@@ -2060,6 +2269,7 @@ const TABLES: [&Table; 15] = [
     &TEXTS,
     &HELD_FIRST,
     &BELFRY,
+    &PENS,
 ];
 
 /// A table, with the bundle the storm loads it as.
