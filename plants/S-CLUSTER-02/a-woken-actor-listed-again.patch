@@ -1,4 +1,5 @@
 check: a_wake_lists_and_claims_once
+line: a node told more listings of the desk than its door made
 by: v2-observability
 why: S-CLUSTER-02, B-06: the door lists the actor's files on every request, though its node has already seen them this life, so each request to an awake actor pays a listing in the bucket and tells a door.listing span.
 
