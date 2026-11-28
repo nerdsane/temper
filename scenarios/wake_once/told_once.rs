@@ -3,9 +3,8 @@
 //! A person opens a desk and every node starts again, so the desk sleeps and no life of a node has seen its files. Then,
 //! once the run is quiet, the person reads the desk three times at each node's front, each in a trace of its own, and
 //! none waits for another: two at each front begin together, and the third `APART_MS` later, while the first ones may
-//! still be at the door or waiting on the wake. Whichever node wakes the desk, the reads at its own front wait on that
-//! wake there, where its door tells it. Each read's shell asks its app's control actor and its tenant first, which every
-//! node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
+//! still be at the door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
+//! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
 //! the asks of these reads and of their shells:
