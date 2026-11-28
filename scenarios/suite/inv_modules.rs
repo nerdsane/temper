@@ -15,6 +15,16 @@
 //! the same key is not built for a module's door call (docs/NOT-WIRED.md), so a call is heard at most once; once it is,
 //! this counts the starts journaled per key instead.
 //!
+//! A record actor's log starts at its checkpoint P past 0 once that checkpoint takes the commits before P out (S-LOG-10,
+//! inv_no_gap's `view_starts_at`). Then the journal judges read it after the commits below P that the run's earlier
+//! looks of that node's log saw (`History`), so the same rules hold over the log's history: an end needs its ask, and a
+//! door call's end its start, at a lower position in the kept log or in that history, and a call ended in that history
+//! that ends again in the kept log ends twice. Any other log is judged as it stands. A commit no look read before a
+//! checkpoint took it out leaves its ask unseen, and an end of it then breaks, the safe way: a handler holding the
+//! actor's database open between commits can take a commit out before any look reads it (3ba602afed's case, where the
+//! seeds' watcher judges such commits from the rows their node committed). Changed for t-v2-actor-db-cap: a record
+//! actor's checkpoint takes out the commit that asked a call still waiting, and 62-storm-reach broke on its end.
+//!
 //! Each says how much it judged, for the seed's report (`judged`): the door calls whose journal it read, by actor, run
 //! and place; the module calls whose outcome it read, by actor and call; and the door calls the outside world heard at
 //! a calling module's destination, by key, at the last look.
@@ -22,6 +32,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::inv_no_gap::view_starts_at;
 use super::invariant::{Broken, Invariant, LogUnread, Observed, Seen, Sees, Snapshot, SpecId};
 use super::unread::Unread;
 use temper_egress::effects::KEY_HEADER;
@@ -38,6 +49,8 @@ pub struct DoorCallsJournaledOnce {
     unread: Unread,
     /// Each door call whose journal a look read, by its actor, its run's key and its place.
     calls: RefCell<BTreeSet<(String, String, u32)>>,
+    /// What the looks saw of each log below where it now starts. Added for t-v2-actor-db-cap (S-LOG-10).
+    history: History,
 }
 
 /// Each module call comes to at most one outcome in its log: a run that ends twice, on two holders, journals the first.
@@ -46,6 +59,8 @@ pub struct EachCallEndsOnce {
     unread: Unread,
     /// Each module call whose outcome a look read, by its actor and its key.
     ends: RefCell<BTreeSet<(String, String)>>,
+    /// What the looks saw of each log below where it now starts. Added for t-v2-actor-db-cap (S-LOG-10).
+    history: History,
 }
 
 /// The outside world hears each door call of a calling module's run at most once, by the key it goes out under
@@ -108,7 +123,15 @@ impl DoorCallsJournaledOnce {
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut calls = self.calls.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
-            door_calls_once(&commits, |key, place| {
+            // Changed for t-v2-actor-db-cap: a log that starts at its checkpoint is read after what the looks saw below it.
+            let Some(below) = self
+                .history
+                .below(seen, &self.unread, (node, &actor), &commits)
+                .map_err(|what| broken(self.name(), what))?
+            else {
+                continue;
+            };
+            door_calls_once(earlier(&below).chain(commits.iter()), |key, place| {
                 calls.insert((actor.clone(), key.to_owned(), place));
             })
             .map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
@@ -148,7 +171,15 @@ impl EachCallEndsOnce {
     fn look(&self, new: Option<&Seen<'_>>, seen: &dyn Sees) -> Result<(), Broken> {
         let mut ends = self.ends.try_borrow_mut().map_err(|_| broken(self.name(), in_use()))?;
         for Log { node, actor, commits } in served(new, seen, &self.unread).map_err(|what| broken(self.name(), what))? {
-            calls_end_once(&commits, |key| {
+            // Changed for t-v2-actor-db-cap: a log that starts at its checkpoint is read after what the looks saw below it.
+            let Some(below) = self
+                .history
+                .below(seen, &self.unread, (node, &actor), &commits)
+                .map_err(|what| broken(self.name(), what))?
+            else {
+                continue;
+            };
+            calls_end_once(earlier(&below).chain(commits.iter()), |key| {
                 ends.insert((actor.clone(), key.to_owned()));
             })
             .map_err(|what| broken(self.name(), format!("{actor} on node {node}: {what}")))?;
@@ -302,6 +333,76 @@ struct Log {
     commits: Rc<Vec<CommitRecord>>,
 }
 
+/// What the run's looks saw of each node's log of each actor: the logs read, oldest first, each read up to where the next
+/// starts. Added for t-v2-actor-db-cap: a record actor's log starts at its checkpoint P past 0 once that checkpoint takes
+/// the commits before P out (S-LOG-10), and the journal judges read those commits as the looks before saw them.
+#[derive(Debug, Default)]
+struct History {
+    seen_logs: RefCell<BTreeMap<(u64, String), Vec<Rc<Vec<CommitRecord>>>>>,
+}
+
+/// The logs a look saw of one node's log below where it now starts, oldest first, each with the position its reading
+/// stops before: the next one's start, or where the log now starts.
+type Below = Vec<(Rc<Vec<CommitRecord>>, u64)>;
+
+impl History {
+    /// What the looks before saw of this node's log of this actor below where `commits` starts, when it starts at its
+    /// checkpoint P past 0 (inv_no_gap's `view_starts_at`), and nothing for any other log, which is judged as it stands;
+    /// then `commits` is kept as what this look saw, a log with no commits changing nothing kept. A log that starts past
+    /// 0 elsewhere is read from its first commit, as before; inv_no_gap names where it starts. `None` when the read of its
+    /// checkpoint rows failed: the log is kept unread (`Unread::keep`), and judged and kept at a later look that reads
+    /// both. A lock a handler's panic poisoned breaks the look.
+    fn below(
+        &self,
+        seen: &dyn Sees,
+        unread: &Unread,
+        (node, actor): (u64, &str),
+        commits: &Rc<Vec<CommitRecord>>,
+    ) -> Result<Option<Below>, String> {
+        let Some(first) = commits.first().map(|commit| commit.position) else {
+            return Ok(Some(vec![]));
+        };
+        let keys = if first == 0 {
+            vec![]
+        } else {
+            match seen.checkpoints(node, actor) {
+                Ok(keys) => keys.unwrap_or_default(),
+                Err(LogUnread::Poisoned(why)) => return Err(why),
+                Err(LogUnread::Failed(why)) => {
+                    unread.keep((node, actor), why)?;
+                    return Ok(None);
+                }
+            }
+        };
+        let starts = view_starts_at(actor, commits.as_slice(), &keys).unwrap_or(0);
+        let mut logs = self.seen_logs.try_borrow_mut().map_err(|_| in_use())?;
+        let kept = logs.entry((node, actor.to_owned())).or_default();
+        let mut below = vec![];
+        if starts == 0 {
+            kept.clear();
+        } else {
+            kept.retain(|log| log.first().is_some_and(|commit| commit.position < starts));
+            let mut ends: Vec<u64> = kept
+                .iter()
+                .skip(1)
+                .filter_map(|log| log.first())
+                .map(|commit| commit.position)
+                .collect();
+            ends.push(starts);
+            below = kept.iter().cloned().zip(ends).collect();
+        }
+        kept.push(Rc::clone(commits));
+        Ok(Some(below))
+    }
+}
+
+/// The commits of these logs, in order, each read up to where its reading stops.
+fn earlier(below: &Below) -> impl Iterator<Item = &CommitRecord> {
+    below
+        .iter()
+        .flat_map(|(log, stops)| log.iter().take_while(move |commit| commit.position < *stops))
+}
+
 /// Each node's log of each actor it holds, as that node serves it, and each one an earlier look could not read: a read
 /// that fails, whatever failed, is kept for a later look (`Unread::look`), and a row that does not decode is broken.
 /// Every row read is decoded, through what the run's looks decoded before (`Sees::commits_of`).
@@ -329,8 +430,12 @@ struct Journaled {
 }
 
 /// One door call a log journals twice, or ends before it starts, or starts after it ended; each call whose journal is
-/// read is handed to `judged` by its run's key and its place.
-fn door_calls_once(log: &[CommitRecord], mut judged: impl FnMut(&str, u32)) -> Result<(), String> {
+/// read is handed to `judged` by its run's key and its place. The log is its history and then what it keeps, for one
+/// that starts at its checkpoint (`History`; changed for t-v2-actor-db-cap).
+fn door_calls_once<'a>(
+    log: impl IntoIterator<Item = &'a CommitRecord>,
+    mut judged: impl FnMut(&str, u32),
+) -> Result<(), String> {
     let mut calls: BTreeMap<(&str, u32), Journaled> = BTreeMap::new();
     for commit in log {
         for entry in &commit.door_journal {
@@ -377,8 +482,12 @@ fn door_calls_once(log: &[CommitRecord], mut judged: impl FnMut(&str, u32)) -> R
 }
 
 /// One module call whose outcome a log journals twice, or that a log journals and never asked; each call whose outcome
-/// is read is handed to `judged` by its key.
-fn calls_end_once(log: &[CommitRecord], mut judged: impl FnMut(&str)) -> Result<(), String> {
+/// is read is handed to `judged` by its key. The log is its history and then what it keeps, for one that starts at its
+/// checkpoint (`History`; changed for t-v2-actor-db-cap).
+fn calls_end_once<'a>(
+    log: impl IntoIterator<Item = &'a CommitRecord>,
+    mut judged: impl FnMut(&str),
+) -> Result<(), String> {
     let mut asked: BTreeSet<&str> = BTreeSet::new();
     let mut ended: BTreeMap<&str, u64> = BTreeMap::new();
     for commit in log {
