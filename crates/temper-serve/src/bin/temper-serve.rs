@@ -813,10 +813,13 @@ fn tell_the_pointer_ask(
                 return;
             }
             Ok(ControlReply::Pointer { position, .. }) => format!("a pointer at {position}"),
+            Ok(ControlReply::Refused { reason }) => format!("a refusal, {}", kind(format!("{reason:?}"))),
             Ok(other) => format!("a reply of kind {}", kind(format!("{other:?}"))),
             Err(_) => "a reply that is no control reply".to_owned(),
         },
-        other => format!("no reply ({})", kind(format!("{other:?}"))),
+        Asked::HandlerFailed => "no reply (HandlerFailed)".to_owned(),
+        Asked::NeverRan => "no reply (NeverRan)".to_owned(),
+        Asked::MayHaveRun => "no reply (MayHaveRun)".to_owned(),
     };
     if said.get(actor) != Some(&why) {
         let wanted = wanted.map_or_else(|| "none".to_owned(), |wanted| wanted.to_string());
@@ -828,18 +831,24 @@ fn tell_the_pointer_ask(
     }
 }
 
-/// Says each position a control actor told this node to adopt, as its row reaches the board: the turn takes the row off,
-/// so each is said once. With [`tell_the_pointer_ask`], a node that never adopts a deploy says whether it was told of it.
-fn tell_what_is_wanted(board: &[(Vec<u8>, Vec<u8>)]) {
+/// Says the position this node's board says it must adopt for each app, each time it passes the most said for that app,
+/// as the turn reads it (the latest wanted wins). The row is written again by the control actor after each request
+/// while the node is behind, and by an actor of the app that starts waiting to be served, which writes 0 while the node
+/// holds no pointer, so the two can take turns at it each second: only a position past the last said is news. With [`tell_the_pointer_ask`], a node that never adopts a deploy says whether it was told.
+fn tell_what_is_wanted(board: &[(Vec<u8>, Vec<u8>)], told: &mut BTreeMap<Vec<u8>, u64>) {
     for (key, value) in board {
         let Some(app) = key.strip_prefix(b"wants:") else {
             continue;
         };
-        let position = position_on_board(value).map_or_else(|| "none".to_owned(), |position| position.to_string());
+        let position = position_on_board(value).unwrap_or_default();
+        if told.get(app).is_some_and(|said| *said >= position) {
+            continue;
+        }
         say(&format!(
-            "serve: {} told this node to adopt position {position}",
+            "serve: this node's board says {} must adopt position {position}",
             String::from_utf8_lossy(app)
         ));
+        told.insert(app.to_vec(), position);
     }
 }
 
@@ -856,9 +865,11 @@ fn keep_the_pointers(
     let mut served: Vec<AppServed> = Vec::new();
     // How each control actor's last pointer ask left the node behind, so each is said once until it changes.
     let mut said: BTreeMap<String, String> = BTreeMap::new();
+    // The most each app's wants row was said at, so a row written again at that position or below is not said again.
+    let mut told: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
         let board = node.board_rows();
-        tell_what_is_wanted(&board);
+        tell_what_is_wanted(&board, &mut told);
         if let Err(why) = turns.begin(&board, &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
