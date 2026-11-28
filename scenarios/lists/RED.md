@@ -227,3 +227,15 @@ scenario=an_actor_s_log_stays_within_its_checkpoints seed=0 commit=66dce5445bb46
 scenario=an_actor_s_log_stays_within_its_checkpoints seed=1 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 10519: after 40 jots of about 16384 bytes rj-1's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
 
 scenario=an_actor_s_log_stays_within_its_checkpoints seed=2 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 14165: after 40 jots of about 16384 bytes rj-2's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+## an_index_checkpoints_its_places_too with a heavy wait (S-READ-09, task t-v2-actor-db-cap, 28 November 2026)
+
+Changed for t-v2-actor-db-cap: at a0a4f16c18 an index's checkpoint is due by bytes too, and the starts' place commits
+beside a checkpoint of small waits reached 10 times its row before their entries reached 10 times what it holds, so
+plant S-READ-09/a-place-counts-for-no-checkpoint was missed ("the check passes with the bug in"). At c88ddd84f5 the
+scenario keeps one heavy wait (a 512 KiB note no start reads) in the jots' index, and the judge is unchanged. The
+plant stands in for the red: at c88ddd84f5 it is caught on seeds 0, 1 and 2 (warm-10, job
+v2-actor-db-cap-judges-20261128T081350Z-83713), and the scenario passes seeds 0 to 2, twice, without it (warm-7, job
+v2-actor-db-cap-judges-20261128T081352Z-84460).
+
+plant=S-READ-09/a-place-counts-for-no-checkpoint commit=c88ddd84f5cdaa805c28388e4249c6452a7177b7 seed=0 trace=735924b1d647ea08 assertion=transition 112339: after 24 starts the commits after the index's checkpoint at 0, all but the last, write 369 entries, and a checkpoint now would hold 18: the next take-up of the index folds more than the 180 the next checkpoint is due at, 10 times what it holds (48 commits in its log)
