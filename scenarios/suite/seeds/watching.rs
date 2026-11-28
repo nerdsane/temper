@@ -68,6 +68,10 @@ impl Fold {
 /// A log's records at one position, and its last commit time.
 type ReadAs = (ActorRecords, Option<Time>);
 
+/// A log's fold before a position, the digest of its rows to there and the caller keys they hold (`replayed`). Added
+/// for t-v2-actor-db-cap.
+type Replayed = (Fold, u64, BTreeSet<String>);
+
 /// What every key of a record actor's checkpoint row starts with, its position following as a log key's does (S-LOG-10):
 /// the kernel's `read_models::CHECKPOINT_PREFIX`, spelled here as the suite's `invariant::CHECKPOINT_ROWS` is, so this
 /// compiles on a kernel that keeps no checkpoint yet, where no row is under it. Added for t-v2-actor-db-cap: a record
@@ -648,7 +652,7 @@ impl Watching {
     /// folded again and not judged again: none at 0. Of the histories it judged up to `start - 1`, the one this node
     /// showed, else the one shown last. A start past commits this run never judged is refused, since what came before it
     /// is not known. Added for t-v2-actor-db-cap (S-LOG-10).
-    fn replayed(&self, node: u64, actor: &str, start: u64) -> Result<(Fold, u64, BTreeSet<String>), String> {
+    fn replayed(&self, node: u64, actor: &str, start: u64) -> Result<Replayed, String> {
         let mut fold = Fold::default();
         let mut keys = BTreeSet::new();
         let Some(before) = start.checked_sub(1) else {
