@@ -86,85 +86,48 @@ fn same_path(declared: &str, asked: &str) -> bool {
     declared.eq(asked.split('/').filter(|segment| !segment.is_empty()))
 }
 
-/// The value of the one header by this name, which a delivery must carry once.
-fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+/// The value of the one header by this name, which a delivery must carry once: `Some(None)` when it carries none,
+/// `None` when it carries more than one.
+fn header<'a>(headers: &'a [(String, String)], name: &str) -> Option<Option<&'a str>> {
     let mut found = headers.iter().filter(|(key, _)| key.eq_ignore_ascii_case(name));
-    let (_, value) = found.next()?;
-    found.next().is_none().then_some(value.as_str())
+    let first = found.next().map(|(_, value)| value.as_str());
+    found.next().is_none().then_some(first)
 }
 
-/// What a pointer (RFC 6901) finds in a delivery's body.
-enum Pointed {
-    At(Json),
-    /// The body is JSON and an object on the way has no member by the pointer's next name, or a list no item at its
-    /// index.
-    LeftOut,
-    /// The body is no JSON, the pointer is not one, a name on the way is held twice, or the way runs through a value
-    /// that holds none.
-    Unreadable,
-}
-
-fn pointed(body: &[u8], pointer: &str) -> Pointed {
-    let Some(mut at) = parse(body) else {
-        return Pointed::Unreadable;
-    };
+/// The JSON value at this pointer (RFC 6901) in this body: `Some(None)` when the body is JSON and an object on the way
+/// has no member by the pointer's next name, or a list no item at its index, so the delivery leaves the part out;
+/// `None` when the body is no JSON, the pointer is not one, a name on the way is held twice, or the way runs through a
+/// value that holds none.
+fn at_pointer(body: &[u8], pointer: &str) -> Option<Option<Json>> {
+    let mut at = parse(body)?;
     if pointer.is_empty() {
-        return Pointed::At(at);
+        return Some(Some(at));
     }
-    let Some(tokens) = pointer.strip_prefix('/') else {
-        return Pointed::Unreadable;
-    };
-    for token in tokens.split('/') {
+    for token in pointer.strip_prefix('/')?.split('/') {
         let token = token.replace("~1", "/").replace("~0", "~");
-        at = match at {
+        let next = match at {
             Json::Object(fields) => {
                 let mut named = fields.into_iter().filter(|(key, _)| *key == token);
-                let Some((_, value)) = named.next() else {
-                    return Pointed::LeftOut;
-                };
+                let next = named.next().map(|(_, value)| value);
                 if named.next().is_some() {
-                    return Pointed::Unreadable;
+                    return None;
                 }
-                value
+                next
             }
-            Json::Array(items) => match token.parse::<usize>() {
-                Ok(index) => match items.into_iter().nth(index) {
-                    Some(item) => item,
-                    None => return Pointed::LeftOut,
-                },
-                Err(_) => return Pointed::Unreadable,
-            },
-            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => return Pointed::Unreadable,
+            Json::Array(items) => items.into_iter().nth(token.parse::<usize>().ok()?),
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::Text(_) => return None,
         };
+        let Some(next) = next else { return Some(None) };
+        at = next;
     }
-    Pointed::At(at)
-}
-
-/// The JSON value at this pointer in this body.
-fn at_pointer(body: &[u8], pointer: &str) -> Option<Json> {
-    match pointed(body, pointer) {
-        Pointed::At(json) => Some(json),
-        Pointed::LeftOut | Pointed::Unreadable => None,
-    }
-}
-
-/// Whether a delivery leaves this part out: it carries no header by its name, or its body is JSON with nothing at its
-/// pointer.
-fn left_out(hooking: &Hooking, part: &Part) -> bool {
-    match part {
-        Part::Header(name) => !hooking
-            .headers
-            .iter()
-            .any(|(key, _)| key.eq_ignore_ascii_case(name.as_str())),
-        Part::Body(pointer) => matches!(pointed(&hooking.body, pointer.as_str()), Pointed::LeftOut),
-    }
+    Some(Some(at))
 }
 
 /// A part of a delivery as text: a header's value, or a body's text or number at a pointer.
 fn text_of(hooking: &Hooking, part: &Part) -> Option<String> {
     match part {
-        Part::Header(name) => header(&hooking.headers, name.as_str()).map(str::to_owned),
-        Part::Body(pointer) => match at_pointer(&hooking.body, pointer.as_str())? {
+        Part::Header(name) => header(&hooking.headers, name.as_str())?.map(str::to_owned),
+        Part::Body(pointer) => match at_pointer(&hooking.body, pointer.as_str())?? {
             Json::Text(text) => Some(text),
             Json::Number(number) => Some(number.to_decimal()),
             Json::Null | Json::Bool(_) | Json::Array(_) | Json::Object(_) => None,
@@ -173,10 +136,16 @@ fn text_of(hooking: &Hooking, part: &Part) -> Option<String> {
 }
 
 /// A part of a delivery as a move's input value: a header's value as text, a body's value as the move door reads one.
-fn value_of(hooking: &Hooking, part: &Part) -> Option<Value> {
+/// `Some(None)` when the delivery leaves the part out, so the move's input schema judges it as it judges a person's
+/// request that leaves a key out: an optional input is `None`, a required one is refused (S-IR-06). A part that is
+/// there but is no value is `None`, malformed.
+fn value_of(hooking: &Hooking, part: &Part) -> Option<Option<Value>> {
     match part {
-        Part::Header(name) => header(&hooking.headers, name.as_str()).map(|text| Value::Text(text.into())),
-        Part::Body(pointer) => as_value(at_pointer(&hooking.body, pointer.as_str())?),
+        Part::Header(name) => header(&hooking.headers, name.as_str()).map(|text| Some(Value::Text(text?.into()))),
+        Part::Body(pointer) => match at_pointer(&hooking.body, pointer.as_str())? {
+            Some(json) => as_value(json).map(Some),
+            None => Some(None),
+        },
     }
 }
 
@@ -226,17 +195,12 @@ impl Api {
             HookAt::Pointer { hooking, log, actors } => {
                 self.heard_hook_pointer(crate::control_reply(reply), hooking, log, actors)
             }
-            HookAt::KeyVersion(checking) => match reply.and_then(vault_entry_version) {
+            HookAt::KeyVersion(mut checking) => match reply.and_then(vault_entry_version) {
                 // A key the log holds no value for is checked at version 0, which holds none, so it costs what any
                 // other check does and fails as one.
                 Some(version) => {
-                    let doomed = checking.doomed || version.is_none();
-                    let version = version.unwrap_or(0);
-                    let checking = Box::new(Checking {
-                        version,
-                        doomed,
-                        ..*checking
-                    });
+                    checking.doomed |= version.is_none();
+                    checking.version = version.unwrap_or(0);
                     asking(String::new(), Vec::new(), At::Hook(Box::new(HookAt::Verify(checking))))
                 }
                 None => done(unavailable()),
@@ -264,7 +228,7 @@ impl Api {
             return crate::undeclared_route("POST", &hooking.asked);
         };
         let key_header = route.verifier.header.as_str().to_owned();
-        let carried = header(&hooking.headers, &key_header).unwrap_or_default();
+        let carried = header(&hooking.headers, &key_header).flatten().unwrap_or_default();
         let mut doomed = carried.is_empty();
         let signed_time = match &route.verifier.kind {
             VerifierKind::RequestSignature {
@@ -333,26 +297,17 @@ impl Api {
             None => sha256(&hooking.body).hex(),
         };
         // The event's digest, not the event, so the key holds whatever a provider names an event by and stays one length.
-        let key = format!(
-            "{HOOK_KEYS}{}/{}",
-            checking.route.name.as_str(),
-            sha256(event.as_bytes()).hex()
-        );
+        let (route, digest) = (checking.route.name.as_str(), sha256(event.as_bytes()).hex());
+        let key = format!("{HOOK_KEYS}{route}/{digest}");
         let Some(record) = text_of(hooking, &one.id).and_then(|id| OpaqueId::parse(&id).ok()) else {
             return done(refused(Status::Malformed, "no_record_id"));
         };
         let mut request = Vec::new();
         for (field, part) in &one.inputs {
-            // A part the delivery leaves out is left out of the move, for the move's input schema to judge as it
-            // judges a person's request that leaves a key out: an optional input is `None`, a required one is refused
-            // (S-IR-06). A part that is there but is no value is malformed.
-            if left_out(hooking, part) {
-                continue;
-            }
             let Some(value) = value_of(hooking, part) else {
                 return done(refused(Status::Malformed, "malformed_body"));
             };
-            request.push((field.as_str().to_owned(), value));
+            request.extend(value.map(|value| (field.as_str().to_owned(), value)));
         }
         let (Ok(id), Some(actor)) = (
             OpaqueId::parse(checking.route.name.as_str()),
