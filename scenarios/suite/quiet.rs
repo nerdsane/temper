@@ -71,7 +71,7 @@ const LEASES_TO_SETTLE: u64 = 12;
 /// run's leases and twice the widest skew a node's clock is set off by (`WIDEST_SKEW_MS`), as temperd's quiet phase
 /// allows, and one ask's whole wait, as a node promises its caller (`ASK_WITHIN_MS` and `ASK_HEAR_ITS_END_MS`, the
 /// simulator's statement of `Node::ask`'s limits).
-fn bound_ms(run: &Run) -> u64 {
+pub fn bound_ms(run: &Run) -> u64 {
     LEASES_TO_SETTLE * run.sim.lease_ms() + 2 * WIDEST_SKEW_MS + ASK_WITHIN_MS + ASK_HEAR_ITS_END_MS
 }
 

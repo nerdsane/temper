@@ -2681,6 +2681,17 @@ impl Run {
         Ok(())
     }
 
+    /// As [`Self::send_now`], but begun and left in flight, as [`Self::begin`] leaves a caller's: what its caller was told
+    /// is held to what its shell heard once it is over (`drive`).
+    pub fn begin_once(&mut self, node: u64, request: &Request) -> Result<(), Failure> {
+        let (path, key, signer, body) = self.at_its_front(request)?;
+        let credential = signer.map(|signer| signer.signed(self.sim.world().elapsed_ms()));
+        let http = front::post(&path, &key, credential.as_deref(), &body);
+        let caller = self.front.once_at(node, Some(&request.actor), http);
+        self.flying.push((caller, request.clone(), To::Prefer(node)));
+        Ok(())
+    }
+
     /// A written schedule's request at exactly this node's front, once, with no try after it whatever it hears, as
     /// `send_now` sends a move: its answer, or none, so what answers is that node's shell.
     pub fn once_at_a_front(
