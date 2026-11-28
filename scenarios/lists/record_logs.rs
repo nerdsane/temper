@@ -9,6 +9,8 @@
 //! - as the wait's log stands in the bucket, which is what its next take-up restores and what the runtime's cap on an
 //!   actor's database counts, its rows hold at most `INDEX_CHECKPOINT_AFTER` + 2 times its largest row: a checkpoint,
 //!   the commits after it until their bytes reach `INDEX_CHECKPOINT_AFTER` times the checkpoint's, and the last commit;
+//!   at a release that writes no checkpoint (`WRITES_CHECKPOINTS`, so that a rollback lands on a reader), it holds
+//!   every commit from 0 and no checkpoint instead: nothing is taken out;
 //! - once every node has started again, the open asked again under K0 is answered with its first receipt, at the
 //!   position the first answer named, marked replayed, never a new commit or a conflict: the checkpoint carries the
 //!   dedup index of the 30-day window S-COMMIT-03 keeps through compaction (S-LOG-10);
@@ -34,6 +36,8 @@ use crate::Ending;
 use crate::suite::apps;
 use crate::suite::front;
 use crate::suite::storm::Run;
+use temper_kernel::commit::WRITES_CHECKPOINTS;
+use temper_kernel::read_models::CHECKPOINT_PREFIX;
 use temper_sim::Failure;
 
 /// How many times the wait's note is rewritten: enough that its log, kept whole, holds many times
@@ -92,7 +96,27 @@ fn kept_within(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let total: usize = log.iter().map(|(_, bytes)| *bytes).sum();
     let largest = log.iter().map(|(_, bytes)| *bytes).max().unwrap_or_default();
     let most = largest.saturating_mul(usize::try_from(AFTER.saturating_add(2)).unwrap_or(usize::MAX));
-    if total > most {
+    if !WRITES_CHECKPOINTS {
+        let whole = log.iter().map(|(commit, _)| commit.position).eq(0..=end);
+        let rows = run
+            .sim
+            .world()
+            .rebuilt_rows(&actor)
+            .map_err(|why| failure_of(run, format!("{actor}'s files did not rebuild: {why}")))?
+            .unwrap_or_default();
+        let checkpoints = rows.iter().filter(|(key, _)| key.starts_with(CHECKPOINT_PREFIX)).count();
+        if !whole || checkpoints > 0 {
+            return Err(failure_of(
+                run,
+                format!(
+                    "after {JOTS} jots {id}'s log in the bucket keeps {} commits from {:?} to {end} and {checkpoints} \
+                     checkpoints, at a release that writes none: every commit from 0 is to stay, and no checkpoint",
+                    log.len(),
+                    log.first().map(|(commit, _)| commit.position)
+                ),
+            ));
+        }
+    } else if total > most {
         return Err(failure_of(
             run,
             format!(
