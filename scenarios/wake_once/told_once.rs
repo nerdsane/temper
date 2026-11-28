@@ -1,9 +1,9 @@
 //! A wake is told once, under the ask it began in (S-OBSERVE-04, S-CLUSTER-02, B-06), however many asks wait on it.
 //!
 //! A person opens a desk and every node starts again, so the desk sleeps and no life of a node has seen its files. Then,
-//! once the run is quiet, the person reads the desk three times at each node's front, each in a trace of its own, and
-//! none waits for another: two at each front begin together, and the third `APART_MS` later, while the first ones may
-//! still be at the door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
+//! once the run is quiet and the node the desk's owner record names takes work again, the person reads the desk five
+//! times at that node's front, where it wakes, each in a trace of its own, and none waits for another: three begin
+//! together, and two more `APART_MS` later, while the first may still be at the door or waiting on the wake. Each read's shell asks its app's control actor and its tenant first,
 //! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
@@ -11,9 +11,7 @@
 //! - each stage of a wake, by its node and its start, is told once: an ask that only waited on a wake tells none of it;
 //! - the ask that tells a wake holds its claim, and when it is a read of the desk, no read of the desk at that node that
 //!   began before it held that claim too: the wake is told under the ask it began in, the first that waited on it;
-//! - some ask told a claim: the reads found actors asleep, and their wakes were told. The desk itself may wake on a node
-//!   whose front took none of the reads, and then no door tells its wake; the wakes of the control actor and the tenant
-//!   that the reads' shells ask first are told by the door the reads came in at.
+//! - some read of the desk told its claim: the desk was asleep, and its wake was told.
 //!
 //! check = "a_wake_is_told_once"
 //! covers = ["S-OBSERVE-04", "S-CLUSTER-02", "B-06"]
@@ -23,16 +21,21 @@ use std::collections::BTreeMap;
 use super::{DESK, Line, failed, lines_from, parent_of, quiet_with_a_desk, record_reads, span_of, traced};
 use crate::Ending;
 use crate::client::To;
-use crate::suite::apps::Place;
+use crate::suite::apps::{self, Place};
 use crate::suite::caller::Claims;
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use temper_host::told::WAKE_STAGES;
-use temper_sim::{Failure, NodeView};
+use temper_ir::kinds::principal::CallerKind;
+use temper_sim::Failure;
 
-/// How long after the first two reads the third begins, on the run's clock: less than a cold desk's listing and claim
-/// take, so it reaches the door while the first two are still waiting.
+/// How many reads begin together, and how many begin `APART_MS` later, on the run's clock: less than a cold desk's
+/// listing and claim take, so the later ones reach the door while the first are still waiting.
+const TOGETHER: usize = 3;
+const LATER: usize = 2;
 const APART_MS: u64 = 5;
+/// How many steps the run may take, once quiet, before the node its desk's owner record names takes work again.
+const TAKES_WORK_WITHIN: usize = 20_000;
 
 pub fn a_wake_is_told_once(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -46,11 +49,11 @@ pub fn a_wake_is_told_once(seed: u64) -> Ending {
 fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let id = format!("wt-{seed}");
     let relay = quiet_with_a_desk(run, &id)?;
-    let nodes: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+    let node = its_holder(run, (relay, &id))?;
     let said_from = run.sim.node_said().len();
     let mut callers = vec![];
     let mut at = 20;
-    for &node in nodes.iter().chain(&nodes) {
+    for _ in 0..TOGETHER {
         callers.push(begun(run, (relay, &id), node, (seed, at))?);
         at = at.saturating_add(1);
     }
@@ -59,7 +62,7 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
     while run.sim.world().elapsed_ms() < began_ms.saturating_add(APART_MS) && answers.len() < callers.len() {
         driven(run, &callers, &mut answers)?;
     }
-    for &node in &nodes {
+    for _ in 0..LATER {
         callers.push(begun(run, (relay, &id), node, (seed, at))?);
         at = at.saturating_add(1);
     }
@@ -147,13 +150,57 @@ fn told_once(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ));
         }
     }
-    if !lines.iter().any(|(_, line)| line.what == "owner.claim") {
+    let reads: Vec<(u64, Option<&str>)> = reads.iter().map(|(node, line)| (*node, span_of(line))).collect();
+    if !lines
+        .iter()
+        .any(|(node, line)| line.what == "owner.claim" && reads.contains(&(*node, parent_of(line))))
+    {
         return Err(failed(
             run,
-            format!("nothing tested: no ask of the reads of {id} told a wake's claim"),
+            format!("nothing tested: no read of the sleeping desk {id} told its wake's claim"),
         ));
     }
     Ok(())
+}
+
+/// The node the desk's owner record names, which claims it again when asked, once it takes work: every read begins at its
+/// front, so that its own door hands each on to the wake there, and tells it.
+fn its_holder(run: &mut Run, (relay, id): (Place, &str)) -> Result<u64, Failure> {
+    let principal = apps::caller(relay.tenant, CallerKind::Person);
+    let desk = apps::a_move(
+        relay,
+        (DESK, id),
+        ("open_desk", vec![]),
+        principal,
+        &format!("{id}-named"),
+    )
+    .map_err(|why| failed(run, why))?
+    .actor;
+    let Some((Some(node), _)) = run.sim.world().owner(&desk) else {
+        return Err(failed(
+            run,
+            format!("nothing tested: no node holds {desk}'s owner record"),
+        ));
+    };
+    let takes_work = |run: &Run| {
+        let world = run.sim.world();
+        world
+            .nodes()
+            .iter()
+            .any(|one| one.id() == node && one.admitting() && !one.stalled())
+    };
+    let mut steps = 0;
+    while !takes_work(run) {
+        if steps >= TAKES_WORK_WITHIN {
+            return Err(failed(
+                run,
+                format!("nothing tested: node {node}, which holds {desk}, took no work in {steps} steps"),
+            ));
+        }
+        run.steps(1)?;
+        steps += 1;
+    }
+    Ok(node)
 }
 
 /// The person's read of this desk at this node's front, in a trace of its own, begun and left in flight: its caller.
