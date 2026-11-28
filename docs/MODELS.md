@@ -127,6 +127,7 @@ In all: 87 of 269 races show only the switch, 182 test the design, and 32 proper
 |---|---|---|
 | `models/board-tie` | Seeded walks of `board-held`'s control steps, each asked of the kernel's `ServedMachine` over rows in memory | "Wrote" counts only new keys (main.rs:189), so an overwrite or a delete reads as none. No faults |
 | `models/board-row-tie` | Walks of `board-held`'s node steps against `Pointers::turn`, `can_serve` and `answer_of` | Node facts are the model's own state. It tolerates the model's F-3 |
+| `models/adoption-tie` | 7 rules of `adoption-held` against `PointerTurns` on a real `NodeBoard`, and the older life's store reads before a swap | The control actor's tells are written from the model, not run; one app, one node, no status waits or pass |
 | `models/grants-tie` | 3 rules of `grants-held` against the control actor and `AdoptedGrants` | Approvals, erasure, links, leases and the barrier aren't walked. Its README says it keeps grants "as temper_host::grants does"; it keeps its own copy |
 | `models/platform-tie` | 5 rules of `platform-held` against `PlatformMachine` and `NodeStarts` | No tenant delete; one node. `AlreadyRecorded` alone taken out still passes (said) |
 | `models/policy-first-tie` | 11 of 13 rules of `policy-first` under `CedarDoor` | One record. A grant change rebuilds the machine instead of following grants |

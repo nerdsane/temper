@@ -581,8 +581,9 @@ impl Model for Board {
                 let row = match s.node.row {
                     Some(row) => row,
                     None if self.has("a_start_waits_for_the_nodes_first_read") => {
-                        // Its hook waits, and has told the node so, over whatever that row held.
-                        if s.node.wants.is_some() || s.node.wants_row == Some(0) {
+                        // Its hook waits, and has told the node so, beside whatever that row held: a row keyed by its
+                        // position (`told_key`), which a turn reads with any higher one and takes the highest.
+                        if s.node.wants.is_some() || s.node.wants_row.is_some() {
                             return None;
                         }
                         next.node.wants_row = Some(0);
@@ -708,7 +709,9 @@ impl Model for Board {
                 }
                 next.open.clear();
                 for actor in &mut next.actors {
-                    actor.named_by_an_older_life = actor.claimed || actor.named_by_an_older_life;
+                    // Only an actor with a stored snapshot ran a handler (`STARTS_ON_ITS_FIRST_SNAPSHOT`), and only its files
+                    // are listed (`facts::newest_under`).
+                    actor.named_by_an_older_life = (actor.claimed || actor.named_by_an_older_life) && actor.stored_by.is_some();
                     actor.claimed = false;
                     actor.snapshot = false;
                 }
