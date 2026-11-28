@@ -50,11 +50,13 @@ pub fn split(input: &[u8]) -> Split {
     }
 }
 
-/// The first file of a bundle's text, and the text after it.
+/// The first file of a bundle's text, and the text after it. Its length is written as the one form gives it, in decimal
+/// with no sign and no leading zero, so a bundle framed again is the bytes it was read from.
 pub fn one_file(text: &str) -> Option<(BundleFile, &str)> {
     let (heading, after) = text.split_once('\n')?;
     let (length, path) = heading.split_once(' ')?;
-    let body = after.get(..length.parse().ok()?)?;
+    let count: usize = length.parse().ok()?;
+    let body = after.get(..count).filter(|_| count.to_string() == length)?;
     let rest = after.get(body.len()..)?.strip_prefix('\n')?;
     let file = BundleFile {
         path: path.to_string(),
@@ -73,7 +75,8 @@ pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
 /// version's files under `parent/` keep the order it was proposed in, since a node hashed that version as it was posted:
 /// sorted, a version proposed out of path order could never be replaced (27 Nov 2026: Arni Ops V2's 18b44d65, its
 /// `parent` file first, as tools/first-run/evolve.sh writes). One file is its text on both sides, so a version of one
-/// file posted framed hashes as one posted as its text, and either can be replaced (28 Nov 2026).
+/// file posted framed hashes as one posted as its text, and either can be replaced once this release hashed it (28 Nov
+/// 2026). One file's form is its text alone, so the path it was framed under is not kept.
 fn in_the_order_given(files: &[BundleFile]) -> Vec<u8> {
     if let [one] = files {
         return one.text.as_bytes().to_vec();
