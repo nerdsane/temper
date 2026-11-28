@@ -1,17 +1,17 @@
 check: 45-app-input
-line: crates/temper-kernel/src/read_models.rs:34:31: clippy::as_conversions
+line: crates/temper-kernel/src/read_models.rs:62:44: clippy::as_conversions
 why: C-03: the position a read of the log starts from is written as an i64 with `as`, which turns a position past i64::MAX negative with no word said.
 
 diff --git a/crates/temper-kernel/src/read_models.rs b/crates/temper-kernel/src/read_models.rs
-index 16e6411dc..2031eac53 100644
+index 42955d2213..491488e066 100644
 --- a/crates/temper-kernel/src/read_models.rs
 +++ b/crates/temper-kernel/src/read_models.rs
-@@ -31,7 +31,7 @@ pub fn rows_of(position: u64) -> Vec<Row> {
-     if position == 0 || position.checked_rem(LOG_TAIL_COMMITS.value().0) != Some(0) {
-         return Vec::new();
-     }
--    vec![(TAIL_FROM.to_vec(), position.to_be_bytes().to_vec())]
-+    vec![(TAIL_FROM.to_vec(), (position as i64).to_be_bytes().to_vec())]
+@@ -59,7 +59,7 @@ fn keys_of(position: u64, checkpoints: usize) -> Vec<Vec<u8>> {
+ 
+ /// The row under one of those keys: where a read of the log's end starts, or else the checkpoint.
+ fn row_at(position: u64, key: &[u8], checkpoint: Option<&[u8]>) -> Vec<u8> {
+-    let tail = (key == TAIL_FROM).then(|| position.to_be_bytes().to_vec());
++    let tail = (key == TAIL_FROM).then(|| (position as i64).to_be_bytes().to_vec());
+     tail.unwrap_or_else(|| checkpoint.unwrap_or_default().to_vec())
  }
  
- /// The position a read of the log's end starts from: at most [`LOG_TAIL_COMMITS`] commits before the end.
