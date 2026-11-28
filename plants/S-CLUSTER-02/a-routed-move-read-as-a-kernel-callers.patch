@@ -1,0 +1,19 @@
+check: a_pre_wake_refusal_meets_no_permit
+line: in one of its forms and not the other
+by: v2-observability
+why: S-CLUSTER-02: the pre-wake check reads a route's move's id where a kernel caller's move has it, finds the move's own bytes there and takes them for an id no record can have, so every move a caller sends through the API goes on to its actor, listed and woken, though no record could let it through.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 53b9ec36ff..4ab70906e2 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4460,8 +4460,7 @@ impl ActorMachine for MoveMachine {
+         let Some(under) = self.door.as_ref().filter(|_| !index::is_index_actor(running)) else {
+             return Ok(None);
+         };
+-        // A route's move names its id inside the move it asks, read below.
+-        if request.first() != Some(&b'j') && names_an_invalid_id(request) {
++        if names_an_invalid_id(request) {
+             return Ok(None);
+         }
+         let app = self.table.app();
