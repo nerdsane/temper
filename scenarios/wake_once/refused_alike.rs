@@ -3,20 +3,24 @@
 //! is the same for a record that is there as for one that is not.
 //!
 //! The relay's policy lets a person open, move and read a desk and lets an agent do none of it. A person opens one desk,
-//! every node starts again, so no life of a node has seen that desk's files. Then the person reads desks that were never
-//! opened until every node's own door has served one, so every node has its app's grants and pointer and its control
-//! actor awake, as any node that has served the app has. Then, at each node's front in turn, an agent acting for that
-//! person, in a trace of its own each time:
+//! every node starts again, so no life of a node has seen that desk's files. Then, at each node's front in turn, an agent
+//! acting for that person, in a trace of its own each time:
 //! - reads the desk that is there, and one that never was;
 //! - opens each of them again.
+//!
+//! Before each node's turn the person reads desks that were never opened until every node's present life has served
+//! one, so every life that may take the agent's asks has its app's grants and pointer and its control actor awake, as
+//! a life that has served the app has. A life can begin at any time, a start that fails on its own replaced by the
+//! supervisor, and a life that has served nothing pays its first listings as any does: so a turn in which a life began
+//! is not judged on what it paid, and at least one turn must be.
 //!
 //! What it holds the run to:
 //! - each read is told 403, and every answer's body is the same once its record's id is taken out;
 //! - each move is told 403;
-//! - no node's door listed either desk's files from the first of those asks on (`World::doors_listed`);
-//! - no read of either desk holds a listing, a claim or a restore;
-//! - no node holds either desk once they are told, so nothing woke it: every node started again after the one was
-//!   opened, and the other never was.
+//! - in a turn in which no life began, no node's door listed either desk's files (`World::doors_listed`), and no read of
+//!   either desk holds a listing, a claim or a restore;
+//! - if no life began in any turn, no node holds either desk once they are told, so nothing woke it: every node started
+//!   again after the one was opened, and the other never was.
 //!
 //! The asks a request's shell makes first, of the app's control actor or of its tenant, go on as ever: a node whose life
 //! has not listed them yet lists and wakes them once, whatever the request asks of a desk.
@@ -27,13 +31,14 @@
 use super::{DESK, failed, paid_by_record_reads, quiet_with_a_desk, traced};
 use crate::Ending;
 use crate::client::To;
-use crate::suite::apps;
+use crate::suite::apps::{self, Place};
 use crate::suite::storm::Run;
 use temper_ir::kinds::principal::CallerKind;
 use temper_sim::Failure;
 
-/// How many reads of a desk never opened the person makes, at most, so that every node's door serves one: four nodes, and
-/// room for a front to hand several asks elsewhere, while a run whose fronts never reach a node fails rather than asks on.
+/// How many reads of a desk never opened the person makes, at most, before one turn, so that every node's present life
+/// serves one: five nodes, and room for a front to hand several asks elsewhere, while a run whose fronts never reach a
+/// node fails rather than asks on.
 const WARM_ROUNDS: u64 = 32;
 
 pub fn a_refusal_says_nothing_of_existence(seed: u64) -> Ending {
@@ -52,54 +57,13 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
         format!("wo-{seed}-gone"),
         format!("wo-{seed}-warm"),
     );
-    let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
     let nodes: Vec<u64> = run.sim.world().nodes().iter().map(|node| node.id()).collect();
     let mut answers = Vec::new();
-    let mut traces = 0_u8;
-    // The person reads desks that were never opened until every node's own door has served one: a front may hand an ask
-    // to another node, so asking at each front once does not reach each node. A node's first desk ask in a life reads the
-    // app's grants and pointer, so from then on it has them, and its control actor awake, as any node that has served
-    // the app has.
-    // Served in the life the node is in now: a life that began since knows nothing of what an earlier one read.
-    let served = |run: &Run, node: u64| {
-        let world = run.sim.world();
-        let life = world
-            .nodes()
-            .iter()
-            .find(|view| view.id() == node)
-            .map(|view| view.boots());
-        let listed = world.doors_listed().get(listed_from..).unwrap_or_default();
-        listed
-            .iter()
-            .any(|one| one.node == node && Some(one.life) == life && one.actor.contains(&warm))
-    };
-    for round in 0..WARM_ROUNDS {
-        let Some(node) = nodes.iter().copied().find(|node| !served(run, *node)) else {
-            break;
-        };
-        let first = run
-            .read_at(
-                To::Prefer(node),
-                (relay, DESK, &format!("{warm}-{node}-{round}")),
-                false,
-                &[],
-            )?
-            .map(|answer| answer.status);
-        if first != Some(404) {
-            return Err(failed(
-                run,
-                format!("the person's read of {warm}-{node}-{round}, never opened, was told {first:?}, not 404"),
-            ));
-        }
-    }
-    let cold: Vec<u64> = nodes.iter().copied().filter(|node| !served(run, *node)).collect();
-    if !cold.is_empty() {
-        return Err(failed(
-            run,
-            format!("nodes {cold:?} served none of {WARM_ROUNDS} reads of desks never opened, each asked at its front"),
-        ));
-    }
+    let (mut traces, mut judged, mut began) = (0_u8, 0_u32, 0_u32);
     for node in nodes {
+        every_life_served(run, relay, &format!("{warm}-{node}"))?;
+        let before = lives(run);
+        let (listed_from, said_from) = (run.sim.world().doors_listed().len(), run.sim.node_said().len());
         for id in [&here, &gone] {
             traces = traces.saturating_add(1);
             let headers = traced(seed, traces);
@@ -132,34 +96,46 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 ));
             }
         }
+        // A life that began in this turn served nothing before it, and lists what it is asked of first, as any life does.
+        if lives(run) != before {
+            began = began.saturating_add(1);
+            continue;
+        }
+        judged = judged.saturating_add(1);
+        let listed: Vec<String> = run
+            .sim
+            .world()
+            .doors_listed()
+            .get(listed_from..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|one| one.actor.contains(&here) || one.actor.contains(&gone))
+            .map(|one| format!("node {} listed {}", one.node, one.actor))
+            .collect();
+        if !listed.is_empty() {
+            return Err(failed(
+                run,
+                format!("a refusal no record could escape listed its actor's files first: {listed:?}"),
+            ));
+        }
+        let paid = paid_by_record_reads(run, said_from);
+        if !paid.is_empty() {
+            return Err(failed(
+                run,
+                format!("a refused read paid {paid:?} before its refusal, which is decided before any listing or wake"),
+            ));
+        }
+    }
+    if judged == 0 {
+        return Err(failed(
+            run,
+            format!("nothing tested: a life began in each of the {began} turns"),
+        ));
     }
     if answers.iter().any(|answer| Some(answer) != answers.first()) {
         return Err(failed(
             run,
             format!("the agent's refused reads say whether the desk is there: {answers:?}"),
-        ));
-    }
-    let listed: Vec<String> = run
-        .sim
-        .world()
-        .doors_listed()
-        .get(listed_from..)
-        .unwrap_or_default()
-        .iter()
-        .filter(|one| one.actor.contains(&here) || one.actor.contains(&gone))
-        .map(|one| format!("node {} listed {}", one.node, one.actor))
-        .collect();
-    if !listed.is_empty() {
-        return Err(failed(
-            run,
-            format!("a refusal no record could escape listed its actor's files first: {listed:?}"),
-        ));
-    }
-    let paid = paid_by_record_reads(run, said_from);
-    if !paid.is_empty() {
-        return Err(failed(
-            run,
-            format!("a refused read paid {paid:?} before its refusal, which is decided before any listing or wake"),
         ));
     }
     let held: Vec<String> = run
@@ -175,11 +151,64 @@ fn refused_alike(run: &mut Run, seed: u64) -> Result<(), Failure> {
                 .map(move |actor| format!("node {id} holds {actor}"))
         })
         .collect();
-    if !held.is_empty() {
+    if began == 0 && !held.is_empty() {
         return Err(failed(
             run,
             format!("a refusal no record could escape woke its desk: {held:?}"),
         ));
     }
     Ok(())
+}
+
+/// Each node up now, with the life it is in.
+fn lives(run: &Run) -> Vec<(u64, u64)> {
+    run.sim
+        .world()
+        .nodes()
+        .iter()
+        .map(|node| (node.id(), node.boots()))
+        .collect()
+}
+
+/// The person reads desks named from `warm` that were never opened until every node's present life has served one: a
+/// front may hand an ask to another node, so asking at each front once does not reach each node. A life's first desk
+/// ask reads the app's grants and pointer, so from then on it has them, and its control actor awake.
+fn every_life_served(run: &mut Run, relay: Place, warm: &str) -> Result<(), Failure> {
+    let from = run.sim.world().doors_listed().len();
+    let cold = |run: &Run| -> Vec<u64> {
+        let world = run.sim.world();
+        let listed = world.doors_listed().get(from..).unwrap_or_default();
+        lives(run)
+            .into_iter()
+            .filter(|(node, life)| {
+                !listed
+                    .iter()
+                    .any(|one| one.node == *node && one.life == *life && one.actor.contains(warm))
+            })
+            .map(|(node, _)| node)
+            .collect()
+    };
+    for round in 0..WARM_ROUNDS {
+        let Some(&node) = cold(run).first() else {
+            return Ok(());
+        };
+        let id = format!("{warm}-{round}");
+        let first = run
+            .read_at(To::Prefer(node), (relay, DESK, &id), false, &[])?
+            .map(|answer| answer.status);
+        if first != Some(404) {
+            return Err(failed(
+                run,
+                format!("the person's read of {id}, never opened, was told {first:?}, not 404"),
+            ));
+        }
+    }
+    let cold = cold(run);
+    if cold.is_empty() {
+        return Ok(());
+    }
+    Err(failed(
+        run,
+        format!("nodes {cold:?} served none of {WARM_ROUNDS} reads of desks never opened, each asked at its front"),
+    ))
 }
