@@ -82,7 +82,6 @@ use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
     run_here,
 };
-use temperd_runtime::said;
 use temperd_s3::PlainSettings;
 
 use crate::startup::{NamedApp, StartedWith, VerdictsAt};
@@ -785,16 +784,6 @@ fn start_said(said: &StartSaid) -> String {
     }
 }
 
-/// How an ask ended, in a word, for a pointer turn's line: never what it replied, which may hold a record's data.
-const fn asked_end(asked: &Asked) -> &'static str {
-    match asked {
-        Asked::Replied(_) => "replied",
-        Asked::HandlerFailed => "handler failed",
-        Asked::NeverRan => "never ran",
-        Asked::MayHaveRun => "may have run",
-    }
-}
-
 /// What an actor's answer gives what reads no reply as nothing having come.
 fn reply_of(asked: Asked) -> Option<Vec<u8>> {
     match asked {
@@ -815,10 +804,6 @@ fn keep_the_pointers(
     // What each app was served under at the end of the last turn, so a turn that moves it is heard by a status's wait.
     let mut served: Vec<AppServed> = Vec::new();
     node.keep_running(PointerTurns::every_ms(), move |node| {
-        // Each turn that does work says so, with its time and each ask's, so a start that waited on this one thread can
-        // be placed beside it in the node's log (t-v2-cold-listing). A turn with nothing to do, every 50 ms, says nothing.
-        let began_ms = temper_host::mono_ms();
-        let (mut done, mut asks) = (0_u64, 0_u64);
         if let Err(why) = turns.begin(&node.board_rows(), &FactsOf(node)) {
             say(&format!("serve: a turn at this node's pointers said {}", why.0));
             return;
@@ -836,37 +821,14 @@ fn keep_the_pointers(
                         .collect();
                     taken_up.now_served(&indexes);
                     moved_a_row = true;
-                    done += 1;
                 }
                 NodeWork::Remove { key } => {
                     node.board_remove(&key);
                     moved_a_row = true;
-                    done += 1;
                 }
-                NodeWork::Load { actor } => {
-                    node.load(&actor);
-                    done += 1;
-                }
-                NodeWork::Ask { actor, body, .. } => {
-                    let asked_ms = temper_host::mono_ms();
-                    let asked = node.ask(&actor, &body);
-                    let ended_ms = temper_host::mono_ms();
-                    said::line(format_args!(
-                        "pointer-turn ask of {actor} {}ms, {}, {}ms into its turn",
-                        ended_ms.saturating_sub(asked_ms),
-                        asked_end(&asked),
-                        asked_ms.saturating_sub(began_ms)
-                    ));
-                    asks += 1;
-                    turns.heard(reply_of(asked));
-                }
+                NodeWork::Load { actor } => node.load(&actor),
+                NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
-        }
-        if done + asks > 0 {
-            said::line(format_args!(
-                "pointer-turn {}ms: {done} board puts, removes and loads, {asks} asks",
-                temper_host::mono_ms().saturating_sub(began_ms)
-            ));
         }
         for line in turns.said() {
             say(&line);
