@@ -89,11 +89,7 @@ impl Unread {
 
     /// A look as `look` makes, each log read by `rows` rather than as its node serves it now: at the run's end, as its
     /// node would read it on its next claim (inv_no_gap.rs).
-    pub fn look_reading(
-        &self,
-        seen: &dyn Sees,
-        rows: &ReadsALog<'_>,
-    ) -> Result<Vec<Read>, String> {
+    pub fn look_reading(&self, seen: &dyn Sees, rows: &ReadsALog<'_>) -> Result<Vec<Read>, String> {
         self.read(None, seen, |_| None, rows)
     }
 

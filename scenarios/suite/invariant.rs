@@ -830,14 +830,17 @@ impl<'a> Observed<'a> {
             .map_err(|failed| log_unread(node, actor, failed))
     }
 
-    /// This node's rows of this actor's log as the node would read them were it to let the actor go and claim it again
+    /// This node's rows of this actor's log as the node would read them on its next claim of the actor
     /// (`NodeView::reopened_rows_or_failure`): its files opened by production's reuse, and the actor restored from the
-    /// bucket by production's install where they read as damage, as its next claim restores it. `None` if the node holds
-    /// no such log now, and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap
-    /// reads each log so (inv_no_gap.rs).
+    /// bucket by production's install where they read as damage, or where another claim came since it let them go, as
+    /// that claim restores it. `None` if the node shows no such log (a copy it let go shows one only on a disk a fault
+    /// changed), and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap reads each
+    /// log so (inv_no_gap.rs).
     pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         let read = match self.view(node) {
-            Some(view) => view.reopened_rows_or_failure(actor, LOG_PREFIX).map(|rows| rows.map(Rc::new)),
+            Some(view) => view
+                .reopened_rows_or_failure(actor, LOG_PREFIX)
+                .map(|rows| rows.map(Rc::new)),
             None => Ok(None),
         };
         read.map_err(|failed| log_unread(node, actor, failed))
@@ -1004,7 +1007,8 @@ struct NodeSeen {
     served: BTreeMap<String, ServedRows>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
-    /// The same logs as the node would read them on its next claim, as `Observed::reopened_log_rows` read them.
+    /// The logs of each actor it can name as the node would read them on its next claim, as `Observed::reopened_log_rows`
+    /// read them: a copy it let go among them.
     reopened: BTreeMap<String, LogRows>,
 }
 
@@ -1178,8 +1182,7 @@ impl Snapshot {
                         (name, rows)
                     })
                     .collect();
-                let reopened = seen
-                    .held(id)
+                let reopened = named(id)
                     .into_iter()
                     .map(|name| {
                         let rows = seen.reopened_log_rows(id, &name);
@@ -1289,7 +1292,7 @@ impl Snapshot {
     }
 
     /// This node's rows of this actor's log as the node would read them on its next claim, as `Sees::log_rows` gives
-    /// them (`Observed::reopened_log_rows`): `None` for an actor it has no place for.
+    /// them (`Observed::reopened_log_rows`): `None` for an actor it shows no log of.
     pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
         self.node(node)
             .and_then(|seen| seen.reopened.get(actor).cloned())
