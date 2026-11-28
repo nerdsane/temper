@@ -4253,6 +4253,9 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 /// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
 /// and its checkpoint, and a crash keeps both or neither (S-LOG-10).
 fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+    if !checkpoint::WRITES_CHECKPOINTS {
+        return Ok(None);
+    }
     let mut log = LogSoFar::read(app, txn)?;
     log.fold_commit(app, commit)?;
     log.counted(commit, &commit.to_row()?);
