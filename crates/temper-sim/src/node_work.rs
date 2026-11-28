@@ -232,7 +232,7 @@ impl OnNode {
 /// the doors it declares.
 pub(crate) struct Reach<'a> {
     pub(crate) world: &'a crate::outside::Outside,
-    pub(crate) apps: &'a [(String, Vec<Door>)],
+    pub(crate) apps: &'a [crate::OutsideApp],
     /// What admission compiled of each app's modules, which each life of a node loads with an engine of its own.
     pub(crate) modules: &'a [ModulesOfApp],
     /// The names this cluster's API answers under, as the node's operator gave them, which its doors refuse.
@@ -345,12 +345,13 @@ impl NodesWork {
         let apps = reach
             .apps
             .iter()
-            .filter_map(|(prefix, doors)| {
+            .filter_map(|(prefix, doors, bundle)| {
                 let app = app_of_prefix(prefix)?;
                 let modules = loaded.remove(&app).unwrap_or_default();
                 Some(AppHeld {
                     prefix: prefix.clone(),
                     app,
+                    bundle: bundle.clone(),
                     doors: doors.clone(),
                     modules,
                 })
@@ -418,6 +419,13 @@ impl NodesWork {
     pub(crate) fn serves(&mut self, node: u64, prefixes: impl IntoIterator<Item = String>) {
         if let Some(on) = self.on.get_mut(&node) {
             on.work.serves(prefixes);
+        }
+    }
+
+    /// What this node's board says now of each app's pointer, before a commit of this node is heard.
+    pub(crate) fn pointed(&mut self, node: u64, board: &[temper_kernel::Row]) {
+        if let Some(on) = self.on.get_mut(&node) {
+            on.work.pointed(board);
         }
     }
 

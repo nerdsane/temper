@@ -830,6 +830,9 @@ fn keep_the_pointers(
                 NodeWork::Ask { actor, body, .. } => turns.heard(reply_of(node.ask(&actor, &body))),
             }
         }
+        for line in turns.said() {
+            say(&line);
+        }
         if moved_a_row {
             let now = served_on_board(&node.board_rows());
             for moved in newly_served(&served, &now) {
@@ -944,7 +947,9 @@ impl ProgramSeam for ServeSeam {
             .node
             .run_off_handlers(move |commit: Option<Confirmed>, turn: &mut core::task::Context<'_>| {
                 let _started = ticking.as_mut().poll(turn).is_ready();
-                let served = apps_served_here(&io.node.board_rows(), &started_with);
+                let board = io.node.board_rows();
+                works.pointed(&board);
+                let served = apps_served_here(&board, &started_with);
                 works.serves(served.iter().cloned());
                 let indexes: Vec<_> = served.iter().filter_map(|prefix| actor_of(&index_of(prefix))).collect();
                 for (actor, epoch) in taken_up.heard(turn, &indexes) {
@@ -1006,7 +1011,8 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             .keeping_what_it_finds_in(found.clone());
         api.find_others_in(Box::new(StoreBundles::new(
             found.clone(),
-            (store.clone(), modules),
+            store.clone(),
+            artefact_in,
             app_of_actors,
         )));
         finding = Some((found, FoundIn { store, modules }));
@@ -1492,6 +1498,7 @@ mod startup {
                     Ok(modules) => outside_work.push(AppHeld {
                         prefix: app.prefix.clone(),
                         app: control.app(),
+                        bundle: Some(app.bundle.clone()),
                         doors: decoded.doors.clone(),
                         modules,
                     }),

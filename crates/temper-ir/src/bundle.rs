@@ -22,45 +22,40 @@ pub struct Split {
 }
 
 /// These bytes split: the bundle is what admission judges and keys its verdict by, and what a node serves, so a bundle
-/// given with its parent's files under `parent/` is the same bundle as one given without them. Bytes that are not a
-/// bundle of files, or hold none under `parent/`, are the bundle alone, unchanged.
+/// given with its parent's files under `parent/` is the same bundle as one given without them. Each side is in the one
+/// bundle form of its files, so a bundle of one file is that file's text however it was posted. Bytes that are not a
+/// bundle of files are the bundle alone, unchanged.
 pub fn split(input: &[u8]) -> Split {
     let alone = || Split {
         bundle: input.to_vec(),
         replaced: None,
     };
-    let Ok(text) = core::str::from_utf8(input) else {
+    let Ok(mut rest) = core::str::from_utf8(input) else {
         return alone();
     };
-    let (mut rest, mut bundle, mut replaced) = (text, String::new(), Vec::new());
+    let (mut bundle, mut replaced) = (Vec::new(), Vec::new());
     while !rest.is_empty() {
         let Some((file, after)) = one_file(rest) else {
             return alone();
         };
-        let entry = rest.get(..rest.len().saturating_sub(after.len())).unwrap_or_default();
-        match of_the_replaced(&file.path) {
-            Some(path) => replaced.push(BundleFile {
-                path: path.to_string(),
-                text: file.text,
-            }),
-            None => bundle.push_str(entry),
+        match of_the_replaced(&file.path).map(str::to_string) {
+            Some(path) => replaced.push(BundleFile { path, ..file }),
+            None => bundle.push(file),
         }
         rest = after;
     }
-    if replaced.is_empty() {
-        return alone();
-    }
     Split {
-        bundle: bundle.into_bytes(),
-        replaced: Some(bundle_of_files(&replaced)),
+        bundle: in_the_order_given(&bundle),
+        replaced: (!replaced.is_empty()).then(|| in_the_order_given(&replaced)),
     }
 }
 
-/// The first file of a bundle's text, and the text after it.
+/// The first file of a bundle's text, and the text after it, its length in the one form: decimal, no sign or leading 0.
 pub fn one_file(text: &str) -> Option<(BundleFile, &str)> {
     let (heading, after) = text.split_once('\n')?;
     let (length, path) = heading.split_once(' ')?;
-    let body = after.get(..length.parse().ok()?)?;
+    let count: usize = length.parse().ok()?;
+    let body = after.get(..count).filter(|_| count.to_string() == length)?;
     let rest = after.get(body.len()..)?.strip_prefix('\n')?;
     let file = BundleFile {
         path: path.to_string(),
@@ -70,13 +65,22 @@ pub fn one_file(text: &str) -> Option<(BundleFile, &str)> {
 }
 
 pub fn bundle_of_files(files: &[BundleFile]) -> Vec<u8> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by(|one, other| one.path.cmp(&other.path));
+    in_the_order_given(&sorted)
+}
+
+/// Files in the one bundle form, in the order given: one file is its text, and more are each framed. A replaced
+/// version's files under `parent/` keep the order it was proposed in, since a node hashed that version as it was
+/// posted: sorted, a version proposed out of path order could never be replaced (27 Nov 2026: Arni Ops V2's 18b44d65,
+/// its `parent` file first, as tools/first-run/evolve.sh writes). So a version of one file posted framed hashes as its
+/// text, and the path it was framed under is not kept (28 Nov 2026).
+fn in_the_order_given(files: &[BundleFile]) -> Vec<u8> {
     if let [one] = files {
         return one.text.as_bytes().to_vec();
     }
-    let mut sorted: Vec<&BundleFile> = files.iter().collect();
-    sorted.sort_by(|one, other| one.path.cmp(&other.path));
     let mut bytes = Vec::new();
-    for file in sorted {
+    for file in files {
         bytes.extend_from_slice(format!("{} {}\n", file.text.len(), file.path).as_bytes());
         bytes.extend_from_slice(file.text.as_bytes());
         bytes.push(b'\n');

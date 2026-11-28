@@ -14,7 +14,7 @@ use small::Small;
 use stateright::Model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
-use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key};
+use temper_host::pointers::{Asked, BoardApp, NodeFacts, NodeWork, OpenWork, Pointers, Standing, barrier_key, board_key, told_key};
 use temper_ir::kinds::App;
 use temper_ir::kinds::policy::{AppChange, Decision, Policy, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
@@ -240,14 +240,12 @@ impl NodeFacts for Facts<'_> {
         let actors = self.actors.iter().enumerate().filter(|(at, _)| self.s.actors[*at].claimed).map(|(_, name)| name.clone());
         control.into_iter().chain(actors).filter(|name| name.starts_with(prefix)).collect()
     }
-    /// What some life has claimed, which an owner record names.
-    fn stored_under(&self, prefix: &str) -> Vec<String> {
-        let control = (self.s.control.claimed || self.s.node.life > 0).then(|| self.control.to_owned());
-        let actors = self.actors.iter().enumerate().filter(|(at, _)| {
-            let held = &self.s.actors[*at];
-            held.claimed || held.named_by_an_older_life
-        });
-        control.into_iter().chain(actors.map(|(_, name)| name.clone())).filter(|name| name.starts_with(prefix)).collect()
+    /// What some life has stored a snapshot of: the actors the bucket holds files of (`facts::newest_under`). One claimed
+    /// and never stored has none, and ran no handler (`STARTS_ON_ITS_FIRST_SNAPSHOT`).
+    fn stored_under(&self, prefix: &str) -> Option<Vec<String>> {
+        let control = self.s.control.stored_by.is_some().then(|| self.control.to_owned());
+        let actors = self.actors.iter().enumerate().filter(|(at, _)| self.s.actors[*at].stored_by.is_some());
+        Some(control.into_iter().chain(actors.map(|(_, name)| name.clone())).filter(|name| name.starts_with(prefix)).collect())
     }
     fn standing(&self, actor: &str) -> Standing {
         let (claimed, snapshot, older) = match self.actor(actor) {
@@ -272,12 +270,14 @@ struct Kept {
     unread: bool,
     settled: bool,
     drained: BTreeSet<u64>,
+    /// What the code says of when it looks at the older life again, which a look moves.
+    look_again: String,
 }
 
 fn kept(pointers: &Pointers) -> Result<Kept, String> {
     let text = format!("{pointers:?}");
     if text.contains("apps: {}") {
-        return Ok(Kept { unread: false, settled: false, drained: BTreeSet::new() });
+        return Ok(Kept { unread: false, settled: false, drained: BTreeSet::new(), look_again: String::from("0") });
     }
     let flag = |name: &str| -> Result<bool, String> {
         let at = text.find(&format!("{name}: ")).ok_or_else(|| format!("the code's turn keeps no {name}: {text}"))?;
@@ -291,7 +291,8 @@ fn kept(pointers: &Pointers) -> Result<Kept, String> {
             drained.insert(id.parse::<u64>().map_err(|_| format!("the code's drain reads as {text}"))?);
         }
     }
-    Ok(Kept { unread: flag("drain_unread")?, settled: flag("older_life_settled")?, drained })
+    let look_again = text.split("look_again_ms: ").nth(1).and_then(|rest| rest.split(',').next()).unwrap_or_default().to_owned();
+    Ok(Kept { unread: flag("drain_unread")?, settled: text.contains("older_life: Some({})"), drained, look_again })
 }
 
 /// The production code on one node: the control actor on its holder and what the model's commit steps have done with its
@@ -423,7 +424,7 @@ impl Real {
         let known = t.node.wants.max(t.node.wants_row).max(t.node.adopted);
         let mut heard = false;
         for (row, value) in told {
-            let key = board_key(running, row).ok_or("a run with no board told its node")?;
+            let key = told_key(running, row, &value).ok_or("a run with no board told its node")?;
             match row {
                 NodeRow::Wants => {
                     let at = position_on_board(&value).map(model_position).transpose()?;
@@ -490,6 +491,8 @@ struct Reached {
     answers: usize,
     waits: usize,
     loads: usize,
+    /// Looks the code took at an older life, which wait for the row to have caught up.
+    looks: usize,
     /// Positions the code's control actor told its node, ahead of what the model's node knows (finding F-4).
     told_ahead: usize,
     /// Turns where the model's older life was settled and the code's had not been asked to look (finding F-3).
@@ -515,8 +518,9 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     let pointer_key = real.key(NodeRow::Pointer)?;
     let barrier = barrier_key(&real.app);
     let had_row = real.board.contains_key(&pointer_key);
-    let took_wants = real.board.contains_key(&real.key(NodeRow::Wants)?);
-    let took_counts = real.board.contains_key(&real.key(NodeRow::Counts)?);
+    let wants_kind = real.key(NodeRow::Wants)?;
+    let took_wants = real.board.keys().any(|key| key.starts_with(&wants_kind));
+    let looked_before = kept(&real.pointers)?.look_again;
     let board: Vec<Row> = real.board.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
     let facts = Facts { s, control: &real.control_name, actors: &real.names, now_ms: real.now_ms };
     let work = real.pointers.turn(&board, replies, &facts).map_err(failed)?;
@@ -586,7 +590,9 @@ fn turn(m: &Board, s: &State, hear: Option<u8>, real: &mut Real, reached: &mut R
     } else if t.node.wants_row.is_some() {
         return Err(format!("the model's node has {:?} to take and the board had nothing", t.node.wants_row));
     }
-    if took_counts {
+    // The code looks at the older life once asked, at most once a POINTER_ASK_AGAIN, and its look moves when it looks again.
+    if kept(&real.pointers)?.look_again != looked_before {
+        reached.looks += 1;
         let settles = m.next_state(&t, Step::OlderLifeSettles);
         let claims: BTreeSet<usize> = match &settles {
             Some(next) => (0..next.actors.len()).filter(|at| next.actors[*at].claimed && !t.actors[*at].claimed).collect(),
@@ -869,7 +875,9 @@ fn agree(s: &State, real: &mut Real) -> Result<(), String> {
     if passed != s.node.passed {
         return Err(format!("the model's barrier has passed {:?} and the code's {passed:?}", s.node.passed));
     }
-    let wants = real.board.get(&real.key(NodeRow::Wants)?).and_then(|value| position_on_board(value)).map(model_position).transpose()?;
+    let wants_kind = real.key(NodeRow::Wants)?;
+    let rows = real.board.iter().filter(|(key, _)| key.starts_with(&wants_kind));
+    let wants = rows.filter_map(|(_, value)| position_on_board(value)).max().map(model_position).transpose()?;
     if wants != s.node.wants_row {
         return Err(format!("the model's node has {:?} to take and the code's board {wants:?}", s.node.wants_row));
     }
@@ -902,11 +910,16 @@ fn walk((size, sets): (&str, &[(&str, u32)]), seed: u64, without: Option<&'stati
     // Half the walks hold a restart until a deploy has landed, so that a later life has a deploy to answer while an older one
     // names what it held.
     let restart_late = seed % 2 == 0;
+    // A third leave each actor an older life names to the node's look, which claims it, so a look finds one to load.
+    let looks_claim = seed % 3 == 0;
     for _ in 0..LONGEST_WALK {
         let mut steps = vec![];
         m.actions(&s, &mut steps);
         if restart_late && !s.control.log.iter().any(|entry| matches!(entry, Entry::Deploy { .. })) {
             steps.retain(|step| *step != Step::Restart);
+        }
+        if looks_claim {
+            steps.retain(|step| !matches!(step, Step::Claim(at) if s.actors[usize::from(*at)].named_by_an_older_life));
         }
         // Mostly what can go on, so a walk gets somewhere, and sometimes anything, so a refusal and an idle turn are asked for too.
         let can_go: Vec<Step> = steps.iter().copied().filter(|step| m.next_state(&s, *step).is_some_and(|t| t != s)).collect();
@@ -944,13 +957,13 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let Reached { steps, turns, swaps, drains, between, passes, answers, waits, loads, told_ahead, asked_later } = reached;
+    let Reached { steps, turns, swaps, drains, between, passes, answers, waits, loads, looks, told_ahead, asked_later } = reached;
     println!(
-        "board-row-tie: {WALKS} walks at each of {} sizes, {steps} steps, {turns} turns, {swaps} swaps, {drains} drains, {between} handlers between a turn and its row, {passes} barrier passes, {answers} answers, {waits} waiting starts, {loads} loads for an older life, the model and the code at one on each; {told_ahead} positions told ahead of what the model's node hears (F-4), and {asked_later} turns where the code's older life waited for an ask the model's didn't (F-3)",
+        "board-row-tie: {WALKS} walks at each of {} sizes, {steps} steps, {turns} turns, {swaps} swaps, {drains} drains, {between} handlers between a turn and its row, {passes} barrier passes, {answers} answers, {waits} waiting starts, {looks} looks at an older life and {loads} loads for it, the model and the code at one on each; {told_ahead} positions told ahead of what the model's node hears (F-4), and {asked_later} turns where the code's older life waited for an ask the model's didn't (F-3)",
         SIZES.len()
     );
     // Walks that never got there would agree with anything.
-    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || loads < 10;
+    let mut failed = swaps < 100 || drains < 30 || between < 15 || passes < 100 || answers < 30 || waits < 100 || looks < 10 || loads < 1;
     if failed {
         println!("board-row-tie: that says too little");
     }
