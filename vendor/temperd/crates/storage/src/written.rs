@@ -79,6 +79,22 @@ impl Damage {
         }
         failure
     }
+    /// What a statement on this database failed with, whichever statement it was: SQLite calling the database corrupt,
+    /// or not a database at all, is damage (`Self::of`). The one rule for every statement the database runs on its own
+    /// files: its open, its handlers' transactions and reads, and its capturer's.
+    pub fn of_sqlite(&self, error: rusqlite::Error) -> Failure {
+        let corrupt = corrupt(&error);
+        self.of(error.into(), corrupt)
+    }
+}
+
+/// Whether SQLite answered by calling the database corrupt, or not a database at all.
+#[must_use]
+pub fn corrupt(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
 }
 
 /// What a damaged database's reads fail with: the disk's, which says nothing of what the actor holds.
@@ -109,18 +125,19 @@ struct Staged {
 
 impl Written {
     /// What a database holds now, read whole: for a database this process has just written, in the same call.
-    pub fn read(c: &Connection, timers: Vec<TimerRow>) -> Result<Self> {
+    pub fn read(c: &Connection, timers: Vec<TimerRow>, damage: &Damage) -> Result<Self> {
+        let failed = |error| damage.of_sqlite(error);
         let mut kv = BTreeMap::new();
         let mut query = c
             .prepare("SELECT key, value FROM _temperd_kv ORDER BY key")
-            .map_err(Failure::from)?;
+            .map_err(failed)?;
         let rows = query
             .query_map([], |r| {
                 Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
             })
-            .map_err(Failure::from)?;
+            .map_err(failed)?;
         for row in rows {
-            let (key, value) = row.map_err(Failure::from)?;
+            let (key, value) = row.map_err(failed)?;
             kv.insert(key, sum(&value));
         }
         let (current, next_generation) = c
@@ -129,7 +146,7 @@ impl Written {
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .map_err(Failure::from)?;
+            .map_err(failed)?;
         Ok(Self {
             kv,
             timers: timers
