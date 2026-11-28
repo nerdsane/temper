@@ -4460,7 +4460,8 @@ impl ActorMachine for MoveMachine {
         let Some(under) = self.door.as_ref().filter(|_| !index::is_index_actor(running)) else {
             return Ok(None);
         };
-        if names_an_invalid_id(request) {
+        // A route's move names its id inside the move it asks, read below.
+        if request.first() != Some(&b'j') && names_an_invalid_id(request) {
             return Ok(None);
         }
         let app = self.table.app();
@@ -4487,6 +4488,9 @@ impl ActorMachine for MoveMachine {
             // moves goes on, for the step's own refusal of it (S-COMMIT-04).
             Some(b'j') => {
                 let routed = AskedOfASet::from_bytes(request)?;
+                if names_an_invalid_id(&routed.asked) {
+                    return Ok(None);
+                }
                 let asked = routed.request()?;
                 let off_its_route = |declared: &Action| declared.record != routed.set;
                 if app.action(&asked.set, &asked.action).is_some_and(off_its_route) {

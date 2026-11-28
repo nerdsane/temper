@@ -19,6 +19,7 @@
 //! What it holds the run to:
 //! - a node that has heard none of its app's grants, or heard them past their window, refuses nothing before a wake;
 //! - whatever is refused before a wake, no state of the document, and no document, lets through the step's ask;
+//! - a move is refused before a wake in both its forms, a kernel caller's and a route's, or in neither;
 //! - some requests are refused before a wake and some go on, so neither side of the check goes untested.
 //!
 //! check = "a_pre_wake_refusal_meets_no_permit"
@@ -312,6 +313,7 @@ fn judged(app: &App, draws: &mut Schedule, counts: &mut BTreeMap<&'static str, u
     };
     let now = Time(Int::from_i128(i128::from(NOW_MS)));
     let documents = every_document();
+    let mut by_form: BTreeMap<String, Vec<bool>> = BTreeMap::new();
     for person in PEOPLE {
         let grants = drawn_grants(draws, person);
         let authority = grants.authority_at(&now);
@@ -336,6 +338,10 @@ fn judged(app: &App, draws: &mut Schedule, counts: &mut BTreeMap<&'static str, u
                         held,
                     };
                     let refused = before_a_wake(&holds, &running, &body)?;
+                    by_form
+                        .entry(format!("{asked} by {principal:?} with grants {held:?}"))
+                        .or_default()
+                        .push(refused);
                     if !matches!(held, Held::InWindow) {
                         if refused {
                             return Err(format!(
@@ -398,6 +404,17 @@ fn judged(app: &App, draws: &mut Schedule, counts: &mut BTreeMap<&'static str, u
                 }
             }
         }
+    }
+    let apart: Vec<&String> = by_form
+        .iter()
+        .filter(|(_, refused)| refused.iter().any(|one| *one != refused[0]))
+        .map(|(asked, _)| asked)
+        .collect();
+    if !apart.is_empty() {
+        return Err(format!(
+            "a move was refused before a wake in one of its forms and not the other: {apart:?}, under {:?}",
+            app.policy.statements
+        ));
     }
     Ok(())
 }
