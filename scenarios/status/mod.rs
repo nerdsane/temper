@@ -56,6 +56,7 @@ use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Run, person_of};
 use crate::{Ending, Entry};
 
+mod missed;
 mod older_life;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -66,6 +67,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_node_adopts_a_deploy_while_it_settles_an_older_life",
         run: older_life::a_node_adopts_a_deploy_while_it_settles_an_older_life,
+    },
+    Entry {
+        name: "a_skipped_checkpoint_is_reported",
+        run: missed::a_skipped_checkpoint_is_reported,
     },
 ];
 

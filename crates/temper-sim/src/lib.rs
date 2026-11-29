@@ -77,7 +77,7 @@ use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, actor_report,
     app_status_of,
 };
-use temper_kernel::status::{ActorReport, KernelCommit, Placed};
+use temper_kernel::status::{ActorReport, KernelCommit, MissesHeard, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
@@ -1549,7 +1549,7 @@ impl NodeView<'_> {
             .filter_map(|actor| self.placed(&actor, None))
             .map(|one| {
                 let ended = self.starts.and_then(|starts| starts.ended(&one.actor));
-                actor_report(one, ended)
+                actor_report(one, ended, MissesHeard::default())
             })
             .collect()
     }

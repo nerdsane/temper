@@ -76,7 +76,7 @@ use temper_kernel::scope::{
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::served::{share_bundle, table_of_stored};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
-use temper_kernel::status::{ActorReport, AppServed, KernelCommit, NodeReport, Placed};
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, MissesHeard, NodeReport, Placed};
 use temper_wasm::{ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
@@ -707,7 +707,7 @@ impl ShellsNode for Shell {
         let actors: Vec<ActorReport> = self.starts.with(|starts| {
             let report = |one: Placed| {
                 let ended = actor_of(&one.actor).and_then(|actor| ended_of(starts, actor));
-                actor_report(one, ended)
+                actor_report(one, ended, MissesHeard::default())
             };
             placed.into_iter().map(report).collect()
         });
