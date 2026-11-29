@@ -453,7 +453,6 @@ impl Tuning {
         },
         disk_seed: None,
         draw_seed: None,
-        max_db_bytes: None,
     };
 }
 
