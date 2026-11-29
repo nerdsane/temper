@@ -26,6 +26,9 @@ pub struct AskedMove {
 
 impl AskedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
+        if self.requests.is_empty() {
+            return Err(malformed("an asked move's moves").into());
+        }
         let mut out = alloc::vec![b'a', u8::from(self.repeat_only)];
         write_u64(self.under, &mut out);
         let mut requests = Vec::with_capacity(self.requests.len());
@@ -36,10 +39,11 @@ impl AskedMove {
         Ok(out)
     }
 
-    /// Its form gained `under` on 27 November 2026, and a list of moves for one on 29 November 2026, each with no reader
-    /// for the form before it: it is asked, never journaled, stored or put in a delivery, and every V2 deployment runs
-    /// one node per sandbox and restarts as a whole, so no node on an older kernel hears it. A rollout that restarts a
-    /// cluster's nodes one at a time needs that reader first.
+    /// Its form gained `under` on 27 November 2026, and a list of moves for one on 29 November 2026, and its answer
+    /// became a list of answers then too ([`AskedAnswer::all_to_bytes`]), each with no reader for the form before it: it
+    /// is asked, never journaled, stored or put in a delivery, and every V2 deployment runs one node per sandbox and
+    /// restarts as a whole, so no node on an older kernel hears it or answers it. A rollout that restarts a cluster's
+    /// nodes one at a time needs those readers first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let (mut reader, repeat_only, under) = Self::head_of(bytes)?;
         let requests = reader.many(Reader::bytes)?;
