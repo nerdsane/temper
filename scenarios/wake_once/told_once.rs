@@ -7,10 +7,11 @@
 //! which every node starting again put to sleep too, so those wakes have asks waiting on them at once as well.
 //!
 //! Then the person opens a wait and settles it, and every node starts again, so the wait sleeps too. At the front of the
-//! node its owner record names, the person closes it and reads it, begun together. Once a run of the wait holds its slot,
-//! that node's disk has no room until that run has ended, so the close's commit fails, its run rolls back, and the wait
-//! is built again before what waits behind it runs: a second build of the one wake, with both asks' times holding its
-//! claim.
+//! node its owner record names, the person closes it and reads it, begun together, and their asks of the wait go to its
+//! door together, the close's first, so both are at the sleeping wait as its claim begins. Once a run of the wait holds
+//! its slot, that node's disk has no room until that run has ended, so the close's commit fails, its run rolls back,
+//! and the wait is built again before what waits behind it runs: a second build of the one wake, with both asks' times
+//! holding its claim.
 //!
 //! What it holds the run to, over the wake stages (`owner.claim`, `actor.restore`, `actor.start`) the nodes told inside
 //! the asks of these requests and of their shells:
@@ -136,6 +137,12 @@ fn told_once_past_a_rollback(run: &mut Run, seed: u64) -> Result<(), Failure> {
     close.headers.extend(closing.iter().cloned());
     let failing = run.front.once_at(node, Some(&actor), close);
     let read = begun(run, (waits.place, WAIT_SET, &id), node, (seed, 41))?;
+    // Each shell asks its app's control actor and its tenant first, which every node starting again put to sleep, and
+    // one shell can be hundreds of ms behind the other there. A door does its work for one ask at a time, and the
+    // wait's claim begins as the first ask of it is handed on, so an ask of it that came later began after its claim.
+    // So the ask of the wait made first waits unsent for the other's, and both go to the door in the same moment: the
+    // close's first, so its run is the one that holds the wait's slot as the disk fills.
+    run.front.together(&actor, &[failing, read]);
     let callers = [failing, read];
     let mut answers = BTreeMap::new();
     let (mut filled, mut freed, mut rebuilt) = (false, false, false);

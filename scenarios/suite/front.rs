@@ -9,9 +9,10 @@
 //!
 //! Many requests are in flight at the fronts at once, as temper-serve answers each connection on a thread of its own:
 //! each request's shell is a future of production's loop, and each caller's tries of its request are the one client's
-//! (`client::Tries`). The front sends each ask a shell makes, once, as it makes it, and every shell and caller goes on
-//! after each transition of the run, those that can in an order the seed draws (`Front::drive`). Nothing waits for
-//! another request's end: two callers' moves of one record can be at their actor at once, from two nodes.
+//! (`client::Tries`). The front sends each ask a shell makes, once, as it makes it (or, where a scenario says so,
+//! once the asks it goes with are made too: `Front::together`), and every shell and caller goes on after each
+//! transition of the run, those that can in an order the seed draws (`Front::drive`). Nothing waits for another
+//! request's end: two callers' moves of one record can be at their actor at once, from two nodes.
 //!
 //! While the run's faults are held (decision 207), the fronts send no try of a caller not marked as the install path's
 //! (`temper_sim::HeldPass`, which only the storm's `install` makes, handed with its request): `Front::drive` fails the
@@ -164,6 +165,13 @@ impl Front {
         self.next_caller
     }
 
+    /// These callers' asks of this actor go to its node's door one after the other, in this order, once each has made
+    /// one: an ask made sooner waits unsent until the rest are made, as a request's thread at serve's shell may be slow
+    /// to reach its door. Only each caller's first ask of it waits, and one over before it made it lets the rest go.
+    pub fn together(&self, actor: &str, callers: &[u64]) {
+        self.book.borrow_mut().together = Some((actor.to_owned(), callers.to_vec()));
+    }
+
     /// How many callers have a request in flight.
     #[must_use]
     pub fn in_flight(&self) -> usize {
@@ -244,10 +252,13 @@ impl Front {
                 let (moved, ended) = self.turn(&mut calling, &world, &mut judge.tried);
                 went_on = went_on || moved;
                 match ended {
-                    Some(answer) => over.push(Over {
-                        caller: calling.id,
-                        answer,
-                    }),
+                    Some(answer) => {
+                        self.book.borrow_mut().over(calling.id);
+                        over.push(Over {
+                            caller: calling.id,
+                            answer,
+                        });
+                    }
                     None => self.callers.push(calling),
                 }
             }
@@ -255,7 +266,7 @@ impl Front {
             sim.said_by_its_front(told);
             let idle = {
                 let book = self.book.borrow();
-                book.queued.is_empty() && book.beginning.is_empty() && book.marks.is_empty()
+                book.queued.iter().all(|ask| book.held(ask)) && book.beginning.is_empty() && book.marks.is_empty()
             };
             if !went_on && idle {
                 return Ok(over);
@@ -307,7 +318,7 @@ impl Front {
         loop {
             let Some(ask) = ({
                 let mut book = self.book.borrow_mut();
-                (!book.queued.is_empty()).then(|| book.queued.remove(0))
+                book.next_to_send()
             }) else {
                 return Ok(());
             };
@@ -641,6 +652,8 @@ pub struct Book {
     taken: Vec<(u64, u64)>,
     /// Each span a shell's request told, by its node, for the front to say as that node's.
     told: Vec<(u64, String)>,
+    /// The actor whose asks these callers send together, in this order, once each has made one (`Front::together`).
+    together: Option<(String, Vec<u64>)>,
 }
 
 /// A node up, how many processes it has had, which tells its life from an earlier one's, and its monotonic clock, which
@@ -673,6 +686,43 @@ impl Book {
             .iter()
             .find(|life| life.node == node)
             .map(|life| life.mono_ms)
+    }
+
+    /// This ask is made and waits unsent for the other callers' asks it goes with (`Front::together`).
+    fn held(&self, ask: &Queued) -> bool {
+        let together = self.together.as_ref();
+        together.is_some_and(|(actor, callers)| ask.actor == *actor && callers.contains(&ask.caller))
+    }
+
+    /// The first ask made that waits for no other: once every caller sending together has made its ask, those asks go
+    /// first, in their order, and the hold is over.
+    fn next_to_send(&mut self) -> Option<Queued> {
+        if let Some((actor, callers)) = self.together.take() {
+            let of = |queued: &[Queued], caller: &u64| {
+                queued
+                    .iter()
+                    .position(|ask| ask.caller == *caller && ask.actor == actor)
+            };
+            if callers.iter().all(|caller| of(&self.queued, caller).is_some()) {
+                let mut first = vec![];
+                for caller in &callers {
+                    first.extend(of(&self.queued, caller).map(|at| self.queued.remove(at)));
+                }
+                first.append(&mut self.queued);
+                self.queued = first;
+            } else {
+                self.together = Some((actor, callers));
+            }
+        }
+        let at = (self.queued.iter()).position(|ask| !self.held(ask))?;
+        Some(self.queued.remove(at))
+    }
+
+    /// This caller is over, so no caller it was to send its asks with waits for it.
+    fn over(&mut self, caller: u64) {
+        if (self.together.as_ref()).is_some_and(|(_, callers)| callers.contains(&caller)) {
+            self.together = None;
+        }
     }
 
     /// That this ask ended so, for its shell to take.
