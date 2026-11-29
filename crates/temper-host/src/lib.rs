@@ -667,14 +667,16 @@ impl<M: temper_kernel::MakesMachine> Actor for Hosted<M> {
             Err(why) => why.word().as_bytes().to_vec(),
         }
     }
-    /// What the moves of a run that returned did, which the runtime tells the node once it confirms that run's commit,
-    /// as a send leaves with the commit or not at all. A form that can't be written is not told.
+    /// What the moves of a run that returned did, and what its commits missed, which the runtime tells the node once it
+    /// confirms that run's commit, as a send leaves with the commit or not at all: each a note whose first byte says
+    /// which (`told::MOVE_NOTE`, `told::MISSED_NOTE`). A form that can't be written is not told.
     fn told(&mut self) -> Vec<Vec<u8>> {
-        self.0
-            .take_told()
-            .iter()
-            .filter_map(|one| one.to_bytes().ok())
-            .collect()
+        let moves = self.0.take_told();
+        let moves = moves.iter().filter_map(|one| one.to_bytes().ok());
+        let moves = moves.map(|form| told::noted(told::MOVE_NOTE, &form));
+        let missed = self.0.take_missed().into_iter();
+        let missed = missed.map(|one| told::noted(told::MISSED_NOTE, &one.to_bytes()));
+        moves.chain(missed).collect()
     }
     async fn handle(&mut self, given: &Given, message: Vec<u8>, ctx: &mut Ctx) -> Result<Vec<u8>, String> {
         let mut txn = HandlerTxn::new(ctx);

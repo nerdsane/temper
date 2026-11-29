@@ -2017,6 +2017,10 @@ impl ActorMachine for PlatformMachine {
         self.of_an_app().map(ActorMachine::take_told).unwrap_or_default()
     }
 
+    fn take_missed(&mut self) -> Vec<crate::status::Missed> {
+        self.of_an_app().map(ActorMachine::take_missed).unwrap_or_default()
+    }
+
     fn on_give_up(&mut self, timer: &DueTimer, txn: &mut impl Txn) -> Result<bool, MachineError> {
         match self.of_an_app() {
             Some(app) => app.on_give_up(timer, txn),

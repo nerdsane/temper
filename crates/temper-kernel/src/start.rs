@@ -14,7 +14,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
 use crate::scope::RunningScope;
-use crate::status::{ActorReport, MissesHeard, Placed};
+use crate::status::{ActorReport, Missed, MissesHeard, Placed};
 use crate::{MachineError, NodeRow, OnNode, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
@@ -462,6 +462,8 @@ pub fn actor_report(one: Placed, ended: Option<StartEnded>, missed: MissesHeard)
 #[derive(Clone, Debug)]
 pub struct NodeStarts {
     ended: BTreeMap<String, StartEnded>,
+    /// What each actor's commits this life confirmed missed (S-CLUSTER-07).
+    missed: BTreeMap<String, MissesHeard>,
     reports: Vec<StartReport>,
     first_start: FirstStart,
 }
@@ -471,6 +473,7 @@ impl NodeStarts {
     pub fn booted_on(config: &OperatorConfig) -> Self {
         Self {
             ended: BTreeMap::new(),
+            missed: BTreeMap::new(),
             reports: Vec::new(),
             first_start: FirstStart::new(config),
         }
@@ -491,6 +494,16 @@ impl NodeStarts {
     pub fn store_failed(&mut self, actor: &str, epoch: u64, said: StoreSaid) {
         self.ended
             .insert(String::from(actor), StartEnded::store_failed(epoch, said));
+    }
+
+    /// A commit of this actor's that this life confirmed missed this.
+    pub fn heard_missed(&mut self, actor: &str, missed: Missed) {
+        self.missed.entry(String::from(actor)).or_default().heard(missed);
+    }
+
+    /// What this actor's commits this life confirmed have missed.
+    pub fn missed(&self, actor: &str) -> MissesHeard {
+        self.missed.get(actor).copied().unwrap_or_default()
     }
 
     /// How this actor's start stands, given how this node holds it now.
@@ -530,13 +543,14 @@ impl NodeStarts {
                 start: status_of(Some(*ended), Holding::NotHeld),
                 epoch: Some(ended.epoch()),
                 next_due_ms: None,
-                missed: None,
-                misses: 0,
+                missed: self.missed(actor).latest,
+                misses: self.missed(actor).count,
             })
             .collect();
         let placed = placed.into_iter().map(|one| {
             let ended = self.ended(&one.actor);
-            actor_report(one, ended, MissesHeard::default())
+            let missed = self.missed(&one.actor);
+            actor_report(one, ended, missed)
         });
         placed.chain(not_placed).collect()
     }

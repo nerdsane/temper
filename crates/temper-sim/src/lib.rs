@@ -77,7 +77,7 @@ use temper_kernel::start::{
     AppStatus, Holding, NodeStarts, OperatorConfig, StartRead, StartReport, StartStatus, StoreSaid, actor_report,
     app_status_of,
 };
-use temper_kernel::status::{ActorReport, KernelCommit, MissesHeard, Placed};
+use temper_kernel::status::{ActorReport, KernelCommit, Placed};
 use temper_kernel::{ActorMachine, MakesMachine, Row};
 use temper_wasm::{AppModules, ModuleHost};
 pub use temperd_dst::exec::JobKind;
@@ -1549,7 +1549,8 @@ impl NodeView<'_> {
             .filter_map(|actor| self.placed(&actor, None))
             .map(|one| {
                 let ended = self.starts.and_then(|starts| starts.ended(&one.actor));
-                actor_report(one, ended, MissesHeard::default())
+                let missed = self.starts.map(|starts| starts.missed(&one.actor)).unwrap_or_default();
+                actor_report(one, ended, missed)
             })
             .collect()
     }
@@ -6004,6 +6005,12 @@ impl<M: MakesMachine> Sim<M> {
                     });
                 }
                 self.node_said.extend(told.into_iter().map(|line| (*node, line)));
+                // What its commit missed, kept for this life's status as serve's node keeps it (S-CLUSTER-07).
+                if let Some(starts) = self.starts.get_mut(node) {
+                    for missed in temper_host::told::misses_in(notes) {
+                        starts.heard_missed(&activation.actor, missed);
+                    }
+                }
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));

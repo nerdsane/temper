@@ -15,6 +15,7 @@
 use temper_ir::values::OpaqueId;
 use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::moved::MoveTold;
+use temper_kernel::status::Missed;
 use temperd_execution::core::CommitTimes;
 
 use crate::node_task::named_app;
@@ -110,6 +111,34 @@ impl ToldStep {
     }
 }
 
+/// The first byte of a note of a move a run committed (`MoveTold`).
+pub const MOVE_NOTE: u8 = b'm';
+/// The first byte of a note of what a commit a run appended missed (`Missed`, S-CLUSTER-07).
+pub const MISSED_NOTE: u8 = b'x';
+
+/// A note of this kind: its byte, then its form. A note is held in memory from its run to its commit's confirmation and
+/// never stored, so its byte changes no stored form.
+#[must_use]
+pub fn noted(kind: u8, form: &[u8]) -> Vec<u8> {
+    let mut note = vec![kind];
+    note.extend_from_slice(form);
+    note
+}
+
+/// The forms of these notes of this kind, each past its byte.
+fn of_kind(notes: &[Vec<u8>], kind: u8) -> impl Iterator<Item = &[u8]> {
+    notes.iter().filter_map(move |note| {
+        note.split_first()
+            .filter(|(first, _)| **first == kind)
+            .map(|(_, form)| form)
+    })
+}
+
+/// What the commits these notes are of missed, in order (S-CLUSTER-07).
+pub fn misses_in(notes: &[Vec<u8>]) -> impl Iterator<Item = Missed> + '_ {
+    of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes)
+}
+
 /// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`, with a span
 /// inside it for each stage of its commit that took time (`times`, from the engine; none when it has none).
 pub fn tell_moves(
@@ -121,7 +150,7 @@ pub fn tell_moves(
     let Some(app) = app_id_of(actor) else {
         return;
     };
-    for told in notes.iter().filter_map(|note| MoveTold::from_bytes(note).ok()) {
+    for told in of_kind(notes, MOVE_NOTE).filter_map(|note| MoveTold::from_bytes(note).ok()) {
         let mut named = actor.as_bytes().to_vec();
         named.extend_from_slice(&told.position.to_be_bytes());
         let (trace, parent) = match TraceId::of_traceparent(&told.trace_context) {
