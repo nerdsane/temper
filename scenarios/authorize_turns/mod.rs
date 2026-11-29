@@ -1,5 +1,5 @@
-//! An authorize asks each record's actor once, however many of its moves it asks about (task
-//! t-v2-perf-authorize-one-turn). UniKon asks `POST /api/authorize` with every move of a record at once, 33 for Seed's
+//! An authorize's answers are each the single decision of its move, and it asks each record's actor once, however many
+//! of its moves it asks about (S-READ-02, task t-v2-perf-authorize-one-turn). UniKon asks `POST /api/authorize` with every move of a record at once, 33 for Seed's
 //! Session, and the route asked the record's actor one ask a move, one after the other, each a whole turn of that actor:
 //! its log read whole and converted, then one decision. One turn of each actor can decide every move asked of it.
 //!
@@ -9,21 +9,26 @@
 //! `R2`, so each record's actor has a log, as Seed's Session has: `R1` counts, and `R2` is stopped, which refuses every
 //! move (`bump` and `stop` move only a counting counter, and `start` only a record not there yet). Then, under the
 //! person's own credential, with no write in between, it asks the front `POST /api/authorize` about each move of
-//! [`MANY`] alone, and once about all of them in one request: seven moves on the two records, interleaved, two allowed
-//! and five refused, `bump` asked twice of each record. Each try of each request carries a traceparent of its own,
+//! [`MANY`] alone, and once about all of them in one request: seven moves on the two records, interleaved, three allowed
+//! alone and four refused, `bump` asked twice of each record. `R1`'s `stop` comes before its second `bump`: alone that
+//! `bump` is allowed, and decided on a log where the `stop` had applied it would be refused, so a request whose moves
+//! were decided one on another's outcome answers otherwise than its moves alone. Each try of each request carries a traceparent of its own,
 //! drawn from the seed and the try's number, so the request's span and the asks its shell made inside it are found among
 //! what the nodes said: the `request` line of that trace told 200, and each `actor.ask` or `read` line whose parent is
 //! that request's span and whose app is the counter's, by the actor the node handed it to. What it holds the run to:
 //! - each of the seven answers, in the request's order, is byte for byte the answer the request about that move alone
-//!   was told, at the same logs;
+//!   was told, at the same logs: a batch's offered moves match single decisions (S-READ-02);
 //! - the seven-move request asked each record's actor as many times as a request about one move of `R1` asked `R1`'s:
-//!   the asks of a record's actor do not grow with the moves asked of it.
+//!   the asks of a record's actor do not grow with the moves asked of it. This is a guard of an authorize's cost, which no
+//!   SPEC entry holds yet (S-READ-11, with Rita), so S-READ-02 is all it claims.
 //!
 //! Each request is sent again while it is told 503 or nothing, or while any of its answers says its actor's decision is
 //! unknown, under the seed's faults, and, if none of those ended it, again once the faults stop, as
 //! a_pass_acts_only_in_its_app does. A request answered with an unknown decision is never counted: it is asked again.
 //!
-//! It claims nothing: it guards the cost of an authorize, which no SPEC entry routed `dst` promises (docs/DST-CLAIMS.md).
+//! check = "an_authorize_asks_a_record_once"
+//! covers = ["S-READ-02"]
+//! route = "dst"
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -52,15 +57,15 @@ const START: &str = r#"{"from_count":0}"#;
 const BUMP: &str = r#"{"amount":1}"#;
 const STOP: &str = "{}";
 /// The moves the many-move request asks about, in order, each of a record by its number (0 is `R1`, counting; 1 is
-/// `R2`, stopped) with its input: `R1`'s two `bump`s and its `stop` allowed, `R1`'s `start` and every move of `R2`
-/// refused.
+/// `R2`, stopped) with its input. Alone, `R1`'s two `bump`s and its `stop` are allowed, and `R1`'s `start` and every move
+/// of `R2` refused; `R1`'s second `bump` comes after its `stop`, which would refuse it had the `stop` applied.
 const MANY: [(usize, &str, &str); 7] = [
     (0, "bump", BUMP),
     (1, "bump", BUMP),
-    (0, "start", START),
+    (0, "stop", STOP),
     (1, "stop", STOP),
     (0, "bump", BUMP),
-    (0, "stop", STOP),
+    (0, "start", START),
     (1, "bump", BUMP),
 ];
 /// The views a span of a request's ask of an actor is told as: a read of a record or a list, or any other ask.
@@ -164,6 +169,9 @@ fn asked_once(run: &mut Run) -> Result<(), Failure> {
                 ),
             ));
         }
+    }
+    for (at, ((record, action, _), answer)) in every.iter().zip(&many.answers).enumerate() {
+        eprintln!("note: move {at}, {record} {action}, alone and in the batch: {answer}");
     }
     let actors = records.clone().map(|record| place.record(RECORD, &record));
     let [first_actor, _] = &actors;
