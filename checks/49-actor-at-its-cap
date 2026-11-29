@@ -11,6 +11,7 @@
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["checks/actor-at-its-cap", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", ".cargo"]
 set -uo pipefail
+# temperd-storage is no member of the workspace, so cargo builds it as the simulator's, which runs the same store.
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
 libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
@@ -18,7 +19,7 @@ libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" || exit 2
 externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-ir -p temper-kernel \
-    -p temper-policy -p temperd-storage --message-format=json | python3 -I -c '
+    -p temper-policy -p temper-sim --message-format=json | python3 -I -c '
 import json, sys
 wanted = {"temper_ir", "temper_kernel", "temper_policy", "temperd_storage"}
 for line in sys.stdin:
