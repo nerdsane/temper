@@ -308,6 +308,14 @@ fn run(broken: &mut Vec<String>) -> Says {
         let kept = clean.take(at)?;
         let moved = damaged.take(at)?;
         let alone = bare.take(at)?;
+        for (log, moved) in [("hosted", &moved), ("bare", &alone)] {
+            if at <= DAMAGED_AFTER && !applied_at(moved, at) {
+                return Err(format!(
+                    "the move at {at} on the {log} log came to {:?}, not applied",
+                    moved.reply
+                ));
+            }
+        }
         if at == DAMAGED_AFTER {
             damaged.misfile(MISFILED)?;
             bare.misfile(MISFILED)?;
