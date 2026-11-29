@@ -50,5 +50,5 @@ On 14 November 2026 the script ran in a new, empty home on a workspace (Ubuntu 2
 
 ## Not installed here
 
-- **SPEC.md** is not a tool, but `checks/43-small-checker`, `checks/49-core-proofs` and `checks/50-ledger` read it at the path `TEMPER_V2_SPEC` names. A copy is at the repo's root (decision 218 (a)); they read it only when `TEMPER_V2_SPEC` names it.
+- **SPEC.md** is not a tool, but `checks/43-small-checker`, `checks/49-core-proofs` and `checks/50-ledger` read it at the path `TEMPER_V2_SPEC` names. The one canonical copy is at the repo's root (decision 225); they read it only when `TEMPER_V2_SPEC` names it.
 - **Docker, Node, Java and the C compiler** come from the operating system.
