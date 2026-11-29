@@ -3,7 +3,7 @@
 //!
 //! The machine is the one a production node hosts for an app's actor: a `PlatformMachine`, which serves the app's bundle
 //! through its `ServedMachine` and that through a `MoveMachine`, started as `Hosted::activate` starts it (`runs_in`,
-//! `serves`, `start`, `recovered`). What it missed is taken from the `PlatformMachine`, beside a bare `MoveMachine` on the
+//! `serves`, `answers_through` Cedar's door, `start`, `recovered`). What it missed is taken from the `PlatformMachine`, beside a bare `MoveMachine` on the
 //! same damaged moves, so a link between them that drops the miss is told apart from an append that never made one. A
 //! `ServedMachine` is made only inside the kernel, so which of its two links dropped it is not told apart. `Hosted`
 //! itself, which frames what it takes as a note, is out of reach here: only the runtime's
@@ -44,7 +44,7 @@ use temper_kernel::scope::{RunningScope, mint_running};
 use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::status::Missed;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
-use temper_policy::machine_for;
+use temper_policy::{CedarDoors, machine_for};
 
 /// The commit whose row is filed under another key, after the log's first checkpoint, which keeps the heads before it.
 const MISFILED: u64 = 1;
@@ -256,6 +256,8 @@ impl Log<PlatformMachine> {
         let (mut machine, mut store) = (PlatformMachine::default(), Store::default());
         machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
         machine.serves(&given, scope);
+        // The door a node answers its actors' calls through is Cedar's, compiled once per bundle (`CachedDoors`).
+        machine.answers_through(&CedarDoors, &running);
         machine.start(&mut store).map_err(|why| why.0)?;
         machine
             .recovered(Some(&running), &mut store)
