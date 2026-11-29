@@ -37,4 +37,4 @@ if [ "${#externs[@]}" -ne 8 ]; then
 fi
 rustc --edition 2024 -C opt-level=2 --cap-lints allow -o "$built/at_cap" -L "dependency=$shared/debug/deps" \
     -L "dependency=$libs/debug/deps" "${externs[@]}" checks/actor-at-its-cap/at_cap.rs || exit 2
-AT_CAP_DIR="$built/stores" "$built/at_cap"
+AT_CAP_DIR="${AT_CAP_DIR:-$built/stores}" "$built/at_cap"

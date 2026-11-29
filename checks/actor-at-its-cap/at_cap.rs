@@ -187,6 +187,16 @@ struct Store {
     /// release that writes them asked for.
     as_release_1: bool,
     held_back: u64,
+    /// While it is: under each of the two prefixes a release that writes checkpoints takes out from, the last row it
+    /// took out in this transaction. Those rows read as gone until the transaction ends, so its loop goes on, and stay.
+    hidden_through: BTreeMap<&'static [u8], Vec<u8>>,
+}
+
+/// Which of the log's two prefixes this key is under, if either.
+fn trimmed_prefix(key: &[u8]) -> Option<&'static [u8]> {
+    [LOG_PREFIX, CHECKPOINT_PREFIX]
+        .into_iter()
+        .find(|prefix| key.starts_with(prefix))
 }
 
 fn store_said(failure: temperd_storage::failure::Failure) -> MachineError {
@@ -201,6 +211,10 @@ impl Txn for Store {
         1
     }
     fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        let hidden = trimmed_prefix(key).and_then(|prefix| self.hidden_through.get(prefix));
+        if hidden.is_some_and(|last| key <= last.as_slice()) {
+            return Ok(None);
+        }
         self.db.txn().and_then(|mut txn| txn.get(key)).map_err(store_said)
     }
     fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
@@ -214,16 +228,32 @@ impl Txn for Store {
             .map_err(store_said)
     }
     fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
-        if self.as_release_1 && (key.starts_with(LOG_PREFIX) || key.starts_with(CHECKPOINT_PREFIX)) {
+        if let Some(prefix) = trimmed_prefix(key).filter(|_| self.as_release_1) {
+            // A release that writes checkpoints takes out the rows under a prefix from its first on, one by one, and
+            // only so is hiding through the last one taken out the same as taking each out.
+            let first = self.list(prefix, b"", 1)?.into_iter().next().map(|(first, _)| first);
+            if first.as_deref() != Some(key) {
+                return Err(MachineError(format!(
+                    "the fill took out {key:?}, not the first row under its prefix"
+                )));
+            }
+            self.hidden_through.insert(prefix, key.to_vec());
             self.held_back += 1;
             return Ok(());
         }
         self.db.txn().and_then(|mut txn| txn.delete(key)).map_err(store_said)
     }
     fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        let mut from = start.to_vec();
+        if let Some(last) = trimmed_prefix(prefix).and_then(|under| self.hidden_through.get(under)) {
+            if from.as_slice() <= last.as_slice() {
+                from = last.clone();
+                from.push(0);
+            }
+        }
         self.db
             .txn()
-            .and_then(|mut txn| txn.list_page(prefix, start, most))
+            .and_then(|mut txn| txn.list_page(prefix, &from, most))
             .map(|page| page.rows)
             .map_err(store_said)
     }
@@ -296,6 +326,7 @@ impl Store {
 
     /// Runs one handler in one transaction, as the runtime does: kept if it answers, rolled back if it fails.
     fn handle(&mut self, machine: &mut impl ActorMachine, request: &[u8]) -> Result<Vec<u8>, String> {
+        self.hidden_through.clear();
         self.db.begin().map_err(|why| why.said)?;
         match machine.handle(request, self) {
             Ok(reply) => match self.db.commit() {
@@ -347,12 +378,32 @@ impl Store {
     }
 }
 
-fn open(dir: &str, cap: u64) -> Result<ActorDb, String> {
-    let config = Config {
+fn config(cap: u64) -> Config {
+    Config {
         max_db_bytes: cap,
         ..Config::default()
-    };
-    ActorDb::install(&LocalDisk::real(), dir, &[], &config).map_err(|why| why.said)
+    }
+}
+
+/// A new, empty database for an actor, as a node makes one.
+fn open(dir: &str, cap: u64) -> Result<ActorDb, String> {
+    ActorDb::install(&LocalDisk::real(), dir, &[], &config(cap)).map_err(|why| why.said)
+}
+
+/// The database whose files are in this directory, as a node opens the files it kept.
+fn reopen(dir: &str, cap: u64) -> Result<ActorDb, String> {
+    ActorDb::reopen(&LocalDisk::real(), dir, &config(cap), None).map_err(|why| why.said)
+}
+
+/// A copy of a database's files, taken while no handler runs, so the database and its log agree.
+fn copy_files(from: &str, to: &str) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|why| why.to_string())?;
+    for one in std::fs::read_dir(from).map_err(|why| why.to_string())? {
+        let one = one.map_err(|why| why.to_string())?;
+        std::fs::copy(one.path(), format!("{to}/{}", one.file_name().to_string_lossy()))
+            .map_err(|why| why.to_string())?;
+    }
+    Ok(())
 }
 
 fn machine(caps: Caps) -> MoveMachine {
@@ -372,15 +423,21 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     let cap = ACTOR_DATABASE.under(case.caps).value().0;
     let room = CHECKPOINT_ROOM.under(case.caps).value().0;
     let dir = format!("{root}/{}", case.called);
+    // A measurement may take up a store an earlier build filled, at production's cap a long fill (AT_CAP_REUSE).
+    let reused = std::env::var("AT_CAP_REUSE").is_ok() && std::path::Path::new(&format!("{dir}/db.sqlite")).exists();
     let mut store = Store {
-        db: open(&dir, cap)?,
+        db: if reused { reopen(&dir, cap)? } else { open(&dir, cap)? },
         as_release_1: true,
         held_back: 0,
+        hidden_through: BTreeMap::new(),
     };
     let mut moves = machine(case.caps);
     // The fill: release 1's moves until the cap stops one.
-    let mut next = 0;
+    let mut next = if reused { store.held()?.commits as u64 } else { 0 };
     let stopped = loop {
+        if reused {
+            break String::from("database or disk is full (a store filled before, taken up)");
+        }
         if next >= MOST_MOVES {
             return Err(format!(
                 "{MOST_MOVES} moves of {} bytes never reached the cap of {cap}",
@@ -409,6 +466,9 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     };
     let full = store.held()?;
     let fill_held_back = store.held_back;
+    if !reused {
+        copy_files(&dir, &format!("{dir}-start-kept"))?;
+    }
     if !stopped.contains("full") {
         return Err(format!(
             "the fill stopped at {next} for something other than the cap: {stopped}"
@@ -502,20 +562,15 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
             case.called, most.row_bytes
         ));
     }
-    // (b) A start over a store full as release 1 left it.
+    // (b) A start over a store full as release 1 left it: a copy of its files as they were before (a).
+    let _ = std::fs::remove_dir_all(format!("{dir}-start"));
+    copy_files(&format!("{dir}-start-kept"), &format!("{dir}-start"))?;
     let mut again = Store {
-        db: open(&format!("{dir}-start"), cap)?,
-        as_release_1: true,
+        db: reopen(&format!("{dir}-start"), cap)?,
+        as_release_1: false,
         held_back: 0,
+        hidden_through: BTreeMap::new(),
     };
-    let mut moves = machine(case.caps);
-    for at in 0..next {
-        let request = a_move(at, case.body).map_err(|why| why.0)?;
-        again
-            .handle(&mut moves, &request)
-            .map_err(|why| format!("the second fill at {at}: {why}"))?;
-    }
-    again.as_release_1 = false;
     let took = Instant::now();
     match again.start() {
         Ok(mut started) => {
