@@ -45,7 +45,7 @@ use core::cmp::Ordering;
 use temper_ir::kinds::policy::What;
 use temper_ir::kinds::principal::{Cause, Principal};
 use temper_ir::kinds::record::{KERNEL_COMMIT_ACTION, Record, STAMP_NAMES};
-use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, STORE_FIRST_TXID};
+use temper_ir::limits::{DepthLeft, PAGE_ROWS, RECURSION, ROWS_PART, STORE_FIRST_TXID};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 
 use super::{
@@ -78,6 +78,8 @@ const FED_FROM: &str = KERNEL_COMMIT_ACTION;
 enum Said {
     RowsAsk,
     Rows,
+    /// A part of an actor's rows past what one feed carries, every part but the last ([`rows_in_parts`]).
+    RowsPart,
     Feed,
     PassFeed,
     Behind,
@@ -92,6 +94,7 @@ impl Said {
         match self {
             Self::RowsAsk => b'I',
             Self::Rows => b'R',
+            Self::RowsPart => b'Q',
             Self::Feed => b'F',
             Self::PassFeed => b'S',
             Self::Behind => b'B',
@@ -106,6 +109,7 @@ impl Said {
         match byte {
             b'I' => Some(Self::RowsAsk),
             b'R' => Some(Self::Rows),
+            b'Q' => Some(Self::RowsPart),
             b'F' => Some(Self::Feed),
             b'S' => Some(Self::PassFeed),
             b'B' => Some(Self::Behind),
@@ -154,18 +158,15 @@ pub fn only_reads(body: &[u8]) -> Option<bool> {
     match body.first().copied().and_then(Said::of) {
         Some(Said::RowsAsk | Said::List | Said::Events | Said::Behind) => Some(true),
         Some(Said::Feed | Said::PassFeed) => Some(false),
-        Some(Said::Rows | Said::Listed | Said::Refused) | None => None,
+        Some(Said::Rows | Said::RowsPart | Said::Listed | Said::Refused) | None => None,
     }
 }
 
-/// The feed of a batch: each actor's answer to [`rows_ask`], as it came, in one request of the index actor. An answer
-/// that is no actor's rows is left out, so a failed or refused ask feeds nothing.
+/// The feed of a batch: each actor's answer to [`rows_ask`], as it came or in its parts ([`rows_in_parts`]), in one
+/// request of the index actor. An answer that is no actor's rows is left out, so a failed or refused ask feeds nothing.
 #[must_use]
 pub fn feed_of(answers: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let rows: Vec<&Vec<u8>> = answers
-        .iter()
-        .filter(|answer| answer.first() == Some(&Said::Rows.byte()))
-        .collect();
+    let rows: Vec<&Vec<u8>> = answers.iter().filter(|answer| is_rows(answer)).collect();
     if rows.is_empty() {
         return None;
     }
@@ -237,16 +238,71 @@ pub fn entries_of(commit: &CommitRecord) -> (Vec<(String, String)>, Option<u64>)
     (entries, named)
 }
 
+/// Whether this answer to [`rows_ask`] is an actor's rows, or a part of them.
+fn is_rows(answer: &[u8]) -> bool {
+    matches!(
+        answer.first().copied().and_then(Said::of),
+        Some(Said::Rows | Said::RowsPart)
+    )
+}
+
+/// An actor's answer to [`rows_ask`] split into parts, each encoding to at most `ROWS_PART` bytes, for a feed that must
+/// fit in one ask: each part is the same actor at the same position, epoch and head, with a run of its records in their
+/// order. Every part but the last is a part of rows, and the last is its rows, so the index takes each part's records
+/// as rows and moves the actor's place only on the last (`MoveMachine::run_feed`). None for an answer that fits in one
+/// part already, one that is not rows, or one of whose records alone with the actor's header encodes past a part, which
+/// no split can carry.
+#[must_use]
+pub fn rows_in_parts(answer: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let budget = usize::try_from(ROWS_PART.value().0).unwrap_or(usize::MAX);
+    if answer.len() <= budget || answer.first() != Some(&Said::Rows.byte()) {
+        return None;
+    }
+    let rows = ActorRows::read(answer).ok()?;
+    let header = rows.clone_header();
+    let mut bytes = Vec::new();
+    header.put(&mut bytes).ok()?;
+    let header_bytes = bytes.len();
+    let mut parts: Vec<Vec<Copied>> = Vec::new();
+    let (mut part, mut held) = (Vec::new(), header_bytes);
+    for record in rows.records {
+        bytes.clear();
+        put_copied(&record, &mut bytes).ok()?;
+        if !part.is_empty() && held.saturating_add(bytes.len()) > budget {
+            parts.push(core::mem::take(&mut part));
+            held = header_bytes;
+        }
+        held = held.saturating_add(bytes.len());
+        if held > budget {
+            return None;
+        }
+        part.push(record);
+    }
+    parts.push(part);
+    let last = parts.len().saturating_sub(1);
+    let mut out = Vec::new();
+    for (at, records) in parts.into_iter().enumerate() {
+        let one = ActorRows {
+            records,
+            ends: at == last,
+            ..header.clone_header()
+        };
+        let mut encoded = Vec::new();
+        one.put(&mut encoded).ok()?;
+        out.push(encoded);
+    }
+    Some(out)
+}
+
 /// A pass's feed: each actor it asked, where its files stood when it was listed, and its answer to [`rows_ask`] as it
-/// came, in one request of the index actor. An answer that is neither an actor's rows nor its word that its log holds
-/// nothing is left out; an ask that failed is asked again by the pass, on the feed's rule (`temper_host::node_task`).
+/// came or in its parts ([`rows_in_parts`]), in one request of the index actor. An answer that is neither an actor's
+/// rows nor its word that its log holds nothing is left out; an ask that failed is asked again by the pass, on the
+/// feed's rule (`temper_host::node_task`).
 #[must_use]
 pub fn pass_feed_of(answers: &[(String, StoredAt, Vec<u8>)]) -> Option<Vec<u8>> {
     let taken: Vec<&(String, StoredAt, Vec<u8>)> = answers
         .iter()
-        .filter(|(_, _, answer)| {
-            answer.first() == Some(&Said::Rows.byte()) || answer.as_slice() == [Said::Refused.byte()]
-        })
+        .filter(|(_, _, answer)| is_rows(answer) || answer.as_slice() == [Said::Refused.byte()])
         .collect();
     if taken.is_empty() {
         return None;
@@ -272,7 +328,10 @@ struct ActorRows {
     /// reply (SPEC section 0, the host's facts), so where the actor's files stand is that file or later.
     epoch: u64,
     head: Vec<u8>,
-    records: Vec<(Name, OpaqueId, BTreeMap<Name, Value>)>,
+    records: Vec<Copied>,
+    /// Whether this ends the actor's answer: its whole rows, or the last of their parts ([`rows_in_parts`]). Only an
+    /// answer that ends it moves the actor's place in the index.
+    ends: bool,
 }
 
 /// How a list asks to compare a field.
@@ -762,7 +821,7 @@ impl ListAsked {
         Ok(())
     }
 
-    fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
         if reader.byte()? != Said::List.byte() {
             return Err(malformed("a list's request"));
@@ -829,24 +888,37 @@ impl EventsAsked {
 
 impl ActorRows {
     fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
-        out.push(Said::Rows.byte());
+        out.push(if self.ends { Said::Rows } else { Said::RowsPart }.byte());
         put_text(&self.actor, out)?;
         write_u64(self.position, out);
         write_u64(self.epoch, out);
         put_bytes(&self.head, out)?;
-        put_list(&self.records, out, |(record, id, fields), out| {
-            write(record, out)?;
-            write(id, out)?;
-            write_value(&Value::Record(fields.clone().into()), out)
-        })?;
+        put_list(&self.records, out, put_copied)?;
         Ok(())
+    }
+
+    /// The same actor, position, epoch and head, holding no records, as the whole of its rows.
+    fn clone_header(&self) -> Self {
+        Self {
+            actor: self.actor.clone(),
+            position: self.position,
+            epoch: self.epoch,
+            head: self.head.clone(),
+            records: Vec::new(),
+            ends: true,
+        }
     }
 
     fn read(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
-        if reader.byte()? != Said::Rows.byte() {
-            return Err(malformed("an actor's rows"));
-        }
+        let ends = match Said::of(reader.byte()?) {
+            Some(Said::Rows) => true,
+            // No older release reads this form: each sandbox and bucket runs one temper-serve, its messaging bound to
+            // 127.0.0.1 (deploy/node/serve.sh), killed whole before a release starts (deploy/node/put.sh), and temperd
+            // keeps no request across a crash (vendor/temperd/crates/temperd/src/requests.rs). DST-FINDINGS 301.
+            Some(Said::RowsPart) => false,
+            _ => return Err(malformed("an actor's rows")),
+        };
         let actor = reader.text()?;
         let position = reader.number()?;
         let epoch = reader.number()?;
@@ -866,8 +938,19 @@ impl ActorRows {
             epoch,
             head,
             records,
+            ends,
         })
     }
+}
+
+/// One record as an actor's rows hold it: its type, its id and its fields.
+type Copied = (Name, OpaqueId, BTreeMap<Name, Value>);
+
+/// One record of an actor's rows, as they hold it.
+fn put_copied((record, id, fields): &Copied, out: &mut Vec<u8>) -> Result<(), InputError> {
+    write(record, out)?;
+    write(id, out)?;
+    write_value(&Value::Record(fields.clone().into()), out)
 }
 
 /// A copy as an index's commit holds it: a record of the kernel's own, named for the record it copies, holding that
@@ -1240,6 +1323,7 @@ impl MoveMachine {
             epoch: txn.epoch(),
             head,
             records,
+            ends: true,
         };
         let mut out = Vec::new();
         rows.put(&mut out)?;
@@ -1288,6 +1372,9 @@ impl MoveMachine {
         let mut newest: BTreeMap<(Name, OpaqueId), (BTreeMap<Name, Value>, Source)> = BTreeMap::new();
         let mut places: BTreeMap<String, StoredAt> = BTreeMap::new();
         for (listed, rows) in fed {
+            // A part of an actor's rows but the last moves no place: the index holds the actor caught up only once
+            // every part has come, and a part not taken is asked again with the rest, each copy kept by its own source.
+            let listed = listed.filter(|_| rows.as_ref().is_none_or(|rows| rows.ends));
             // An actor asked by a pass is taken up first if no node held it, and its holder's first snapshot of that epoch
             // is newer than what the pass listed, with no commit in it but what the answer holds; so its place is that
             // snapshot, if newer, and the next pass does not take it for an actor that moved.
@@ -1710,8 +1797,8 @@ pub(super) fn taken_out_before(position: u64, txn: &mut impl Txn) -> Result<(), 
     Ok(())
 }
 
-/// What a feed holds: each actor's answer, read as its rows if it is any, and, from a pass, that actor and where its files
-/// stood when it was listed.
+/// What a feed holds: each actor's answer, read as its rows or a part of them if it is either, and, from a pass, that
+/// actor and where its files stood when it was listed.
 type Fed = Vec<(Option<(String, StoredAt)>, Option<ActorRows>)>;
 
 fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
@@ -1729,7 +1816,7 @@ fn feed_read(request: &[u8]) -> Result<Fed, MachineError> {
             None
         };
         let answer = reader.bytes()?;
-        let rows = if answer.first() == Some(&Said::Rows.byte()) {
+        let rows = if is_rows(&answer) {
             Some(ActorRows::read(&answer)?)
         } else {
             None

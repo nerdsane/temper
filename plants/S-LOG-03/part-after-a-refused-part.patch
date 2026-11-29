@@ -1,0 +1,19 @@
+check: a_refused_part_holds_the_actors_place
+line: part 1 refused, the last part set the place, part 1's records stay stale
+why: a pass sends a later feed holding a part of an actor after the feed holding an earlier part was refused: part 1 refused, the last part sets the place, and if the node stops before the pass asks again, the next pass takes the actor for caught up and part 1's records are never listed.
+
+diff --git a/crates/temper-host/src/node_task.rs b/crates/temper-host/src/node_task.rs
+index bd43eddda0..a30b411c7d 100644
+--- a/crates/temper-host/src/node_task.rs
++++ b/crates/temper-host/src/node_task.rs
+@@ -835,10 +835,6 @@ impl<S: NodeSeam> Pass<'_, S> {
+             // holding another is sent, or its last part could set its place in the index while an earlier part is
+             // missing, and the next pass would take it for caught up. Such a feed's actors are refused, as a feed not
+             // sent after a refusal is in the live feed.
+-            if part.iter().any(|(actor, _)| ended.refused.contains(actor)) {
+-                ended.refused.extend(part.iter().map(|(actor, _)| actor.clone()));
+-                continue;
+-            }
+             self.takes_its_turn().await;
+             let through = self.seam.ask(self.index, body).await.is_ok();
+             let now = self.seam.mono_ms();

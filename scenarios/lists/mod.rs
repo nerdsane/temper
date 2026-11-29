@@ -52,6 +52,7 @@ mod checkpoints;
 mod converges;
 mod evolved_module;
 mod heavy;
+mod in_parts;
 mod passes;
 mod record_logs;
 mod restarts;
@@ -91,6 +92,18 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_list_catches_up_with_no_move_left",
         run: converges::a_list_catches_up_with_no_move_left,
+    },
+    Entry {
+        name: "a_list_catches_up_with_an_actor_past_an_ask",
+        run: in_parts::a_list_catches_up_with_an_actor_past_an_ask,
+    },
+    Entry {
+        name: "a_record_no_feed_can_carry_is_said",
+        run: in_parts::a_record_no_feed_can_carry_is_said,
+    },
+    Entry {
+        name: "a_refused_part_holds_the_actors_place",
+        run: in_parts::a_refused_part_holds_the_actors_place,
     },
     Entry {
         name: "a_list_after_reads_lists_what_is_stored",
@@ -135,7 +148,7 @@ pub const SCENARIOS: &[Entry] = &[
 ];
 
 /// The record type the waits app keeps, and the field the list filters on.
-const WAIT_SET: &str = "Wait";
+pub(crate) const WAIT_SET: &str = "Wait";
 /// How many waits the scenario opens of its own.
 const WAITS: usize = 7;
 /// How many rows a page holds at most, so that the list takes several pages.

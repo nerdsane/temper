@@ -18,7 +18,7 @@ use std::time::Duration;
 use temperd_execution::Config;
 use temperd_execution::actor::Actor;
 use temperd_execution::core::View;
-use temperd_execution::facts::{self, NodeReads, WithFiles};
+use temperd_execution::facts::{self, NodeReads, WithFiles, Woken};
 use temperd_messaging::SendError;
 use temperd_messaging::retry::send_with_budget;
 use temperd_ownership::store::{ObjectStore, Operation, Response};
@@ -293,6 +293,8 @@ struct Running<A: Actor> {
     /// The actors this node has seen a file of, by the rule a simulated node's door keeps too, and which its events
     /// thread marks for each commit the node confirms.
     with_files: Arc<Mutex<WithFiles>>,
+    /// How the latest wake of each actor it holds went, which its events thread keeps.
+    woken: Arc<Mutex<Woken>>,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -302,7 +304,7 @@ fn hear_events(
     waiting: &Waiting,
     telling: &Telling,
     starts: &StartHearing,
-    with_files: &Mutex<WithFiles>,
+    (with_files, woken): (&Mutex<WithFiles>, &Mutex<Woken>),
 ) {
     let tell_start = |heard: StartHeard| {
         if let Some(hear) = held(starts).as_mut() {
@@ -368,11 +370,18 @@ fn hear_events(
                     ended: ended.map_err(|failure| StartFailed::of(&failure)),
                 });
             }
-            Event::HandedOff(actor) => tell_start(StartHeard::Unloaded { actor, epoch: None }),
-            Event::Unloaded { actor, epoch } => tell_start(StartHeard::Unloaded {
-                actor,
-                epoch: Some(epoch),
-            }),
+            Event::Woke { actor, times, .. } => held(woken).woke(&actor, times),
+            Event::HandedOff(actor) => {
+                held(woken).unloaded(&actor);
+                tell_start(StartHeard::Unloaded { actor, epoch: None });
+            }
+            Event::Unloaded { actor, epoch } => {
+                held(woken).unloaded(&actor);
+                tell_start(StartHeard::Unloaded {
+                    actor,
+                    epoch: Some(epoch),
+                });
+            }
             Event::LeaseReady
             | Event::Reply { .. }
             | Event::Refuse { .. }
@@ -495,9 +504,10 @@ impl<A: Actor> Node<A> {
         let ended: StartHearing = Arc::new(Mutex::new(hear));
         let (hearing, tells) = (waiting.clone(), telling.clone());
         let with_files = Arc::new(Mutex::new(WithFiles::default()));
-        let marking = Arc::clone(&with_files);
+        let woken = Arc::new(Mutex::new(Woken::default()));
+        let (marking, waking) = (Arc::clone(&with_files), Arc::clone(&woken));
         spawn::thread("node-events".to_owned(), move || {
-            hear_events(&events, &hearing, &tells, &ended, &marking);
+            hear_events(&events, &hearing, &tells, &ended, (&marking, &waking));
         })?;
         Ok(Self(Arc::new(Running {
             runtime: Mutex::new(runtime),
@@ -508,6 +518,7 @@ impl<A: Actor> Node<A> {
             store,
             listing,
             with_files,
+            woken,
         })))
     }
 
@@ -515,6 +526,12 @@ impl<A: Actor> Node<A> {
     #[must_use]
     pub fn given(&self) -> &A::Given {
         &self.0.given
+    }
+
+    /// Whether this node has seen a file of this actor in its life, so [`Self::has_files`] would ask the store nothing.
+    #[must_use]
+    pub fn knows_files(&self, actor: &str) -> bool {
+        held(&self.0.with_files).seen(actor)
     }
 
     /// Whether the store holds any file of this actor, read-only, for a door to ask before anything claims it, or
@@ -539,6 +556,17 @@ impl<A: Actor> Node<A> {
         };
         held(&self.0.with_files).listed(actor, any);
         Some(any)
+    }
+
+    /// How the latest wake of this actor went here, if this node holds it, for the one ask a door tells it under: the
+    /// first to end whose time holds its claim (`Woken::told_within`). Telemetry reads it; nothing decides by it.
+    #[must_use]
+    pub fn woke(
+        &self,
+        actor: &str,
+        within: (u64, u64),
+    ) -> Option<temperd_execution::core::WakeTimes> {
+        held(&self.0.woken).told_within(actor, within)
     }
 
     /// How this node holds each actor its runtime has a place for now, as the runtime's views say, or nothing if the
