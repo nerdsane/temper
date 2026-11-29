@@ -15,6 +15,8 @@ use std::process::ExitCode;
 
 #[path = "../../../scenarios/app_scope/mod.rs"]
 mod app_scope;
+#[path = "../../../scenarios/authorize_turns/mod.rs"]
+mod authorize_turns;
 mod client;
 #[path = "../../../scenarios/clock/mod.rs"]
 mod clock;
@@ -120,6 +122,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(one_trace::SCENARIOS)
         .chain(simulate::SCENARIOS)
         .chain(wake_once::SCENARIOS)
+        .chain(authorize_turns::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {
