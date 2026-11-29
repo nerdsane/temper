@@ -37,6 +37,7 @@ use temper_ir::values::{Name, OpaqueId, Text, Type, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::outcome::{CallEnded, chain_head_named};
 use temper_kernel::platform::PlatformMachine;
 use temper_kernel::policy::Authority;
 use temper_kernel::read_models::CHECKPOINT_PREFIX;
@@ -492,6 +493,10 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     )];
     // (a) The release under check: the next move on the full store.
     store.as_release_1 = false;
+    // The first move's key asked again before its commit is taken out: what its receipt names, its chain head among it.
+    let repeat = a_move(0, case.body).map_err(|why| why.0)?;
+    let first_repeat = store.handle(&mut moves, &repeat)?;
+    let first_head = chain_head_named(CallEnded::Replied(&first_repeat));
     let request = a_move(next, case.body).map_err(|why| why.0)?;
     let took = Instant::now();
     let answered = store.handle(&mut moves, &request);
@@ -532,6 +537,22 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
             return Ok(said.join("\n"));
         }
     }
+    // The same key asked again once its commit is taken out: the receipt a caller's retry gets (finding 74's case).
+    let later = store.handle(&mut moves, &repeat)?;
+    let later_head = chain_head_named(CallEnded::Replied(&later));
+    let shown = |head: &Option<Vec<u8>>| {
+        head.as_ref()
+            .map(|head| head.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
+    };
+    said.push(format!(
+        "{}: the key of move 0 asked again came to {:?} naming head {:?} before its commit was taken out, and {:?} \
+         naming head {:?} after",
+        case.called,
+        MoveReply::from_bytes(&first_repeat),
+        shown(&first_head),
+        MoveReply::from_bytes(&later),
+        shown(&later_head),
+    ));
     // The moves after it go on, within the cap, and the log stays bounded.
     let mut most = after;
     for at in next + 1..next + 1 + 4 * full.commits as u64 {
