@@ -2,7 +2,8 @@
 //! every run because no run's payloads reached a production node's byte caps: an index whose log ran past its database's
 //! cap (`ACTOR_DATABASE`) as its checkpoints counted entries and not bytes, and feeds past one ask (`ASK_BODY`) dropped
 //! for good. This run's nodes are under the small-cap profile (`Caps::Small`), where every size and count a node reads
-//! under it is `SMALL_CAPS` times smaller, and its workload's sizes are those caps' own, so a short run crosses each.
+//! under it is `SMALL_CAPS_DIVISOR` times smaller, and its workload's sizes are those caps' own, so a short run crosses
+//! each.
 //!
 //! The app is apps/pens.qnt's, as in_parts.rs installs it: waits that hold notes, each a child record in its wait's own
 //! actor, written by a pen of its own. The run installs it with the seed's faults held, opens its waits under the faults,

@@ -343,7 +343,7 @@ pub const A_WRITTEN_SCHEDULE: Storm = Storm {
 };
 
 /// A written schedule's run under the small-cap profile (`Caps::Small`): every size and count its nodes read under it is
-/// `SMALL_CAPS` times smaller, so a short schedule's workload crosses each cap (t-v2-dst-small-caps).
+/// `SMALL_CAPS_DIVISOR` times smaller, so a short schedule's workload crosses each cap (t-v2-dst-small-caps).
 pub const A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS: Storm = Storm {
     caps: Caps::Small,
     ..A_WRITTEN_SCHEDULE

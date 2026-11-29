@@ -169,15 +169,15 @@ impl<A: Amount> Limit<A> {
     }
 
     /// This limit as the profile a node runs under has it (`Caps`): its own value in production, and in the small-cap
-    /// profile, a size or a count divided by [`SMALL_CAPS`], at least one, unless it is [`fixed`](Self::fixed). A time
-    /// is no size and paces the run, and a depth bounds the stack, so neither changes.
+    /// profile, a size or a count divided by [`SMALL_CAPS_DIVISOR`], at least one, unless it is [`fixed`](Self::fixed).
+    /// A time is no size and paces the run, and a depth bounds the stack, so neither changes.
     #[must_use]
     pub fn under(&self, caps: Caps) -> Self {
         let scales = matches!(A::unit(), Unit::Bytes | Unit::Count) && self.fixed.is_none();
         if caps == Caps::Production || !scales {
             return *self;
         }
-        let divided = self.value.get().checked_div(SMALL_CAPS.value.0).unwrap_or(0);
+        let divided = self.value.get().checked_div(SMALL_CAPS_DIVISOR.value.0).unwrap_or(0);
         Self {
             value: A::of(divided.max(1)),
             ..*self
@@ -186,8 +186,8 @@ impl<A: Amount> Limit<A> {
 }
 
 /// Which values the limits take where a node reads them: production's, or the simulator's small-cap profile, in which
-/// every size and count is [`SMALL_CAPS`] times smaller, so a short run's workloads cross each cap a production node
-/// meets only after hours (t-v2-dst-small-caps: two of Seed's faults, an index past `ACTOR_DATABASE` and feeds past
+/// every size and count is [`SMALL_CAPS_DIVISOR`] times smaller, so a short run's workloads cross each cap a production
+/// node meets only after hours (t-v2-dst-small-caps: two of Seed's faults, an index past `ACTOR_DATABASE` and feeds past
 /// `ASK_BODY`, got past simulation runs that never reached either). A node is handed its profile, as it is handed its
 /// bundles; serve hands every node production's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub enum Caps {
 
 /// How many times smaller the small-cap profile ([`Caps::Small`]) makes each size and count. One divisor keeps every
 /// ratio between two caps, so the relations below hold under it too, and a record of tens of KB crosses a 64 KiB ask.
-pub const SMALL_CAPS: Limit<Count> = Limit::new(
+pub const SMALL_CAPS_DIVISOR: Limit<Count> = Limit::new(
     "the divisor of the simulator's small-cap profile",
     Count(64),
     Reason::Resource("a run crosses a 4 MiB ask at 64 KiB and a 256 MiB database at 4 MiB, within a run's steps"),
