@@ -4532,14 +4532,16 @@ impl ActorMachine for MoveMachine {
             return Ok(None);
         }
         let mut nothing = NothingStored { now_ms, wrote: false };
-        let reply = self.handle(request, &mut nothing)?;
-        let refused_for = match MoveReply::from_bytes(&reply) {
-            Ok(MoveReply::Refused { reason }) => Some(reason),
+        // What tried to leave a row goes whatever its reply came to, a failure among them: the reply is built on a
+        // commit this store keeps no row of, so it names no head, and the actor's own store answers it.
+        let reply = self.handle(request, &mut nothing);
+        let refused_for = match reply.as_deref().map(MoveReply::from_bytes) {
+            Ok(Ok(MoveReply::Refused { reason })) => Some(reason),
             _ => None,
         };
         let policy_decides = self.door.is_none() && matches!(refused_for, Some(RefusedFor::EngineError { .. }));
-        let names_claims = matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
-        Ok((!nothing.wrote && !policy_decides && !names_claims).then_some(reply))
+        let to_the_actor = nothing.wrote || matches!(refused_for, Some(RefusedFor::NeedsClaims { .. }));
+        (!policy_decides && !to_the_actor).then_some(reply).transpose()
     }
 
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
