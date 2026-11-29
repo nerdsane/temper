@@ -1,6 +1,6 @@
 # Rules for agents building Temper v2
 
-Read this before you change anything. What v2 promises is in SPEC.md, kept outside this repo at the path in `TEMPER_V2_SPEC`.
+Read this before you change anything. What v2 promises is in SPEC.md at this repo's root, the one canonical copy. The checks and tools read it at the path in `TEMPER_V2_SPEC`, so set that to this file (`TEMPER_V2_SPEC=$PWD/SPEC.md`).
 
 ## The rule
 
