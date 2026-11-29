@@ -29,8 +29,8 @@
 //! covers = ["S-READ-02", "S-READ-04"]
 //! route = "dst"
 
-use temper_ir::limits::{ASK_BODY, Bytes, CHECKPOINT_ROOM, Caps, Limit, ROWS_PART};
 use temper_ir::kinds::principal::CallerKind;
+use temper_ir::limits::{ASK_BODY, Bytes, CHECKPOINT_ROOM, Caps, Limit, ROWS_PART};
 use temper_ir::values::Name;
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::index::INDEX_ACTOR;
@@ -132,8 +132,14 @@ fn written(run: &mut Run, notes: &Waits, (id, part, action): (&str, &str, &str),
     ];
     let pen = format!("{id}-{part}-{action}-{}", run.sim.world().elapsed_ms());
     let principal = apps::caller(notes.place.tenant, CallerKind::Person);
-    let request = apps::a_move(notes.place, ("Pen", &pen), (action, input), principal, &format!("{pen}-key"))
-        .map_err(|why| failure_of(run, why))?;
+    let request = apps::a_move(
+        notes.place,
+        ("Pen", &pen),
+        (action, input),
+        principal,
+        &format!("{pen}-key"),
+    )
+    .map_err(|why| failure_of(run, why))?;
     let asked = run.ask(To::Any, &request)?;
     match asked.told {
         Some(status) if status >= 400 => Err(failure_of(

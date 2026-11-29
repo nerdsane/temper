@@ -1538,9 +1538,12 @@ impl Run {
     /// As [`Self::start_set_up_before_the_faults`], its nodes under the small-cap profile
     /// (`A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS`).
     pub fn start_under_small_caps(seed: u64, more: Vec<(&'static str, Loaded)>) -> Result<Self, Ending> {
-        let mut run = Self::starting(seed, &A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS, more, |seed, options, judge| {
-            Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge)
-        })?;
+        let mut run = Self::starting(
+            seed,
+            &A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS,
+            more,
+            |seed, options, judge| Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge),
+        )?;
         let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
         match begun {
             Ok(Ok(())) => Ok(run),
