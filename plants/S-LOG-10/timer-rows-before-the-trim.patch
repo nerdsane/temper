@@ -4,7 +4,7 @@ by: v2-actor-db-cap
 why: S-LOG-10 at release 2: a move's timer rows written before its commit is appended again, so where every move arms a timer whose row grows (a World record's body as its input), the store at its cap has no page for it before the checkpoint's trim frees any, and the move fails with "database or disk is full" (focus a Forum post; t-v2-release-2).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index ed3b450248..df1139139d 100644
+index 2a43b3fe66..81e0f2c145 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
 @@ -3029,10 +3029,6 @@ impl MoveMachine {
@@ -36,15 +36,16 @@ index ed3b450248..df1139139d 100644
                  leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
                  stored.claims = claims
                      .into_iter()
-@@ -3140,12 +3138,6 @@ impl MoveMachine {
+@@ -3140,13 +3138,6 @@ impl MoveMachine {
              self.told.push(told);
          }
          let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
--        for (row, armed) in timer_rows {
--            match armed {
--                Some((deadline_ms, fires)) => txn.set_timer(&row, deadline_ms, &fires, fire_retries())?,
--                None => txn.cancel_timer(&row)?,
--            }
+-        for (timer, armed) in timer_rows {
+-            let Some((ref deadline_ms, fires)) = armed else {
+-                txn.cancel_timer(timer.as_str())?;
+-                continue;
+-            };
+-            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
 -        }
          if touches_effects || leaves_work {
              set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
