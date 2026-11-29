@@ -1549,8 +1549,7 @@ impl NodeView<'_> {
             .filter_map(|actor| self.placed(&actor, None))
             .map(|one| {
                 let ended = self.starts.and_then(|starts| starts.ended(&one.actor));
-                let missed = self.starts.map(|starts| starts.missed(&one.actor)).unwrap_or_default();
-                actor_report(one, ended, missed)
+                actor_report(one, ended)
             })
             .collect()
     }
@@ -6005,12 +6004,6 @@ impl<M: MakesMachine> Sim<M> {
                     });
                 }
                 self.node_said.extend(told.into_iter().map(|line| (*node, line)));
-                // What its commit missed, kept for this life's status as serve's node keeps it (S-CLUSTER-07).
-                if let Some(starts) = self.starts.get_mut(node) {
-                    for missed in temper_host::told::misses_in(notes) {
-                        starts.heard_missed(&activation.actor, missed);
-                    }
-                }
                 self.confirmed_heard
                     .push((*node, activation.actor.clone(), activation.epoch));
                 self.grants_commits.push((*node, activation.actor.clone()));

@@ -4051,17 +4051,13 @@ impl MoveMachine {
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
-        let (checkpoint, missed) = match checkpoints {
-            Some(app) => match checkpoint_due_at(app, &commit, txn)? {
-                Some(Ok(checkpoint)) => (Some(checkpoint), None),
-                Some(Err(missed)) => (None, Some(missed)),
-                None => (None, None),
-            },
-            None => (None, None),
+        let checkpoint = match checkpoints {
+            Some(app) => checkpoint_due_at(app, &commit, txn)?,
+            None => Ok(None),
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
-        store_rows_of(position, checkpoint.as_deref(), txn)?;
-        Ok((reply, missed))
+        store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref), txn)?;
+        Ok((reply, checkpoint.err()))
     }
 
     /// A commit the kernel makes on its own: one append to this actor's log, as the platform, writing no
@@ -4269,9 +4265,9 @@ fn checkpoint_due_at(
     app: &App,
     commit: &CommitRecord,
     txn: &mut impl Txn,
-) -> Result<Option<Result<Vec<u8>, Missed>>, MachineError> {
+) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {
     if !checkpoint::WRITES_CHECKPOINTS {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let mut log = LogSoFar::read(app, txn)?;
     log.fold_commit(app, commit)?;
@@ -4282,7 +4278,7 @@ fn checkpoint_due_at(
         log.checkpoint_bytes,
         log.since_checkpoint,
     ) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let checkpoint = log.checkpoint_row(&commit.commit_time, |position| {
         if position == commit.position {
@@ -4293,17 +4289,12 @@ fn checkpoint_due_at(
     // A dedup entry whose head is in no row is no reason to refuse the move: it commits, with no checkpoint and
     // nothing taken out, and the next commit due one tries again (focus a Forum post; reported in
     // t-v2-checkpoint-miss-reported).
-    let checkpoint = match checkpoint {
-        Ok(checkpoint) => checkpoint,
-        Err(head_at) => {
-            return Ok(Some(Err(Missed::CheckpointSkipped {
-                position: commit.position,
-                head_at,
-            })));
-        }
-    };
-    index::taken_out_before(commit.position, txn)?;
-    Ok(Some(Ok(checkpoint)))
+    let position = commit.position;
+    let checkpoint = checkpoint.map_err(|head_at| Missed::CheckpointSkipped { position, head_at });
+    if checkpoint.is_ok() {
+        index::taken_out_before(position, txn)?;
+    }
+    Ok(checkpoint.map(Some))
 }
 
 /// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which

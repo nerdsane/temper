@@ -359,18 +359,19 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     }
     // What each actor's commits missed on the node with the latest word on it (S-CLUSTER-07): the latest, by its kind and
     // positions, and how many.
-    let missed = reading.missed_actors.iter().map(|one| {
-        let Missed::CheckpointSkipped { position, head_at } = one.missed;
+    let missed = reading.missed_actors.iter().filter_map(|(actor, heard)| {
+        let latest = heard.latest?;
+        let Missed::CheckpointSkipped { position, head_at } = latest;
         let latest = written(&[
-            ("kind", quoted(one.missed.word())),
+            ("kind", quoted(latest.word())),
             ("position", position.to_string()),
             ("head_at", head_at.to_string()),
         ]);
-        written(&[
-            ("actor", quoted(&one.actor)),
+        Some(written(&[
+            ("actor", quoted(actor)),
             ("missed", latest),
-            ("misses", one.misses.to_string()),
-        ])
+            ("misses", heard.count.to_string()),
+        ]))
     });
     fields.push(("missed_actors", list_of(missed)));
     let failed = reading

@@ -15,7 +15,7 @@
 use temper_ir::values::OpaqueId;
 use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::moved::MoveTold;
-use temper_kernel::status::Missed;
+use temper_kernel::status::{Missed, MissesHeard};
 use temperd_execution::core::CommitTimes;
 
 use crate::node_task::named_app;
@@ -120,23 +120,26 @@ pub const MISSED_NOTE: u8 = b'x';
 /// never stored, so its byte changes no stored form.
 #[must_use]
 pub fn noted(kind: u8, form: &[u8]) -> Vec<u8> {
-    let mut note = vec![kind];
-    note.extend_from_slice(form);
-    note
+    [&[kind], form].concat()
 }
 
 /// The forms of these notes of this kind, each past its byte.
 fn of_kind(notes: &[Vec<u8>], kind: u8) -> impl Iterator<Item = &[u8]> {
-    notes.iter().filter_map(move |note| {
-        note.split_first()
-            .filter(|(first, _)| **first == kind)
-            .map(|(_, form)| form)
-    })
+    notes.iter().filter_map(move |note| note.strip_prefix(&[kind]))
 }
 
-/// What the commits these notes are of missed, in order (S-CLUSTER-07).
-pub fn misses_in(notes: &[Vec<u8>]) -> impl Iterator<Item = Missed> + '_ {
-    of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes)
+/// What a node has heard `actor`'s commits miss, with what these notes of one of its commits say it missed, each said as
+/// a line of the node's log by `say` (S-CLUSTER-07).
+pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut say: impl FnMut(&str)) -> MissesHeard {
+    for missed in of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes) {
+        let Missed::CheckpointSkipped { position, head_at } = missed;
+        let kind = missed.word();
+        say(&format!(
+            "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+        ));
+        heard.heard(missed);
+    }
+    heard
 }
 
 /// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`, with a span

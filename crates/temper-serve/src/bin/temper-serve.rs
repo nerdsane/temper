@@ -76,7 +76,7 @@ use temper_kernel::scope::{
 use temper_kernel::seal::{KeyBytes, KeyMaterial, Nonce};
 use temper_kernel::served::{share_bundle, table_of_stored};
 use temper_kernel::start::{ConfiguredIssuer, OperatorConfig, StartEnded, StartReport, StoreSaid, actor_report};
-use temper_kernel::status::{ActorReport, AppServed, KernelCommit, Missed, MissesHeard, NodeReport, Placed};
+use temper_kernel::status::{ActorReport, AppServed, KernelCommit, MissesHeard, NodeReport, Placed};
 use temper_wasm::{ModuleHost, NamedArtefact};
 use temperd_runtime::node::{
     Asked, Confirmed, FailedAs, Latest, Node, NodeMessaging, NodeSettings, StartHeard, file_under, on_a_thread,
@@ -470,8 +470,9 @@ const fn said_by(kind: FailedAs) -> StoreSaid {
     }
 }
 
-/// How the latest start of one actor ended on this node, kept under that actor's own scope (S-TENANT-01).
-struct ActorEnded(StartEnded);
+/// How the latest start of one actor ended on this node, and what its commits have missed since, kept under that
+/// actor's own scope (S-TENANT-01, S-CLUSTER-07).
+struct ActorEnded(StartEnded, MissesHeard);
 
 impl Scoped for ActorEnded {
     type Scope = ActorScope;
@@ -480,40 +481,20 @@ impl Scoped for ActorEnded {
 /// How the latest start of each actor here ended, each under its own scope.
 type StartsHere = Latest<ScopedMap<ActorEnded>>;
 
-/// What one actor's commits this node confirmed missed in this life of it, kept under that actor's own scope
-/// (S-CLUSTER-07).
-struct ActorMisses(MissesHeard);
-
-impl Scoped for ActorMisses {
-    type Scope = ActorScope;
-}
-
-/// What each actor's commits here missed, each under its own scope.
-type MissesHere = Latest<ScopedMap<ActorMisses>>;
-
 /// What a commit this node confirmed missed: a line of its log for each, and its actor's count and latest for its status
 /// (S-CLUSTER-07). A platform log's commit keeps no checkpoint, so misses none, and a status names apps alone.
-fn hear_misses(misses: &MissesHere, commit: &Confirmed) {
-    let missed: Vec<Missed> = temper_host::told::misses_in(&commit.notes).collect();
-    for one in &missed {
-        let Missed::CheckpointSkipped { position, head_at } = *one;
-        say(&format!(
-            "serve: {} missed {} at position {position}: no chain head for the dedup entry at {head_at}",
-            commit.actor,
-            one.word()
-        ));
-    }
-    if let Some(actor) = actor_of(&commit.actor).filter(|_| !missed.is_empty()) {
-        misses.with(|kept| {
-            let mut heard = kept
-                .get(&actor)
-                .map_or_else(MissesHeard::default, |ActorMisses(heard)| *heard);
-            for one in missed {
-                heard.heard(one);
-            }
-            kept.insert(&actor, ActorMisses(heard));
-        });
-    }
+fn hear_misses(starts: &StartsHere, commit: &Confirmed) {
+    let Some(actor) = actor_of(&commit.actor) else {
+        return;
+    };
+    starts.with(|kept| {
+        let ended = kept.get(&actor).map(|&ActorEnded(ended, heard)| (ended, heard));
+        let before = ended.map(|(_, heard)| heard).unwrap_or_default();
+        let heard = temper_host::told::hear_misses(&commit.actor, &commit.notes, before, say);
+        if let Some((ended, _)) = ended.filter(|_| heard != before) {
+            kept.insert(&actor, ActorEnded(ended, heard));
+        }
+    });
 }
 
 /// The scope of an app's actor, by the name the runtime holds it under, if it is an app's.
@@ -531,7 +512,6 @@ struct Shell {
     /// What it says of itself in a status: its kernel's commit, what its starts have said, and what it has heard.
     kernel_commit: Option<KernelCommit>,
     starts: StartsHere,
-    misses: MissesHere,
     status: Arc<StatusHearing>,
     /// Where the operator said each app it named keeps its verdicts, under that app's scope.
     started_verdicts: ScopedMap<VerdictsAt>,
@@ -740,23 +720,18 @@ impl ShellsNode for Shell {
             .collect();
         // Each actor this node has a place for, by how its latest start here ended, each read by its own scope. One the
         // runtime has no place for any more isn't listed, since nothing here walks every scope (docs/NOT-WIRED.md).
+        let ended_of =
+            |starts: &ScopedMap<ActorEnded>, actor| starts.get(&actor).map(|&ActorEnded(ended, heard)| (ended, heard));
         let actors: Vec<ActorReport> = self.starts.with(|starts| {
-            self.misses.with(|misses| {
-                let report = |one: Placed| {
-                    let actor = actor_of(&one.actor);
-                    let ended = actor
-                        .as_ref()
-                        .and_then(|actor| starts.get(actor))
-                        .map(|ActorEnded(ended)| *ended);
-                    let missed = actor.as_ref().and_then(|actor| misses.get(actor));
-                    actor_report(
-                        one,
-                        ended,
-                        missed.map_or_else(MissesHeard::default, |ActorMisses(heard)| *heard),
-                    )
-                };
-                placed.into_iter().map(report).collect()
-            })
+            let report = |one: Placed| {
+                let ended = actor_of(&one.actor).and_then(|actor| ended_of(starts, actor));
+                let missed = ended.map(|(_, heard)| heard).unwrap_or_default();
+                ActorReport {
+                    missed,
+                    ..actor_report(one, ended.map(|(ended, _)| ended))
+                }
+            };
+            placed.into_iter().map(report).collect()
         });
         let board = self.io.node.board_rows();
         Some(vec![node_report(self.node_number, commit, actors, (apps, &board))])
@@ -916,8 +891,8 @@ struct ServeBegins {
     grants: NodeGrants,
     /// What its starts take up from then on.
     taken_up: TakenUp,
-    /// What its commits miss from then on, which its status says.
-    misses: MissesHere,
+    /// How each actor's start here ended, beside which it keeps what its commits miss, which its status says.
+    starts: StartsHere,
 }
 
 /// What one of this host's calls came to, handed to the node's program as done, since each call holds its thread until
@@ -1003,7 +978,7 @@ impl ProgramSeam for ServeSeam {
             outside,
             grants,
             taken_up,
-            misses,
+            starts,
         } = begins;
         let mut hear_grants = hear_grants(&io, grants);
         let status = self.2.clone();
@@ -1024,7 +999,7 @@ impl ProgramSeam for ServeSeam {
                 }
                 if let Some(commit) = commit {
                     tell_the_collector(&io, &commit);
-                    hear_misses(&misses, &commit);
+                    hear_misses(&starts, &commit);
                     status.tell(StatusMoved::Commit(commit.actor.clone()));
                     hear_grants(&commit);
                     works.heard(&commit.actor, commit.epoch);
@@ -1087,7 +1062,6 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
     }
     // How each start here ends and each unload, for a status (S-CLUSTER-07): told from the node's first start on.
     let starts = StartsHere::default();
-    let misses = MissesHere::default();
     let status = Arc::new(StatusHearing::default());
     let (heard_starts, told) = (starts.clone(), status.clone());
     let taken_up = TakenUp::default();
@@ -1121,7 +1095,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             StartHeard::Unloaded { .. } => None,
         };
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
-            heard_starts.with(|starts| starts.insert(&scope, ActorEnded(ended)));
+            heard_starts.with(|starts| starts.insert(&scope, ActorEnded(ended, MissesHeard::default())));
         }
         told.tell(StatusMoved::Start(actor));
     };
@@ -1182,8 +1156,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             moves,
         },
         kernel_commit,
-        starts,
-        misses: misses.clone(),
+        starts: starts.clone(),
         status: status.clone(),
         started_verdicts: settings.started_with.verdicts_by_app()?,
         stores: settings.stores,
@@ -1253,7 +1226,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
         },
         grants,
         taken_up,
-        misses,
+        starts,
     };
     let config = OperatorConfig {
         platform_issuer: Some(issuer),

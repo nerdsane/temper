@@ -66,9 +66,8 @@ pub struct ActorReport {
     /// The epoch of its activation here or of its latest start here, which says whose word is the later.
     pub epoch: Option<u64>,
     pub next_due_ms: Option<u64>,
-    /// The latest thing this actor's confirmed commits missed on this node, in this life of it, and how many they have.
-    pub missed: Option<Missed>,
-    pub misses: u64,
+    /// What this actor's confirmed commits have missed on this node since its latest start here.
+    pub missed: MissesHeard,
 }
 
 /// Something a record actor's commit was due to do and did not, though the move committed: told to the operator by its
@@ -110,8 +109,8 @@ impl Missed {
     }
 }
 
-/// What one life of a node has heard an actor's confirmed commits miss (S-CLUSTER-07): the latest, and how many. It
-/// dies with the process, as the rest of what a node reports does.
+/// What a node has heard an actor's confirmed commits miss since its latest start there (S-CLUSTER-07): the latest, and
+/// how many. It dies with the process, as the rest of what a node reports does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MissesHeard {
     pub latest: Option<Missed>,
@@ -194,15 +193,6 @@ pub struct ActorFailure {
     pub why: StartFailure,
 }
 
-/// One actor of an app whose confirmed commits missed something on the node that has the latest word on it, by its name
-/// under its app: the latest it missed and how many times.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ActorMissed {
-    pub actor: String,
-    pub missed: Missed,
-    pub misses: u64,
-}
-
 /// A node, by what it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeCommit {
@@ -215,7 +205,9 @@ pub struct NodeCommit {
 pub struct AppReading {
     pub state: AppState,
     pub failed_actors: Vec<ActorFailure>,
-    pub missed_actors: Vec<ActorMissed>,
+    /// Each actor whose confirmed commits missed something on the node with the latest word on it, by its name under
+    /// its app.
+    pub missed_actors: Vec<(String, MissesHeard)>,
     /// The bundle it serves: the latest any node's program names for it, or none if no node's does.
     pub bundle: Option<String>,
     /// The latest position of its control log that every node holding any of its actors serves under, which is what a
@@ -330,16 +322,8 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
             StartStatus::Starting | StartStatus::Ready { .. } => None,
         })
         .collect();
-    let missed_actors = latest
-        .iter()
-        .filter_map(|(under, one)| {
-            Some(ActorMissed {
-                actor: String::from(*under),
-                missed: one.missed?,
-                misses: one.misses,
-            })
-        })
-        .collect();
+    let missed = latest.iter().filter(|(_, one)| one.missed.latest.is_some());
+    let missed_actors = missed.map(|(under, one)| (String::from(*under), one.missed)).collect();
     let holds_any = |node: &&NodeReport| holds_any_of(node, actors);
     let holders = nodes
         .iter()
