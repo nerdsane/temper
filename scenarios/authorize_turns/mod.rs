@@ -124,12 +124,16 @@ fn asked_once(run: &mut Run) -> Result<(), Failure> {
     let named = |(record, action, input): &(usize, &'static str, &'static str)| {
         (records.get(*record).cloned().unwrap_or_default(), *action, *input)
     };
-    let mut one: BTreeMap<(usize, &str), Told> = BTreeMap::new();
+    let mut alone: Vec<&(usize, &str, &str)> = Vec::new();
     for asked in &MANY {
-        if !one.contains_key(&(asked.0, asked.1)) {
-            let told = authorized(run, &mut asking, (counter.0, counter.1, &counter.2), &[named(asked)])?;
-            one.insert((asked.0, asked.1), told);
+        if !alone.iter().any(|one| (one.0, one.1) == (asked.0, asked.1)) {
+            alone.push(asked);
         }
+    }
+    let mut one: BTreeMap<(usize, &str), Told> = BTreeMap::new();
+    for asked in alone {
+        let told = authorized(run, &mut asking, (counter.0, counter.1, &counter.2), &[named(asked)])?;
+        one.insert((asked.0, asked.1), told);
     }
     let every: Vec<(String, &str, &str)> = MANY.iter().map(named).collect();
     let many = authorized(run, &mut asking, (counter.0, counter.1, &counter.2), &every)?;
@@ -185,21 +189,30 @@ fn asked_once(run: &mut Run) -> Result<(), Failure> {
         })
         .collect();
     if !grown.is_empty() {
+        let app_of = place.actor("");
+        let short = |asks: &BTreeMap<String, usize>| {
+            let each: Vec<String> = asks
+                .iter()
+                .map(|(actor, asked)| format!("{} {asked}", actor.strip_prefix(&app_of).unwrap_or(actor)))
+                .collect();
+            each.join(", ")
+        };
         let each: Vec<String> = one
             .iter()
             .map(|((record, action), told)| {
-                format!("{}{action} {:?}", if *record == 0 { "R1 " } else { "R2 " }, told.asks)
+                let record = records.get(*record).map_or("?", String::as_str);
+                format!("{record} {action}: {}", short(&told.asks))
             })
             .collect();
         return Err(failed(
             run,
             format!(
                 "an authorize of {} moves on two records, interleaved, asked {}, where an authorize of one move of \
-                 {first} asked its actor {single} (by actor: {:?}; each move alone: {}): the turns of a record's actor \
-                 grow with the moves asked of it",
+                 {first} asked its actor {single} (asks by actor: {}; each move alone: {}): the turns of a record's \
+                 actor grow with the moves asked of it",
                 MANY.len(),
                 grown.join(" and "),
-                many.asks,
+                short(&many.asks),
                 each.join("; ")
             ),
         ));
