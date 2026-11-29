@@ -11,11 +11,17 @@
 //! the request behind the move that asked it, its parent that request's span, once it has ended (S-OBSERVE-04). A
 //! step whose move kept no traceparent is in no request's trace and is told nothing of, so a run with no traceparent
 //! says what it said before. A call carries the traceparent that names its own step, so what it reaches joins the trace.
+//!
+//! A request is told as a span of its own, under the span its traceparent names, or a root of a trace drawn for it, and
+//! each ask its shell makes of an actor as a span inside it, with the door's stages and a wake it waited on inside that.
 
-use temper_ir::values::OpaqueId;
+use temper_ir::values::{Name, OpaqueId};
 use temper_ir::views::{Shown, SpanId, TraceId, View};
+use temper_kernel::commit::index::ListAsked;
 use temper_kernel::moved::MoveTold;
+use temper_kernel::outcome::ReadRequest;
 use temperd_execution::core::CommitTimes;
+pub use temperd_execution::core::WakeTimes;
 
 use crate::node_task::named_app;
 
@@ -32,6 +38,9 @@ pub const DOOR_FAILED: &str = "door failed";
 /// The stages of a move's commit, each a span inside the move's, in the order they run: its handler, a timer entry the
 /// bucket had to hold first, the commit to the node's own database, and the ownership check with its files in the bucket.
 pub const COMMIT_STAGES: [&str; 4] = ["handler", "timer.entry", "wal.commit", "bucket.confirm"];
+/// The stages of a wake of the actor an ask waited on, each a span inside the ask's, in the order they run: the claim of
+/// its ownership, its restore with its first snapshot stored, and its start.
+pub const WAKE_STAGES: [&str; 3] = ["owner.claim", "actor.restore", "actor.start"];
 
 /// The id of this actor's app as a route names it: its handle's name, past the `a` that marks it as an app's. It is hex,
 /// which may start with a digit, so it shows as an id, not a name.
@@ -46,7 +55,7 @@ fn app_id_of(actor: &str) -> Option<OpaqueId> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToldStep {
     trace: TraceId,
-    parent: SpanId,
+    parent: Option<SpanId>,
     own: SpanId,
     app: Option<OpaqueId>,
 }
@@ -60,24 +69,91 @@ impl ToldStep {
         Some(Self::under(trace, parent, named))
     }
 
+    /// A request's own step at a node's edge: under the trace and the caller's span its one traceparent names, or the
+    /// root of the trace drawn for it if it came with none, its own span drawn too.
+    #[must_use]
+    pub fn of_a_request(traceparent: &[u8], (drawn, own): (TraceId, SpanId)) -> Self {
+        let sent = TraceId::of_traceparent(traceparent);
+        let (trace, parent) = (sent.map_or(drawn, |(trace, _)| trace), sent.map(|(_, parent)| parent));
+        Self::new(trace, parent, own, None)
+    }
+
     /// A step inside this one: a call of a module's run, its parent the run's span.
     #[must_use]
     pub fn child(&self, named: (&str, &str, &str, u64)) -> Self {
         Self::under(self.trace, self.own, named)
     }
 
-    fn under(trace: TraceId, parent: SpanId, (actor, key, part, at): (&str, &str, &str, u64)) -> Self {
-        let mut named = Vec::new();
-        for words in [actor, key, part] {
-            named.extend_from_slice(words.as_bytes());
-            named.push(0);
+    /// The step of this request's ask of this actor, asked this at this time on the node's wall clock.
+    #[must_use]
+    pub fn asking(&self, (actor, body): (&str, &[u8]), at_ms: u64) -> Self {
+        let own = self.own.to_string().into_bytes();
+        let named = [own.as_slice(), actor.as_bytes(), body, &at_ms.to_be_bytes()].concat();
+        Self::new(self.trace, Some(self.own), SpanId::drawn(&named), app_id_of(actor))
+    }
+
+    /// Tells this request's span, `request`, from when it came to when it was answered, with its method and its answer's
+    /// status.
+    /// Its path is not told: it can hold a record's id, which a move's span tells only as that move's.
+    pub fn tell_a_request(&self, at: (u64, u64), (method, status): (&str, u16), tell: impl FnOnce(&View<'_>)) {
+        let method = OpaqueId::new(method.to_owned());
+        let fields = [
+            ("http.method", Shown::Id(&method)),
+            ("http.status_code", Shown::Number(u64::from(status))),
+            ("success", Shown::Flag(status < 500)),
+        ];
+        self.tell("request", at, &fields, tell);
+    }
+
+    /// Tells this stage of this step, inside it, from `start_ms` to `end_ms` on the node's wall clock: its span drawn
+    /// from this step's and its name.
+    pub fn tell_inside(&self, what: &'static str, at: (u64, u64), tell: impl FnOnce(&View<'_>)) {
+        let own = SpanId::drawn(&[self.own.to_string().as_bytes(), what.as_bytes()].concat());
+        Self::new(self.trace, Some(self.own), own, self.app.clone()).tell(what, at, &[], tell);
+    }
+
+    /// Tells each stage of this step that took at least `least_ms`, inside it: each from its edge to the next, on the
+    /// node's wall clock. A stage that never ran (its edge 0) or has no end is not told.
+    fn tell_stages(&self, (edges, least_ms): (&[u64], u64), stages: &[&'static str], mut tell: impl FnMut(&View<'_>)) {
+        for (pair, &what) in edges.windows(2).zip(stages) {
+            if let [from_ms, to_ms] = *pair
+                && from_ms > 0
+                && to_ms >= from_ms.saturating_add(least_ms)
+            {
+                self.tell_inside(what, (from_ms, to_ms), &mut tell);
+            }
         }
+    }
+
+    /// Tells this ask, from when the door took it to when it ended, as a `read` named by what it reads (a record or a
+    /// list) or an `actor.ask` of anything else, with each stage of the wake of its actor it set off inside it, however
+    /// short: `woke`, its actor's latest here, which its node hands out once, to the ask it began in (`Woken::told_within`),
+    /// so an ask that came to an actor already awake, or already waking, tells none of that wake (B-06).
+    pub fn tell_the_ask(&self, body: &[u8], at: (u64, u64), woke: Option<WakeTimes>, mut tell: impl FnMut(&View<'_>)) {
+        let read = read_of(body).and_then(|which| Name::parse(which).ok());
+        let named: Vec<_> = read.iter().map(|which| ("name", Shown::Name(which))).collect();
+        self.tell(if read.is_some() { "read" } else { "actor.ask" }, at, &named, &mut tell);
+        if let Some(woke) = woke {
+            let edges = [woke.claim_ms, woke.claimed_ms, woke.restored_ms, woke.ready_ms];
+            self.tell_stages((&edges, 0), &WAKE_STAGES, tell);
+        }
+    }
+
+    fn under(trace: TraceId, parent: SpanId, (actor, key, part, at): (&str, &str, &str, u64)) -> Self {
+        let mut named: Vec<u8> = [actor, key, part]
+            .iter()
+            .flat_map(|words| words.bytes().chain([0]))
+            .collect();
         named.extend_from_slice(&at.to_be_bytes());
+        Self::new(trace, Some(parent), SpanId::drawn(&named), app_id_of(actor))
+    }
+
+    const fn new(trace: TraceId, parent: Option<SpanId>, own: SpanId, app: Option<OpaqueId>) -> Self {
         Self {
             trace,
             parent,
-            own: SpanId::drawn(&named),
-            app: app_id_of(actor),
+            own,
+            app,
         }
     }
 
@@ -100,14 +176,20 @@ impl ToldStep {
         let mut fields = vec![
             ("trace_id", Shown::Trace(self.trace)),
             ("span_id", Shown::SpanId(self.own)),
-            ("parent_span_id", Shown::SpanId(self.parent)),
             ("start_unix_nano", Shown::Number(start)),
             ("end_unix_nano", Shown::Number(end)),
         ];
+        fields.extend(self.parent.map(|parent| ("parent_span_id", Shown::SpanId(parent))));
         fields.extend(self.app.as_ref().map(|app| ("app_id", Shown::Id(app))));
         fields.extend_from_slice(named);
         tell(&View { what, fields: &fields });
     }
+}
+
+/// What a read asks, by the kernel's forms: none for a move or any other ask.
+fn read_of(body: &[u8]) -> Option<&'static str> {
+    (ReadRequest::from_bytes(body).is_ok().then_some("record"))
+        .or_else(|| ListAsked::from_bytes(body).is_ok().then_some("list"))
 }
 
 /// Tells each move these notes of a commit of `actor` hold, confirmed when the node's clock read `now_ms`, with a span
@@ -122,22 +204,13 @@ pub fn tell_moves(
         return;
     };
     for told in notes.iter().filter_map(|note| MoveTold::from_bytes(note).ok()) {
-        let mut named = actor.as_bytes().to_vec();
-        named.extend_from_slice(&told.position.to_be_bytes());
+        let named = [actor.as_bytes(), &told.position.to_be_bytes()].concat();
         let (trace, parent) = match TraceId::of_traceparent(&told.trace_context) {
             Some((trace, parent)) => (trace, Some(parent)),
             None => (TraceId::drawn(&named), None),
         };
-        let staged = times.started_ms > 0;
-        let start = told.commit_ms.saturating_mul(1_000_000);
-        let end = now_ms.saturating_mul(1_000_000).max(start);
-        let own = SpanId::drawn(&named);
-        let mut fields = vec![("trace_id", Shown::Trace(trace)), ("span_id", Shown::SpanId(own))];
-        fields.extend(parent.map(|parent| ("parent_span_id", Shown::SpanId(parent))));
-        fields.extend([
-            ("start_unix_nano", Shown::Number(start)),
-            ("end_unix_nano", Shown::Number(end)),
-            ("app_id", Shown::Id(&app)),
+        let step = ToldStep::new(trace, parent, SpanId::drawn(&named), Some(app.clone()));
+        let mut fields = vec![
             // Its span's name, `<Record>.<action>` (the telemetry writer joins them).
             ("title", Shown::Name(&told.set)),
             ("name.", Shown::Name(&told.action)),
@@ -146,7 +219,7 @@ pub fn tell_moves(
             ("temper.action", Shown::Name(&told.action)),
             ("temper.position", Shown::Number(told.position)),
             ("temper.principal", Shown::Id(&told.principal)),
-        ]);
+        ];
         fields.extend(told.from.as_ref().map(|from| ("temper.from_status", Shown::Name(from))));
         fields.extend(told.to.as_ref().map(|to| ("temper.to_status", Shown::Name(to))));
         fields.extend([
@@ -156,39 +229,18 @@ pub fn tell_moves(
             // span, for monitors that order a record's moves.
             ("factory.transition_ms", Shown::Number(told.commit_ms)),
         ]);
-        tell(&View {
-            what: MOVED,
-            fields: &fields,
-        });
-        if !staged {
-            continue;
-        }
-        // Each stage inside the move's own span, which starts at the move's now: the handler's run began there, whatever
-        // the engine read when it asked for the run.
-        let edges = [
-            times.started_ms.max(told.commit_ms),
-            times.returned_ms,
-            times.asked_ms,
-            times.committed_ms,
-            times.confirmed_ms,
-        ];
-        for (pair, what) in edges.windows(2).zip(COMMIT_STAGES) {
-            let [from_ms, to_ms] = [pair.first().copied().unwrap_or(0), pair.last().copied().unwrap_or(0)];
-            // A stage that never ran (a commit with no timer entry) or that has no end is not told.
-            if from_ms == 0 || to_ms <= from_ms {
-                continue;
-            }
-            let mut stage = named.clone();
-            stage.extend_from_slice(what.as_bytes());
-            let fields = [
-                ("trace_id", Shown::Trace(trace)),
-                ("span_id", Shown::SpanId(SpanId::drawn(&stage))),
-                ("parent_span_id", Shown::SpanId(own)),
-                ("start_unix_nano", Shown::Number(from_ms.saturating_mul(1_000_000))),
-                ("end_unix_nano", Shown::Number(to_ms.saturating_mul(1_000_000))),
-                ("app_id", Shown::Id(&app)),
+        step.tell(MOVED, (told.commit_ms, now_ms), &fields, &mut tell);
+        if times.started_ms > 0 {
+            // Each stage inside the move's own span, which starts at the move's now: the handler's run began there,
+            // whatever the engine read when it asked for the run.
+            let edges = [
+                times.started_ms.max(told.commit_ms),
+                times.returned_ms,
+                times.asked_ms,
+                times.committed_ms,
+                times.confirmed_ms,
             ];
-            tell(&View { what, fields: &fields });
+            step.tell_stages((&edges, 1), &COMMIT_STAGES, &mut tell);
         }
     }
 }

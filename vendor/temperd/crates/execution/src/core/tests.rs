@@ -60,11 +60,15 @@ impl Bed {
     }
     fn step_at(&mut self, now: Now, event: Event) -> &[Effect] {
         self.out = self.e.step(now, event);
-        // What the Timers core hears has rules of its own, tested at the end of this file.
+        // What the Timers core hears has rules of its own, tested at the end of this file, and a wake's times are for
+        // observers alone.
         self.out.retain(|effect| {
             !matches!(
                 effect,
-                Effect::Loaded { .. } | Effect::Unloaded(_) | Effect::Abandoned { .. }
+                Effect::Loaded { .. }
+                    | Effect::Unloaded(_)
+                    | Effect::Abandoned { .. }
+                    | Effect::Woke { .. }
             )
         });
         &self.out

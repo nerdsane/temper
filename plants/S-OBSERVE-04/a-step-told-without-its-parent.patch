@@ -3,14 +3,14 @@ line: names no parent, so it is a root of its own
 why: S-OBSERVE-04: a step of a node's outside work (a module's run, a door call) is told with no parent span, so each is a root of its own beside the request's trace: the scattered, orphaned piece of a chain Rita ruled out (hub, 26 Nov 9:41 PM ET).
 
 diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
-index 9beac4d9c0..e310bc996f 100644
+index 0b337e49ca..9db7276e6e 100644
 --- a/crates/temper-host/src/told.rs
 +++ b/crates/temper-host/src/told.rs
-@@ -92,7 +92,6 @@ impl ToldStep {
-         let mut fields = vec![
-             ("trace_id", Shown::Trace(self.trace)),
-             ("span_id", Shown::SpanId(self.own)),
--            ("parent_span_id", Shown::SpanId(self.parent)),
+@@ -183,7 +183,6 @@ impl ToldStep {
              ("start_unix_nano", Shown::Number(start)),
              ("end_unix_nano", Shown::Number(end)),
          ];
+-        fields.extend(self.parent.map(|parent| ("parent_span_id", Shown::SpanId(parent))));
+         fields.extend(self.app.as_ref().map(|app| ("app_id", Shown::Id(app))));
+         fields.extend_from_slice(named);
+         tell(&View { what, fields: &fields });

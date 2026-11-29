@@ -821,7 +821,7 @@ impl ListAsked {
         Ok(())
     }
 
-    fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, InputError> {
         let mut reader = Reader::over(bytes);
         if reader.byte()? != Said::List.byte() {
             return Err(malformed("a list's request"));
