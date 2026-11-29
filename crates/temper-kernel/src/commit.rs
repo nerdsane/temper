@@ -3029,6 +3029,10 @@ impl MoveMachine {
         stored.moved = Some((request.set.clone(), request.record.clone()));
         let at = (request, position, time_ms);
         let mut told = None;
+        // The timer rows this move arms or cancels, each by its row's name, written after its commit is appended: in the
+        // same transaction, but after a checkpoint the commit is due takes out what it frees, so a timer row a store at
+        // its cap has no page for finds one (S-LOG-10).
+        let mut timer_rows: Vec<(String, Option<(u64, Vec<u8>)>)> = Vec::new();
         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
@@ -3096,14 +3100,12 @@ impl MoveMachine {
                             ..
                         } => {
                             let fires = self.fire_of(timer, input, (position, request))?.to_bytes()?;
-                            txn.set_timer(&seam_row(timer, request), *deadline_ms, &fires, fire_retries())?;
+                            timer_rows.push((seam_row(timer, request), Some((*deadline_ms, fires))));
                         }
-                        TimerChange::Cancel { timer } => txn.cancel_timer(&seam_row(timer, request))?,
+                        TimerChange::Cancel { timer } => timer_rows.push((seam_row(timer, request), None)),
                     }
                 }
-                for timer in &unnamed_ended {
-                    txn.cancel_timer(timer.as_str())?;
-                }
+                timer_rows.extend(unnamed_ended.iter().map(|timer| (String::from(timer.as_str()), None)));
                 leaves_work = delivery::leaves_work(moved.follow_ons()) || !values.gives_up.is_empty();
                 stored.claims = claims
                     .into_iter()
@@ -3138,6 +3140,12 @@ impl MoveMachine {
             self.told.push(told);
         }
         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
+        for (row, armed) in timer_rows {
+            match armed {
+                Some((deadline_ms, fires)) => txn.set_timer(&row, deadline_ms, &fires, fire_retries())?,
+                None => txn.cancel_timer(&row)?,
+            }
+        }
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
         }
