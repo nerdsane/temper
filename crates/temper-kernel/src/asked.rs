@@ -9,13 +9,15 @@ use temper_ir::encoding::write_u64;
 
 use crate::MachineError;
 use crate::commit::{MoveReply, MoveRequest, RefusedFor};
-use crate::log::{Reader, malformed, put_bytes, put_position, read_position};
+use crate::log::{Reader, malformed, put_bytes, put_list, put_position, read_position};
 
-/// A move asked about.
+/// The moves a caller asks one actor about, answered in order by one turn on one reading of its log, each as it would
+/// be asked alone: `POST /api/authorize` asks every move it names of an actor at once (t-v2-perf-authorize-one-turn).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskedMove {
-    pub request: MoveRequest,
-    /// It asks only whether this repeats a committed key.
+    /// At least one: an ask of none is refused as malformed.
+    pub requests: Vec<MoveRequest>,
+    /// It asks only whether each repeats a committed key.
     pub repeat_only: bool,
     /// The position of its app's control log its front read the pointer at (`crate::commit::Conditional::under`): zero
     /// for none.
@@ -26,25 +28,37 @@ impl AskedMove {
     pub fn to_bytes(&self) -> Result<Vec<u8>, MachineError> {
         let mut out = alloc::vec![b'a', u8::from(self.repeat_only)];
         write_u64(self.under, &mut out);
-        put_bytes(&self.request.to_bytes()?, &mut out)?;
+        let mut requests = Vec::with_capacity(self.requests.len());
+        for request in &self.requests {
+            requests.push(request.to_bytes()?);
+        }
+        put_list(&requests, &mut out, |request, out| put_bytes(request, out))?;
         Ok(out)
     }
 
-    /// Its form gained `under` on 27 November 2026 with no reader for the form before it: it is asked, never journaled,
-    /// stored or put in a delivery, and every V2 deployment runs one node per sandbox and restarts as a whole, so no node
-    /// on an older kernel hears it. A rollout that restarts a cluster's nodes one at a time needs that reader first.
+    /// Its form gained `under` on 27 November 2026, and a list of moves for one on 29 November 2026, each with no reader
+    /// for the form before it: it is asked, never journaled, stored or put in a delivery, and every V2 deployment runs
+    /// one node per sandbox and restarts as a whole, so no node on an older kernel hears it. A rollout that restarts a
+    /// cluster's nodes one at a time needs that reader first.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
         let (mut reader, repeat_only, under) = Self::head_of(bytes)?;
-        let request = MoveRequest::from_bytes(&reader.bytes()?)?;
+        let requests = reader.many(Reader::bytes)?;
         reader.finished()?;
+        if requests.is_empty() {
+            return Err(malformed("an asked move's moves").into());
+        }
+        let requests = requests
+            .iter()
+            .map(|request| MoveRequest::from_bytes(request))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            request,
+            requests,
             repeat_only,
             under,
         })
     }
 
-    /// What comes before its move, with the reader at its move.
+    /// What comes before its moves, with the reader at its moves.
     pub(crate) fn head_of(bytes: &[u8]) -> Result<(Reader<'_>, bool, u64), MachineError> {
         let mut reader = Reader::over(bytes);
         reader.kind(b'a', "an asked move's kind")?;
@@ -107,5 +121,32 @@ impl AskedAnswer {
         };
         reader.finished()?;
         Ok(answer)
+    }
+
+    /// The answers to an ask's moves, in its order.
+    pub fn all_to_bytes(answers: &[Self]) -> Result<Vec<u8>, MachineError> {
+        let mut each = Vec::with_capacity(answers.len());
+        for answer in answers {
+            each.push(answer.to_bytes()?);
+        }
+        let mut out = Vec::new();
+        put_list(&each, &mut out, |answer, out| put_bytes(answer, out))?;
+        Ok(out)
+    }
+
+    pub fn all_from_bytes(bytes: &[u8]) -> Result<Vec<Self>, MachineError> {
+        let mut reader = Reader::over(bytes);
+        let each = reader.many(Reader::bytes)?;
+        reader.finished()?;
+        each.iter().map(|answer| Self::from_bytes(answer)).collect()
+    }
+
+    /// The one answer to an ask of one move; any other count is no answer to it.
+    pub fn only_from_bytes(bytes: &[u8]) -> Result<Self, MachineError> {
+        let mut answers = Self::all_from_bytes(bytes)?;
+        match (answers.pop(), answers.is_empty()) {
+            (Some(answer), true) => Ok(answer),
+            _ => Err(malformed("the one answer to an asked move").into()),
+        }
     }
 }

@@ -427,13 +427,13 @@ impl Real {
     }
 
     fn asked(&mut self, r: &Request) -> Result<AskedAnswer, String> {
-        let body = AskedMove { request: sent(r), repeat_only: false, under: 0 }.to_bytes().map_err(|why| format!("{why:?}"))?;
+        let body = AskedMove { requests: vec![sent(r)], repeat_only: false, under: 0 }.to_bytes().map_err(|why| format!("{why:?}"))?;
         let mut rows = self.rows.clone();
         let reply = self.machine.ask(&body, &mut rows).map_err(|why| format!("the machine could not ask {r:?}: {why:?}"))?;
         if rows != self.rows {
             return Err(format!("an ask of {r:?} wrote rows"));
         }
-        AskedAnswer::from_bytes(&reply).map_err(|why| format!("{why:?}"))
+        AskedAnswer::only_from_bytes(&reply).map_err(|why| format!("{why:?}"))
     }
 
     fn read(&mut self, caller: Caller) -> Result<ReadOutcome, String> {

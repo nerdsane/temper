@@ -801,31 +801,33 @@ impl WhoSoFar {
     fn asks(&mut self, heard: &[Heard], tried: &[FrontTry]) -> Result<(), String> {
         let from = self.asks_read;
         for one in heard.get(from..).unwrap_or_default() {
-            let (Some(at), Some(asked)) = (one.front_try, asked_move(&one.body)) else {
+            let Some(at) = one.front_try else {
                 continue;
             };
-            if asked.key.is_empty() {
-                continue;
-            }
-            let said = |what: String| {
-                format!(
-                    "try {at}'s shell asked {} of {} as {what}",
-                    asked.action.as_str(),
-                    one.actor
-                )
-            };
-            a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
-            let tries = BTreeSet::from([at]);
-            let (held, checked) = self
-                .as_verified((&[], tried), &tries, (&one.actor, &asked.principal))
-                .map_err(|what| said(format!("one {what}")))?;
-            if checked {
-                self.counts.platform_checked = self.counts.platform_checked.saturating_add(1);
-            }
-            match held {
-                HeldTo::Own => self.counts.asks = self.counts.asks.saturating_add(1),
-                HeldTo::FromWhatItKept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
-                HeldTo::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
+            for asked in asked_moves(&one.body) {
+                if asked.key.is_empty() {
+                    continue;
+                }
+                let said = |what: String| {
+                    format!(
+                        "try {at}'s shell asked {} of {} as {what}",
+                        asked.action.as_str(),
+                        one.actor
+                    )
+                };
+                a_callers_kind(&asked.principal).map_err(|what| said(format!("a principal {what}")))?;
+                let tries = BTreeSet::from([at]);
+                let (held, checked) = self
+                    .as_verified((&[], tried), &tries, (&one.actor, &asked.principal))
+                    .map_err(|what| said(format!("one {what}")))?;
+                if checked {
+                    self.counts.platform_checked = self.counts.platform_checked.saturating_add(1);
+                }
+                match held {
+                    HeldTo::Own => self.counts.asks = self.counts.asks.saturating_add(1),
+                    HeldTo::FromWhatItKept => self.counts.asks_kept = self.counts.asks_kept.saturating_add(1),
+                    HeldTo::Unseen => self.counts.asks_unverified = self.counts.asks_unverified.saturating_add(1),
+                }
             }
         }
         self.asks_read = heard.len();
@@ -995,26 +997,30 @@ fn verifying_ask(heard: &Heard) -> Option<Option<Verified>> {
 
 /// The caller's key of the move this body asks, in whichever form a shell asks one, if it asks one.
 fn asked_key(body: &[u8]) -> Option<String> {
-    asked_move(body).map(|asked| asked.key).filter(|key| !key.is_empty())
+    asked_moves(body)
+        .into_iter()
+        .map(|asked| asked.key)
+        .find(|key| !key.is_empty())
 }
 
-/// The move this body asks, in whichever form a shell asks one.
-fn asked_move(body: &[u8]) -> Option<MoveRequest> {
+/// The moves this body asks, in whichever form a shell asks them: one, or each of an ask about moves.
+fn asked_moves(body: &[u8]) -> Vec<MoveRequest> {
     if let Ok(asked) = MoveRequest::from_bytes(body) {
-        return Some(asked);
+        return vec![asked];
     }
     if let Ok(asked) = Conditional::from_bytes(body) {
-        return Some(asked.request);
+        return vec![asked.request];
     }
     if let Ok(asked) = GrantedMove::from_bytes(body) {
-        return Some(asked.request);
+        return vec![asked.request];
     }
     if let Ok(asked) = AskedMove::from_bytes(body) {
-        return Some(asked.request);
+        return asked.requests;
     }
     AskedOfASet::from_bytes(body)
         .ok()
-        .and_then(|asked| asked_move(&asked.asked))
+        .map(|asked| asked_moves(&asked.asked))
+        .unwrap_or_default()
 }
 
 /// Whether this actor is one of an app's records, not its control actor nor a platform log.

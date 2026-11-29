@@ -408,7 +408,7 @@ pub const PROGRAM_EXIT_LOOKED_AT_EVERY: Limit<Milliseconds> = Limit::new(
 pub const MOVES_ONE_AUTHORIZE_ASKS: Limit<Count> = Limit::new(
     "moves one request to authorize asks about",
     Count(64),
-    Reason::Resource("each is one ask of one actor, and the request answers them all before it ends"),
+    Reason::Resource("each is decided on its actor's turn, and the request answers them all before it ends"),
 );
 
 /// How long a request's head may be, read before anything else it says counts (S-DOOR-06).

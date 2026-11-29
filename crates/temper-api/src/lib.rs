@@ -24,7 +24,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::Field;
 use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
-    ACTORS_ONE_SIMULATION_READS, Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS,
+    ACTORS_ONE_SIMULATION_READS, ASK_BODY, Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS,
     PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
 };
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
@@ -702,8 +702,10 @@ struct Authorizing {
     principal: Principal,
     read: Vec<PlatformPosition>,
     moves: Vec<AskedOne>,
-    next: usize,
-    answers: Vec<String>,
+    /// Each move's answer, by its place in `moves`, once its actor has answered it.
+    answers: Vec<Option<String>>,
+    /// The places in `moves` of the moves the ask in flight asks, all of one actor.
+    asking: Vec<usize>,
     bundle: String,
     /// The position of its app's control log the pointer was read at, which each move it asks about is built under.
     under: u64,
@@ -2193,9 +2195,9 @@ impl Api {
                 let authorizing = Authorizing {
                     principal: caller.principal.clone(),
                     read: caller.read.clone(),
+                    answers: vec![None; moves.len()],
                     moves,
-                    next: 0,
-                    answers: Vec::new(),
+                    asking: Vec::new(),
                     bundle: String::new(),
                     under: 0,
                 };
@@ -3401,7 +3403,7 @@ impl Api {
         if let Some(code) = by_version {
             // It reads only its key, which no deploy changes, so it is built under none.
             let unless = AskedMove {
-                request: asked,
+                requests: vec![asked],
                 repeat_only: true,
                 under: 0,
             };
@@ -3456,7 +3458,7 @@ impl Api {
     /// that no bytes go on the store for a caller the door refuses (S-READ-08).
     fn decide_upload(writing: Writing, bytes: Vec<u8>, blob: &Blob) -> Turn {
         let asked = AskedMove {
-            request: writing.asked.request.clone(),
+            requests: vec![writing.asked.request.clone()],
             repeat_only: false,
             under: writing.asked.under,
         };
@@ -3477,7 +3479,7 @@ impl Api {
     /// a commit already took hears that commit's receipt, its bytes on the store before it committed, so a retry needs
     /// no store; and one it refuses hears that refusal.
     fn heard_upload_decided(ended: CallEnded<'_>, writing: Box<Writing>, bytes: Vec<u8>, object: String) -> Turn {
-        let heard = match ended.reply().map(AskedAnswer::from_bytes) {
+        let heard = match ended.reply().map(AskedAnswer::only_from_bytes) {
             Some(Ok(AskedAnswer::Allowed { .. })) => return Turn::Store(Storing { object, bytes, writing }),
             Some(Ok(AskedAnswer::Repeat(first))) => first.to_bytes(None),
             Some(Ok(AskedAnswer::Refused { reason, .. })) => MoveReply::Refused { reason }.to_bytes(None),
@@ -3757,7 +3759,7 @@ impl Api {
     }
 
     fn heard_if_repeat(ended: CallEnded<'_>, actor: &str, served: &MoveServed, code: &str) -> Turn {
-        let heard = ended.reply().map(AskedAnswer::from_bytes);
+        let heard = ended.reply().map(AskedAnswer::only_from_bytes);
         match heard {
             Some(Ok(AskedAnswer::Repeat(first))) => {
                 let bytes = first.to_bytes(None).ok();
@@ -4140,9 +4142,25 @@ impl Api {
         self.authorize_next(authorizing, actors)
     }
 
+    /// The next ask of a request to authorize: every move it names of the first actor with a move still unanswered, in
+    /// its order, asked at once, so one turn of that actor answers them all on one reading of its log. Past what one ask
+    /// carries (`ASK_BODY`) it asks the first half, and the rest go in an ask of their own after it. Once every move has
+    /// its answer, the answers, in the order the request named the moves.
     fn authorize_next(&self, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
-        let Some(asked) = authorizing.moves.get(authorizing.next) else {
-            let answers = json_array(authorizing.answers.iter().cloned());
+        let held = self.held_of(&actors, &authorizing.bundle);
+        let actor_of = |asked: &AskedOne| {
+            let bare = Self::actor_serving(held.as_ref(), &asked.set, &asked.id, &asked.actor);
+            format!("{actors}{}", bare.as_str())
+        };
+        let unanswered: Vec<usize> = (0..authorizing.answers.len())
+            .filter(|at| authorizing.answers.get(*at).is_some_and(Option::is_none))
+            .collect();
+        let Some(actor) = unanswered
+            .first()
+            .and_then(|at| authorizing.moves.get(*at))
+            .map(actor_of)
+        else {
+            let answers = json_array(authorizing.answers.iter().flatten().cloned());
             return done(under_bundle(
                 answer(
                     Status::Done,
@@ -4154,63 +4172,61 @@ impl Api {
                 &authorizing.bundle,
             ));
         };
-        let request = MoveRequest {
-            set: asked.set.clone(),
-            action: asked.action.clone(),
-            record: OpaqueId::new(asked.id.clone()),
-            input: asked.input.clone(),
-            principal: authorizing.principal.clone(),
-            key: String::new(),
-            trace_context: Vec::new(),
-            platform_positions: authorizing.read.clone(),
-            stored_bytes: None,
-        };
-        let held = self.held_of(&actors, &authorizing.bundle);
-        let bare = Self::actor_serving(held.as_ref(), &asked.set, &asked.id, &asked.actor);
-        let actor = format!("{actors}{}", bare.as_str());
-        let asked = AskedMove {
-            request,
-            repeat_only: false,
-            under: authorizing.under,
-        };
-        match asked.to_bytes() {
-            Ok(body) => {
-                authorizing.next = authorizing.next.saturating_add(1);
-                asking(actor, body, At::Authorizing { authorizing, actors })
+        let mut these: Vec<usize> = unanswered
+            .into_iter()
+            .filter(|at| authorizing.moves.get(*at).map(actor_of).as_ref() == Some(&actor))
+            .collect();
+        let most = usize::try_from(ASK_BODY.value().0).unwrap_or(usize::MAX);
+        loop {
+            let requests = these
+                .iter()
+                .filter_map(|at| authorizing.moves.get(*at))
+                .map(|asked| MoveRequest {
+                    set: asked.set.clone(),
+                    action: asked.action.clone(),
+                    record: OpaqueId::new(asked.id.clone()),
+                    input: asked.input.clone(),
+                    principal: authorizing.principal.clone(),
+                    key: String::new(),
+                    trace_context: Vec::new(),
+                    platform_positions: authorizing.read.clone(),
+                    stored_bytes: None,
+                })
+                .collect();
+            let asked = AskedMove {
+                requests,
+                repeat_only: false,
+                under: authorizing.under,
+            };
+            match asked.to_bytes() {
+                // One move past what an ask carries is asked as it always was, and its ask fails as any other does.
+                Ok(body) if body.len() <= most || these.len() == 1 => {
+                    authorizing.asking = these;
+                    return asking(actor, body, At::Authorizing { authorizing, actors });
+                }
+                Ok(_) => these.truncate(these.len().div_ceil(2)),
+                Err(_) => return done(unavailable()),
             }
-            Err(_) => done(unavailable()),
         }
     }
 
+    /// What an actor said of the moves of a request to authorize it was asked: each move's answer, in the ask's order.
+    /// A reply that is no answer to each of them, or none, leaves each of them unknown.
     fn heard_authorizing(&self, reply: Option<&[u8]>, mut authorizing: Box<Authorizing>, actors: String) -> Turn {
-        let asked = authorizing.next.checked_sub(1).and_then(|at| authorizing.moves.get(at));
-        let Some(asked) = asked else {
+        let asking = core::mem::take(&mut authorizing.asking);
+        if asking.is_empty() {
             return done(unavailable());
-        };
-        let mut fields = vec![
-            ("set", quoted(asked.set.as_str())),
-            ("id", quoted(&asked.id)),
-            ("action", quoted(asked.action.as_str())),
-        ];
-        let position_of = |position: Option<u64>| position.map_or_else(|| "null".to_owned(), |at| at.to_string());
-        match reply.map(AskedAnswer::from_bytes) {
-            Some(Ok(AskedAnswer::Allowed { position })) => {
-                fields.push(("allowed", "true".to_owned()));
-                fields.push(("position", position_of(position)));
-            }
-            Some(Ok(AskedAnswer::Refused { reason, position })) => {
-                fields.push(("allowed", "false".to_owned()));
-                fields.push(("position", position_of(position)));
-                let refusal = of_move(&reason, None);
-                fields.push(("refusal", String::from_utf8_lossy(&refusal.body).into_owned()));
-            }
-            Some(Ok(AskedAnswer::Repeat(_) | AskedAnswer::NotARepeat) | Err(_)) | None => {
-                fields.push(("unknown", "true".to_owned()));
-            }
         }
-        authorizing
-            .answers
-            .push(String::from_utf8_lossy(&object(&fields)).into_owned());
+        let heard = reply
+            .and_then(|reply| AskedAnswer::all_from_bytes(reply).ok())
+            .filter(|answers| answers.len() == asking.len());
+        for (one, at) in asking.iter().enumerate() {
+            let answered = heard.as_ref().and_then(|answers| answers.get(one));
+            let (Some(asked), Some(slot)) = (authorizing.moves.get(*at), authorizing.answers.get_mut(*at)) else {
+                return done(unavailable());
+            };
+            *slot = Some(authorize_answer(asked, answered));
+        }
         self.authorize_next(authorizing, actors)
     }
 
@@ -4496,4 +4512,30 @@ fn deployed_pointer(reply: Option<ControlReply>) -> Result<(String, u64), Turn> 
         return Err(done(refused(Status::Refused, "no_bundle")));
     }
     Ok((bundle, position))
+}
+
+/// One move's answer to a request to authorize: allowed or refused at a position, with why, or unknown.
+fn authorize_answer(asked: &AskedOne, answered: Option<&AskedAnswer>) -> String {
+    let mut fields = vec![
+        ("set", quoted(asked.set.as_str())),
+        ("id", quoted(&asked.id)),
+        ("action", quoted(asked.action.as_str())),
+    ];
+    let position_of = |position: Option<u64>| position.map_or_else(|| "null".to_owned(), |at| at.to_string());
+    match answered {
+        Some(AskedAnswer::Allowed { position }) => {
+            fields.push(("allowed", "true".to_owned()));
+            fields.push(("position", position_of(*position)));
+        }
+        Some(AskedAnswer::Refused { reason, position }) => {
+            fields.push(("allowed", "false".to_owned()));
+            fields.push(("position", position_of(*position)));
+            let refusal = of_move(reason, None);
+            fields.push(("refusal", String::from_utf8_lossy(&refusal.body).into_owned()));
+        }
+        Some(AskedAnswer::Repeat(_) | AskedAnswer::NotARepeat) | None => {
+            fields.push(("unknown", "true".to_owned()));
+        }
+    }
+    String::from_utf8_lossy(&object(&fields)).into_owned()
 }

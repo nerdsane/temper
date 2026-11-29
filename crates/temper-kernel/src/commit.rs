@@ -2675,20 +2675,24 @@ impl MoveMachine {
         types.filter(asked_of).any(may_read)
     }
 
-    /// What a caller asked about a move, of the log as this transaction sees it, which it leaves as it found it. A move
-    /// is decided as its own commit would be, on the records its write would find, and nothing of that is kept: `decide`
-    /// writes nothing. A move whose key a commit already took is that commit's repeat, as its write would hear.
+    /// What a caller asked about its moves, of the log as this transaction sees it, which it leaves as it found it, read
+    /// once for them all. Each move is decided as its own commit would be, on the records its write would find, and
+    /// nothing of that is kept: `decide` writes nothing, so a move's answer is the one it gets asked alone. A move whose
+    /// key a commit already took is that commit's repeat, as its write would hear.
     fn run_asked(&mut self, asked: &AskedMove, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let position = log.last_position();
         let now = log.commit_time(txn.now());
         let log = self.seen_converted(log, txn)?;
-        let answer = match self.heard_as_a_repeat(&log, &asked.request, &now)? {
-            Some(reply) => AskedAnswer::Repeat(reply),
-            None if asked.repeat_only => AskedAnswer::NotARepeat,
-            None => self.decided_asked(asked, position, &now, &log),
-        };
-        answer.to_bytes()
+        let mut answers = Vec::with_capacity(asked.requests.len());
+        for request in &asked.requests {
+            answers.push(match self.heard_as_a_repeat(&log, request, &now)? {
+                Some(reply) => AskedAnswer::Repeat(reply),
+                None if asked.repeat_only => AskedAnswer::NotARepeat,
+                None => self.decided_asked(request, position, &now, &log),
+            });
+        }
+        AskedAnswer::all_to_bytes(&answers)
     }
 
     /// The actor's records whole at the position its log stands at, for a simulation (S-READ-10): read as a read of
@@ -2727,11 +2731,17 @@ impl MoveMachine {
 
     /// An asked move decided on this log: allowed at this position, or refused for why, with how far the log is if its
     /// caller may hear it.
-    fn decided_asked(&mut self, asked: &AskedMove, position: Option<u64>, now: &Time, log: &LogSoFar) -> AskedAnswer {
-        match self.decide((&asked.request, None), Cause::Request, now, log) {
+    fn decided_asked(
+        &mut self,
+        request: &MoveRequest,
+        position: Option<u64>,
+        now: &Time,
+        log: &LogSoFar,
+    ) -> AskedAnswer {
+        match self.decide((request, None), Cause::Request, now, log) {
             Ok(_moved) => AskedAnswer::Allowed { position },
             Err(reason) => {
-                let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, &asked.request, now, log);
+                let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, request, now, log);
                 let position = position.filter(|_| says);
                 AskedAnswer::Refused { reason, position }
             }
