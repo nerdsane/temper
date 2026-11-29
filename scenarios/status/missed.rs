@@ -6,14 +6,16 @@
 //!
 //! No undamaged path leaves an entry with no head: a log is taken out only in the transaction that writes the
 //! checkpoint holding the heads of the entries before it. Nor does a commit's row gone: the fold makes the dedup index
-//! from the rows it reads, so the row's entry goes with it. What leaves an entry with no head is a row the fold reads
-//! and the head's lookup does not: a commit filed under a key that is not its position's, which `commit_row_at` refuses.
-//! The run makes that damage itself, as a store that misfiles one row would: production's machine for the suite's
-//! `Things`, wrapped so that in the transaction of the one move named `b` its commit's row goes under its own key with
-//! one byte after it, which sorts where its position's does.
+//! from the rows it reads, so the row's entry goes with it. Nor a row filed under a key not its position's, which
+//! `commit_row_at` refuses: the simulator calls that half a commit (`a_commit_is_all_or_nothing`) before any checkpoint
+//! comes due. What leaves an entry with no head is a row the fold's read of the log finds and the head's lookup, which
+//! seeks the row's key alone (`commit_row_at`), does not. The run makes that damage itself, as a store whose seek misses
+//! one row would, every row staying as written: production's machine for the suite's `Things`, over a transaction that,
+//! once the log holds two commits after the one move named `b`, finds nothing at that commit's key when asked for it
+//! alone. The commit just after `b` still reads `b`'s head to chain from (`head_before`), so its log stays whole.
 //!
 //! Under the seed's faults, a client moves one Thing with `a`, its first commit, which is always due a checkpoint, then
-//! with `b`, the commit whose head the damage takes, at position P, then with `a` again up to `MOVES` times, each under
+//! with `b`, the commit whose head the damage hides, at position P, then with `a` again up to `MOVES` times, each under
 //! a key of its own and sent again under it until it is answered. After each it reads every node's status. It holds the
 //! run to:
 //! - at a release that writes checkpoints (`WRITES_CHECKPOINTS`), a node's status for the Thing names
@@ -41,54 +43,98 @@ use temper_kernel::policy::MakesDoors;
 use temper_kernel::read_models::{CHECKPOINT_PREFIX, checkpoint_key};
 use temper_kernel::scope::{ActorScope, InputError, RunningScope, ScopeHandle};
 use temper_kernel::served::FindsTables;
-use temper_kernel::start::{NotRecovered, ReadAnswer, StartFailure, StartRead};
+use temper_kernel::start::{NotRecovered, ReadAnswer, StartFailure, StartRead, StoreSaid};
 use temper_kernel::status::Missed;
-use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, OnNode, Txn};
+use temper_kernel::{ActorMachine, DueTimer, MachineError, MakesMachine, OnNode, Row, Txn};
 use temper_sim::{Event, Failure, Options, Scenario, Sim, World};
 
 /// The one Thing the client moves.
 const ID: &str = "missed";
-/// The move whose commit the damage files under a key that is not its position's.
-const MISFILED: &str = "b";
+/// The move whose commit's row the damaged seek misses.
+const OVERLOOKED: &str = "b";
 /// How many moves after the damaged one the client makes, at most: enough that a checkpoint comes due, which by entries
 /// is ten times the first checkpoint's, and that a node that heard a miss still runs.
 const MOVES: usize = 60;
 /// How many times a move not answered is sent again under its key, a lease apart.
 const ATTEMPTS: usize = 8;
 
-/// Production's machine for the suite's `Things`, filing the commit of each move named `b` under its own key with one
-/// byte after it, in that move's own transaction.
+/// Production's machine for the suite's `Things`, over a store whose seek of the `b` commit's key alone misses its row
+/// once the log holds two commits after it.
 #[derive(Debug)]
-struct Misfiling(PlatformMachine);
+struct Overlooking(PlatformMachine);
 
-/// What a node makes [`Misfiling`] from.
-struct Misfiles;
-impl MakesMachine for Misfiles {
-    type Machine = Misfiling;
-    fn machine() -> Misfiling {
-        Misfiling(<ThingsMachine as MakesMachine>::machine())
+/// What a node makes [`Overlooking`] from.
+struct Overlooks;
+impl MakesMachine for Overlooks {
+    type Machine = Overlooking;
+    fn machine() -> Overlooking {
+        Overlooking(<ThingsMachine as MakesMachine>::machine())
     }
 }
 
-impl Misfiling {
-    /// The log's last row, if its commit is a `b` still under its position's key, goes under that key and one byte.
-    fn misfile(txn: &mut impl Txn) -> Result<(), MachineError> {
-        let Some((key, row)) = txn.list(LOG_PREFIX, b"", usize::MAX)?.pop() else {
-            return Ok(());
-        };
-        let commit = CommitRecord::from_row(&row)?;
-        if commit.action.as_str() != MISFILED || key != log_key(commit.position) {
-            return Ok(());
+impl Overlooking {
+    /// The key of the `b` commit's row, once the log holds a commit after the one just after it: what this
+    /// transaction's seek misses.
+    fn overlooked(txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+        let rows = txn.list(LOG_PREFIX, b"", usize::MAX)?;
+        let mut commits = Vec::new();
+        for (key, row) in rows {
+            commits.push((key, CommitRecord::from_row(&row)?));
         }
-        txn.delete(&key)?;
-        let mut misfiled = key;
-        misfiled.push(b'~');
-        txn.put(&misfiled, &row)
+        let last = commits.last().map_or(0, |(_, commit)| commit.position);
+        let b = commits
+            .into_iter()
+            .find(|(_, commit)| commit.action.as_str() == OVERLOOKED);
+        Ok(b.filter(|(_, commit)| last > commit.position.saturating_add(1))
+            .map(|(key, _)| key))
     }
 }
 
-/// Everything goes to production's machine, and a move's transaction then misfiles a `b`.
-impl ActorMachine for Misfiling {
+/// A transaction whose seek of `hidden` alone, one row from it, finds nothing; every other read and write is the
+/// transaction's own.
+struct Seeking<'t, T> {
+    txn: &'t mut T,
+    hidden: Vec<u8>,
+}
+
+impl<T: Txn> Txn for Seeking<'_, T> {
+    fn now(&self) -> u64 {
+        self.txn.now()
+    }
+    fn epoch(&self) -> u64 {
+        self.txn.epoch()
+    }
+    fn store_said(&self) -> StoreSaid {
+        self.txn.store_said()
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        self.txn.get(key)
+    }
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        self.txn.put(key, value)
+    }
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        self.txn.delete(key)
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        if start == self.hidden.as_slice() && most == 1 {
+            return Ok(Vec::new());
+        }
+        self.txn.list(prefix, start, most)
+    }
+    fn send(&mut self, to: &str, id: u64, body: Vec<u8>) -> Result<(), MachineError> {
+        self.txn.send(to, id, body)
+    }
+    fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
+        self.txn.set_timer(name, deadline_ms, payload, retries)
+    }
+    fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
+        self.txn.cancel_timer(name)
+    }
+}
+
+/// Everything goes to production's machine, a move's transaction over the seek that misses the `b` commit's row.
+impl ActorMachine for Overlooking {
     const STARTS_ON_ITS_FIRST_SNAPSHOT: bool = PlatformMachine::STARTS_ON_ITS_FIRST_SNAPSHOT;
     fn runs_in(&mut self, running: Result<RunningScope, InputError>) -> Result<(), MachineError> {
         self.0.runs_in(running)
@@ -147,9 +193,10 @@ impl ActorMachine for Misfiling {
         self.0.told_on_nothing(running, request, now_ms)
     }
     fn handle(&mut self, request: &[u8], txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
-        let reply = self.0.handle(request, txn)?;
-        Self::misfile(txn)?;
-        Ok(reply)
+        match Self::overlooked(txn)? {
+            Some(hidden) => self.0.handle(request, &mut Seeking { txn, hidden }),
+            None => self.0.handle(request, txn),
+        }
     }
     fn handle_on_node(
         &mut self,
@@ -190,7 +237,7 @@ impl Scenario for Calls {
 
 pub fn a_skipped_checkpoint_is_reported(seed: u64) -> Ending {
     let mut calls = Calls::default();
-    let judged = Sim::<Misfiles>::start(seed, Options::default(), &mut calls)
+    let judged = Sim::<Overlooks>::start(seed, Options::default(), &mut calls)
         .and_then(|mut sim| reported(&mut sim, &mut calls, seed).map(|()| sim.trace_hash()));
     match judged {
         Ok(trace) => Ending::passed(trace),
@@ -201,7 +248,7 @@ pub fn a_skipped_checkpoint_is_reported(seed: u64) -> Ending {
     }
 }
 
-fn failed(sim: &Sim<Misfiles>, seed: u64, message: String) -> Failure {
+fn failed(sim: &Sim<Overlooks>, seed: u64, message: String) -> Failure {
     Failure {
         seed,
         transition: sim.world().transition(),
@@ -213,7 +260,7 @@ fn failed(sim: &Sim<Misfiles>, seed: u64, message: String) -> Failure {
 /// The Thing moved under this key: the position its commit is at, once a send under the key is answered with it, or
 /// nothing if none was in `ATTEMPTS` sends.
 fn committed(
-    sim: &mut Sim<Misfiles>,
+    sim: &mut Sim<Overlooks>,
     calls: &mut Calls,
     seed: u64,
     (key, move_name): (&str, &str),
@@ -246,7 +293,7 @@ fn committed(
 }
 
 /// Each running node's word on the Thing that names a miss: the node, the latest miss and how many.
-fn misses_heard(sim: &Sim<Misfiles>, runtime: &str) -> Vec<(u64, Missed, u64)> {
+fn misses_heard(sim: &Sim<Overlooks>, runtime: &str) -> Vec<(u64, Missed, u64)> {
     let world = sim.world();
     let nodes = world.nodes();
     let heard = nodes.iter().flat_map(|node| {
@@ -257,8 +304,8 @@ fn misses_heard(sim: &Sim<Misfiles>, runtime: &str) -> Vec<(u64, Missed, u64)> {
     heard.collect()
 }
 
-fn reported(sim: &mut Sim<Misfiles>, calls: &mut Calls, seed: u64) -> Result<(), Failure> {
-    let runtime = Sim::<Misfiles>::runtime_actor(&a_things_actor(ID));
+fn reported(sim: &mut Sim<Overlooks>, calls: &mut Calls, seed: u64) -> Result<(), Failure> {
+    let runtime = Sim::<Overlooks>::runtime_actor(&a_things_actor(ID));
     if committed(sim, calls, seed, (&format!("{ID}-first"), "a"))?.is_none() {
         return Err(failed(
             sim,
@@ -266,11 +313,11 @@ fn reported(sim: &mut Sim<Misfiles>, calls: &mut Calls, seed: u64) -> Result<(),
             format!("nothing tested: {ID}'s first move was not answered in {ATTEMPTS} sends"),
         ));
     }
-    let Some(damaged) = committed(sim, calls, seed, (&format!("{ID}-misfiled"), MISFILED))? else {
+    let Some(damaged) = committed(sim, calls, seed, (&format!("{ID}-overlooked"), OVERLOOKED))? else {
         return Err(failed(
             sim,
             seed,
-            format!("nothing tested: {ID}'s move {MISFILED} was not answered in {ATTEMPTS} sends"),
+            format!("nothing tested: {ID}'s move {OVERLOOKED} was not answered in {ATTEMPTS} sends"),
         ));
     };
     for at in 0..MOVES {
@@ -300,8 +347,8 @@ fn reported(sim: &mut Sim<Misfiles>, calls: &mut Calls, seed: u64) -> Result<(),
         sim,
         seed,
         format!(
-            "after {MOVES} moves past the one at {damaged}, whose commit's row is under a key not its position's, no \
-             running node's status for {ID} names a skipped checkpoint"
+            "after {MOVES} moves past the one at {damaged}, whose commit's row a seek of its key misses, no running \
+             node's status for {ID} names a skipped checkpoint"
         ),
     ))
 }
@@ -309,7 +356,7 @@ fn reported(sim: &mut Sim<Misfiles>, calls: &mut Calls, seed: u64) -> Result<(),
 /// A node's word on a miss, against the Thing's log as the bucket holds it: the miss names the entry with no head and a
 /// commit after it, which is in the log, and the log keeps every commit from its checkpoint, which is before the entry.
 fn judged(
-    sim: &Sim<Misfiles>,
+    sim: &Sim<Overlooks>,
     seed: u64,
     (node, missed, misses): (u64, Missed, u64),
     damaged: u64,
@@ -321,7 +368,7 @@ fn judged(
             seed,
             format!(
                 "node {node}'s status for {ID} names {missed:?} ({misses} misses), not a checkpoint skipped at a commit \
-                 after {damaged} for the entry at {damaged}, whose commit's row is under a key not its position's"
+                 after {damaged} for the entry at {damaged}, whose commit's row a seek of its key misses"
             ),
         ));
     }
