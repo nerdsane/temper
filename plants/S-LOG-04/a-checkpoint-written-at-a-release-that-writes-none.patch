@@ -4,10 +4,10 @@ by: v2-actor-db-cap
 why: S-LOG-04 and S-LOG-10 at release 1, which writes no record actor's checkpoint (WRITES_CHECKPOINTS false), so a rollback lands on a build that reads none (Forum a Forum post): a commit due one writes it anyway (the first commit always is), so the log's first position holds a checkpoint row that nothing this release folds gives (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 462d70ae6d..a8a444fcc7 100644
+index 4ff3803960..0f7ea77528 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4266,9 +4266,6 @@ fn checkpoint_due_at(
+@@ -4267,9 +4267,6 @@ fn checkpoint_due_at(
      commit: &CommitRecord,
      txn: &mut impl Txn,
  ) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {

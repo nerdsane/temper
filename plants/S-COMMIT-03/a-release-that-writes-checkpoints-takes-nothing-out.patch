@@ -4,10 +4,10 @@ by: v2-actor-db-cap
 why: S-LOG-10 at release 2, which writes a record actor's checkpoint (WRITES_CHECKPOINTS true): a commit due one stores it but takes out nothing before it, so the log grows by the whole record on every move, as the World actor on a production node did to the database cap on 26-27 November, and the wait's log in the bucket keeps far more than a checkpoint, its commits after and the last (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 462d70ae6d..f0fe7dfa88 100644
+index 4ff3803960..438fd9c67b 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4291,9 +4291,6 @@ fn checkpoint_due_at(
+@@ -4292,9 +4292,6 @@ fn checkpoint_due_at(
      // t-v2-checkpoint-miss-reported).
      let position = commit.position;
      let checkpoint = checkpoint.map_err(|head_at| Missed::CheckpointSkipped { position, head_at });

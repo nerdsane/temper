@@ -3,16 +3,16 @@ line: calls temper_kernel::Txn::put: an actor's rows hold its log and its read m
 why: S-LOG-04: the entry's defect, a second journal with its own format for effect delivery state, written beside the commit, as upstream's $temper-effects journal is.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 462d70ae6d..cb26648819 100644
+index 4ff3803960..7453ea5092 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4056,6 +4056,9 @@ impl MoveMachine {
-             None => Ok(None),
+@@ -4057,6 +4057,9 @@ impl MoveMachine {
          };
+         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
          txn.put(&log_key(position), &commit.to_row()?)?;
 +        for effect in &commit.asked_effects {
 +            txn.put(format!("effects/{}", effect.key).as_bytes(), b"asked")?;
 +        }
-         store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref), txn)?;
-         Ok((reply, checkpoint.err()))
+         store_rows_of(position, checkpoint.as_deref(), txn)?;
+         Ok((reply, missed))
      }
