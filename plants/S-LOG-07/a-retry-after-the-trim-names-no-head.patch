@@ -1,0 +1,30 @@
+check: 49-actor-at-its-cap
+line: asked again after its commit was taken out named head
+by: v2-actor-db-cap
+why: S-LOG-07 at release 2: the receipt of a retry whose commit a checkpoint took out names an empty chain head again, as before the fallback (finding 74; focus a Forum post; t-v2-release-2), instead of the head the checkpoint keeps for its dedup entry.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 76c69f2ed0..c3f8de685c 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4225,7 +4225,7 @@ impl MoveMachine {
+ /// repeat whose commit a checkpoint took out names the head that checkpoint keeps for its dedup entry, so a retry gets
+ /// the receipt its first answer gave; a head in neither is a broken store, and the handler fails rather than name none.
+ fn naming_its_head(
+-    app: &App,
++    _app: &App,
+     reply: &MoveReply,
+     mut answer: Vec<u8>,
+     txn: &mut impl Txn,
+@@ -4233,10 +4233,7 @@ fn naming_its_head(
+     if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
+         let kept = match head_at(position, txn)? {
+             Some(head) => Some(head),
+-            None => match latest_checkpoint(txn)? {
+-                Some(row) => LogSoFar::from_checkpoint(app, &row)?.heads.remove(&position),
+-                None => None,
+-            },
++            None => Some(Vec::new()),
+         };
+         let head = kept.ok_or_else(|| {
+             MachineError(format!(
