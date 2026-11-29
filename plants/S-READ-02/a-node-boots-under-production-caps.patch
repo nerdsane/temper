@@ -1,4 +1,4 @@
-Check: every_cap_holds_under_small_caps
+check: every_cap_holds_under_small_caps
 line: past a checkpoint's room and one commit
 why: the review's restart case: a node's boot under the simulator's store builds its Given again (a_life_follows_its_grants) and drops the small-cap profile, so its machines checkpoint at production's room and the index's log runs past a small-cap checkpoint's room and one commit.
 
