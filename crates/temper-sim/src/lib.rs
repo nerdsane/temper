@@ -2950,9 +2950,6 @@ impl<M: MakesMachine> Sim<M> {
             timing,
             disk_seed: Some(stream_seed(seed, "disk")),
             draw_seed: Some(stream_seed(seed, "draws")),
-            // A production node's actors are capped at `ACTOR_DATABASE` (W-db-cap), which is storage's own default, so a
-            // run under production's profile leaves it there and its schedule as it was.
-            max_db_bytes: (sim.caps != Caps::Production).then(|| ACTOR_DATABASE.under(sim.caps).value().0),
         };
         let engine = ExecTuning {
             scanner: true,
@@ -2970,6 +2967,11 @@ impl<M: MakesMachine> Sim<M> {
             ..ExecTuning::default()
         };
         sim.take(Step::Configure(tuning), scenario)?;
+        // A production node's actors are capped at `ACTOR_DATABASE` (W-db-cap), which is storage's own default, so a run
+        // under production's profile leaves it there, and its steps and trace as they were.
+        if sim.caps != Caps::Production {
+            sim.cluster.cap_actor_databases(ACTOR_DATABASE.under(sim.caps).value().0);
+        }
         sim.engine = Some(engine);
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();

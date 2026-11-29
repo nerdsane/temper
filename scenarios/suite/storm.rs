@@ -1542,7 +1542,7 @@ impl Run {
             seed,
             &A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS,
             more,
-            |seed, options, judge| Sim::<PlatformMachine>::start_with_faults_held(seed, options, judge),
+            Sim::<PlatformMachine>::start_with_faults_held,
         )?;
         let begun = run.set_up_before_the_faults().map(|()| run.sim.begin_faults());
         match begun {

@@ -435,11 +435,6 @@ pub struct Tuning {
     /// before it existed.
     #[serde(default)]
     pub draw_seed: Option<u64>,
-    /// The most bytes each actor's database may hold (`temperd_storage::Config::max_db_bytes`), where a run caps it below
-    /// storage's own default: v2's simulator under its small-cap profile (v2's own patch, t-v2-dst-small-caps). Absent,
-    /// storage's default, as in schedules saved before it existed, which it leaves byte for byte as they were.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_db_bytes: Option<u64>,
 }
 impl Tuning {
     /// For a run following a model, or a journal a model will read. No clock moves in
@@ -1909,9 +1904,6 @@ impl<A: SimActor> Cluster<A> {
                     timing: tuning.timing,
                     ..temperd_storage::Config::default()
                 };
-                if let Some(bytes) = tuning.max_db_bytes {
-                    self.config.max_db_bytes = bytes;
-                }
                 self.disk_seed = tuning.disk_seed;
                 self.draw_seed = tuning.draw_seed;
                 if tuning.instant_retries {
@@ -2192,6 +2184,12 @@ impl<A: SimActor> Cluster<A> {
     #[must_use]
     pub fn most_open_files(&self, node: u64) -> u64 {
         self.disks.get(&node).map_or(0, SimDisk::most_open_handles)
+    }
+    /// Caps each actor's database at this many bytes, below storage's own default, after `Step::Configure` set the rest
+    /// of storage's config (v2's own patch, t-v2-dst-small-caps): v2's simulator under its small-cap profile. It is no
+    /// step, so a run that never asks it takes the steps, and has the trace, it had before.
+    pub fn cap_actor_databases(&mut self, bytes: u64) {
+        self.config.max_db_bytes = bytes;
     }
     /// How many of those were plain file writes, since the last time this asked.
     #[must_use]
