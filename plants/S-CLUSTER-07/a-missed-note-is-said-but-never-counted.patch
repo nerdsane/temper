@@ -4,13 +4,13 @@ by: v2-actor-db-cap
 why: S-CLUSTER-07: a node hears a commit's missed note and says its serve.log line, but never counts it, so the actor's report keeps no latest miss and no count, and an app's status names no actor whose commits skip their checkpoints; only a reader of serve.log would know (t-v2-checkpoint-miss-reported).
 
 diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
-index d330d28528..ada8ab4f7a 100644
+index 5089b28359..336096a0c0 100644
 --- a/crates/temper-host/src/told.rs
 +++ b/crates/temper-host/src/told.rs
-@@ -137,7 +137,6 @@ pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut s
-         say(&format!(
-             "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
-         ));
+@@ -139,7 +139,6 @@ pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut s
+                 "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+             ));
+         }
 -        heard.heard(missed);
      }
      heard
