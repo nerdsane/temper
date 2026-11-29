@@ -1,6 +1,6 @@
 //! What a node's door does with a caller's request for an actor it does not hold, before anything claims it
-//! (S-CLUSTER-02): it lists that actor's files, read-only. An actor with files loads as ever, unless its start would
-//! fail whatever it is asked (DST-FINDINGS 281). On an actor with none, a
+//! (S-CLUSTER-02): it lists that actor's files, read-only, once in a life of its node. An actor with files loads as
+//! ever, unless its start would fail whatever it is asked (DST-FINDINGS 281). On an actor with none, a
 //! read, a move that is not a first move, or a first move the policy or the step refuses gets its answer here, under the
 //! door its actor would ask, with no claim, activation or snapshot. A listing that failed says nothing of what is there,
 //! so what a caller hears of it is a typed failure and never absent.
@@ -20,6 +20,7 @@ use crate::grants::{GrantsAsk, NodeGrants};
 use crate::node_io::{DoorIo, NodeIo};
 use crate::node_task::named_app;
 use crate::pointers::board_key;
+use crate::told::ToldStep;
 use crate::{AtItsTime, Given, told_what_it_serves};
 
 /// What the door does with a request.
@@ -90,26 +91,42 @@ pub fn at_the_door<M: MakesMachine>(
 
 /// One caller's ask of an actor through this node's door, as a node's shell asks it, the one `temper-serve` and the
 /// simulator both run: an actor of an app this node found as it ran has that app's grants asked first, if this life's
-/// following says to (S-POLICY-04); then the bucket's listing of the actor's files and [`at_the_door`] say what comes of
-/// it. On an actor with no files, what leaves nothing gets its answer with no claim, and a listing that failed is no
-/// answer, so nothing is said to be absent (S-CLUSTER-02). The clocks are read once, before the grants' ask. `running`
-/// is what the door (`mint_running`) made of the actor's name, which the caller mints where the scope rules let it.
+/// following says to (S-POLICY-04); then the bucket's listing of the actor's files, unless this life of the node has
+/// seen one of them already, and [`at_the_door`] say what comes of it. On an actor with no files, what leaves nothing
+/// gets its answer with no claim, and a listing that failed is no answer, so nothing is said to be absent
+/// (S-CLUSTER-02). The clocks are read once, before the grants' ask. `running` is what the door (`mint_running`) made of
+/// the actor's name, which the caller mints where the scope rules let it. An ask in a request's trace (`request`) is told
+/// as a step of that request once it ends, with the door's stages and its actor's wake inside it.
 pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
     io: &N,
     (given, grants): (&Given, &NodeGrants),
     (actor, running): (&str, Result<RunningScope, InputError>),
-    body: &[u8],
+    (body, request): (&[u8], Option<&ToldStep>),
 ) -> AskEnded {
     let now_ms = io.now_ms();
+    let step = request.map(|request| request.asking((actor, body), now_ms));
+    let stage = |what, from_ms| {
+        if let Some(step) = &step {
+            step.tell_inside(what, (from_ms, io.now_ms()), |view| io.tell(view));
+        }
+    };
     if let Ok(running) = &running
         && let Some(ask) = grants.before_asking(running, now_ms)
     {
         adopt_grants(io, grants, &ask).await;
+        stage("door.policy", now_ms);
     }
-    let listed = io.has_files(actor).await;
+    let listed = if io.knows_files(actor) {
+        Some(true)
+    } else {
+        let listing_ms = io.now_ms();
+        let listed = io.has_files(actor).await;
+        stage("door.listing", listing_ms);
+        listed
+    };
     let named = scope_names(&running);
     let on_board = |key: &[u8]| io.board_get(key);
-    match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
+    let ended = match at_the_door::<M>(given, running, (listed, on_board), body, (now_ms, io.mono_ms())) {
         AtTheDoor::ToTheActor => io.hand_on(actor, body.to_vec()).await,
         AtTheDoor::Answered(reply) => AskEnded::Replied(reply),
         AtTheDoor::ListingFailed => {
@@ -128,7 +145,12 @@ pub async fn ask_at_the_door<M: MakesMachine, N: DoorIo>(
             tell_of(io, "door: what an actor was asked reads as nothing it takes", &named);
             AskEnded::HandlerFailed
         }
+    };
+    if let Some(step) = &step {
+        let at = (now_ms, io.now_ms());
+        step.tell_the_ask(body, at, io.woke(actor, at), |view| io.tell(view));
     }
+    ended
 }
 
 /// Tells the node's telemetry this of the actor, as a view: the tenant and app its scope names, and no text of the ask

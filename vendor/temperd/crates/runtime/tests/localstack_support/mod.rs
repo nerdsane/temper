@@ -1305,7 +1305,8 @@ impl Node {
             | Event::StartEnded { .. }
             | Event::StoreFailed { .. }
             | Event::Unloaded { .. }
-            | Event::Confirmed { .. } => {}
+            | Event::Confirmed { .. }
+            | Event::Woke { .. } => {}
             Event::Stopped(reason) => {
                 if self.stopped.is_none() {
                     self.stopped = Some((now_ms(), reason));

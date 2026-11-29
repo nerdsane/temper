@@ -28,7 +28,7 @@ use temper_egress::authorities::Authorities;
 use temper_egress::client::{Client, OutsideConnections};
 use temper_egress::cluster_api::host_alone;
 use temper_egress::door::{EgressDoor, Outcome};
-use temper_egress::effects::DoorCall;
+use temper_egress::effects::{DoorCall, TRACEPARENT_HEADER as TRACEPARENT};
 use temper_egress::secret::inbound::Delivery;
 use temper_egress::sign::StoreKeys;
 use temper_egress::telemetry::TelemetryWriter;
@@ -46,6 +46,7 @@ use temper_host::program::{ProgramSeam, node_program};
 use temper_host::start::{StartSaid, StartWork, Starting};
 use temper_host::status::{kernel_commit, node_report};
 use temper_host::status::{placed, served_on_board, start_ended};
+use temper_host::told::{ToldStep, WakeTimes};
 use temper_host::{BundleStore, Given, Hosted, VaultDraws};
 use temper_io::listen::{Reading, Ready, listen_from_now};
 use temper_io::{ExitCode, IoFailure, Lines, SimulationProgram, arguments, cpus_here, files_in, read_text, say};
@@ -57,9 +58,9 @@ use temper_ir::limits::{
     ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
     REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
-use temper_ir::values::{Name, OpaqueId, Value};
+use temper_ir::values::{Name, Value};
 use temper_ir::verdict_record::{THIS_RELEASE, VerdictRecord};
-use temper_ir::views::{Shown, SpanId, TraceId, View, ViewWriter};
+use temper_ir::views::{Shown, View, ViewWriter};
 use temper_kernel::admitted::{serving_verdict, verdicts_among};
 use temper_kernel::caller::NodeClaims;
 use temper_kernel::commit::MoveReply;
@@ -509,7 +510,7 @@ struct Shell {
     node_number: u64,
     boot: u64,
     requests: AtomicU64,
-    /// How many requests started a trace here (`Shell::trace_unless_traced`), which makes each one's its own.
+    /// How many requests came to this edge (`Shell::edge`), which makes each one's span its own.
     traces: AtomicU64,
     /// What this life of the node keeps of what the cluster's log and its claimed tenants' logs answered (`NodeClaims`):
     /// this process's, so it goes when the process does.
@@ -553,39 +554,38 @@ impl Simulations {
 }
 
 impl Shell {
-    /// The trace this request starts here, if it came with no one traceparent that Trace Context reads, as one sent
-    /// straight to the node, not through its proxy, does: the request then carries that trace's traceparent, so all it
-    /// causes is in it, and this edge's span is that trace's root (S-OBSERVE-04). One that came in a trace is left as it
-    /// came, and the span that sent it is its parent.
-    fn trace_unless_traced(&self, request: &mut ApiRequest) -> Option<(TraceId, SpanId)> {
-        let mut sent = request
-            .headers
-            .iter()
-            .filter(|(name, _)| name.eq_ignore_ascii_case(TRACEPARENT));
-        if let (Some((_, one)), None) = (sent.next(), sent.next())
-            && TraceId::of_traceparent(one.trim().as_bytes()).is_some()
-        {
-            return None;
-        }
+    /// This request's step at this edge, its span's parent the one its one traceparent that Trace Context reads names,
+    /// or else the root of a trace it starts here, as one sent straight to the node, not through its proxy, does. The
+    /// request then carries the traceparent of its own span, so all it causes is inside it (S-OBSERVE-04).
+    fn edge(&self, request: &mut ApiRequest) -> ToldStep {
         let count = self.traces.fetch_add(1, Ordering::Relaxed);
-        let (trace, edge) = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
+        let drawn = temper_host::request_trace(&self.seed, self.node_number, self.boot, count);
+        let step = ToldStep::of_a_request(&temper_api::trace_of(&request.headers), drawn);
         request
             .headers
             .retain(|(name, _)| !name.eq_ignore_ascii_case(TRACEPARENT));
-        request
-            .headers
-            .push((TRACEPARENT.to_owned(), format!("00-{trace}-{edge}-01")));
-        Some((trace, edge))
+        request.headers.push((TRACEPARENT.to_owned(), step.traceparent()));
+        step
     }
 
     /// What this request comes to, after any ask of a control actor a machine here has needed an answer to. This node
-    /// blocks where its shell waits (`ShellsNode for Shell`), so the shell's future is ready when it is polled, on this
+    /// blocks where its shell waits (`ShellsNode for OneRequest`), so the shell's future is ready when it is polled, on this
     /// connection's own thread, as it always ran here.
-    fn answer(&self, request: &ApiRequest) -> ApiAnswer {
+    fn answer(&self, request: &ApiRequest, step: &ToldStep) -> ApiAnswer {
         temper_io::listen::on_this_thread(async {
             before_a_request(&self.io, &self.grants).await;
-            shell::answer(&self.api, self, request).await
+            shell::answer(&self.api, &OneRequest(self, step), request).await
         })
+    }
+}
+
+/// The node's shell as one request's asks meet it, in that request's step.
+struct OneRequest<'a>(&'a Shell, &'a ToldStep);
+
+impl core::ops::Deref for OneRequest<'_> {
+    type Target = Shell;
+    fn deref(&self) -> &Shell {
+        self.0
     }
 }
 
@@ -622,7 +622,7 @@ fn vault_of(
 
 /// This node as its shell meets it while it answers a request, the one answer loop a simulated node's runs too
 /// (`temper_api::shell`).
-impl ShellsNode for Shell {
+impl ShellsNode for OneRequest<'_> {
     fn now_ms(&self) -> u64 {
         Node::<Hosted<PlatformMachine>>::now_ms()
     }
@@ -636,7 +636,8 @@ impl ShellsNode for Shell {
     }
     fn ask(&self, actor: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         let running = (actor, mint_running(actor));
-        ask_at_the_door::<PlatformMachine, _>(&self.io, (self.io.node.given(), &self.grants), running, body)
+        let given = (self.io.node.given(), &self.grants);
+        ask_at_the_door::<PlatformMachine, _>(&self.io, given, running, (body, Some(self.1)))
     }
     fn ask_the_log(&self, log: &str, body: &[u8]) -> impl Future<Output = AskEnded> {
         core::future::ready(asked_ended(self.io.node.ask(log, body)))
@@ -1170,12 +1171,11 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             return framed(&listed.map_or_else(unavailable, |_| answer(Status::Done, &[])));
         }
         let started = Node::<Hosted<PlatformMachine>>::now_ms();
-        let started_here = shell.trace_unless_traced(&mut request);
-        let answer = shell.answer(&request);
+        let step = shell.edge(&mut request);
+        let answer = shell.answer(&request, &step);
         say(&format!("serve: {} {} {}", request.method, request.path, answer.status));
-        if let Some(trace) = started_here {
-            tell_a_request(&shell.io, trace, (started, &request, answer.status));
-        }
+        let at = (started, Node::<Hosted<PlatformMachine>>::now_ms());
+        step.tell_a_request(at, (&request.method, answer.status), |view| shell.io.tell(view));
         framed(&answer)
     };
     let ready = Ready::not_yet();
@@ -1251,36 +1251,6 @@ struct ServeIo {
     /// The file the operator's collector reads this node's moves from, if its operator named one.
     moves: Option<Lines>,
 }
-
-/// The header a request's W3C trace context comes in.
-const TRACEPARENT: &str = "traceparent";
-
-/// Tells the span of a request whose trace started at this edge, the root of all it caused (S-OBSERVE-04): from when it
-/// came to when it was answered, with its method and its answer's status. Its path is not told: it can hold a record's
-/// id, which a move's span tells only as that move's.
-fn tell_a_request(io: &ServeIo, (trace, edge): (TraceId, SpanId), (started, request, status): (u64, &ApiRequest, u16)) {
-    let start = started.saturating_mul(1_000_000);
-    let end = Node::<Hosted<PlatformMachine>>::now_ms()
-        .saturating_mul(1_000_000)
-        .max(start);
-    let method = OpaqueId::new(request.method.clone());
-    let fields = [
-        ("trace_id", Shown::Trace(trace)),
-        ("span_id", Shown::SpanId(edge)),
-        ("start_unix_nano", Shown::Number(start)),
-        ("end_unix_nano", Shown::Number(end)),
-        ("http.method", Shown::Id(&method)),
-        ("http.status_code", Shown::Number(u64::from(status))),
-        ("success", Shown::Flag(status < 500)),
-    ];
-    io.tell(&View {
-        what: REQUEST,
-        fields: &fields,
-    });
-}
-
-/// What a request a trace started at this edge is called, as a view.
-const REQUEST: &str = "request";
 
 /// Adds, to the file the node's collector reads, each move this confirmed commit noted, written as a typed view
 /// (S-DOOR-09) in one OTLP JSON line, so no field's value or secret can be in it. The collector sends it on, so one that
@@ -1389,12 +1359,18 @@ impl DoorIo for ServeIo {
         let (node, actor) = (self.node.clone(), actor.to_owned());
         Box::pin(async move { node.has_files(&actor) })
     }
+    fn knows_files(&self, actor: &str) -> bool {
+        self.node.knows_files(actor)
+    }
     fn board_get(&self, key: &[u8]) -> Option<Vec<u8>> {
         self.node.board_get(key)
     }
     /// A caller's ask goes to its actor as the node's own do, through `Node::ask`.
     fn hand_on(&self, actor: &str, body: Vec<u8>) -> Going<AskEnded> {
         self.ask(actor, body)
+    }
+    fn woke(&self, actor: &str, within: (u64, u64)) -> Option<WakeTimes> {
+        self.node.woke(actor, within)
     }
 }
 

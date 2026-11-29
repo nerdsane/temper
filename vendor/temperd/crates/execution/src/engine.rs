@@ -340,6 +340,11 @@ pub enum Output {
         /// Where its time went, for telemetry.
         times: crate::core::CommitTimes,
     },
+    /// For observers: this activation is ready to run, and its wake went so, for telemetry.
+    Woke {
+        activation: Activation,
+        times: crate::core::WakeTimes,
+    },
 }
 
 #[derive(Debug)]
@@ -678,6 +683,7 @@ impl Engine {
             Effect::Reply { message, outcome } => self.out.push(Output::Reply { message, outcome }),
             Effect::Deliver { from, message } => self.out.push(Output::Deliver { from, message }),
             Effect::Refuse { message, reason } => self.out.push(Output::Refuse { message, reason }),
+            Effect::Woke { activation, times } => self.out.push(Output::Woke { activation, times }),
             Effect::Loaded { activation, change } => {
                 self.tell_timers(TimerEvent::Loaded { activation, change });
             }
