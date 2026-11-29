@@ -152,6 +152,23 @@ pub fn filer() -> Result<Loaded, String> {
     loaded(("filer.qnt", FILER), &[], (FILER_VERDICT, &[]))
 }
 
+/// The album: the filer, its doc's fields read only by a holder of the role `member` it declares, as a Seed picture is
+/// read by its app's members (scenarios/files/unpermitted.rs). Its moves are the filer's, so the filer's policy rows hold.
+pub fn album() -> Result<Loaded, String> {
+    const STATEMENTS: &str = "pure val statements: List[Statement] = [";
+    const READS: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
+    const MEMBERS_READ: &str =
+        r#"{ decide: Permit, who: HasRole("member"), what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
+    const ROLES: &str = r#"pure val roles: List[str] = ["member"]
+  "#;
+    edited(("filer.qnt", FILER, &filer()?), |text| {
+        (text.contains(STATEMENTS) && text.contains(READS)).then(|| {
+            text.replacen(STATEMENTS, &format!("{ROLES}{STATEMENTS}"), 1)
+                .replacen(READS, MEMBERS_READ, 1)
+        })
+    })
+}
+
 /// The waits app with its text edited by `edit`, as [`edited`] makes it.
 pub fn waits_edited(edit: impl Fn(&str) -> Option<String>) -> Result<Loaded, String> {
     edited(("waits.qnt", WAITS, &waits()?), edit)

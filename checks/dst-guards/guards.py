@@ -206,6 +206,11 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # A file read back as it went in, its uploads under the faults (task
                                                 # t-v2-value-splice, focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/files/upload.rs", "a_file_reads_back_as_it_went_in"),
+                                                # A file read only by whom its app lets, a guard of the
+                                                # read door (task t-v2-blob-bytes, focus's yes via v2-kernel, Forum
+                                                # a Forum post, 29 November).
+                                                ("scenarios/files/unpermitted.rs",
+                                                 "a_file_is_read_only_by_whom_its_app_lets"),
                                                 # A record's node lists its files once (finding 286 P1(d),
                                                 # focus-temper-v2, Forum a Forum post, 23 November).
                                                 ("scenarios/hotpath/listings.rs",

@@ -33,7 +33,7 @@
 use crate::Ending;
 use crate::client::To;
 use crate::suite::apps::{self, Place};
-use crate::suite::caller::Claims;
+use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
 use temper_api::ApiAnswer;
@@ -52,10 +52,13 @@ const ATTEMPTS: usize = 6;
 const MOST_BYTES: usize = 4096;
 
 /// One app of the first tenant, as the API named it, and who signs its people in.
-struct AppAt {
-    app: String,
-    made: Made,
+pub(super) struct AppAt {
+    pub(super) app: String,
+    pub(super) made: Made,
 }
+
+/// Who signs a request: an issuer, the audience and the subject it names.
+pub(super) type Signer = (Issuer, String, String);
 
 /// An upload: its record's id, its path, its key and its bytes.
 struct Upload {
@@ -230,19 +233,19 @@ fn reads_back(run: &mut Run, at: &AppAt, node: u64, doc: &Upload) -> Result<(), 
 }
 
 /// A record's file as its upload route names it.
-fn value_path(app: &str, set: &str, id: &str) -> String {
+pub(super) fn value_path(app: &str, set: &str, id: &str) -> String {
     format!("/apps/{app}/tdata/{set}('{id}')/$value")
 }
 
 /// Seeded bytes: printable letters, of a seeded length up to `MOST_BYTES`, so a body carries them as sent.
-fn seeded(stream: &mut Schedule) -> String {
+pub(super) fn seeded(stream: &mut Schedule) -> String {
     let length = 1 + stream.choose(MOST_BYTES);
     (0..length)
         .map(|_| char::from(b'a' + u8::try_from(stream.choose(26)).unwrap_or(0)))
         .collect()
 }
 
-fn app_at(run: &Run, place: Place) -> Option<AppAt> {
+pub(super) fn app_at(run: &Run, place: Place) -> Option<AppAt> {
     let hex = |id: &str| u128::from_str_radix(id, 16).ok();
     let made = run.made.iter().find(|made| hex(&made.tenant) == Some(place.tenant))?;
     let app = made.apps.iter().find(|(_, id)| hex(id) == Some(place.app))?;
@@ -261,19 +264,34 @@ fn told(
     key: &str,
     body: &str,
 ) -> Result<Option<ApiAnswer>, Failure> {
-    let (issuer, subject) = (at.made.issuer.clone(), person_of(0, &at.made.tenant));
+    told_as(run, &person(at, 0), (method, path), key, body)
+}
+
+/// The tenant's person at this place, as its issuer signs them in.
+pub(super) fn person(at: &AppAt, person: usize) -> Signer {
+    (at.made.issuer.clone(), AUDIENCE.to_owned(), person_of(person, &at.made.tenant))
+}
+
+/// A request signed by this signer at whichever front its tries reach, under this key, sent again under it while no try
+/// is answered: its last answer.
+pub(super) fn told_as(
+    run: &mut Run,
+    signer: &Signer,
+    (method, path): (&str, &str),
+    key: &str,
+    body: &str,
+) -> Result<Option<ApiAnswer>, Failure> {
     let mut last = None;
     for _ in 0..ATTEMPTS {
-        let (method, path, key, body, issuer, subject) = (
+        let (method, path, key, body, (issuer, audience, subject)) = (
             method.to_owned(),
             path.to_owned(),
             key.to_owned(),
             body.to_owned(),
-            issuer.clone(),
-            subject.clone(),
+            signer.clone(),
         );
         let request = Box::new(move |now_ms: u64| {
-            let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+            let credential = issuer.signed(&Claims::of(&audience, &subject, now_ms));
             front::request(&method, &path, &key, Some(&credential), &body)
         });
         last = run.at_a_front(To::Any, None, request)?;
@@ -286,22 +304,27 @@ fn told(
 
 /// A read by the tenant's first person, its first try at this node.
 fn read_at(run: &mut Run, at: &AppAt, node: u64, path: &str) -> Result<Option<ApiAnswer>, Failure> {
-    let (issuer, subject, path) = (at.made.issuer.clone(), person_of(0, &at.made.tenant), path.to_owned());
+    read_as(run, &person(at, 0), node, path)
+}
+
+/// A read signed by this signer, its first try at this node.
+pub(super) fn read_as(run: &mut Run, signer: &Signer, node: u64, path: &str) -> Result<Option<ApiAnswer>, Failure> {
+    let ((issuer, audience, subject), path) = (signer.clone(), path.to_owned());
     let request = Box::new(move |now_ms: u64| {
-        let credential = issuer.signed(&Claims::of(AUDIENCE, &subject, now_ms));
+        let credential = issuer.signed(&Claims::of(&audience, &subject, now_ms));
         front::get(&path, Some(&credential))
     });
     run.at_a_front(To::Prefer(node), None, request)
 }
 
-fn said(answer: Option<&ApiAnswer>) -> String {
+pub(super) fn said(answer: Option<&ApiAnswer>) -> String {
     answer.map_or_else(
         || "nothing".to_owned(),
         |answer| format!("{} {}", answer.status, String::from_utf8_lossy(&answer.body)),
     )
 }
 
-fn failed(run: &Run, message: String) -> Failure {
+pub(super) fn failed(run: &Run, message: String) -> Failure {
     Failure {
         seed: run.swarm.seed,
         transition: run.sim.world().transition(),

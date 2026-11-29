@@ -34,6 +34,7 @@ use crate::{Ending, Entry};
 use temper_kernel::commit::MoveReply;
 use temper_sim::{Event, Failure, Options, Scenario, Sim, Step, World};
 
+mod unpermitted;
 mod upload;
 
 pub const SCENARIOS: &[Entry] = &[
@@ -44,6 +45,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_file_reads_back_as_it_went_in",
         run: upload::a_file_reads_back_as_it_went_in,
+    },
+    Entry {
+        name: "a_file_is_read_only_by_whom_its_app_lets",
+        run: unpermitted::a_file_is_read_only_by_whom_its_app_lets,
     },
 ];
 
