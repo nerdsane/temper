@@ -364,6 +364,8 @@ struct Case {
     called: &'static str,
     caps: Caps,
     body: usize,
+    /// Prints how long every this many moves of the fill take, or none at 0.
+    every: u64,
 }
 
 fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, String> {
@@ -386,7 +388,18 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
             ));
         }
         let request = a_move(next, case.body).map_err(|why| why.0)?;
-        match store.handle(&mut moves, &request) {
+        let took = Instant::now();
+        let answered = store.handle(&mut moves, &request);
+        // How long a move takes as the log grows, for the record: every move of release 1 folds its whole log.
+        if case.every > 0 && next % case.every == 0 {
+            println!(
+                "{}: fill move {next} over about {} log bytes took {:?}",
+                case.called,
+                next * case.body as u64,
+                took.elapsed()
+            );
+        }
+        match answered {
             Ok(reply) => match MoveReply::from_bytes(&reply) {
                 Ok(MoveReply::Applied { position }) if position == next => next += 1,
                 other => return Err(format!("the fill's move at {next} came to {other:?}")),
@@ -548,6 +561,7 @@ fn main() -> ExitCode {
             called: "production-150KiB",
             caps: Caps::Production,
             body: 150 * 1024,
+            every: 100,
         }]
     } else {
         vec![
@@ -555,11 +569,13 @@ fn main() -> ExitCode {
                 called: "small-150KiB",
                 caps: Caps::Small,
                 body: 150 * 1024,
+                every: 0,
             },
             Case {
                 called: "small-2400B",
                 caps: Caps::Small,
                 body: 2_400,
+                every: 0,
             },
         ]
     };
