@@ -111,21 +111,21 @@ impl ToldStep {
     }
 }
 
-/// The first byte of a note of a move a run committed (`MoveTold`).
-pub const MOVE_NOTE: u8 = b'm';
-/// The first byte of a note of what a commit a run appended missed (`Missed`, S-CLUSTER-07).
-pub const MISSED_NOTE: u8 = b'x';
+/// What a note of a move a run committed (`MoveTold`) starts with.
+pub const MOVE_NOTE: &[u8] = b"m";
+/// What a note of what a commit a run appended missed (`Missed`, S-CLUSTER-07) starts with.
+pub const MISSED_NOTE: &[u8] = b"x";
 
 /// A note of this kind: its byte, then its form. A note is held in memory from its run to its commit's confirmation and
 /// never stored, so its byte changes no stored form.
 #[must_use]
-pub fn noted(kind: u8, form: &[u8]) -> Vec<u8> {
-    [&[kind], form].concat()
+pub fn noted(kind: &[u8], form: &[u8]) -> Vec<u8> {
+    [kind, form].concat()
 }
 
 /// The forms of these notes of this kind, each past its byte.
-fn of_kind(notes: &[Vec<u8>], kind: u8) -> impl Iterator<Item = &[u8]> {
-    notes.iter().filter_map(move |note| note.strip_prefix(&[kind]))
+fn of_kind(notes: &[Vec<u8>], kind: &'static [u8]) -> impl Iterator<Item = &[u8]> {
+    notes.iter().filter_map(move |note| note.strip_prefix(kind))
 }
 
 /// What a node has heard `actor`'s commits miss, with what these notes of one of its commits say it missed, each said as
