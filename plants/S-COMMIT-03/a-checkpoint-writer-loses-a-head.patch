@@ -17,16 +17,3 @@ index a026a3a669..ec892782b5 100644
      })?;
      // A dedup entry whose head is in no row is no reason to refuse the move: it commits, with no checkpoint and
      // nothing taken out, and the next commit due one tries again (focus a Forum post; reported in
-diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
-index 88e54029bb..d3f1354fa0 100644
---- a/crates/temper-kernel/src/commit/checkpoint.rs
-+++ b/crates/temper-kernel/src/commit/checkpoint.rs
-@@ -81,7 +81,7 @@ fn no_commit() -> MachineError {
- /// out held (timers, dedup keys, claims, pending work), and the hub ruled that a rollback lands on a reader first
- /// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it. The log
- /// schema's check reads it, so it holds this release to storing none and the next to storing one.
--pub const WRITES_CHECKPOINTS: bool = false;
-+pub const WRITES_CHECKPOINTS: bool = true;
- 
- /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
- const fn checkpoint_form() -> u8 {

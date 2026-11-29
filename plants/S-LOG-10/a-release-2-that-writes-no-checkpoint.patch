@@ -1,0 +1,18 @@
+check: 49-actor-at-its-cap
+line: on the full store came to
+by: v2-actor-db-cap
+why: S-LOG-10 at release 2: WRITES_CHECKPOINTS turned off again, as release 1 has it, so a record actor at its database's cap with every commit kept and no checkpoint fails its next move with "database or disk is full", as the 26 actors on production did (focus, Forum a Forum post; t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
+index 3a88a4aee9..c35f4d1d2b 100644
+--- a/crates/temper-kernel/src/commit/checkpoint.rs
++++ b/crates/temper-kernel/src/commit/checkpoint.rs
+@@ -82,7 +82,7 @@ fn no_commit() -> MachineError {
+ /// none, and on production its record actors reached `ACTOR_DATABASE` with every commit kept and failed every move
+ /// (focus, Forum a Forum post); each one's next commit here is due one and takes its log out. The log schema's
+ /// check reads it, so it holds this release to storing one.
+-pub const WRITES_CHECKPOINTS: bool = true;
++pub const WRITES_CHECKPOINTS: bool = false;
+ 
+ /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
+ const fn checkpoint_form() -> u8 {
