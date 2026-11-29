@@ -21,11 +21,11 @@ use temper_ir::limits::{
     ASK_BODY, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
     INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
-use temper_ir::values::{Name, Value};
+use temper_ir::values::{Name, OpaqueId, Value};
 use temper_ir::views::{Shown, View};
 use temper_kernel::Row;
 use temper_kernel::commit::index::{
-    INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, is_index_actor, pass_feed_of, rows_ask,
+    INDEX_ACTOR, StoredAt, behind_ask, behind_of, feed_of, is_index_actor, pass_feed_of, rows_ask, rows_in_parts,
 };
 use temper_kernel::control::{CONTROL_ACTOR, is_control_actor};
 use temper_kernel::effects::{AttemptHeard, EffectAsk, EffectWork, GoAhead, Working};
@@ -466,7 +466,9 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Fed<Stri
     let (answers, mut ended) = rows_of(seam, &batch, String::clone).await;
     let feed =
         |answers: &[(String, Vec<u8>)]| feed_of(&answers.iter().map(|(_, answer)| answer.clone()).collect::<Vec<_>>());
-    for (body, part) in feeds_within(&answers, &feed, &mut ended) {
+    let feeds = feeds_within(&answers, &feed, &mut ended);
+    tell_too_long(seam, index, &ended.too_long);
+    for (body, part) in feeds {
         if ended.refused.is_empty() {
             ended.sent = ended.sent.saturating_add(1);
             if seam.ask(index, body).await.is_ok() {
@@ -492,12 +494,13 @@ fn ask_again_after(waited: Option<Milliseconds>) -> Milliseconds {
 }
 
 /// What a batch of an index's feed or pass came to: the actors whose rows ask found no answer, or whose rows no ask can
-/// carry, each to wait by its own failures, and how many of the latter (`too_long`); the actors whose rows were in a
+/// carry, each to wait by its own failures, and the latter with how many bytes their rows came to (`too_long`); the
+/// actors whose rows were in a
 /// feed the index did not take, or in one not sent after it, the index's to wait on and its caller's to ask again; and
 /// how many feeds were sent, and how many got through.
 struct Fed<T> {
     failed: Vec<T>,
-    too_long: u64,
+    too_long: Vec<(T, u64)>,
     refused: Vec<T>,
     sent: u64,
     through: u64,
@@ -511,7 +514,10 @@ impl<T> Fed<T> {
 }
 
 /// Each of these actors asked for its rows at once, by its name (`name`): what each that answered said, and the batch
-/// so far, with each whose ask found no answer.
+/// so far, with each whose ask found no answer. An answer longer than one part of rows (`ROWS_PART`) is replaced by
+/// its parts (`rows_in_parts`), each beside its actor, in their order, so [`feeds_within`] packs them as whole answers
+/// and a feed that holds one always fits in an ask; one that is no rows, or one of whose records alone is longer than a
+/// part, stays whole, and if no feed can carry it, it is the batch's own failure (`too_long`).
 async fn rows_of<S: NodeSeam, T: Clone>(
     seam: &S,
     actors: &[T],
@@ -521,7 +527,7 @@ async fn rows_of<S: NodeSeam, T: Clone>(
     let asks: Vec<Asking<'_>> = names.iter().map(|name| seam.ask(name, rows_ask())).collect();
     let mut ended = Fed {
         failed: Vec::new(),
-        too_long: 0,
+        too_long: Vec::new(),
         refused: Vec::new(),
         sent: 0,
         through: 0,
@@ -529,7 +535,10 @@ async fn rows_of<S: NodeSeam, T: Clone>(
     let mut answers = Vec::new();
     for (actor, said) in actors.iter().zip(all_of(asks).await) {
         match said {
-            Ok(answer) => answers.push((actor.clone(), answer)),
+            Ok(answer) => match rows_in_parts(&answer) {
+                Some(parts) => answers.extend(parts.into_iter().map(|one| (actor.clone(), one))),
+                None => answers.push((actor.clone(), answer)),
+            },
             Err(AskFailed) => ended.failed.push(actor.clone()),
         }
     }
@@ -565,12 +574,41 @@ fn feeds_within<'a, T: Clone>(
                 parts.push(one);
             }
             _ => {
-                ended.too_long = ended.too_long.saturating_add(1);
+                let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+                ended
+                    .too_long
+                    .extend(part.iter().map(|(actor, _)| (actor.clone(), bytes)));
                 ended.failed.extend(part.iter().map(|(actor, _)| actor.clone()));
             }
         }
     }
     feeds
+}
+
+/// What a node says of an actor of a batch whose rows no feed can carry, once for each batch it is in: a view naming
+/// the app's index, by its tenant and app, the actor and how many bytes its rows came to (S-OBSERVE-01). Its rows are
+/// asked again on its own wait and never reach the index while one of its records alone is past what a feed carries, so
+/// its lists, totals and changes stop while a single read of it stays live; on staging that went unsaid but for a count
+/// in the passes' views (t-v2-list-projection-frozen).
+fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str>, u64)]) {
+    let Some((tenant, app)) = named_app(index) else {
+        return;
+    };
+    let prefix = index.strip_suffix(INDEX_ACTOR).unwrap_or(index);
+    for (actor, bytes) in too_long {
+        let actor = actor.as_ref();
+        let actor = OpaqueId::new(actor.strip_prefix(prefix).unwrap_or(actor).to_owned());
+        let fields = [
+            ("tenant", Shown::Name(&tenant)),
+            ("app", Shown::Name(&app)),
+            ("actor", Shown::Id(&actor)),
+            ("bytes", Shown::Number(*bytes)),
+        ];
+        seam.tell(&View {
+            what: "index: rows no feed can carry",
+            fields: &fields,
+        });
+    }
 }
 
 /// An app's index caught up from its actors' logs (S-READ-04), soon after this node's life begins and every so often
@@ -648,7 +686,7 @@ async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Op
                     let ended = pass.fed(asked).await;
                     feeds = feeds.saturating_add(ended.sent);
                     through = through.saturating_add(ended.through);
-                    too_long = too_long.saturating_add(ended.too_long);
+                    too_long = too_long.saturating_add(u64::try_from(ended.too_long.len()).unwrap_or(u64::MAX));
                 }
             }
             if !listed.is_empty() {
@@ -785,7 +823,22 @@ impl<S: NodeSeam> Pass<'_, S> {
                 .collect();
             pass_feed_of(&answers)
         };
-        for (body, part) in feeds_within(&answers, &feed, &mut ended) {
+        let feeds = feeds_within(&answers, &feed, &mut ended);
+        let too_long: Vec<(&str, u64)> = ended
+            .too_long
+            .iter()
+            .map(|((actor, _), bytes)| (actor.as_str(), *bytes))
+            .collect();
+        tell_too_long(self.seam, self.index, &too_long);
+        for (body, part) in feeds {
+            // An actor's rows in parts may span feeds: once a feed holding a part of it is refused, no later feed
+            // holding another is sent, or its last part could set its place in the index while an earlier part is
+            // missing, and the next pass would take it for caught up. Such a feed's actors are refused, as a feed not
+            // sent after a refusal is in the live feed.
+            if part.iter().any(|(actor, _)| ended.refused.contains(actor)) {
+                ended.refused.extend(part.iter().map(|(actor, _)| actor.clone()));
+                continue;
+            }
             self.takes_its_turn().await;
             let through = self.seam.ask(self.index, body).await.is_ok();
             let now = self.seam.mono_ms();
@@ -899,7 +952,7 @@ impl<S: NodeSeam> Pass<'_, S> {
             ("asked", count(asked.len())),
             ("feeds", ended.sent),
             ("through", ended.through),
-            ("too_long", ended.too_long),
+            ("too_long", count(ended.too_long.len())),
             ("left", left),
         ];
         self.tell("index: a pass's asks again", &counts);
@@ -1196,12 +1249,8 @@ async fn one_step<S: NodeSeam + Clone + 'static>(
             };
             // A status query's non-2xx says only that the effect is not done yet, which every poll may say.
             let logged = seen.status.is_none();
-            tell_door(
-                seam,
-                step.as_ref(),
-                (&destination, Some(method), started),
-                (seen, logged),
-            );
+            let at = (&destination, Some(method), started);
+            tell_door(seam, step.as_ref(), at, (seen, logged));
             let asked = EffectAsk::Queried {
                 key,
                 attempt,
@@ -1259,27 +1308,12 @@ fn tell_module(
     (module, started): (&Name, u64),
     told: Option<(&ModuleEnded, Count)>,
 ) {
-    let Some((ended, Count(instructions))) = told else {
-        // A run told to stop still closes its span, which its door calls' spans name as their parent, but it is no
-        // failure: what it came to is its journal's.
-        if let Some(step) = step {
-            let stopped = Name::parse("stopped").ok();
-            let mut fields = vec![("name", Shown::Name(module))];
-            fields.extend(stopped.as_ref().map(|stopped| ("name", Shown::Name(stopped))));
-            fields.push(("temper.module", Shown::Name(module)));
-            fields.extend(
-                stopped
-                    .as_ref()
-                    .map(|stopped| ("temper.module.ended", Shown::Name(stopped))),
-            );
-            fields.push(("success", Shown::Flag(false)));
-            step.tell(MODULE_RAN, (started, seam.now_ms()), &fields, |view| seam.tell(view));
-        }
-        return;
-    };
-    let (how, kind) = match ended {
-        ModuleEnded::Answered(_) => ("answered", None),
-        ModuleEnded::Failed(failed) => (
+    // A run told to stop (`told` none) still closes its span, which its door calls' spans name as their parent, but it is
+    // no failure: what it came to is its journal's.
+    let (how, kind) = match told.map(|(ended, _)| ended) {
+        None => ("stopped", None),
+        Some(ModuleEnded::Answered(_)) => ("answered", None),
+        Some(ModuleEnded::Failed(failed)) => (
             "failed",
             Some(match failed {
                 FailedCall::Trapped => "trapped",
@@ -1292,7 +1326,7 @@ fn tell_module(
                 FailedCall::RequestDiffered => "request_differed",
             }),
         ),
-        ModuleEnded::Refused(refused) => (
+        Some(ModuleEnded::Refused(refused)) => (
             "refused",
             Some(match refused.why {
                 InputRefusedFor::NoValue => "no_value",
@@ -1310,10 +1344,10 @@ fn tell_module(
     fields.push(("temper.module", Shown::Name(module)));
     fields.extend(how.as_ref().map(|how| ("temper.module.ended", Shown::Name(how))));
     fields.extend(kind.as_ref().map(|kind| ("error.type", Shown::Name(kind))));
-    fields.push(("temper.module.instructions", Shown::Number(instructions)));
-    let answered = matches!(ended, ModuleEnded::Answered(_));
+    fields.extend(told.map(|(_, Count(instructions))| ("temper.module.instructions", Shown::Number(instructions))));
+    let answered = matches!(told, Some((ModuleEnded::Answered(_), _)));
     fields.push(("success", Shown::Flag(answered)));
-    if !answered {
+    if !answered && told.is_some() {
         fields.push(("error", Shown::Flag(true)));
         seam.tell(&View {
             what: MODULE_FAILED,
@@ -1363,26 +1397,24 @@ fn tell_door(
     let method = method.and_then(|method| Name::parse(method.word()).ok());
     let error = seen.error.and_then(|kind| Name::parse(kind).ok());
     let status = seen.status.map(u64::from);
-    let mut fields = vec![("name", Shown::Name(destination))];
-    fields.extend(method.as_ref().map(|method| ("name", Shown::Name(method))));
-    match (status, &error) {
-        (Some(status), _) => fields.push(("name", Shown::Number(status))),
-        (None, Some(error)) => fields.push(("name", Shown::Name(error))),
-        (None, None) => {}
-    }
-    fields.push(("temper.destination", Shown::Name(destination)));
-    fields.extend(
+    let said = status.map(Shown::Number).or(error.as_ref().map(Shown::Name));
+    let mut fields: Vec<_> = [
+        Some(("name", Shown::Name(destination))),
+        method.as_ref().map(|method| ("name", Shown::Name(method))),
+        said.map(|said| ("name", said)),
+        Some(("temper.destination", Shown::Name(destination))),
         method
             .as_ref()
             .map(|method| ("http.request.method", Shown::Name(method))),
-    );
-    fields.extend(status.map(|status| ("http.status_code", Shown::Number(status))));
-    fields.extend(
+        status.map(|status| ("http.status_code", Shown::Number(status))),
         seen.body_bytes
             .map(|size| ("http.response.body.size", Shown::Number(size))),
-    );
-    fields.extend(error.as_ref().map(|error| ("error.type", Shown::Name(error))));
-    fields.push(("success", Shown::Flag(seen.error.is_none())));
+        error.as_ref().map(|error| ("error.type", Shown::Name(error))),
+        Some(("success", Shown::Flag(seen.error.is_none()))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if seen.error.is_some() {
         fields.push(("error", Shown::Flag(true)));
         if logged {
@@ -1440,12 +1472,8 @@ async fn door_call(
         None => (DoorHeard::Refused, None),
     };
     let (method, seen) = seen.unwrap_or((request.method, DoorSeen::not_sent("node_refused")));
-    tell_door(
-        seam,
-        step.as_ref(),
-        (&request.destination, Some(method), started),
-        (seen, true),
-    );
+    let at = (&request.destination, Some(method), started);
+    tell_door(seam, step.as_ref(), at, (seen, true));
     let ended = EffectAsk::DoorEnded {
         key: key.to_owned(),
         place,

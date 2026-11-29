@@ -1693,7 +1693,8 @@ impl<A: SimActor> Cluster<A> {
                 // Messaging carries this, and whoever watches a run reads the others.
                 Output::PointerWanted { .. }
                 | Output::StartHook { .. }
-                | Output::Confirmed { .. } => {}
+                | Output::Confirmed { .. }
+                | Output::Woke { .. } => {}
             }
         }
         Ok(())

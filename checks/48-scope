@@ -549,7 +549,7 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
     ),
     (
         SERVE_FILE,
-        "ShellsNode for Shell",
+        "ShellsNode for OneRequest < >",
         concat!(
             "fn kept ( & self , actor : & str , body : & [ u8 ] , claim : bool ) - > Option < Vec < u8 > > { ",
             "let fresh = | heard_ms | heard_within_the_window ( heard_ms , temper_host :: mono_ms ( ) ) ; self . ",
@@ -559,7 +559,7 @@ const CLAIM_ASK_FNS: [(&str, &str, &str); 5] = [
     ),
     (
         SERVE_FILE,
-        "ShellsNode for Shell",
+        "ShellsNode for OneRequest < >",
         concat!(
             "fn heard_reply ( & self , actor : & str , body : & [ u8 ] , reply : & [ u8 ] , ( claim , asked_ms ",
             ") : ( bool , u64 ) ) { self . claims . with_unbroken ( | claims | claims . heard ( actor , body , ",

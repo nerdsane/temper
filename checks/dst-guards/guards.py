@@ -232,6 +232,13 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # One chain of work told as one trace, every span reachable from its
                                                 # root (S-OBSERVE-04; Rita via hub 26 Nov 9:41 PM ET).
                                                 ("scenarios/one_trace/mod.rs", "a_chain_is_one_trace"),
+                                                # A wake listed and told once (S-CLUSTER-02, B-06, task
+                                                # t-v2-observability, focus-temper-v2, Forum a Forum post,
+                                                # 27 November).
+                                                ("scenarios/wake_once/lists_once.rs", "a_wake_lists_and_claims_once"),
+                                                # A wake waited on by reads at once, told once (S-OBSERVE-04, task
+                                                # t-v2-observability, Forum a Forum post, 28 November).
+                                                ("scenarios/wake_once/told_once.rs", "a_wake_is_told_once"),
                                                 # A search across a record's text fields (task
                                                 # t-v2-search-across-fields, 24 November).
                                                 ("scenarios/lists/searches.rs", "a_word_is_found_in_any_text_field"),
@@ -244,7 +251,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # (task t-v2-actor-db-cap, DST-FINDINGS 255, 27 November).
                                                 ("scenarios/lists/heavy.rs", "an_index_checkpoints_by_bytes_too"),
                                                 ("scenarios/lists/record_logs.rs",
-                                                 "an_actor_s_log_stays_within_its_checkpoints")},
+                                                 "an_actor_s_log_stays_within_its_checkpoints"),
+                                                # The feed-in-parts scenario's (S-LOG-03, task t-v2-feed-in-parts,
+                                                # focus-temper-v2, Forum a Forum post).
+                                                ("scenarios/lists/in_parts.rs", "started")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'

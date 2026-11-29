@@ -148,6 +148,12 @@ pub enum Event {
         /// Where its time went, for telemetry.
         times: temperd_execution::core::CommitTimes,
     },
+    /// This actor's activation here, under this epoch, is ready to run, and its wake went so, for telemetry.
+    Woke {
+        actor: String,
+        epoch: u64,
+        times: temperd_execution::core::WakeTimes,
+    },
     /// A call this node's code made through Messaging has ended.
     Finished {
         call: u64,
@@ -974,6 +980,13 @@ impl<A: Actor> Executor<A> {
                     actor: activation.actor,
                     epoch: activation.epoch,
                     notes,
+                    times,
+                });
+            }
+            Output::Woke { activation, times } => {
+                let _ = self.to_owner.send(Event::Woke {
+                    actor: activation.actor,
+                    epoch: activation.epoch,
                     times,
                 });
             }
