@@ -4,14 +4,15 @@ by: v2-actor-db-cap
 why: S-COMMIT-03 and S-LOG-10 at release 1, which writes no record actor's checkpoint (WRITES_CHECKPOINTS false) so that a rollback lands on a build that reads none (Forum a Forum post): a commit due one writes it anyway and takes out the log before it, so the wait's log in the bucket no longer holds every commit from 0, and a checkpoint row stands beside it that the release this rolls back to never reads (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 4ff3803960..0f7ea77528 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4253,9 +4253,6 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
- /// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
- /// and its checkpoint, and a crash keeps both or neither (S-LOG-10).
- fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+@@ -4267,9 +4267,6 @@ fn checkpoint_due_at(
+     commit: &CommitRecord,
+     txn: &mut impl Txn,
+ ) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {
 -    if !checkpoint::WRITES_CHECKPOINTS {
--        return Ok(None);
+-        return Ok(Ok(None));
 -    }
      let mut log = LogSoFar::read(app, txn)?;
      log.fold_commit(app, commit)?;

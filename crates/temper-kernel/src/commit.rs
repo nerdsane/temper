@@ -126,6 +126,7 @@ use crate::served::ServedMachine;
 use crate::served::{LoadedBundle, share_bundle};
 use crate::snapshot::{ActorSnapshot, SnapshotAsk, SnapshotReply};
 use crate::start::{BundleUnreadable, NotRecovered, NothingStored, ReadAnswer, StartFailure};
+use crate::status::Missed;
 use crate::{ActorMachine, DueTimer, MachineError, MakesMachine, Txn};
 use delivery::Pending;
 
@@ -2070,6 +2071,8 @@ pub struct MoveMachine {
     index_view: Option<index::IndexView>,
     /// What each move its run committed did, until the host takes it (`ActorMachine::take_told`).
     told: Vec<MoveTold>,
+    /// What each commit its run appended missed, until the host takes it (`ActorMachine::take_missed`).
+    missed: Vec<Missed>,
 }
 
 impl PolicySide for UnderPolicy {
@@ -2095,6 +2098,7 @@ impl MoveMachine {
             own_name: None,
             index_view: None,
             told: Vec::new(),
+            missed: Vec::new(),
         }
     }
 
@@ -2461,7 +2465,7 @@ impl MoveMachine {
 
     /// This log with what its bundle's converters take appended first, as one commit of the kernel's, if they take
     /// anything. Each such record is then under this bundle, so nothing converts it again.
-    fn converted_first(&self, position: u64, log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
+    fn converted_first(&mut self, position: u64, log: LogSoFar, txn: &mut impl Txn) -> Result<LogSoFar, MachineError> {
         let commit_time = log.commit_time(txn.now());
         let Some(authorized) = self.conversions(position, &log, &commit_time)? else {
             return Ok(log);
@@ -3361,7 +3365,7 @@ impl MoveMachine {
 
     /// One bookkeeping commit about a run's door call, as the platform (S-AUTH-07), holding what these say and nothing else.
     fn journal_door(
-        &self,
+        &mut self,
         position: u64,
         mut log: LogSoFar,
         run: &WaitingCall,
@@ -3453,7 +3457,7 @@ impl MoveMachine {
 
     /// One bookkeeping commit about a module call, as the platform (S-AUTH-07), holding its outcome and nothing else.
     fn journal_module_call(
-        &self,
+        &mut self,
         position: u64,
         mut log: LogSoFar,
         call: &WaitingCall,
@@ -3678,7 +3682,7 @@ impl MoveMachine {
     /// One bookkeeping commit about an effect's move, as the platform (S-AUTH-07), holding these and nothing else,
     /// under a key of this step of this effect, and the actor's wake-up moved on in the same transaction.
     fn journal_effect(
-        &self,
+        &mut self,
         position: u64,
         mut log: LogSoFar,
         effect: &WaitingEffect,
@@ -4000,9 +4004,9 @@ impl MoveMachine {
 
     /// A commit of this machine's own log, by the one line every commit is appended by: a record actor's commit keeps its
     /// checkpoint (S-LOG-10), a refused move's too, so an actor that only refuses stays bounded; an app's index keeps its
-    /// own.
+    /// own. A checkpoint it was due and missed is kept for its node to report (S-CLUSTER-07).
     fn append_own(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: CommitCause,
         position: u64,
@@ -4010,11 +4014,13 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
-        Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
+        let (reply, missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
+        self.missed.extend(missed);
+        Ok(reply)
     }
 
     /// Appends one commit at the position after the log's last, every kind of commit by this one line, and
-    /// says what its caller hears.
+    /// says what its caller hears, and the checkpoint it was due and missed, if it did.
     ///
     /// `checkpoints` is the bundle of a record actor, whose commits keep its checkpoint (S-LOG-10), and none for a log
     /// that keeps none of its own kind: a platform log's, a control actor's and an app's index, which keeps its own.
@@ -4026,7 +4032,7 @@ impl MoveMachine {
         stored: Stored,
         checkpoints: Option<&App>,
         txn: &mut impl Txn,
-    ) -> Result<MoveReply, MachineError> {
+    ) -> Result<(MoveReply, Option<Missed>), MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
             move_digest(request)?
         } else {
@@ -4045,19 +4051,20 @@ impl MoveMachine {
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
-        let checkpoint = match checkpoints {
+        let due = match checkpoints {
             Some(app) => checkpoint_due_at(app, &commit, txn)?,
-            None => None,
+            None => Ok(None),
         };
+        let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
         txn.put(&log_key(position), &commit.to_row()?)?;
         store_rows_of(position, checkpoint.as_deref(), txn)?;
-        Ok(reply)
+        Ok((reply, missed))
     }
 
     /// A commit the kernel makes on its own: one append to this actor's log, as the platform, writing no
     /// record of the app (S-AUTH-07), under a digest of its cause, so the same cause asked again gets its first
     /// receipt.
-    fn run_kernel_move(&self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
+    fn run_kernel_move(&mut self, asked: KernelMove, txn: &mut impl Txn) -> Result<MoveReply, MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if matches!(asked.cause, KernelCause::Conversion { .. }) {
             let log = self.converted_first(log.next_position, log, txn)?;
@@ -4077,7 +4084,7 @@ impl MoveMachine {
 
     /// One commit that says this of a claim, as the platform, under this key and cause.
     fn commit_claim_fact(
-        &self,
+        &mut self,
         position: u64,
         log: &LogSoFar,
         (key, cause): (CommitKey, CommitCause),
@@ -4093,7 +4100,7 @@ impl MoveMachine {
 
     /// `GrantClaim`: a holder actor decides a claim on a slot. One that takes its slot commits, and sets the
     /// wake-up that puts it to its claiming actor if it waits.
-    fn decide_claim(&self, asked: &ClaimRequest, txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
+    fn decide_claim(&mut self, asked: &ClaimRequest, txn: &mut impl Txn) -> Result<ClaimAnswer, MachineError> {
         self.is_for_me(&asked.holder, "a claim")?;
         let log = LogSoFar::read(self.table.app(), txn)?;
         match log.claims.decide(asked) {
@@ -4137,7 +4144,7 @@ impl MoveMachine {
     /// `AnswerCheck`: the claiming actor rules on its own claim in its own log. Bound if a record carries it, or
     /// else abandoned, by a commit after which none may (G-ABANDON). The ruling leaves only once what it rests on is
     /// durable and this holder still owns the actor.
-    fn rule_on_claim(&self, asked: &ClaimCheck, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn rule_on_claim(&mut self, asked: &ClaimCheck, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         let bound = log.claims.carries(&asked.claim);
         if !bound && !log.claims.has_abandoned(&asked.claim) {
@@ -4155,7 +4162,7 @@ impl MoveMachine {
     }
 
     /// `SettleClaim`: the holder actor binds or releases, once, and only a claim it holds unsettled (G-RELEASE).
-    fn settle_claim(&self, ruled: &ClaimRuling, txn: &mut impl Txn) -> Result<(), MachineError> {
+    fn settle_claim(&mut self, ruled: &ClaimRuling, txn: &mut impl Txn) -> Result<(), MachineError> {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if log.claims.unsettled(&ruled.claim).is_none() {
             return Ok(());
@@ -4184,7 +4191,7 @@ impl MoveMachine {
     /// action and principal that names each change and holds no value or bytes of it, and what those stores'
     /// writers ask for. It runs no step, since it changes no record of the app's.
     pub fn journal_outside(
-        &self,
+        &mut self,
         request: &MoveRequest,
         cause: Cause,
         changes: &[OutsideChange],
@@ -4253,10 +4260,15 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 /// The checkpoint this commit, about to be appended, is to store, if it is due one by every actor's one rule
 /// (`checkpoint_due`): the fold of the log so far with this commit on it. When it is due, every commit and checkpoint
 /// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
-/// and its checkpoint, and a crash keeps both or neither (S-LOG-10).
-fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+/// and its checkpoint, and a crash keeps both or neither (S-LOG-10). Or, when it is due one it can't store, what it
+/// missed, for its node to report (S-CLUSTER-07).
+fn checkpoint_due_at(
+    app: &App,
+    commit: &CommitRecord,
+    txn: &mut impl Txn,
+) -> Result<Result<Option<Vec<u8>>, Missed>, MachineError> {
     if !checkpoint::WRITES_CHECKPOINTS {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let mut log = LogSoFar::read(app, txn)?;
     log.fold_commit(app, commit)?;
@@ -4267,7 +4279,7 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
         log.checkpoint_bytes,
         log.since_checkpoint,
     ) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let checkpoint = log.checkpoint_row(&commit.commit_time, |position| {
         if position == commit.position {
@@ -4278,11 +4290,12 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
     // A dedup entry whose head is in no row is no reason to refuse the move: it commits, with no checkpoint and
     // nothing taken out, and the next commit due one tries again (focus a Forum post; reported in
     // t-v2-checkpoint-miss-reported).
-    let Ok(checkpoint) = checkpoint else {
-        return Ok(None);
-    };
-    index::taken_out_before(commit.position, txn)?;
-    Ok(Some(checkpoint))
+    let position = commit.position;
+    let checkpoint = checkpoint.map_err(|head_at| Missed::CheckpointSkipped { position, head_at });
+    if checkpoint.is_ok() {
+        index::taken_out_before(position, txn)?;
+    }
+    Ok(checkpoint.map(Some))
 }
 
 /// One move of a log the kernel runs, by the one line every commit is appended by: a platform log's (S-LOG-11), which
@@ -4550,6 +4563,10 @@ impl ActorMachine for MoveMachine {
 
     fn take_told(&mut self) -> Vec<MoveTold> {
         core::mem::take(&mut self.told)
+    }
+
+    fn take_missed(&mut self) -> Vec<Missed> {
+        core::mem::take(&mut self.missed)
     }
 
     /// A timer's payload is the move it fires, and the row that move commits spends the timer's arming. It

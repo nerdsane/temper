@@ -3,20 +3,20 @@ line: hands text to the store, where two values can make one row or one timer
 why: C-03: a commit row's key is built from the caller's record id, so a record a/b and a record a can make one key.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index d274eb18bb..3012f5671c 100644
+index 4ff3803960..5266c70b5b 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4060,7 +4060,7 @@ impl MoveMachine {
-             Some(app) => checkpoint_due_at(app, &commit, txn)?,
-             None => None,
+@@ -4056,7 +4056,7 @@ impl MoveMachine {
+             None => Ok(None),
          };
+         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
 -        txn.put(&log_key(position), &commit.to_row()?)?;
 +        txn.put(&crate::log::record_log_key(request.record.as_str(), position), &commit.to_row()?)?;
          store_rows_of(position, checkpoint.as_deref(), txn)?;
-         Ok(reply)
+         Ok((reply, missed))
      }
 diff --git a/crates/temper-kernel/src/log.rs b/crates/temper-kernel/src/log.rs
-index a2e55ed18a..fd339442c9 100644
+index 51357213d1..81728ae5f0 100644
 --- a/crates/temper-kernel/src/log.rs
 +++ b/crates/temper-kernel/src/log.rs
 @@ -311,6 +311,11 @@ pub fn log_key(position: u64) -> Vec<u8> {

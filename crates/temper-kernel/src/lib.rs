@@ -263,6 +263,11 @@ pub trait ActorMachine {
     fn take_told(&mut self) -> Vec<moved::MoveTold> {
         Vec::new()
     }
+    /// What each commit its last run appended was due to do and did not, taken and told as [`Self::take_told`]'s moves
+    /// are, so its node reports it (S-CLUSTER-07). A machine whose commits keep no checkpoint misses none.
+    fn take_missed(&mut self) -> Vec<status::Missed> {
+        Vec::new()
+    }
     /// The host has given up on this timer, having spent its retries, and this is the machine reading its
     /// record of that (S-WORK-03). It may come again, so it must cope with a repeat. Says whether its commit
     /// holds the give-up now, in which case the host's record of it goes with this transaction.

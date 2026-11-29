@@ -4,14 +4,15 @@ by: v2-actor-db-cap-judges
 why: S-VERIFY-10 and S-LOG-10 (admission's seed set holds a record actor's log to start at 0 or at its one checkpoint): a record actor's commit that is due a checkpoint past the log's first takes out every commit and checkpoint before it, as it should, and then stores no checkpoint row, so the commits taken out are held nowhere and the next fold starts from a log with no fold before it. The seed watcher reads a log that starts past 0 with no checkpoint/P beside it and refuses it, so lamp.qnt, whose records checkpoint by bytes within their first moves, is not admitted. The first checkpoint, at position 0, is stored as before (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 4ff3803960..514209e44f 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4061,7 +4061,7 @@
-             None => None,
+@@ -4057,7 +4057,7 @@ impl MoveMachine {
          };
+         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
          txn.put(&log_key(position), &commit.to_row()?)?;
 -        store_rows_of(position, checkpoint.as_deref(), txn)?;
 +        store_rows_of(position, checkpoint.as_deref().filter(|_| position == 0), txn)?;
-         Ok(reply)
+         Ok((reply, missed))
      }
  

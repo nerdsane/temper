@@ -20,6 +20,7 @@ use temper_ir::views::{Shown, SpanId, TraceId, View};
 use temper_kernel::commit::index::ListAsked;
 use temper_kernel::moved::MoveTold;
 use temper_kernel::outcome::ReadRequest;
+use temper_kernel::status::{Missed, MissesHeard};
 use temperd_execution::core::CommitTimes;
 pub use temperd_execution::core::WakeTimes;
 
@@ -186,6 +187,39 @@ impl ToldStep {
     }
 }
 
+/// What a note of a move a run committed (`MoveTold`) starts with.
+pub const MOVE_NOTE: &[u8] = b"m";
+/// What a note of what a commit a run appended missed (`Missed`, S-CLUSTER-07) starts with.
+pub const MISSED_NOTE: &[u8] = b"x";
+
+/// A note of this kind: its byte, then its form. A note is held in memory from its run to its commit's confirmation and
+/// never stored, so its byte changes no stored form.
+#[must_use]
+pub fn noted(kind: &[u8], form: &[u8]) -> Vec<u8> {
+    [kind, form].concat()
+}
+
+/// The forms of these notes of this kind, each past its byte.
+fn of_kind<'a>(notes: &'a [Vec<u8>], kind: &'static [u8]) -> impl Iterator<Item = &'a [u8]> {
+    notes.iter().filter_map(move |note| note.strip_prefix(kind))
+}
+
+/// What a node has heard `actor`'s commits miss, with what these notes of one of its commits say it missed, each new one
+/// said as a line of the node's log by `say`: its first, or one at another dedup entry than the latest (S-CLUSTER-07).
+pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut say: impl FnMut(&str)) -> MissesHeard {
+    for missed in of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes) {
+        let Missed::CheckpointSkipped { position, head_at } = missed;
+        let kind = missed.word();
+        if !matches!(heard.latest, Some(Missed::CheckpointSkipped { head_at: was, .. }) if was == head_at) {
+            say(&format!(
+                "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+            ));
+        }
+        heard.heard(missed);
+    }
+    heard
+}
+
 /// What a read asks, by the kernel's forms: none for a move or any other ask.
 fn read_of(body: &[u8]) -> Option<&'static str> {
     (ReadRequest::from_bytes(body).is_ok().then_some("record"))
@@ -203,7 +237,7 @@ pub fn tell_moves(
     let Some(app) = app_id_of(actor) else {
         return;
     };
-    for told in notes.iter().filter_map(|note| MoveTold::from_bytes(note).ok()) {
+    for told in of_kind(notes, MOVE_NOTE).filter_map(|note| MoveTold::from_bytes(note).ok()) {
         let named = [actor.as_bytes(), &told.position.to_be_bytes()].concat();
         let (trace, parent) = match TraceId::of_traceparent(&told.trace_context) {
             Some((trace, parent)) => (trace, Some(parent)),

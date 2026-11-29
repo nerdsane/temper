@@ -9,7 +9,7 @@ use temper_kernel::commit::Serving;
 use temper_kernel::control::{CONTROL_ACTOR, ControlReply, ControlRequest};
 use temper_kernel::platform::{CLUSTER_LOG, PlatformAction, PlatformRefusal, PlatformReply, app_in, field, tenant_in};
 use temper_kernel::status::{
-    AppReading, AppServed, AppState, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
+    AppReading, AppServed, AppState, Missed, NodeCommit, NodeReport, cluster_is_durable, holds_any_of, reading_of,
 };
 
 use crate::json::{object, quoted};
@@ -357,6 +357,23 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     if let AppState::Failed { why } = reading.state {
         fields.push(("reason", quoted(why.word())));
     }
+    // What each actor's commits missed on the node with the latest word on it (S-CLUSTER-07): the latest, by its kind and
+    // positions, and how many.
+    let missed = reading.missed_actors.iter().filter_map(|(actor, heard)| {
+        let latest = heard.latest?;
+        let Missed::CheckpointSkipped { position, head_at } = latest;
+        let latest = written(&[
+            ("kind", quoted(latest.word())),
+            ("position", position.to_string()),
+            ("head_at", head_at.to_string()),
+        ]);
+        Some(written(&[
+            ("actor", quoted(actor)),
+            ("missed", latest),
+            ("misses", heard.count.to_string()),
+        ]))
+    });
+    fields.push(("missed_actors", list_of(missed)));
     let failed = reading
         .failed_actors
         .iter()

@@ -1,0 +1,32 @@
+check: 49-skipped-checkpoint-reported
+line: was due a checkpoint and stored none, and its machine told []
+by: v2-actor-db-cap
+why: S-CLUSTER-07 and S-LOG-10 at release 2 (WRITES_CHECKPOINTS true): a record actor's commit that is due a checkpoint and stores none, since a dedup entry's chain head is in no row it can read, still commits and takes nothing out, but the miss checkpoint_due_at returns is dropped where the append is made, so the machine gives its node nothing to report: no note, no serve.log line and no node's status names it, and the operator learns of it only when the log reaches the database cap (t-v2-checkpoint-miss-reported).
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index 3442904057..82f6470463 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -4014,8 +4014,7 @@ impl MoveMachine {
+         txn: &mut impl Txn,
+     ) -> Result<MoveReply, MachineError> {
+         let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+-        let (reply, missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
+-        self.missed.extend(missed);
++        let (reply, _missed) = Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)?;
+         Ok(reply)
+     }
+ 
+diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
+index 88e54029bb..d3f1354fa0 100644
+--- a/crates/temper-kernel/src/commit/checkpoint.rs
++++ b/crates/temper-kernel/src/commit/checkpoint.rs
+@@ -81,7 +81,7 @@ fn no_commit() -> MachineError {
+ /// out held (timers, dedup keys, claims, pending work), and the hub ruled that a rollback lands on a reader first
+ /// (v2-models-proofs, Forum a Forum post, 28 Nov). The next release, once this one is live, sets it. The log
+ /// schema's check reads it, so it holds this release to storing none and the next to storing one.
+-pub const WRITES_CHECKPOINTS: bool = false;
++pub const WRITES_CHECKPOINTS: bool = true;
+ 
+ /// The first thing in every checkpoint row: its form, so a row of another is refused and never read as this one.
+ const fn checkpoint_form() -> u8 {

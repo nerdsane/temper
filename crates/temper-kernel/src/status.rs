@@ -11,8 +11,11 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use temper_ir::encoding::write_u64;
+
 use crate::commit::Serving;
 use crate::control::CONTROL_ACTOR;
+use crate::log::Reader;
 use crate::start::{AppStatus, Holding, StartFailure, StartStatus, app_status_of};
 
 /// The commit a node's kernel was built from: hex digits and nothing else, so no node can report `unknown`, and a node
@@ -63,6 +66,63 @@ pub struct ActorReport {
     /// The epoch of its activation here or of its latest start here, which says whose word is the later.
     pub epoch: Option<u64>,
     pub next_due_ms: Option<u64>,
+    /// What this actor's confirmed commits have missed on this node, over all its starts here.
+    pub missed: MissesHeard,
+}
+
+/// Something a record actor's commit was due to do and did not, though the move committed: told to the operator by its
+/// node's status and log, since nothing else would show it (S-CLUSTER-07).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Missed {
+    /// The commit at `position` was due a checkpoint and stored none, nor took anything out, since the dedup entry at
+    /// `head_at` has its chain head in no row it could read and no checkpoint before it kept (S-LOG-10, S-LOG-07).
+    CheckpointSkipped { position: u64, head_at: u64 },
+}
+
+impl Missed {
+    /// How a status names its kind.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::CheckpointSkipped { .. } => "checkpoint_skipped",
+        }
+    }
+
+    /// Its one form, its kind's byte first, which a node is told it by with its commit, and nothing stores.
+    pub fn to_bytes(self) -> Vec<u8> {
+        let Self::CheckpointSkipped { position, head_at } = self;
+        let mut out = alloc::vec![b'c'];
+        write_u64(position, &mut out);
+        write_u64(head_at, &mut out);
+        out
+    }
+
+    /// Reads that form back, or nothing from bytes of any other.
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut reader = Reader::over(bytes);
+        reader.kind(b'c', "a missed checkpoint").ok()?;
+        let missed = Self::CheckpointSkipped {
+            position: reader.number().ok()?,
+            head_at: reader.number().ok()?,
+        };
+        reader.finished().ok()?;
+        Some(missed)
+    }
+}
+
+/// What a node has heard an actor's confirmed commits miss, over all its starts there (S-CLUSTER-07): the latest, and
+/// how many. It dies with the process, as the rest of what a node reports does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MissesHeard {
+    pub latest: Option<Missed>,
+    pub count: u64,
+}
+
+impl MissesHeard {
+    /// One more confirmed commit missed this.
+    pub const fn heard(&mut self, missed: Missed) {
+        self.latest = Some(missed);
+        self.count = self.count.saturating_add(1);
+    }
 }
 
 impl ActorReport {
@@ -145,6 +205,9 @@ pub struct NodeCommit {
 pub struct AppReading {
     pub state: AppState,
     pub failed_actors: Vec<ActorFailure>,
+    /// Each actor whose confirmed commits missed something on the node with the latest word on it, by its name under
+    /// its app.
+    pub missed_actors: Vec<(String, MissesHeard)>,
     /// The bundle it serves: the latest any node's program names for it, or none if no node's does.
     pub bundle: Option<String>,
     /// The latest position of its control log that every node holding any of its actors serves under, which is what a
@@ -259,6 +322,8 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
             StartStatus::Starting | StartStatus::Ready { .. } => None,
         })
         .collect();
+    let missed = latest.iter().filter(|(_, one)| one.missed.latest.is_some());
+    let missed_actors = missed.map(|(under, one)| (String::from(*under), one.missed)).collect();
     let holds_any = |node: &&NodeReport| holds_any_of(node, actors);
     let holders = nodes
         .iter()
@@ -301,6 +366,7 @@ pub fn reading_of<'a>(actors: &str, nodes: &'a [NodeReport], adopted: Option<&'a
     AppReading {
         state: state_of(&latest),
         failed_actors,
+        missed_actors,
         bundle,
         adopted_through,
         next_due_ms: latest.values().filter_map(|one| one.next_due_ms).min(),
