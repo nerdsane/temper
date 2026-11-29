@@ -1,5 +1,5 @@
 check: 45-app-input
-line: crates/temper-kernel/src/effects.rs:859:22: clippy::arithmetic_side_effects
+line: crates/temper-kernel/src/effects.rs:905:22: clippy::arithmetic_side_effects
 why: C-03: the next attempt is a `+` on the count of attempts an effect's commits hold, so a count at its top panics in the simulator and wraps to 0 where overflow checks are off.
 
 diff --git a/crates/temper-kernel/src/effects.rs b/crates/temper-kernel/src/effects.rs

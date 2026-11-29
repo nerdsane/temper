@@ -25,8 +25,9 @@ use temper_ir::values::Type;
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::limits::DESTINATION_DEADLINE_CEILING;
 use temper_ir::values::{Int, Name, OpaqueId, Time, Value};
-use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving};
+use temper_kernel::commit::{CommitRecord, MoveMachine, MoveReply, MoveRequest, Serving, checkpoint_of, checkpoint_position};
 use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::read_models::CHECKPOINT_PREFIX;
 use temper_kernel::{ActorMachine, DueTimer, MachineError, Row, Txn};
 use temper_step::{Planned, TransitionTable};
 use under_the_door::under_the_door;
@@ -103,12 +104,20 @@ impl Txn for Seam {
     }
 }
 
+/// Each checkpoint row a run left that is not its log's fold: a broken rule, kept even if what follows the bad row
+/// stops the run, so the stop it causes cannot hide it.
+static WRONG_CHECKPOINTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 /// One record's actor: the kernel machine serving the app, and the seam it runs on.
 struct Actor {
     machine: MoveMachine,
     seam: Seam,
     record: String,
     moves: usize,
+    /// The app it serves, which a checkpoint row is folded under.
+    app: App,
+    /// Every commit its runs wrote, from its first: what a checkpoint row is the fold of (S-LOG-10).
+    log: Vec<CommitRecord>,
 }
 
 /// What one run of the machine left: the commits it wrote, and what the seam's timers heard.
@@ -159,20 +168,43 @@ impl Actor {
             },
             record: record.to_string(),
             moves: 0,
+            app: app.clone(),
+            log: Vec::new(),
         }
     }
 
-    /// What this run wrote to the log, read as commits.
-    fn commits_since(&self, before: &BTreeMap<Vec<u8>, Vec<u8>>) -> Result<Vec<CommitRecord>, Stopped> {
+    /// What this run wrote to the log, read as commits. The one other row a run may leave is the actor's checkpoint
+    /// (S-LOG-10), and only as exactly the fold of its log through the commit the key names.
+    fn commits_since(&mut self, before: &BTreeMap<Vec<u8>, Vec<u8>>) -> Result<Vec<CommitRecord>, Stopped> {
         let mut commits = Vec::new();
+        let mut checkpoints = Vec::new();
         for (key, row) in &self.seam.rows {
             if before.contains_key(key) {
+                continue;
+            }
+            if key.starts_with(CHECKPOINT_PREFIX) {
+                checkpoints.push((key.clone(), row.clone()));
                 continue;
             }
             if !key.starts_with(LOG_PREFIX) {
                 return Err(Stopped(format!("a run left a row beside the log: {key:?}")));
             }
             commits.push(CommitRecord::from_row(row)?);
+        }
+        self.log.extend(commits.iter().cloned());
+        for (key, row) in checkpoints {
+            let named = std::str::from_utf8(&key[CHECKPOINT_PREFIX.len()..])
+                .ok()
+                .and_then(|digits| digits.parse::<usize>().ok());
+            let folded = named
+                .and_then(|at| self.log.get(..=at))
+                .and_then(|through| checkpoint_of(&self.app, through).ok());
+            let holds = checkpoint_position(&self.app, &row).ok().and_then(|at| usize::try_from(at).ok());
+            if named.is_none() || holds != named || folded.as_ref() != Some(&row) {
+                let key = String::from_utf8_lossy(&key);
+                let said = format!("record {} left the checkpoint {key}, which is not its log's fold there", self.record);
+                WRONG_CHECKPOINTS.lock().map_err(|_| Stopped("the checkpoint list was poisoned".to_string()))?.push(said);
+            }
         }
         Ok(commits)
     }
@@ -541,9 +573,13 @@ fn refused_forms(broken: &mut Vec<String>) {
 
 fn main() -> ExitCode {
     let mut broken = Vec::new();
-    if let Err(Stopped(why)) = check(&mut broken) {
+    let stopped = check(&mut broken);
+    broken.extend(WRONG_CHECKPOINTS.lock().map(|mut wrong| std::mem::take(&mut *wrong)).unwrap_or_default());
+    if let Err(Stopped(why)) = stopped {
         eprintln!("status-timers: {why}");
-        return ExitCode::from(2);
+        if broken.is_empty() {
+            return ExitCode::from(2);
+        }
     }
     for line in &broken {
         println!("status-timers: {line}");

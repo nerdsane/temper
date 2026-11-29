@@ -101,6 +101,15 @@ impl Unread {
         self.changed.read(seen, (node, actor), false)
     }
 
+    /// A log a look read whose judging needs another read of its node beside it, which failed: kept with why, as a log
+    /// whose own read failed is, so it is read again at every later look and breaks the run's end if it never reads.
+    /// Added for t-v2-actor-db-cap: a record actor's checkpoint rows, read beside its log (inv_no_gap.rs).
+    pub fn keep(&self, (node, actor): (u64, &str), why: String) -> Result<(), String> {
+        let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
+        kept.insert((node, actor.to_owned()), why);
+        Ok(())
+    }
+
     /// The logs kept, and those `Changed` names, read.
     fn read(
         &self,

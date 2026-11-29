@@ -252,6 +252,38 @@ predates the harness change that exposed the read-back class.
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
 
+## An actor's log bounded by its bytes too, index and record actor (S-READ-09, S-COMMIT-03, task t-v2-actor-db-cap, 27 November 2026)
+
+On the red commit an index makes its next checkpoint due by the entries written since its last one alone, so the
+jots' index takes one checkpoint at its take-up and then 24 commits of a 16 KiB copy each, 23 times its checkpoint's row
+in bytes; and a record's actor never takes out its log, so the wait keeps all 42 commits of its open, settle and 40
+jots, 40 times its largest row. As on the 27 November node (a production node), DST-FINDINGS 255. Run on warm-11, job
+v2-actor-db-cap-20261127T155531Z-90131.
+
+scenario=an_index_checkpoints_by_bytes_too seed=0 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 20507: after 24 jots of about 16384 bytes the 24 commits after the index's checkpoint at 0, all but the last, hold 400358 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (25 commits in its log, the last at 24)
+
+scenario=an_index_checkpoints_by_bytes_too seed=1 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 15087: after 24 jots of about 16384 bytes the 25 commits after the index's checkpoint at 0, all but the last, hold 400803 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (26 commits in its log, the last at 25)
+
+scenario=an_index_checkpoints_by_bytes_too seed=2 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 17500: after 24 jots of about 16384 bytes the 25 commits after the index's checkpoint at 0, all but the last, hold 400803 bytes in the bucket, and the checkpoint's row 17264: the log grew past the 172640 the next checkpoint is due at by bytes, 10 times the checkpoint's (26 commits in its log, the last at 25)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=0 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 15073: after 40 jots of about 16384 bytes rj-0's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=1 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 10519: after 40 jots of about 16384 bytes rj-1's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+scenario=an_actor_s_log_stays_within_its_checkpoints seed=2 commit=66dce5445bb4678fe8c6a8751bcf5a30e7df2db4 assertion=transition 14165: after 40 jots of about 16384 bytes rj-2's log in the bucket keeps 42 commits of 684659 bytes, past 204948: 12 times its largest row of 17079, a checkpoint, 10 times it after, and the last commit (first Some(0), last at 41)
+
+## an_index_checkpoints_its_places_too with a heavy wait (S-READ-09, task t-v2-actor-db-cap, 28 November 2026)
+
+Changed for t-v2-actor-db-cap: at a0a4f16c18 an index's checkpoint is due by bytes too, and the starts' place commits
+beside a checkpoint of small waits reached 10 times its row before their entries reached 10 times what it holds, so
+plant S-READ-09/a-place-counts-for-no-checkpoint was missed ("the check passes with the bug in"). At c88ddd84f5 the
+scenario keeps one heavy wait (a 512 KiB note no start reads) in the jots' index, and the judge is unchanged. The
+plant stands in for the red: at c88ddd84f5 it is caught on seeds 0, 1 and 2 (warm-10, job
+v2-actor-db-cap-judges-20261128T081350Z-83713), and the scenario passes seeds 0 to 2, twice, without it (warm-7, job
+v2-actor-db-cap-judges-20261128T081352Z-84460).
+
+plant=S-READ-09/a-place-counts-for-no-checkpoint commit=c88ddd84f5cdaa805c28388e4249c6452a7177b7 seed=0 trace=735924b1d647ea08 assertion=transition 112339: after 24 starts the commits after the index's checkpoint at 0, all but the last, write 369 entries, and a checkpoint now would hold 18: the next take-up of the index folds more than the 180 the next checkpoint is due at, 10 times what it holds (48 commits in its log)
+
 ## An actor whose records are past one ask (S-READ-04, DST-FINDINGS 301)
 
 Run on the warm pool (warm-13, job v2-kernel-b1-1795911865-34933), 29 November 2026, at a60e34c1f1, on main d16586e0b6

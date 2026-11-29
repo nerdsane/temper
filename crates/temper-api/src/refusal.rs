@@ -241,9 +241,6 @@ pub fn of_control(reason: &ControlRefusal) -> ApiAnswer {
         ControlRefusal::NoKey => refused(Status::Refused, "no_key"),
         ControlRefusal::NotABundle => refused(Status::Refused, "not_a_bundle"),
         ControlRefusal::NotASource => refused(Status::Malformed, crate::source::MALFORMED_SOURCE),
-        ControlRefusal::NotHeld => refused(Status::Conflict, "not_held"),
-        ControlRefusal::OwnRequest => refused(Status::NotAllowed, "own_request"),
-        ControlRefusal::NotItsAnswerer => refused(Status::NotAllowed, "not_its_answerer"),
         ControlRefusal::CouldNotRun { .. } => unavailable(),
     }
 }

@@ -19,12 +19,19 @@
 //! is only ever added to (`HeardLog`), so a later look judges only those after the ones it judged. A look carries to
 //! the next only how many answers it has judged and the head the first of them to name each position named there.
 //!
+//! A record actor's log may be taken out before its one checkpoint (S-LOG-10), and a repeat of a key whose commit went
+//! that way is still answered from the checkpoint's dedup entry, at its first position, but names an empty head there:
+//! the log no longer holds that position, and its chain no longer covers it (S-LOG-07). Such an answer names no head,
+//! so it is set aside, counted by name, only where some node's store of that actor holds `checkpoint/P` past its
+//! position and no other checkpoint row (`taken_out_before`); an empty head anywhere else is compared as any head is.
+//! (t-v2-actor-db-cap.)
+//!
 //! What it judged, for the seed's report (`judged`): each answer at a position an earlier answer named, which is the
 //! one it can find two heads at; the first answer at a position is only kept, so it is counted beside, not judged.
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use super::invariant::{Broken, Invariant, Observed, SpecId};
+use super::invariant::{Broken, CHECKPOINT_ROWS, Invariant, Observed, SpecId, checkpoint_key};
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, ReadOutcome, ReadRequest, chain_head_named, read_outcome};
 use temper_sim::Event;
@@ -43,6 +50,8 @@ struct Heads {
     heads: BTreeMap<(String, u64), Vec<u8>>,
     named: u64,
     named_again: u64,
+    /// How many answers named an empty head at a position their actor's checkpoint took out (t-v2-actor-db-cap).
+    taken_out: u64,
 }
 
 impl Invariant for OneHolderAtAPosition {
@@ -63,6 +72,7 @@ impl Invariant for OneHolderAtAPosition {
             heads: told,
             named: named_one,
             named_again,
+            taken_out,
         } = &mut *judged;
         for heard in heard.get(*so_far..).unwrap_or_default() {
             if let Some(Event::Answered { reply, .. }) = &heard.ended
@@ -70,6 +80,11 @@ impl Invariant for OneHolderAtAPosition {
             {
                 let at = (heard.actor.clone(), position);
                 *named_one = named_one.saturating_add(1);
+                if head.is_empty() && taken_out_before(seen, &heard.actor, position) {
+                    *taken_out = taken_out.saturating_add(1);
+                    *so_far = so_far.saturating_add(1);
+                    continue;
+                }
                 match told.get(&at) {
                     Some(before) if *before != head => {
                         return Err(Broken {
@@ -99,8 +114,33 @@ impl Invariant for OneHolderAtAPosition {
     }
     fn counted(&self) -> Option<String> {
         let heads = self.judged.try_borrow().ok()?;
-        Some(format!("{} answers named a position", heads.named))
+        Some(format!(
+            "{} answers named a position; set aside: {} naming no head at a position their actor's checkpoint took out",
+            heads.named, heads.taken_out
+        ))
     }
+}
+
+/// Whether some node's store of this actor holds `checkpoint/P` past this position and no other checkpoint row: the
+/// commit there was taken out behind its one checkpoint (S-LOG-10), so an answer at it can name no head. A store whose
+/// read fails says nothing here. Added for t-v2-actor-db-cap.
+fn taken_out_before(seen: &Observed<'_>, actor: &str, position: u64) -> bool {
+    seen.nodes().into_iter().any(|node| {
+        let Ok(Some(keys)) = seen.checkpoints(node, actor) else {
+            return false;
+        };
+        let [only] = keys.as_slice() else {
+            return false;
+        };
+        checkpoint_position(only).is_some_and(|at| position < at)
+    })
+}
+
+/// The position a checkpoint row's key names: [`CHECKPOINT_ROWS`] and the digits a log key holds after its prefix.
+fn checkpoint_position(key: &[u8]) -> Option<u64> {
+    let digits = key.strip_prefix(CHECKPOINT_ROWS)?;
+    let position: u64 = core::str::from_utf8(digits).ok()?.parse().ok()?;
+    (checkpoint_key(position) == key).then_some(position)
 }
 
 /// The position an answer says it reflects and the head it names there, if it names one: a move's receipt or its

@@ -30,7 +30,8 @@ use crate::MachineError;
 use crate::commit::CommitRecord;
 use crate::keys::hex_of;
 use crate::log::{
-    Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_position, read_value, write_value,
+    Reader, put_bytes, put_count, put_list, put_option, put_position, put_text, read_follow_on, read_position,
+    read_value, write, write_follow_on, write_value,
 };
 use crate::module_call::{DoorHeard, DoorRequest, ModuleEnded, read_place};
 
@@ -910,6 +911,82 @@ impl WaitingEffect {
                 .saturating_add(after);
         }
         self.retry_at.unwrap_or_else(|| self.moved_at.saturating_add(after))
+    }
+}
+
+/// An attempt's number as a checkpoint holds it, refused past what an attempt's number holds.
+fn read_attempt_number(attempt: u64) -> Result<u32, InputError> {
+    u32::try_from(attempt).map_err(|_| InputError::Malformed {
+        reading: "an attempt's number",
+    })
+}
+
+impl EffectsSoFar {
+    /// What a checkpoint holds of these (S-LOG-10): every effect with no outcome yet, whole, in log order, so a log
+    /// folded from the checkpoint goes on with each as a log folded from its first commit does.
+    pub(crate) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        put_list(&self.waiting, out, |one, out| {
+            put_text(one.asked.destination.as_str(), out)?;
+            put_text(&one.asked.key, out)?;
+            out.push(u8::from(one.asked.may_repeat));
+            write(&one.asked.record, out)?;
+            put_text(one.set.as_str(), out)?;
+            let call = Planned::OutsideCall {
+                destination: one.asked.destination.clone(),
+                request: one.request.clone(),
+                paths: one.paths.clone(),
+            };
+            write_follow_on(&call, out)?;
+            write(&one.principal, out)?;
+            put_bytes(&one.trace_context, out)?;
+            for number in [one.position, one.asked_at, one.moved_at, u64::from(one.started)] {
+                put_number(number, out);
+            }
+            put_position(one.open, out);
+            put_option(one.last_end, out, |end, out| {
+                out.push(end.tag());
+                Ok::<(), InputError>(())
+            })?;
+            put_position(one.queried.map(u64::from), out);
+            put_position(one.retry_at, out);
+            Ok(())
+        })
+    }
+
+    /// Reads the form [`Self::put`] writes.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        let waiting = reader.many(|reader| {
+            let asked = AskedEffect {
+                destination: reader.name()?,
+                key: reader.text()?,
+                may_repeat: reader.present()?,
+                record: reader.id()?,
+            };
+            let set = reader.name()?;
+            let Planned::OutsideCall { request, paths, .. } = read_follow_on(reader)? else {
+                return Err(InputError::Malformed {
+                    reading: "a checkpoint's waiting effect",
+                });
+            };
+            // Each field is read in the order put writes it: a struct's fields are made in the order they are written.
+            Ok(WaitingEffect {
+                asked,
+                set,
+                request,
+                paths,
+                principal: reader.read()?,
+                trace_context: reader.bytes()?,
+                position: reader.number()?,
+                asked_at: reader.number()?,
+                moved_at: reader.number()?,
+                started: read_attempt(reader)?,
+                open: read_position(reader)?,
+                last_end: reader.optional(|reader| AttemptEnd::from_tag(reader.byte()?))?,
+                queried: read_position(reader)?.map(read_attempt_number).transpose()?,
+                retry_at: read_position(reader)?,
+            })
+        })?;
+        Ok(Self { waiting })
     }
 }
 

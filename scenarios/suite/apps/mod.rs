@@ -82,8 +82,8 @@ const WAITS_VERDICT: &str = include_str!("waits.verdict");
 /// Waits that hold notes, child records in each wait's own actor (scenarios/lists' in_parts.rs), loaded under the waits'
 /// verdict as an edited waits app is ([`pens`]).
 const PENS: &str = include_str!("pens.qnt");
-/// The first version of a person's own app (scenarios/lists/approver.rs): the counter, whose people may also propose and
-/// deploy.
+/// The first version of a person's own app (scenarios/lists/evolved_module.rs): the counter, whose people may also
+/// propose and deploy.
 const HELD_FIRST: &str = include_str!("held-first.qnt");
 /// What the production admission program journals on the first version's bundle.
 const HELD_FIRST_VERDICT: &str = include_str!("held-first.verdict");
@@ -95,10 +95,6 @@ const BELFRY_VERDICT: &str = include_str!("belfry.verdict");
 const CARRIED: &str = include_str!("carried.qnt");
 /// What the production admission program journals on the cards' bundle.
 const CARRIED_VERDICT: &str = include_str!("carried.verdict");
-/// Its second version, over the first, which removes a permit, so admission holds it for the app's approver.
-const HELD_SECOND: &str = include_str!("held-second.qnt");
-/// What the production admission program journals on the second version's bundle, given the first's files.
-const HELD_SECOND_VERDICT: &str = include_str!("held-second.verdict");
 /// What the production admission program journals on the pager as the second version of a person's own app whose
 /// first is held-first.qnt, given that one's files (scenarios/lists/evolved_module.rs).
 const PAGER_OVER_HELD_VERDICT: &str = include_str!("pager-over-held.verdict");
@@ -234,24 +230,33 @@ pub fn guarded() -> Result<Loaded, String> {
     loaded(("guarded.qnt", GUARDED), &[], (GUARDED_VERDICT, &[]))
 }
 
-/// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
-/// the one generator and the one loader. It is `held_versions`' first, factored out with the same bytes, so the evolved
-/// module's scenario can deploy the same first version under another second.
-pub fn held_first() -> Result<Loaded, String> {
-    loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
+/// The owned kinds counter: the guarded counter, its agent kind declared and its start permitted to a `fixer` too, and
+/// its role `owner` declared, which may give its grants. app_scope's a_pass_acts_only_in_its_app installs it, and the
+/// policy judge holds its moves to it (inv_policy.rs, `OWNED`), so it is here, where the suite may reach it.
+pub fn owned_kinds_counter() -> Result<Loaded, String> {
+    const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
+    const OWNED_ROLES: &str = r#"pure val roles: List[str] = ["stopper", "owner"]"#;
+    const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
+    const KINDS: &str = r#"
+  pure val agent_kinds: List[str] = ["fixer"]"#;
+    const FIXER_STARTS: &str = r#"
+    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },
+    { decide: Permit, who: HasRole("owner"), what: ChangesOfApp(AppGiveGrant), when: Always },"#;
+    edited(("guarded.qnt", GUARDED, &guarded()?), |text| {
+        (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
+            text.replacen(ROLES, &format!("{OWNED_ROLES}{KINDS}"), 1).replacen(
+                STOPPER,
+                &format!("{STOPPER}{FIXER_STARTS}"),
+                1,
+            )
+        })
+    })
 }
 
-/// A person's own app's two versions, each through the one generator and the one loader: the first, and the second,
-/// whose bundle names the first as the version it replaces, as its author proposes it over that one (S-EVOLVE-06).
-pub fn held_versions() -> Result<(Loaded, Loaded), String> {
-    let first = held_first()?;
-    let second = loaded_over(
-        Some(&first.hash),
-        ("held-second.qnt", HELD_SECOND),
-        &[],
-        (HELD_SECOND_VERDICT, &[]),
-    )?;
-    Ok((first, second))
+/// The first version of a person's own app, held-first.qnt's counter whose people may also propose and deploy, through
+/// the one generator and the one loader, which the evolved module's scenario deploys its second over.
+pub fn held_first() -> Result<Loaded, String> {
+    loaded(("held-first.qnt", HELD_FIRST), &[], (HELD_FIRST_VERDICT, &[]))
 }
 
 /// A person's own app's two versions, each through the one generator and the one loader: the first, held-first.qnt's
