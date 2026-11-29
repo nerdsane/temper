@@ -4,16 +4,16 @@ by: v2-actor-db-cap-judges
 why: S-COMMIT-03 and S-LOG-10, a committed move stays in its actor's log: a record actor's commit that is due a checkpoint past the log's first commit stores checkpoint/P and takes out the commits before P, as it should, and then takes out its own commit at P too, a commit at its checkpoint and already confirmed. The checkpoint row still holds the fold through P, so the next fold reads on from there; only the log shows it: the rows a holder showed before P went by the trim, and the row at P, the checkpoint's own, went with them, so the held log is now empty. every_move_checked_at_its_position lets a record actor's log lose only the positions before its one checkpoint row, so it breaks on the look after that commit, where a_log_has_no_gap sees a log with no row and so no gap. A first checkpoint, at position 0, is left alone: no look has walked a row there yet, and the next commit's log would start past its checkpoint, which a_log_has_no_gap names first (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 3442904057..3ce7f6b768 100644
+index 462d70ae6d..acd7701f1e 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4061,6 +4061,9 @@ impl MoveMachine {
+@@ -4057,6 +4057,9 @@ impl MoveMachine {
          };
          txn.put(&log_key(position), &commit.to_row()?)?;
-         store_rows_of(position, checkpoint.as_deref(), txn)?;
-+        if checkpoint.is_some() && position > 0 {
+         store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref), txn)?;
++        if checkpoint.as_ref().is_ok_and(Option::is_some) && position > 0 {
 +            txn.delete(&log_key(position))?;
 +        }
-         Ok((reply, missed))
+         Ok((reply, checkpoint.err()))
      }
  

@@ -4,15 +4,15 @@ by: v2-actor-db-cap-judges
 why: S-VERIFY-10 and S-LOG-10 (admission's seed set holds a record actor's log to start at 0 or at its one checkpoint): a record actor's commit that is due a checkpoint past the log's first takes out every commit and checkpoint before it, as it should, and then stores no checkpoint row, so the commits taken out are held nowhere and the next fold starts from a log with no fold before it. The seed watcher reads a log that starts past 0 with no checkpoint/P beside it and refuses it, so lamp.qnt, whose records checkpoint by bytes within their first moves, is not admitted. The first checkpoint, at position 0, is stored as before (t-v2-actor-db-cap).
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index 3442904057..07782aca0c 100644
+index 462d70ae6d..d88ba6e79f 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4060,7 +4060,7 @@ impl MoveMachine {
-             None => (None, None),
+@@ -4056,7 +4056,7 @@ impl MoveMachine {
+             None => Ok(None),
          };
          txn.put(&log_key(position), &commit.to_row()?)?;
--        store_rows_of(position, checkpoint.as_deref(), txn)?;
-+        store_rows_of(position, checkpoint.as_deref().filter(|_| position == 0), txn)?;
-         Ok((reply, missed))
+-        store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref), txn)?;
++        store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref).filter(|_| position == 0), txn)?;
+         Ok((reply, checkpoint.err()))
      }
  
