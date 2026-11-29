@@ -44,7 +44,7 @@
 # reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "checks/serve-rolls-back", "scenarios/suite/apps/bearer.rs", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # The release a rollback from this one lands on: what a production node runs. A release that moves it on names the new one here.
-before=${ROLLS_BACK_TO:-76e0667c06858f69fa747a0f529bb115f2a36ab5}
+before=${ROLLS_BACK_TO:-27391010b1f89a2a7249bc1ce99953344f809426}
 from=${ROLLS_BACK_FROM:-}
 # Beside other checks, what it builds goes to a target directory of its own, compiled in the tree's shared build
 # directory when the runner names one, so no other check's build of these crates with other features replaces
