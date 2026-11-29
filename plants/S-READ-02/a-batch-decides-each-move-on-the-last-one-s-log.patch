@@ -1,0 +1,40 @@
+check: an_authorize_asks_a_record_once
+line: of that move alone, at the same log, answered
+why: S-READ-02: an asked move is decided as it would be alone, but run_asked decides a batch's later moves on a log its earlier allowed moves changed (decide's next records go into the log the next move is decided on), so an answer differs from the move's lone decision.
+
+diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
+index be0612dc88..9b226125ab 100644
+--- a/crates/temper-kernel/src/commit.rs
++++ b/crates/temper-kernel/src/commit.rs
+@@ -2683,13 +2683,13 @@ impl MoveMachine {
+         let log = LogSoFar::read(self.table.app(), txn)?;
+         let position = log.last_position();
+         let now = log.commit_time(txn.now());
+-        let log = self.seen_converted(log, txn)?;
++        let mut log = self.seen_converted(log, txn)?;
+         let mut answers = Vec::with_capacity(asked.requests.len());
+         for request in &asked.requests {
+             answers.push(match self.heard_as_a_repeat(&log, request, &now)? {
+                 Some(reply) => AskedAnswer::Repeat(reply),
+                 None if asked.repeat_only => AskedAnswer::NotARepeat,
+-                None => self.decided_asked(request, position, &now, &log),
++                None => self.decided_asked(request, position, &now, &mut log),
+             });
+         }
+         AskedAnswer::all_to_bytes(&answers)
+@@ -2736,10 +2736,13 @@ impl MoveMachine {
+         request: &MoveRequest,
+         position: Option<u64>,
+         now: &Time,
+-        log: &LogSoFar,
++        log: &mut LogSoFar,
+     ) -> AskedAnswer {
+         match self.decide((request, None), Cause::Request, now, log) {
+-            Ok(_moved) => AskedAnswer::Allowed { position },
++            Ok(moved) => {
++                log.records = moved.moved().next_records().clone();
++                AskedAnswer::Allowed { position }
++            }
+             Err(reason) => {
+                 let says = reason.says_how_far_its_log_is() && self.may_hear_how_far(&reason, request, now, log);
+                 let position = position.filter(|_| says);
