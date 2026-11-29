@@ -3950,7 +3950,7 @@ impl MoveMachine {
             | MoveReply::Applied { .. }
             | MoveReply::Replayed { .. }
             | MoveReply::BeforeItsKey { .. } => {
-                return naming_its_head(&reply, reply.to_bytes(decided_on)?, txn);
+                return naming_its_head(self.table.app(), &reply, reply.to_bytes(decided_on)?, txn);
             }
         };
         let app = self.table.app();
@@ -4221,10 +4221,29 @@ impl MoveMachine {
     }
 }
 
-/// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07).
-fn naming_its_head(reply: &MoveReply, mut answer: Vec<u8>, txn: &mut impl Txn) -> Result<Vec<u8>, MachineError> {
+/// What a move's caller hears: its reply, and if the move is in the log, the chain head at its position (S-LOG-07). A
+/// repeat whose commit a checkpoint took out names the head that checkpoint keeps for its dedup entry, so a retry gets
+/// the receipt its first answer gave; a head in neither is a broken store, and the handler fails rather than name none.
+fn naming_its_head(
+    app: &App,
+    reply: &MoveReply,
+    mut answer: Vec<u8>,
+    txn: &mut impl Txn,
+) -> Result<Vec<u8>, MachineError> {
     if let &(MoveReply::Applied { position } | MoveReply::Replayed { position }) = reply {
-        put_bytes(&head_at(position, txn)?.unwrap_or_default(), &mut answer)?;
+        let kept = match head_at(position, txn)? {
+            Some(head) => Some(head),
+            None => match latest_checkpoint(txn)? {
+                Some(row) => LogSoFar::from_checkpoint(app, &row)?.heads.remove(&position),
+                None => None,
+            },
+        };
+        let head = kept.ok_or_else(|| {
+            MachineError(format!(
+                "the receipt at {position} names no chain head: its commit is not in the log and no checkpoint keeps it"
+            ))
+        })?;
+        put_bytes(&head, &mut answer)?;
     }
     Ok(answer)
 }
@@ -4530,7 +4549,7 @@ impl ActorMachine for MoveMachine {
             Some(b'l') => self.run_who_claimed(&WhoClaimed::from_bytes(request)?, txn),
             Some(b'k') => {
                 let reply = self.run_kernel_move(KernelMove::from_bytes(request)?, txn)?;
-                naming_its_head(&reply, reply.to_bytes(None)?, txn)
+                naming_its_head(self.table.app(), &reply, reply.to_bytes(None)?, txn)
             }
             Some(b'u') => Ok(self
                 .decide_claim(&ClaimRequest::from_bytes(request)?, txn)?
@@ -4545,7 +4564,7 @@ impl ActorMachine for MoveMachine {
                 let mut log = self.converted_first(log.next_position, log, txn)?;
                 log.grants = asked.grants;
                 let (reply, decided_on) = self.run_write(log.next_position, log, &asked.request, None, txn)?;
-                naming_its_head(&reply, reply.to_bytes(decided_on)?, txn)
+                naming_its_head(self.table.app(), &reply, reply.to_bytes(decided_on)?, txn)
             }
             Some(b'j') => {
                 let asked = AskedOfASet::from_bytes(request)?;
