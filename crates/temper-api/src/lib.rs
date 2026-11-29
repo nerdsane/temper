@@ -1171,7 +1171,10 @@ fn upload_of(app: &App, set: &Name, caps: Caps) -> Option<(Name, Bytes)> {
             None
         }
     });
-    Some((action.name.clone(), declared.unwrap_or(REQUEST_BODY.under(caps).value())))
+    Some((
+        action.name.clone(),
+        declared.unwrap_or(REQUEST_BODY.under(caps).value()),
+    ))
 }
 
 /// The one blob field of this record type, which its `$value` reads.

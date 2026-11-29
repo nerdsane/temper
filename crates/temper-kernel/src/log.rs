@@ -12,7 +12,9 @@ use temper_ir::encoding::{Canonical, read_back, write_u64};
 use temper_ir::errors::InputError;
 use temper_ir::kinds::action::{ModulePaths, OutcomePaths};
 use temper_ir::kinds::policy::{Grantable, GroupRef, RoleRef};
-use temper_ir::limits::{Amount, CHECKPOINT_ROOM, Caps, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS};
+use temper_ir::limits::{
+    Amount, CHECKPOINT_ROOM, Caps, DepthLeft, FORM_DEPTH, INDEX_CHECKPOINT_AFTER, POSITION_DIGITS,
+};
 use temper_ir::values::{Name, OpaqueId, Text, Value};
 use temper_step::Planned;
 

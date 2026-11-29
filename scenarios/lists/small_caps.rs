@@ -166,7 +166,10 @@ fn behind(run: &mut Run, notes: &Waits, ids: &[String], jots: Option<u64>) -> Re
         }
         match row {
             Some(row) if row.position > read.position => {
-                let said = format!("the list holds {id} at {}, past its single read at {}", row.position, read.position);
+                let said = format!(
+                    "the list holds {id} at {}, past its single read at {}",
+                    row.position, read.position
+                );
                 return Err(failure_of(run, said));
             }
             Some(row) if row.position == read.position => {}
@@ -208,7 +211,10 @@ fn said(run: &mut Run, notes: &Waits, id: &str) -> Result<(), Failure> {
 fn within_their_room(run: &Run, notes: &Waits, ids: &[String]) -> Result<(), Failure> {
     let most = under(CHECKPOINT_ROOM).saturating_add(under(ASK_BODY));
     let set = Name::parse(WAIT_SET).map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
-    let actors = ids.iter().map(|id| name_at_the_door(&set, id)).chain([INDEX_ACTOR.to_owned()]);
+    let actors = ids
+        .iter()
+        .map(|id| name_at_the_door(&set, id))
+        .chain([INDEX_ACTOR.to_owned()]);
     for bare in actors {
         let actor = notes.place.actor(&bare);
         let rows = run

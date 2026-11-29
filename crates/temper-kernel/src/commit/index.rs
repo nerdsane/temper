@@ -1213,7 +1213,13 @@ impl IndexView {
     fn checkpoint_due(&self, caps: Caps) -> bool {
         let copies: usize = self.copies.values().map(BTreeMap::len).sum();
         let holds = u64::try_from(copies.saturating_add(self.stored_at.len())).unwrap_or(u64::MAX);
-        checkpoint_due(caps, self.checkpoint, holds, self.checkpoint_bytes, self.since_checkpoint)
+        checkpoint_due(
+            caps,
+            self.checkpoint,
+            holds,
+            self.checkpoint_bytes,
+            self.since_checkpoint,
+        )
     }
 
     /// One copy as the fold holds it, its source taken out of its fields, for the door.
