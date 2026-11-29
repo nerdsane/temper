@@ -52,6 +52,8 @@ mod telemetry;
 mod timers;
 #[path = "../../../scenarios/upgrade/mod.rs"]
 mod upgrade;
+#[path = "../../../scenarios/wake_once/mod.rs"]
+mod wake_once;
 
 /// A scenario's ending: its trace hash, and what failed if something did. Its trace is never empty: an ending whose run
 /// kept no trace of its own, as one that fails before its simulation starts or runs none, has the hash of what it says
@@ -117,6 +119,7 @@ fn every_scenario() -> impl Iterator<Item = &'static Entry> {
         .chain(app_scope::SCENARIOS)
         .chain(one_trace::SCENARIOS)
         .chain(simulate::SCENARIOS)
+        .chain(wake_once::SCENARIOS)
 }
 
 fn run(name: &str, seed: u64) -> ExitCode {

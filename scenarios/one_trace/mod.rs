@@ -12,13 +12,21 @@
 //! - the runner's move sends a message to a desk, another record of the relay, whose move takes it, and the runner's
 //!   own move lands on how the message ended.
 //!
-//! What it holds the run to, over every span line (a `move`, `module`, `door` or `request` line that names a trace) the
-//! nodes said of the two apps from the chain's request on:
+//! Then the page is read in the same trace, once every node has started again so the read wakes its actor, and read
+//! again by an agent acting for its person, whom the pager's policy lets read nothing, so that read is refused.
+//!
+//! What it holds the run to, over every span line (a `move`, `wasm`, `door` line or a request's stage that names a trace,
+//! and each `request` line) the nodes said of the two apps from the chain's request on:
 //! - each names one trace, the one the request sent: exactly one trace id;
 //! - each names a parent, and every parent is the request's own span (the traceparent's parent id, the root) or the span
 //!   of another of these lines, so every span is reachable from the root and none is an orphan;
-//! - the keeper heard every call in that trace, each naming a door line's span as its parent, and the relay's first
-//!   move's parent is the span of the door call whose traceparent the far side's request carried;
+//! - the keeper heard every call in that trace, each naming a door line's span as its parent, and the relay's request's
+//!   parent is the span of the door call whose traceparent the far side's request carried;
+//! - each request's stages are under it (S-OBSERVE-04): the page's move, and an ask of the page's actor with the door's
+//!   listing inside it and the claim and restore of that cold actor's wake; the read, a `read record` with the listing
+//!   inside it, and the claim and restore of a wake it began inside the ask it began in (the record's, or one its
+//!   shell made first, of whatever app), every claim in the trace inside the ask that tells it (B-06); and the refused
+//!   read, told 403;
 //! - a step's span closes with its step: no module run's or door call's span of an app ends after a move of that app
 //!   that started after the span began (the move that asked for the step starts with it, at the same instant), so none
 //!   is left open across the move that takes what it came to;
@@ -52,7 +60,19 @@ const PAGE: &str = "Page";
 const RUNNER: &str = "Runner";
 const DESK: &str = "Desk";
 /// The views that are spans.
-const SPANS: [&str; 4] = ["move", "wasm", "door", "request"];
+const SPANS: [&str; 11] = [
+    "move",
+    "wasm",
+    "door",
+    "request",
+    "read",
+    "actor.ask",
+    "door.policy",
+    "door.listing",
+    "owner.claim",
+    "actor.restore",
+    "actor.start",
+];
 /// How many steps the run takes between looks, and how many looks at most before a part of the chain must have ended.
 const STRETCH: usize = 200;
 const STRETCHES: usize = 60;
@@ -162,7 +182,142 @@ fn chained(run: &mut Run, seed: u64) -> Result<(), Failure> {
     let mut lines = said_of(run, from, pager);
     let onward_at = lines.len();
     lines.extend(said_of(run, from, relay));
-    judged(&lines, onward_at, (&trace, &root), (&heard, &onward)).map_err(|why| failed(run, why))
+    let requests = requests_of(run, from, &trace);
+    judged(&lines, (&requests, onward_at), (&trace, &root), (&heard, &onward)).map_err(|why| failed(run, why))?;
+    let page = format!("{:032x}", pager.app);
+    let posted = requests
+        .first()
+        .map(|line| line.fields.get("span_id").copied().unwrap_or_default());
+    let under_the_move = staged(&lines, (posted.unwrap_or_default(), "actor.ask", &page));
+    under(
+        &lines,
+        (under_the_move, "the page's move"),
+        &["door.listing", "owner.claim", "actor.restore"],
+    )
+    .map_err(|why| failed(run, why))?;
+    // Every node starts again, so the read finds the page's actor asleep and wakes it.
+    let nodes: Vec<u64> = run.sim.world().nodes().iter().map(NodeView::id).collect();
+    for node in nodes {
+        run.apply(Step::Crash(node))?;
+        run.apply(Step::Boot(node))?;
+    }
+    run.drain()?;
+    let headers = vec![("traceparent".to_owned(), traceparent.clone())];
+    let read_from = run.sim.node_said().len();
+    let read = run
+        .read_with((pager, PAGE, &id), false, &headers)?
+        .map(|answer| answer.status);
+    let refused = run
+        .read_with((pager, PAGE, &id), true, &headers)?
+        .map(|answer| answer.status);
+    if (read, refused) != (Some(200), Some(403)) {
+        return Err(failed(
+            run,
+            format!("the page's read was told {read:?} and the agent's {refused:?}, not 200 and 403"),
+        ));
+    }
+    let lines = said_of(run, read_from, pager);
+    let requests = requests_of(run, read_from, &trace);
+    let request = requests.first().and_then(|line| line.fields.get("span_id").copied());
+    let mut reads = staged(&lines, (request.unwrap_or_default(), "read", &page));
+    reads.retain(|read| read.fields.get("name").copied() == Some("record"));
+    under(&lines, (reads, "the read"), &["door.listing"]).map_err(|why| failed(run, why))?;
+    // The read's request may wait on a wake, of the record's actor or of one its shell asks first, of whatever app. A wake
+    // is told once, inside the ask it began in (B-06): if that is one of the read's, its claim and restore are both
+    // inside it; one that began before the read is told where it began. Either way, every claim told in the trace lies
+    // inside the ask that tells it.
+    let every: Vec<Line<'_>> = run
+        .sim
+        .node_said()
+        .get(read_from..)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, whole)| line_of(whole))
+        .collect();
+    let request = requests.first().and_then(|line| line.fields.get("span_id").copied());
+    let asks: Vec<&Line<'_>> = every
+        .iter()
+        .filter(|line| {
+            matches!(line.what, "read" | "actor.ask") && line.fields.get("parent_span_id").copied() == request
+        })
+        .collect();
+    let claimed: Vec<&Line<'_>> = asks
+        .into_iter()
+        .filter(|ask| {
+            let own = ask.fields.get("span_id").copied();
+            every
+                .iter()
+                .any(|line| line.what == "owner.claim" && line.fields.get("parent_span_id").copied() == own)
+        })
+        .collect();
+    if !claimed.is_empty() {
+        under(&every, (claimed, "the read"), &["owner.claim", "actor.restore"]).map_err(|why| failed(run, why))?;
+    }
+    let nanos = |line: &Line<'_>, at: &str| line.fields.get(at).and_then(|one| one.parse::<u64>().ok());
+    for claim in every.iter().filter(|line| line.what == "owner.claim") {
+        let parent = claim.fields.get("parent_span_id").copied();
+        let ask = every.iter().find(|line| line.fields.get("span_id").copied() == parent);
+        let inside = ask.is_some_and(|ask| {
+            let start = nanos(claim, "start_unix_nano");
+            nanos(ask, "start_unix_nano") <= start && start <= nanos(ask, "end_unix_nano")
+        });
+        if !inside {
+            return Err(failed(
+                run,
+                format!(
+                    "a wake's claim is told by an ask it did not begin in (B-06): {}",
+                    claim.whole
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Each request line the nodes said from `from` on in this trace, in the order they said them.
+fn requests_of<'a>(run: &'a Run, from: usize, trace: &str) -> Vec<Line<'a>> {
+    run.sim
+        .node_said()
+        .get(from..)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|(_, whole)| line_of(whole))
+        .filter(|line| line.what == "request" && line.fields.get("trace_id").copied() == Some(trace))
+        .collect()
+}
+
+/// Each line of this stage of this app whose parent is this span.
+fn staged<'a, 'b>(lines: &'b [Line<'a>], (parent, what, app): (&str, &str, &str)) -> Vec<&'b Line<'a>> {
+    let of = |line: &&Line<'_>| {
+        line.what == what
+            && line.fields.get("parent_span_id").copied() == Some(parent)
+            && line.fields.get("app_id").copied() == Some(app)
+    };
+    lines.iter().filter(of).collect()
+}
+
+/// That one of these steps is there with each of these stages inside it.
+fn under(lines: &[Line<'_>], (steps, whose): (Vec<&Line<'_>>, &str), stages: &[&str]) -> Result<(), String> {
+    let missing = |step: &&Line<'_>| {
+        let own = step.fields.get("span_id").copied();
+        let inside = |what: &&&str| {
+            lines
+                .iter()
+                .any(|line| line.what == **what && line.fields.get("parent_span_id").copied() == own)
+        };
+        stages.iter().find(|what| !inside(what)).copied()
+    };
+    match steps
+        .iter()
+        .map(|step| (step, missing(step)))
+        .find(|(_, missing)| missing.is_none())
+    {
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{whose}'s request has no ask of the page's app under it with {stages:?} inside: {:?}",
+            steps.iter().map(|step| (missing(step), step.whole)).collect::<Vec<_>>()
+        )),
+    }
 }
 
 /// Asks this move once the run is quiet, with this traceparent if any, until it commits.
@@ -239,25 +394,29 @@ fn said_of(run: &Run, from: usize, place: Place) -> Vec<Line<'_>> {
         .get(from..)
         .unwrap_or_default()
         .iter()
-        .filter_map(|(_, whole)| {
-            let mut words = whole.split(' ');
-            let what = words.next().filter(|what| SPANS.contains(what))?;
-            let fields: BTreeMap<&str, &str> = words.filter_map(|word| word.split_once('=')).collect();
-            fields.contains_key("trace_id").then_some(Line { what, fields, whole })
-        })
+        .filter_map(|(_, whole)| line_of(whole))
         .filter(|line| line.fields.get("app_id").copied() == Some(app.as_str()))
         .collect()
+}
+
+/// This line the node said, if it is a span's.
+fn line_of(whole: &str) -> Option<Line<'_>> {
+    let mut words = whole.split(' ');
+    let what = words.next().filter(|what| SPANS.contains(what))?;
+    let fields: BTreeMap<&str, &str> = words.filter_map(|word| word.split_once('=')).collect();
+    fields.contains_key("trace_id").then_some(Line { what, fields, whole })
 }
 
 /// The chain's lines held to one trace with every span reachable from the root: the pager's first, then from
 /// `onward_at` on the relay's.
 fn judged(
     lines: &[Line<'_>],
-    onward_at: usize,
+    (requests, onward_at): (&[Line<'_>], usize),
     (trace, root): (&str, &str),
     (heard, onward): (&[String], &str),
 ) -> Result<(), String> {
-    let traces: BTreeSet<&str> = lines
+    let all: Vec<&Line<'_>> = lines.iter().chain(requests).collect();
+    let traces: BTreeSet<&str> = all
         .iter()
         .filter_map(|line| line.fields.get("trace_id").copied())
         .collect();
@@ -268,11 +427,11 @@ fn judged(
             traces.len()
         ));
     }
-    let spans: BTreeSet<&str> = lines
+    let spans: BTreeSet<&str> = all
         .iter()
         .filter_map(|line| line.fields.get("span_id").copied())
         .collect();
-    for line in lines {
+    for line in &all {
         match line.fields.get("parent_span_id").copied() {
             None => {
                 return Err(format!(
@@ -324,13 +483,19 @@ fn judged(
         }
     }
     let onward_parent = onward.split('-').nth(2).unwrap_or_default();
-    let far = lines.get(onward_at..).unwrap_or_default();
-    if !far
+    let far = requests
         .iter()
-        .any(|line| line.fields.get("parent_span_id").copied() == Some(onward_parent))
-    {
+        .find(|line| line.fields.get("parent_span_id").copied() == Some(onward_parent));
+    let far_moves = far.and_then(|far| far.fields.get("span_id")).is_some_and(|far| {
+        let relays = lines.get(onward_at..).unwrap_or_default();
+        relays
+            .iter()
+            .any(|line| line.what == "move" && line.fields.get("parent_span_id") == Some(far))
+    });
+    if !far_moves {
         return Err(format!(
-            "no move of the relay is parented on the door call {onward_parent} its request came under"
+            "no request of the relay, with a move of the relay under it, is parented on the door call {onward_parent} \
+             its request came under"
         ));
     }
     let any = |what: &str, set: Option<&str>| {

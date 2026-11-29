@@ -48,6 +48,7 @@ use temper_host::Given;
 pub use temper_host::Hosted;
 use temper_host::door::{self as the_door, ask_at_the_door};
 use temper_host::node_io::NodeIo;
+use temper_host::told::ToldStep;
 
 use crate::door_io::{CallIo, Wants};
 use temper_host::grants::{GrantsAsk, NodeGrants};
@@ -92,7 +93,7 @@ use temperd_dst::{Bitten, Cluster, Harm, Tuning, stream_seed};
 pub use temperd_dst::{HandlerPanic, IoId, ReadFailed, Schedule, Step};
 use temperd_execution::core::View;
 use temperd_execution::engine::{Engine, Output as EngineOutput, Work};
-use temperd_execution::facts::{NodeReads, WithFiles};
+use temperd_execution::facts::{NodeReads, WithFiles, Woken};
 use temperd_messaging::NeverRan;
 pub use temperd_messaging::SendError;
 use temperd_messaging::router::Output;
@@ -1498,6 +1499,13 @@ impl NodeView<'_> {
             starts.status(&self.cluster.runtime(actor), holding)
         })
     }
+    /// This actor's activation here is being built again, after a run of it rolled back or a timer of it failed.
+    #[must_use]
+    pub fn rebuilding(&self, actor: &str) -> bool {
+        let engine = self.cluster.engine(self.id);
+        let view = engine.and_then(|e| e.execution().view(&self.cluster.runtime(actor)));
+        view.is_some_and(|view| view.stage == temperd_execution::core::Stage::Rebuilding)
+    }
     /// This actor's start hook is what runs next here: its first snapshot, if it stores one first, has been stored.
     #[must_use]
     pub fn in_its_hook(&self, actor: &str) -> bool {
@@ -2393,6 +2401,14 @@ pub struct Sim<M: MakesMachine> {
     /// What each node's outside work has said for whoever runs the node, by node, in the order it said it: what serve
     /// writes to its log.
     node_said: Vec<(u64, String)>,
+    /// The actor each ask a door handed on in a request's trace asked, by its node and its span: what serve's log never
+    /// names, for a scenario to tell one actor's wake from another's that starts at the same time.
+    asks_told: BTreeMap<(u64, String), String>,
+    /// Each call a door handed on in a request's trace, until it ends: its node, its actor's name as the node's runtime
+    /// has it, what it asked, its step and when its door took it (`call_in`).
+    asks_in_a_trace: BTreeMap<u64, (u64, String, Vec<u8>, ToldStep, u64)>,
+    /// How the latest wake of each actor each node held went, by node, as serve's node keeps them (`Woken`).
+    woken: BTreeMap<u64, Woken>,
     /// The actors each node has heard its start of ended well under an epoch, and has yet to tell its work of.
     taken_up_heard: Vec<(u64, String, u64)>,
     taking_outside_turns: bool,
@@ -2757,6 +2773,9 @@ impl<M: MakesMachine> Sim<M> {
             kernel_commit: None,
             confirmed_heard: vec![],
             node_said: vec![],
+            asks_told: BTreeMap::new(),
+            asks_in_a_trace: BTreeMap::new(),
+            woken: BTreeMap::new(),
             taken_up_heard: vec![],
             taking_outside_turns: false,
             bundles: Arc::new(Given::default()),
@@ -3519,6 +3538,20 @@ impl<M: MakesMachine> Sim<M> {
     /// here is a second look that passes at once within that life of the node.
     pub fn call(&mut self, from: u64, actor: &str, body: &[u8], scenario: &mut impl Scenario) -> Result<u64, Failure> {
         self.refuse_while_held("Sim::call", actor, body)?;
+        self.call_in(from, (actor, body), None, scenario)
+    }
+
+    /// [`Self::call`], of an ask a request's shell made in that request's trace (`request`), as serve's shell asks its
+    /// door: each span the door tells is what the node said, and the ask's own is told once its call ends, as serve's
+    /// door tells it once `Node::ask` returns, with the wake of its actor it waited on (S-OBSERVE-04).
+    pub fn call_in(
+        &mut self,
+        from: u64,
+        (actor, body): (&str, &[u8]),
+        request: Option<&ToldStep>,
+        scenario: &mut impl Scenario,
+    ) -> Result<u64, Failure> {
+        self.refuse_while_held("Sim::call_in", actor, body)?;
         let up = self.up().first().copied();
         let lost = self.gone.contains(&from) || self.options.stay_dead.contains(&from);
         let from = up.filter(|_| lost).unwrap_or(from);
@@ -3537,10 +3570,23 @@ impl<M: MakesMachine> Sim<M> {
             self.shells_grants.get(&from).map(Arc::clone).unwrap_or_default(),
         );
         let (io, name) = (CallIo::default(), runtime_name(actor));
+        let process = self.cluster.engine(from).map(|engine| engine.node().process());
+        io.knows_files_of_it(process.is_some_and(|process| self.seen_files_of(process, &name)));
         let running = (name.as_str(), mint_running(&name));
-        let door = ask_at_the_door::<M, _>(&io, (given.as_ref(), &*grants), running, body);
-        let told = match self.through_the_door(from, door, &io, scenario)? {
-            ThroughTheDoor::HandedOn => return self.handed_to_the_actor(from, actor, body, scenario),
+        let door = ask_at_the_door::<M, _>(&io, (given.as_ref(), &*grants), running, (body, request));
+        let through = self.through_the_door(from, door, &io, scenario)?;
+        let (told, took_ms) = io.told();
+        self.node_said.extend(told.into_iter().map(|line| (from, line)));
+        let told = match through {
+            ThroughTheDoor::HandedOn => {
+                let call = self.handed_to_the_actor(from, actor, body, scenario)?;
+                if let (Some(request), Some(from_ms)) = (request, took_ms) {
+                    let step = request.asking((&name, body), from_ms);
+                    self.asks_in_a_trace
+                        .insert(call, (from, name, body.to_vec(), step, from_ms));
+                }
+                return Ok(call);
+            }
             ThroughTheDoor::Gone => return self.told_while_held(from, (actor, body), None, scenario),
             ThroughTheDoor::Ended(AskEnded::Replied(reply)) => {
                 let (life, transition) = (self.cluster.boots(from), self.cluster.transitions());
@@ -4381,6 +4427,18 @@ impl<M: MakesMachine> Sim<M> {
     #[must_use]
     pub fn node_said(&self) -> &[(u64, String)] {
         &self.node_said
+    }
+
+    /// The actor of the ask told on this node under this span, if a door there handed one on in a request's trace.
+    #[must_use]
+    pub fn asked_of(&self, node: u64, span: &str) -> Option<&str> {
+        self.asks_told.get(&(node, span.to_owned())).map(String::as_str)
+    }
+
+    /// What a node's shell told of the requests it answered, by node, as serve's writes each request's span to its
+    /// collector's file (`ToldStep::tell_a_request`): the suite's front runs that shell (S-OBSERVE-04).
+    pub fn said_by_its_front(&mut self, told: Vec<(u64, String)>) {
+        self.node_said.extend(told);
     }
 
     /// The world as it stands.
@@ -5992,6 +6050,11 @@ impl<M: MakesMachine> Sim<M> {
         self.deaths += up.into_iter().filter(|n| !self.cluster.booted(*n)).count() as u64;
         let outputs = self.cluster.take_outputs();
         for output in &outputs {
+            // A wake's times are telemetry's, which nothing decides by, so the run's trace is what it was without them.
+            if let (node, Output::Engine(EngineOutput::Woke { activation, times })) = output {
+                self.woken.entry(*node).or_default().woke(&activation.actor, *times);
+                continue;
+            }
             self.trace.absorb(output);
             // A commit its node confirmed is a file that node knows of, whether or not its program runs yet, as a
             // production node's events thread marks it (`Node::start`'s `hear_events`).
@@ -6283,6 +6346,28 @@ impl<M: MakesMachine> Sim<M> {
     /// view's (`NodeView::wall_ms`), the one read of it. A node with no process has none, and nothing on it reads one.
     fn wall_on(&self, node: u64) -> Option<u64> {
         self.world().node(node).and_then(|view| view.wall_ms())
+    }
+
+    /// The span of this call's ask, if a door handed it on in a request's trace, said by its door's node now that it has
+    /// ended, at that node's wall clock, with the stages of the latest wake of its actor there if it is the ask that wake
+    /// is told under, as serve's door asks its node (`Node::woke`).
+    fn tell_an_ask_in_a_trace(&mut self, call: u64) {
+        let Some((node, actor, body, step, from_ms)) = self.asks_in_a_trace.remove(&call) else {
+            return;
+        };
+        let Some(to_ms) = self.wall_on(node) else {
+            return;
+        };
+        let woke = self
+            .woken
+            .get_mut(&node)
+            .and_then(|woken| woken.told_within(&actor, (from_ms, to_ms)));
+        let mut told = Vec::new();
+        step.tell_the_ask(&body, (from_ms, to_ms), woke, |view| told.push(view.to_string()));
+        if let Some(span) = step.traceparent().split('-').nth(2) {
+            self.asks_told.insert((node, span.to_owned()), actor);
+        }
+        self.node_said.extend(told.into_iter().map(|line| (node, line)));
     }
 
     /// What this life of this node draws as its program begins, where serve draws its life from the randomness its
@@ -6597,6 +6682,7 @@ impl<M: MakesMachine> Sim<M> {
                 if self.tell_a_nodes_asker(call, result.as_ref().ok().cloned()) {
                     return None;
                 }
+                self.tell_an_ask_in_a_trace(call);
                 let Request { actor, body } = self.calls.remove(&call)?;
                 Some(match result {
                     Ok(reply) => Event::Answered {

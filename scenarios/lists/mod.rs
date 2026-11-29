@@ -153,7 +153,7 @@ pub const SCENARIOS: &[Entry] = &[
 ];
 
 /// The record type the waits app keeps, and the field the list filters on.
-const WAIT_SET: &str = "Wait";
+pub(crate) const WAIT_SET: &str = "Wait";
 /// How many waits the scenario opens of its own.
 const WAITS: usize = 7;
 /// How many rows a page holds at most, so that the list takes several pages.
