@@ -3029,10 +3029,10 @@ impl MoveMachine {
         stored.moved = Some((request.set.clone(), request.record.clone()));
         let at = (request, position, time_ms);
         let mut told = None;
-        // The timer rows this move arms or cancels, each by its row's name, written after its commit is appended: in the
-        // same transaction, but after a checkpoint the commit is due takes out what it frees, so a timer row a store at
-        // its cap has no page for finds one (S-LOG-10).
-        let mut timer_rows: Vec<(String, Option<(u64, Vec<u8>)>)> = Vec::new();
+        // The timer rows this move arms (a row's name, its deadline and fire) or cancels (a name and none), written
+        // after its commit is appended: in the same transaction, but after a checkpoint the commit is due takes out
+        // what it frees, so a timer row a store at its cap has no page for finds one (S-LOG-10).
+        let mut timer_rows = Vec::new();
         match self.decide((request, sent_by.as_ref()), cause, &stored.commit_time, &log) {
             // A refused request answers its caller and writes nothing of its own (S-COMMIT-02).
             Err(reason) if cause == Cause::Request => {
