@@ -11,10 +11,11 @@
 //! A log leaves the list only when a look reads it. One whose node shows no log of it at a look (the node is down, the
 //! actor has left it, or a handler has its database open) stays on it, as inv_door keeps one: that node has shown none
 //! of what the log held, so a copy that left its node before a read of it there succeeded breaks at the run's end,
-//! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node unloaded because its
-//! storage of it failed, as production drops a copy it finds bad and no caller can have that node read it again (Rita,
-//! hub chat, 23 November 2026, Track A); and one that left because its node stopped, once another node holds the
-//! actor at a later epoch (Rita, hub chat, 23 November 2026, lease-lost). Any other copy that left still breaks.
+//! but for a copy gone for good (`Sees::let_go_for_good`), which leaves the list: one its node's next claim cannot
+//! reuse, by production's own rule (`Storage::reuses`), so that claim restores from the bucket over it and no caller
+//! can have that node read it again (hub for Rita, 28 November 2026, widening her 23 November rulings, a copy dropped
+//! as bad and one left on a stop once another node holds the actor later, to the rule they were cases of). A copy that
+//! left which its node's next claim would reuse still breaks.
 //! Known gap: a commit compaction takes from a log before any look reads it is never seen.
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +24,10 @@ use super::invariant::{LogUnread, RowsRead, Seen, Sees};
 
 /// One node's log of one actor, as a look read it: the node, the actor, and each row as the node serves it.
 pub type Read = (u64, String, RowsRead);
+
+/// A read of one node's log of one actor, by node and actor, as a look makes it: its rows, none when the node holds no
+/// log of it, or how the read failed.
+pub type ReadsALog<'a> = dyn Fn(u64, &str) -> Result<Option<RowsRead>, LogUnread> + 'a;
 
 /// Each node's log of an actor that a look could not read, with why, for every later look and the run's end.
 #[derive(Debug, Default)]
@@ -80,7 +85,13 @@ impl Unread {
     /// shows nothing now, with its why; but a read that fails on a lock a handler's panic poisoned is `Err` at once.
     /// One kept whose node shows none of it now stays kept: it has been read nowhere.
     pub fn look(&self, seen: &dyn Sees, no_look: impl Fn(u64) -> Option<String>) -> Result<Vec<Read>, String> {
-        self.read(None, seen, no_look)
+        self.read(None, seen, no_look, &|node, actor| seen.log_rows(node, actor))
+    }
+
+    /// A look as `look` makes, each log read by `rows` rather than as its node serves it now: at the run's end, as its
+    /// node would read it on its next claim (inv_no_gap.rs).
+    pub fn look_reading(&self, seen: &dyn Sees, rows: &ReadsALog<'_>) -> Result<Vec<Read>, String> {
+        self.read(None, seen, |_| None, rows)
     }
 
     /// A look at the logs this transition's events changed (`new`), as `Changed` names them, and each one an earlier
@@ -92,7 +103,7 @@ impl Unread {
         seen: &dyn Sees,
         no_look: impl Fn(u64) -> Option<String>,
     ) -> Result<Vec<Read>, String> {
-        self.read(Some(new), seen, no_look)
+        self.read(Some(new), seen, no_look, &|node, actor| seen.log_rows(node, actor))
     }
 
     /// A log a look read that its invariant can't judge yet, as its app is not known yet: read again at every later
@@ -116,6 +127,7 @@ impl Unread {
         new: Option<&Seen<'_>>,
         seen: &dyn Sees,
         no_look: impl Fn(u64) -> Option<String>,
+        rows: &ReadsALog<'_>,
     ) -> Result<Vec<Read>, String> {
         let mut kept = self.kept.try_borrow_mut().map_err(|_| in_use())?;
         let mut to_read: BTreeSet<(u64, String)> = kept.keys().cloned().collect();
@@ -126,7 +138,7 @@ impl Unread {
                 kept.insert((node, actor), why);
                 continue;
             }
-            match seen.log_rows(node, &actor) {
+            match rows(node, actor.as_str()) {
                 Ok(Some(rows)) => {
                     kept.remove(&(node, actor.clone()));
                     self.changed.read(seen, (node, &actor), true)?;

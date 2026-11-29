@@ -254,8 +254,8 @@ pub trait Sees {
     /// [`CHECKPOINT_ROWS`]), read as `log_rows` reads the log: `None` if the node holds no such database now, and how the
     /// read failed if it failed. Added for t-v2-actor-db-cap: a judge of where a record actor's log starts needs them.
     fn checkpoints(&self, node: u64, actor: &str) -> Result<Option<Vec<Vec<u8>>>, LogUnread>;
-    /// This node's last copy of this actor is gone for good, and it has opened none since (`World::let_go_for_good`):
-    /// no read of that copy there is to come.
+    /// This node's last copy of this actor is gone for good: its next claim cannot reuse it (`World::let_go_for_good`),
+    /// so no read of that copy there is to come.
     fn let_go_for_good(&self, node: u64, actor: &str) -> bool;
     /// The commits these rows of this node's log of this actor hold, as [`commits_of`] decodes them: a look that keeps
     /// what the run's looks decoded before (`Observed::decoding`) decodes again only the rows that are not as they were.
@@ -845,17 +845,24 @@ impl<'a> Observed<'a> {
     /// storage's own failure. No cause is weighed here: an invariant keeps a log whose read failed for its later looks
     /// and the run's end (scenarios/suite/unread.rs).
     pub fn log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
-        self.log_read(node, actor).map_err(|failed| match failed {
-            ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
-                "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
-            )),
-            ReadFailure::Storage(failure) => {
-                LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
-            }
-            ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
-                "{actor} on node {node}: its log read back what that node never wrote: {failure}"
-            )),
-        })
+        self.log_read(node, actor)
+            .map_err(|failed| log_unread(node, actor, failed))
+    }
+
+    /// This node's rows of this actor's log as the node would read them on its next claim of the actor
+    /// (`NodeView::reopened_rows_or_failure`): its files opened by production's reuse, and the actor restored from the
+    /// bucket by production's install where they read as damage, as its next claim restores it. `None` if the node shows
+    /// no such log (a copy it let go shows one only on a disk a fault changed, and only where its next claim would reuse
+    /// it), and `Err` as [`Self::log_rows`] says a failed read. For the run's end, where a_log_has_no_gap reads each log
+    /// so (inv_no_gap.rs).
+    pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        let read = match self.view(node) {
+            Some(view) => view
+                .reopened_rows_or_failure(actor, LOG_PREFIX)
+                .map(|rows| rows.map(Rc::new)),
+            None => Ok(None),
+        };
+        read.map_err(|failed| log_unread(node, actor, failed))
     }
 
     /// The keys of this node's checkpoint rows of this actor (`Sees::checkpoints`), read from its disk's files as its log
@@ -1043,8 +1050,26 @@ struct NodeSeen {
     served: BTreeMap<String, ServedRows>,
     /// The rows of the log of each actor this node has a place for, undecoded, as `Observed::log_rows` read them.
     rows: BTreeMap<String, LogRows>,
+    /// The logs of each actor it can name as the node would read them on its next claim, as `Observed::reopened_log_rows`
+    /// read them: a copy it let go among them.
+    reopened: BTreeMap<String, LogRows>,
     /// The keys of each such actor's checkpoint rows, as `Observed::checkpoints` read them (t-v2-actor-db-cap).
     checkpoints: BTreeMap<String, CheckpointKeys>,
+}
+
+/// How a read of this node's log of this actor failed, as an invariant keeps it (`Sees::log_rows`).
+fn log_unread(node: u64, actor: &str, failed: ReadFailure) -> LogUnread {
+    match failed {
+        ReadFailure::Poisoned(failure) => LogUnread::Poisoned(format!(
+            "{actor} on node {node}: its log does not read, its lock poisoned by a panic: {failure}"
+        )),
+        ReadFailure::Storage(failure) => {
+            LogUnread::Failed(format!("{actor} on node {node}: its log does not read: {failure}"))
+        }
+        ReadFailure::Damaged(failure) => LogUnread::Failed(format!(
+            "{actor} on node {node}: its log read back what that node never wrote: {failure}"
+        )),
+    }
 }
 
 /// How a read of one actor's checkpoint keys came out (`Observed::checkpoints`), named for clippy's type_complexity.
@@ -1206,6 +1231,13 @@ impl Snapshot {
                         (name, rows)
                     })
                     .collect();
+                let reopened = named(id)
+                    .into_iter()
+                    .map(|name| {
+                        let rows = seen.reopened_log_rows(id, &name);
+                        (name, rows)
+                    })
+                    .collect();
                 let checkpoints = seen
                     .held(id)
                     .into_iter()
@@ -1238,6 +1270,7 @@ impl Snapshot {
                     logs,
                     served,
                     rows,
+                    reopened,
                     checkpoints,
                 }
             })
@@ -1314,6 +1347,14 @@ impl Snapshot {
 
     fn node(&self, node: u64) -> Option<&NodeSeen> {
         self.each_node.iter().find(|seen| seen.id == node)
+    }
+
+    /// This node's rows of this actor's log as the node would read them on its next claim, as `Sees::log_rows` gives
+    /// them (`Observed::reopened_log_rows`): `None` for an actor it shows no log of.
+    pub fn reopened_log_rows(&self, node: u64, actor: &str) -> Result<Option<RowsRead>, LogUnread> {
+        self.node(node)
+            .and_then(|seen| seen.reopened.get(actor).cloned())
+            .unwrap_or(Ok(None))
     }
 }
 
