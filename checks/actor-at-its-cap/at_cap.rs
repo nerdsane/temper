@@ -19,9 +19,11 @@
 //! writes no checkpoint the next move fails at the cap as it does on production, and that is a broken promise: this
 //! check is release 2's red until the release writes them.
 //!
-//! A retry of the first move's key, once its commit is taken out, must get the receipt it got before, the same chain
-//! head among it (S-LOG-07, finding 74). And where every move arms the record's timer, as World records may, the move
-//! on the full store must commit as well, the timer's row written in the same transaction as what is taken out.
+//! A retry of the first, a middle and the last move's keys, once their commits are taken out and again after a second
+//! checkpoint, must get the receipts they got before, the same chain heads among them (S-LOG-07, finding 74). Where
+//! every move arms the record's timer, as World records may, the move on the full store must commit as well, and the
+//! store hold the timer row that move armed. And a conversion pass's ask to an actor whose only move was refused, its
+//! log empty, must answer without naming a position (release 2 review findings 1-3).
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -40,7 +42,9 @@ use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
 use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
+use temper_kernel::commit::{
+    KernelCause, KernelMove, MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS,
+};
 use temper_kernel::log::LOG_PREFIX;
 use temper_kernel::outcome::{CallEnded, chain_head_named};
 use temper_kernel::platform::PlatformMachine;
@@ -51,7 +55,7 @@ use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 use temper_policy::{CedarDoors, machine_for};
 use temperd_storage::Config;
-use temperd_storage::db::{ActorDb, LocalDisk};
+use temperd_storage::db::{ActorDb, LocalDisk, TimerRow};
 
 /// The tenant and the app the item's actor is under.
 const TENANT: &str = "00000000000000000000000000000001";
@@ -456,6 +460,105 @@ fn machine(caps: Caps, timed: Timed) -> MoveMachine {
     machine_for(app(timed), Authority::of(vec![]), POLICY_WORK.value()).under_caps(caps)
 }
 
+/// The key of the fill's move at this position asked again: what it came to, and the chain head its receipt names.
+fn asked_again(store: &mut Store, moves: &mut MoveMachine, at: u64, body: usize) -> Result<Asked, String> {
+    let answer = store.handle(moves, &a_move(at, body).map_err(|why| why.0)?)?;
+    Ok((
+        MoveReply::from_bytes(&answer),
+        chain_head_named(CallEnded::Replied(&answer)),
+    ))
+}
+
+type Asked = (Result<MoveReply, MachineError>, Option<Vec<u8>>);
+
+fn hex(head: &Option<Vec<u8>>) -> Option<String> {
+    head.as_ref()
+        .map(|head| head.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// The keys asked again: the fill's first move's, a middle one's and its last's, so a head looked up by the wrong
+/// position, or carried to a later checkpoint under the wrong one, names another commit's.
+fn asked_keys(filled: u64) -> Vec<u64> {
+    let mut keys = vec![0, filled / 2, filled.saturating_sub(1)];
+    keys.dedup();
+    keys
+}
+
+/// Each of these keys asked again must come back as the repeat of its own commit, naming the head it named before
+/// its commit was taken out (S-LOG-07).
+fn heads_kept(
+    store: &mut Store,
+    moves: &mut MoveMachine,
+    (case, body): (&str, usize),
+    before: &[(u64, Option<Vec<u8>>)],
+    when: &str,
+    broken: &mut Vec<String>,
+) -> Result<(), String> {
+    for (at, first) in before {
+        let (reply, head) = asked_again(store, moves, *at, body)?;
+        let replayed = matches!(reply, Ok(MoveReply::Replayed { position }) if position == *at);
+        if !replayed || head != *first || first.as_ref().is_none_or(Vec::is_empty) {
+            broken.push(format!(
+                "{case}: the key of move {at} asked again {when} named head {:?} with {reply:?}, not {:?} as before",
+                hex(&head),
+                hex(first),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The row a store holds for this record's timer, read in a transaction of its own.
+fn timer_row(store: &mut Store) -> Result<Option<TimerRow>, String> {
+    let row = format!("{NUDGE}/{}", name_at_the_door(&name("World"), "world"));
+    store.db.begin().map_err(|why| why.said)?;
+    let read = store
+        .db
+        .txn()
+        .and_then(|mut txn| txn.timer(&row))
+        .map_err(|why| why.said);
+    store.db.rollback().map_err(|why| why.said)?;
+    read
+}
+
+/// A conversion pass's ask, as `temper-host`'s pointers send it to every actor of an app with converters (pointers.rs
+/// `go_on_with_the_pass`), to an actor whose only move was refused: its database is there and holds no commit. It must
+/// answer, and name no position, since its log has none (S-LOG-07; release 2 review finding 1).
+fn refused_only(root: &str, broken: &mut Vec<String>) -> Result<String, String> {
+    let caps = Caps::Small;
+    let dir = format!("{root}/refused-only");
+    let mut store = Store {
+        db: open(&dir, ACTOR_DATABASE.under(caps).value().0)?,
+        as_release_1: false,
+        held_back: 0,
+        hidden_through: BTreeMap::new(),
+    };
+    let mut moves = machine(caps, Timed::No);
+    // Flip, from status A, on a record never opened.
+    let refused = store.handle(&mut moves, &a_move(1, 100).map_err(|why| why.0)?)?;
+    let refused = MoveReply::from_bytes(&refused);
+    if !matches!(refused, Ok(MoveReply::Refused { .. })) {
+        return Err(format!("the refused-only actor's move came to {refused:?}"));
+    }
+    let ask = KernelMove {
+        cause: KernelCause::Conversion { deploy: 1 },
+    };
+    let answered = store.handle(&mut moves, &ask.to_bytes());
+    let held = store.held()?;
+    let reply = answered.as_ref().map(|reply| MoveReply::from_bytes(reply));
+    let named = matches!(reply, Ok(Ok(MoveReply::Applied { .. } | MoveReply::Replayed { .. })));
+    if answered.is_err() || named || held.commits != 0 {
+        broken.push(format!(
+            "refused-only: a conversion ask to an actor whose only move was refused came to {reply:?}, with {} commits",
+            held.commits
+        ));
+    }
+    Ok(format!(
+        "refused-only: its move came to {refused:?}; a conversion ask then came to {reply:?}, with {} commits",
+        held.commits
+    ))
+}
+
 /// One case: a body of this many bytes a move, under this profile.
 struct Case {
     called: &'static str,
@@ -540,10 +643,18 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     )];
     // (a) The release under check: the next move on the full store.
     store.as_release_1 = false;
-    // The first move's key asked again before its commit is taken out: what its receipt names, its chain head among it.
-    let repeat = a_move(0, case.body).map_err(|why| why.0)?;
-    let first_repeat = store.handle(&mut moves, &repeat)?;
-    let first_head = chain_head_named(CallEnded::Replied(&first_repeat));
+    // The keys asked again before their commits are taken out: what their receipts name, the chain head among it.
+    let mut before = Vec::new();
+    for at in asked_keys(next) {
+        let (reply, head) = asked_again(&mut store, &mut moves, at, case.body)?;
+        said.push(format!(
+            "{}: the key of move {at} asked again came to {reply:?} naming head {:?} before its commit was taken out",
+            case.called,
+            hex(&head)
+        ));
+        before.push((at, head));
+    }
+    let timer_before = timer_row(&mut store)?;
     let request = a_move(next, later_body).map_err(|why| why.0)?;
     let took = Instant::now();
     let answered = store.handle(&mut moves, &request);
@@ -584,33 +695,42 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
             return Ok(said.join("\n"));
         }
     }
-    // The same key asked again once its commit is taken out: the receipt a caller's retry gets (finding 74's case).
-    let later = store.handle(&mut moves, &repeat)?;
-    let later_head = chain_head_named(CallEnded::Replied(&later));
-    let shown = |head: &Option<Vec<u8>>| {
-        head.as_ref()
-            .map(|head| head.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
-    };
-    said.push(format!(
-        "{}: the key of move 0 asked again came to {:?} naming head {:?} before its commit was taken out, and {:?} \
-         naming head {:?} after",
-        case.called,
-        MoveReply::from_bytes(&first_repeat),
-        shown(&first_head),
-        MoveReply::from_bytes(&later),
-        shown(&later_head),
-    ));
-    // A retry gets the receipt its first answer gave, its chain head among it, whether or not its commit has been taken
-    // out since (S-LOG-07): the head a caller checks its commit against.
-    let replayed_first = matches!(MoveReply::from_bytes(&later), Ok(MoveReply::Replayed { position: 0 }));
-    if !replayed_first || later_head != first_head || first_head.as_ref().is_none_or(Vec::is_empty) {
-        broken.push(format!(
-            "{}: the key of move 0 asked again after its commit was taken out named head {:?}, not {:?} as before",
+    // The timer the move armed is in the store, armed by this move: its fire's key names this move's position, and
+    // where it takes the body, this move's body (review finding 3).
+    if case.timed != Timed::No {
+        let after = timer_row(&mut store)?;
+        let stamp = format!("{next:020}");
+        let armed_now = after.as_ref().is_some_and(|row| {
+            row.deadline_ms == 61_000
+                && Some(&row.payload) != timer_before.as_ref().map(|row| &row.payload)
+                && (case.timed != Timed::Body || row.payload.windows(stamp.len()).any(|part| part == stamp.as_bytes()))
+        });
+        said.push(format!(
+            "{}: after the move at {next} its timer row has deadline {:?} and {:?} payload bytes",
             case.called,
-            shown(&later_head),
-            shown(&first_head),
+            after.as_ref().map(|row| row.deadline_ms),
+            after.as_ref().map(|row| row.payload.len())
         ));
+        if !armed_now {
+            broken.push(format!(
+                "{}: after the move at {next} its timer row is {:?}, not the one that move armed (deadline 61000, \
+                 its own payload); before the move it was {:?}",
+                case.called,
+                after.as_ref().map(|row| (row.deadline_ms, row.payload.len())),
+                timer_before.as_ref().map(|row| (row.deadline_ms, row.payload.len())),
+            ));
+        }
     }
+    // The same keys asked again once their commits are taken out: the receipt a caller's retry gets (finding 74's case).
+    let asked = (case.called, case.body);
+    heads_kept(
+        &mut store,
+        &mut moves,
+        asked,
+        &before,
+        "after its commit was taken out",
+        broken,
+    )?;
     // The moves after it go on, within the cap, and the log stays bounded.
     let mut most = after;
     for at in next + 1..next + 1 + 4 * full.commits as u64 {
@@ -644,6 +764,23 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
             case.called, most.row_bytes
         ));
     }
+    // A later checkpoint carries the heads of the dedup entries the first one kept: the same keys asked again after it
+    // (review finding 2).
+    let last = store.held()?;
+    if last.first_commit.is_none_or(|first| first <= next) {
+        broken.push(format!(
+            "{}: the moves after the first checkpoint stored no second one: {last:?}",
+            case.called
+        ));
+    }
+    heads_kept(
+        &mut store,
+        &mut moves,
+        asked,
+        &before,
+        "after a second checkpoint",
+        broken,
+    )?;
     // (b) A start over a store full as release 1 left it: a copy of its files as they were before (a).
     let _ = std::fs::remove_dir_all(format!("{dir}-start"));
     copy_files(&format!("{dir}-start-kept"), &format!("{dir}-start"))?;
@@ -751,6 +888,13 @@ fn main() -> ExitCode {
         ]
     };
     let mut broken = Vec::new();
+    match refused_only(&root, &mut broken) {
+        Ok(said) => println!("{said}"),
+        Err(why) => {
+            println!("at-cap: could not run refused-only: {why}");
+            return ExitCode::from(2);
+        }
+    }
     for case in &cases {
         match run(case, &root, &mut broken) {
             Ok(said) => println!("{said}"),
