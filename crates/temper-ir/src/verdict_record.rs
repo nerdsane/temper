@@ -304,10 +304,6 @@ pub struct VerdictRecord {
     /// The version the evolution check compared the bundle with, by its hash in hex, the one its `parent` file names:
     /// none for a first version, or for a bundle refused before that step ran (S-EVOLVE-02, S-EVOLVE-03).
     pub compared_with: Option<String>,
-    /// The evolution step holds the bundle back for the app's approver (S-EVOLVE-06, S-POLICY-10), a version that is
-    /// not additive: a verdict that holds one back admits it only once the approver answers, which the app's control
-    /// actor journals. Its line is `held-for approver`, which a node of an earlier release reads as no verdict.
-    pub held: bool,
     pub basis: Basis,
     /// The app's policy sheet (S-POLICY-08), line by line, as admission rendered it from the bundle's IR. A bundle the
     /// loader refused has none.
@@ -385,9 +381,6 @@ impl VerdictRecord {
         }
         if let Some(parent) = &self.compared_with {
             line(&mut text, "compared-with", parent)?;
-        }
-        if self.held {
-            line(&mut text, "held-for", "approver")?;
         }
         for read in &self.log_positions {
             let actor = read.actor.to_string();
@@ -477,7 +470,6 @@ impl VerdictRecord {
             rules: Vec::new(),
             log_positions: Vec::new(),
             compared_with: self.compared_with.clone(),
-            held: self.held,
             basis: Basis {
                 trusted_base: all(&self.basis.trusted_base),
                 not_yet_proven: all(&self.basis.not_yet_proven),
@@ -545,7 +537,6 @@ impl VerdictRecord {
             rules: Vec::new(),
             log_positions: Vec::new(),
             compared_with: None,
-            held: false,
             basis: Basis::default(),
             sheet: Vec::new(),
             published: Vec::new(),
@@ -578,7 +569,10 @@ impl VerdictRecord {
                     Hash::of_hex(value)?;
                     record.compared_with = Some(value.to_string());
                 }
-                "held-for" if value == "approver" => record.held = true,
+                // A verdict journaled before 28 Nov that held its version for the app's approver (the hold S-EVOLVE-06 dropped on
+                // 27 Nov): the version it judges is admitted as any valid version is now, and a bundle its approver
+                // answered was deployed under it, so a node must still load it. Nothing writes this line any more.
+                "held-for" if value == "approver" => {}
                 "tool" => {
                     let mut parts = value.split(' ');
                     basis.pinned_tools.push(PinnedTool {

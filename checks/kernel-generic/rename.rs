@@ -27,7 +27,7 @@ mod under_the_door;
 #[path = "../one-step/delivered.rs"]
 mod delivered;
 
-use delivered::{FixtureLog, deliver_follow_on};
+use delivered::{FixtureLog, deliver_follow_on, log_span};
 use under_the_door::under_the_door;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -637,7 +637,11 @@ impl Txn for Rows<'_> {
 /// the trace reads, as `armed_in_the_log` stores a fire's arming.
 impl FixtureLog for Rows<'_> {
     fn next_position(&self) -> u64 {
-        u64::try_from(self.rows.keys().filter(|key| key.starts_with(LOG_PREFIX)).count()).unwrap_or(u64::MAX)
+        log_span(&self.rows).1
+    }
+
+    fn first_position(&self) -> u64 {
+        log_span(&self.rows).0
     }
 
     fn store(&mut self, commit: &CommitRecord) -> Result<(), MachineError> {

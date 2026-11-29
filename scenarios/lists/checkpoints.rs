@@ -1,7 +1,8 @@
 //! An index's checkpoint comes as often for its actors' places as for its copies (S-READ-04): a run that installs the
-//! waits through the front with the seed's faults held (`Run::start_set_up_before_the_faults`, decision 207), ends the
-//! faults (`Sim::quiet`), opens a few waits of its own and settles each, so no move is left to them, and then restarts
-//! every node again and again, as a deploy does. After each start it lists the waits once, so a node takes up the app's
+//! jots (heavy.rs's waits with a note) through the front with the seed's faults held
+//! (`Run::start_set_up_before_the_faults`, decision 207), ends the faults (`Sim::quiet`), opens and settles one heavy
+//! wait and jots `HEAVY_NOTE_BYTES` of text into its note, opens a few waits of its own and settles each, so no move is
+//! left to them, and then restarts every node again and again, as a deploy does. After each start it lists the waits once, so a node takes up the app's
 //! index and its passes over the app list the store, then reads every one of its waits once. A read takes its wait up
 //! under a new epoch, whose first file is newer than the place the index holds for it, so the next pass writes that
 //! place, with no copy, since no move changed the wait.
@@ -12,14 +13,23 @@
 //! writes one for places, so each take-up of the index folds every place written since, as many as the restarts made
 //! (DST-FINDINGS 249).
 //!
+//! Why the heavy wait: a checkpoint is due by bytes as well, once the commits since write `AFTER` times the checkpoint's
+//! row (DST-FINDINGS 255), and the places a start writes are small commits whose rows, beside a checkpoint of small
+//! waits, reach that before their entries reach `AFTER` times what it holds, so a byte checkpoint would hide a rule that
+//! counts no places. The heavy wait is read by no start, so it writes no place after its first, and its copy, in every
+//! checkpoint from the one that first holds it, makes the checkpoint's row many times what every start's places come
+//! to: only the entries rule can bring the checkpoint the starts' places are owed. Changed for t-v2-actor-db-cap: the
+//! byte rule made a place-blind rule pass here (plant S-READ-09/a-place-counts-for-no-checkpoint missed at a0a4f16c18).
+//!
 //! check = "an_index_checkpoints_its_places_too"
 //! covers = ["S-READ-09"]
 //! route = "dst"
 
 use std::collections::BTreeSet;
 
+use super::heavy::{installed_jots, jots, jotted};
 use super::starting::{listed, past_its_passes, read, restarted};
-use super::{Waits, failure_of, moved, waits_of};
+use super::{WAIT_SET, Waits, failure_of, moved, waits_of};
 use crate::Ending;
 use crate::suite::storm::Run;
 use temper_ir::limits::INDEX_CHECKPOINT_AFTER;
@@ -30,6 +40,10 @@ use temper_sim::Failure;
 
 /// A commit of the index's log as the check reads it: its position, the entries it writes, and the checkpoint it names.
 pub(super) type Read = (u64, Vec<(String, String)>, Option<u64>);
+
+/// The entries a checkpoint holds, each a set and an id, named for clippy's type_complexity. Changed for
+/// t-v2-actor-db-cap: new, for `since_the_checkpoint`'s answer.
+type Entries = BTreeSet<(String, String)>;
 
 /// How many waits the scenario opens of its own: each start writes a place for each, so a few starts write more places
 /// than the index holds entries.
@@ -44,6 +58,10 @@ pub(super) const AFTER: u64 = INDEX_CHECKPOINT_AFTER.value().0;
 /// place for each, so a checkpoint comes about every `2 * AFTER` starts, and these see one after the first, with room
 /// for the setup's own records.
 pub(super) const CHECKPOINT_STARTS: u64 = AFTER.saturating_mul(2).saturating_add(4);
+/// About how many bytes of text the heavy wait's note holds: past `AFTER` times a checkpoint of the small waits alone,
+/// so the first commit to copy it brings a checkpoint at once, and many times what the starts' places write in all.
+/// Changed for t-v2-actor-db-cap: new, so the byte rule cannot come before the entries rule.
+const HEAVY_NOTE_BYTES: usize = 524_288;
 
 /// `AFTER` times this many entries.
 pub(super) fn times_after(entries: usize) -> usize {
@@ -51,7 +69,11 @@ pub(super) fn times_after(entries: usize) -> usize {
 }
 
 pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
-    let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
+    // Changed for t-v2-actor-db-cap: the jots installed beside the waits, for the heavy wait's note.
+    let started = jots()
+        .map_err(|why| Ending::failed(String::new(), why))
+        .and_then(|jots| Run::start_set_up_before_the_faults(seed, vec![("jots", jots)]));
+    let mut run = match started {
         Ok(run) => run,
         Err(ending) => return ending,
     };
@@ -60,12 +82,19 @@ pub fn an_index_checkpoints_its_places_too(seed: u64) -> Ending {
 }
 
 fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
-    let waits = installed(run)?;
+    // Changed for t-v2-actor-db-cap: the jots' index, with one heavy wait jotted before the starts.
+    let waits = installed_jots(run)?;
     run.sim.quiet(&mut run.judge)?;
+    run.drain()?;
+    let heavy = format!("ch-{seed}");
+    moved(run, &waits, (&heavy, "open"), &format!("{heavy}-open"))?;
+    moved(run, &waits, (&heavy, "settle"), &format!("{heavy}-settle"))?;
+    let note = "heavy ".repeat(HEAVY_NOTE_BYTES.checked_div(6).unwrap_or(1));
+    jotted(run, &waits, &heavy, (&note, &format!("{heavy}-jot")))?;
     started_again(run, &waits, &format!("cw-{seed}"), CHECKPOINT_STARTS)?;
     let index = waits.place.actor(INDEX_ACTOR);
     let log = stored_log(run, &index)?;
-    let Some((checkpoint, size, since)) = since_the_checkpoint(&log) else {
+    let Some((checkpoint, size, since, held)) = since_the_checkpoint(&log) else {
         return Err(failure_of(
             run,
             format!(
@@ -74,6 +103,18 @@ fn checkpointed(run: &mut Run, seed: u64) -> Result<(), Failure> {
             ),
         ));
     };
+    // Changed for t-v2-actor-db-cap: the premise held, or nothing is tested.
+    let copy = (WAIT_SET.to_owned(), heavy.clone());
+    if !held.contains(&copy) {
+        return Err(failure_of(
+            run,
+            format!(
+                "nothing tested: the index's checkpoint at {checkpoint} holds no copy of the heavy wait {heavy}, so its \
+                 row may be small enough for its places' bytes to bring the next ({} commits in its log)",
+                log.len()
+            ),
+        ));
+    }
     let most = times_after(size);
     if since >= most {
         return Err(failure_of(
@@ -123,8 +164,9 @@ pub(super) fn started_again(run: &mut Run, waits: &Waits, tag: &str, starts: u64
 }
 
 /// The latest checkpoint the log's last commit names, the entries a checkpoint would hold as the log stands (every key
-/// any commit from the checkpoint on writes), and how many entries the commits after it write, all but the last commit.
-fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize)> {
+/// any commit from the checkpoint on writes), how many entries the commits after it write, all but the last commit, and
+/// the entries the checkpoint itself holds. Changed for t-v2-actor-db-cap: it says the checkpoint's own entries too.
+fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize, Entries)> {
     let read: Vec<Read> = log
         .iter()
         .map(|commit| {
@@ -133,6 +175,11 @@ fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize)> {
         })
         .collect();
     let checkpoint = read.last()?.2?;
+    let own: Entries = read
+        .iter()
+        .filter(|(position, _, _)| *position == checkpoint)
+        .flat_map(|(_, entries, _)| entries.iter().cloned())
+        .collect();
     let from: Vec<&Read> = read.iter().filter(|(position, _, _)| *position >= checkpoint).collect();
     let held: BTreeSet<&(String, String)> = from.iter().flat_map(|(_, entries, _)| entries.iter()).collect();
     let after: Vec<&&Read> = from.iter().filter(|(position, _, _)| *position > checkpoint).collect();
@@ -142,7 +189,7 @@ fn since_the_checkpoint(log: &[CommitRecord]) -> Option<(u64, usize, usize)> {
         .take(all_but_the_last)
         .map(|(_, entries, _)| entries.len())
         .sum();
-    Some((checkpoint, held.len(), since))
+    Some((checkpoint, held.len(), since, own))
 }
 
 /// The index's log as its files in the bucket hold it, each commit read as the kernel reads it: what a node that takes the

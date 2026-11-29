@@ -45,7 +45,9 @@ use super::{
 };
 use crate::claims::{ClaimFact, give_up_message, give_ups_in, name_to_send_to};
 use crate::dedup::{Settled, minted_id, outcome_key};
-use crate::log::{Reader, malformed, put_bytes, put_text, read_value, write_value};
+use crate::log::{
+    Reader, malformed, put_bytes, put_text, read_follow_on, read_value, write, write_follow_on, write_value,
+};
 use crate::{MachineError, Txn};
 
 /// A time as the seam's milliseconds. A commit's time comes from the seam's clock, so it can say one.
@@ -89,6 +91,45 @@ pub(in crate::commit) struct Pending {
     principal: Principal,
     trace_context: Vec<u8>,
     control_position: u64,
+}
+
+impl Pending {
+    /// What a checkpoint holds of one intent or message with no end yet (S-LOG-10): all its commit says of it, so a log
+    /// folded from the checkpoint sends it, ends it or gives it up as one folded from that commit does.
+    pub(super) fn put(&self, out: &mut Vec<u8>) -> Result<(), InputError> {
+        write_u64(self.position, out);
+        write_u64(self.step, out);
+        self.key.put(out)?;
+        write_follow_on(&self.follow_on, out)?;
+        write(&self.record, out)?;
+        put_text(self.of_type.as_str(), out)?;
+        write(&self.at, out)?;
+        write(&self.principal, out)?;
+        put_bytes(&self.trace_context, out)?;
+        write_u64(self.control_position, out);
+        Ok(())
+    }
+
+    /// Reads the form [`Self::put`] writes.
+    pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, InputError> {
+        Ok(Self {
+            position: reader.number()?,
+            step: reader.number()?,
+            key: CommitKey::read(reader)?,
+            follow_on: read_follow_on(reader)?,
+            record: reader.id()?,
+            of_type: reader.name()?,
+            at: reader.read()?,
+            principal: reader.read()?,
+            trace_context: reader.bytes()?,
+            control_position: reader.number()?,
+        })
+    }
+
+    /// Where the pending work's map keeps it: its commit's position and its step there.
+    pub(super) const fn place(&self) -> (u64, u64) {
+        (self.position, self.step)
+    }
 }
 
 impl Pending {
@@ -596,7 +637,7 @@ impl MoveMachine {
         let cause = CommitCause::Kernel(KernelCause::Move {
             position: message.position,
         });
-        Self::append_commit(&self.serving, &request, cause, position, stored, txn)?;
+        self.append_own(&request, cause, position, stored, txn)?;
         Ok(())
     }
 

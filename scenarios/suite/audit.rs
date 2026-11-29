@@ -47,6 +47,11 @@
 //!   log; one naming none claims nothing, and is counted so; a reply that does not read as a platform log's, or that
 //!   answers a read as a commit, fails the audit. A record's read reply is another form, and a platform's reply read
 //!   as one would claim a position its log never named.
+//! - **What a checkpoint took out (S-LOG-10).** A record actor's log may be taken out before its one checkpoint: where
+//!   its rebuilt log's first commit is at P past 0 and its rows hold `checkpoint/P` and no other checkpoint row
+//!   (`taken_out_before`), a receipt, a refusal's reflected position or a read at a position before P has no commit
+//!   left to be held to, and is counted by name (`AuditCounts::taken_out`), not judged. At P or past it, and in any log
+//!   with no such checkpoint, every rule holds as above. (t-v2-actor-db-cap.)
 //!
 //! Each answer goes to the rule its request's form asks for, as the kernel reads the form (`Heard::is`, which the storm
 //! sets from `Asks::of(&request.body)`, storm.rs's `Run::ask`): a read's to the read rule, a write's to the write rules.
@@ -92,12 +97,17 @@ use temper_kernel::outcome::{ReadOutcome, WriteOutcome};
 use temper_kernel::platform::{PlatformReply, PlatformRequest};
 use temper_sim::{Event, Failure};
 
-use super::invariant::{Heard, Sees, Snapshot};
+use super::inv_no_gap::view_starts_at;
+use super::invariant::{CHECKPOINT_ROWS, Heard, Sees, Snapshot};
 use super::storm::Run;
 use temper_kernel::asks::Asks;
 
 /// What this holds of SPEC.
 const COVERS: [&str; 2] = ["S-LOG-02", "S-COMMIT-02"];
+
+/// An actor's rebuilt log now, by position, and where a checkpoint starts it past 0, named for clippy's type_complexity.
+/// Added for t-v2-actor-db-cap.
+type RebuiltFrom = (Option<BTreeMap<u64, Vec<u8>>>, Option<u64>);
 
 /// One actor's rows as the bucket's files rebuild them, by temperd's own reader (`Sim::rebuilt_rows`): none while its
 /// files rebuild to no database yet, and an error if they don't read.
@@ -117,6 +127,25 @@ pub struct AuditCounts {
     /// Writes whose request names no key the kernel's forms read or whose end is unknown, answers the read rule can't
     /// read (but a platform log's, which fails the audit), and asks that ended with nothing heard.
     pub unjudged: u64,
+    /// Receipts, refusals and reads at a position before the one checkpoint of their actor's rebuilt log, which took the
+    /// commits there out (S-LOG-10, `taken_out_before`): no commit there is left to hold them to. Added for
+    /// t-v2-actor-db-cap.
+    pub taken_out: u64,
+}
+
+/// The position P a record actor's rebuilt log starts at when a checkpoint took out the commits before it: its first
+/// commit is at P past 0 and its rows hold `checkpoint/P` and no other checkpoint row (S-LOG-10; inv_no_gap's
+/// `view_starts_at`, the one rule). `None` for any other log, so an answer at a position it lacks fails as before. Added
+/// for t-v2-actor-db-cap.
+fn taken_out_before(actor: &str, rows: &[Row], log: &BTreeMap<u64, Vec<u8>>) -> Option<u64> {
+    let first = *log.keys().next().filter(|first| **first != 0)?;
+    let ends = [commit_at(log, first)?, commit_at(log, *log.keys().next_back()?)?];
+    let checkpoints: Vec<Vec<u8>> = rows
+        .iter()
+        .filter(|(key, _)| key.starts_with(CHECKPOINT_ROWS))
+        .map(|(key, _)| key.clone())
+        .collect();
+    (view_starts_at(actor, &ends, &checkpoints) == Ok(first)).then_some(first)
 }
 
 /// Which runs committed each row of each actor's log, by the actor and the row's key: each run as the client's call
@@ -337,17 +366,28 @@ impl Audit {
         rebuilt: impl Fn(&str) -> Rebuilt,
     ) -> Result<[AuditCounts; 2], String> {
         let mut counts = [AuditCounts::default(); 2];
-        let mut now: BTreeMap<String, Option<BTreeMap<u64, Vec<u8>>>> = BTreeMap::new();
-        let mut log_now = |actor: &str| -> Result<Option<BTreeMap<u64, Vec<u8>>>, String> {
+        type LogNow = Option<(BTreeMap<u64, Vec<u8>>, Option<u64>)>;
+        let mut now: BTreeMap<String, LogNow> = BTreeMap::new();
+        // Each actor's rebuilt log, and where a checkpoint took out the commits before its start (`taken_out_before`).
+        let mut log_and_start = |actor: &str| -> Result<LogNow, String> {
             if let Some(log) = now.get(actor) {
                 return Ok(log.clone());
             }
             let log = match rebuilt(actor)? {
-                Some(rows) => Some(log_of(actor, &rows)?),
+                Some(rows) => {
+                    let log = log_of(actor, &rows)?;
+                    let start = taken_out_before(actor, &rows, &log);
+                    Some((log, start))
+                }
                 None => None,
             };
             now.insert(actor.to_owned(), log.clone());
             Ok(log)
+        };
+        let mut log_now = |actor: &str| -> Result<RebuiltFrom, String> {
+            let log = log_and_start(actor)?;
+            let start = log.as_ref().and_then(|(_, start)| *start);
+            Ok((log.map(|(log, _)| log), start))
         };
         let empty = BTreeMap::new();
         for (at, one) in heard.iter().enumerate() {
@@ -370,8 +410,10 @@ impl Audit {
                 continue;
             };
             // An actor whose files rebuild to nothing holds no commit: what a receipt or a read names is not there.
-            let log = log_now(actor)?;
+            let (log, start) = log_now(actor)?;
             let held = log.as_ref().unwrap_or(&empty);
+            // A position before the one checkpoint its log starts at: the commit there was taken out (S-LOG-10).
+            let taken_out = |position: u64| start.is_some_and(|start| position < start);
             let none = |what: String| format!("{what}, and {actor}'s files in the bucket rebuild to no database");
             if let (false, Some(outcome)) = (one.is == Asks::Nothing, event.write_outcome()) {
                 let Some(key) = key_of(body) else {
@@ -380,6 +422,9 @@ impl Audit {
                     continue;
                 };
                 match outcome {
+                    WriteOutcome::Committed { receipt } if taken_out(receipt.position) => {
+                        judged.taken_out = judged.taken_out.saturating_add(1);
+                    }
                     WriteOutcome::Committed { receipt } => {
                         let heard = format!("{actor}: the client heard {key} committed at {}", receipt.position);
                         match commit_at(held, receipt.position) {
@@ -417,7 +462,7 @@ impl Audit {
                             if log.is_none() {
                                 return Err(none(heard));
                             }
-                            if !held.contains_key(&position) {
+                            if !held.contains_key(&position) && !taken_out(position) {
                                 return Err(format!(
                                     "{heard}, and the bucket's log holds {} commits, to {:?}",
                                     held.len(),
@@ -542,7 +587,7 @@ impl Audit {
                         "{actor}: the client heard a platform read reflecting position {} of {}",
                         one.position, one.log
                     );
-                    let Some(rows) = log_now(&one.log)? else {
+                    let Some(rows) = log_now(&one.log)?.0 else {
                         return Err(format!(
                             "{heard}, and {}'s files in the bucket rebuild to no database",
                             one.log
@@ -578,6 +623,11 @@ impl Audit {
                 let heard = format!("{actor}: the client heard an answer reflecting position {position}");
                 if log.is_none() {
                     return Err(none(heard));
+                }
+                if taken_out(position) {
+                    judged.taken_out = judged.taken_out.saturating_add(1);
+                    self.judged.insert(at);
+                    continue;
                 }
                 if !held.contains_key(&position) {
                     return Err(format!(

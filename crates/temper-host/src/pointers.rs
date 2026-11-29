@@ -178,6 +178,11 @@ enum NodeSignal {
     Pass { app: BoardApp, deploy: u64 },
     /// A status wait held here reads this app (`wanted_by_a_wait`).
     Waited { app: BoardApp },
+    /// A start waits for its app's pointer (`waiting_key`). Each turn takes off every one it read, which wakes it to look
+    /// again, as a removal in serve wakes every waiter: one whose node holds a row it can serve under goes on, and one
+    /// that still wants more tells both its rows again. So no turn has to work out which waits it may end, and none is
+    /// left standing by a Wants row taken off with another start's (grants seed 30).
+    Waits,
 }
 
 /// What this row asks of the node, if it asks anything. Its app is what the host wrote into its key from a handle.
@@ -192,6 +197,9 @@ fn node_signal(key: &[u8], value: &[u8]) -> Option<NodeSignal> {
     }
     if let Some(app) = BoardApp::under(key, WAITED_ON) {
         return Some(NodeSignal::Waited { app });
+    }
+    if key.starts_with(kind_of(NodeRow::Waiting).as_bytes()) {
+        return Some(NodeSignal::Waits);
     }
     app_after(NodeRow::Pass).map(|app| NodeSignal::Pass { app, deploy: position })
 }
@@ -368,7 +376,7 @@ impl Pointers {
             on.read_what_is_open(app, facts);
         }
         for (asked, reply) in replies {
-            self.heard(asked, reply.as_deref(), board, facts, &mut work)?;
+            self.heard(asked, reply.as_deref(), facts, &mut work)?;
         }
         for (key, value) in board {
             match node_signal(key, value) {
@@ -379,6 +387,7 @@ impl Pointers {
                 }
                 Some(NodeSignal::Counts { app }) => self.apps.entry(app).or_default().answer_asked = true,
                 Some(NodeSignal::Waited { app }) => self.apps.entry(app).or_default().waited = true,
+                Some(NodeSignal::Waits) => {}
                 Some(NodeSignal::Pass { app, deploy }) => {
                     let on = self.apps.entry(app).or_default();
                     if on.pass_of.is_none_or(|last| last < deploy) {
@@ -393,7 +402,8 @@ impl Pointers {
                 }
             }
             // Exactly the key read: a newer Wants or Pass is on a key of its own (`told_key`). A repeat of a row with
-            // no value loses nothing: a Counts left `answer_asked` set for good, and a Waited's ask begins after this.
+            // no value loses nothing: a Counts left `answer_asked` set for good, a Waited's ask begins after this, and a
+            // start whose Waiting row goes is woken by its going, and tells it again if it still waits.
             work.push(NodeWork::Remove { key: key.clone() });
         }
         for (app, on) in &mut self.apps {
@@ -422,7 +432,6 @@ impl Pointers {
         &mut self,
         asked: Asked,
         reply: Option<&[u8]>,
-        board: &[Row],
         facts: &impl NodeFacts,
         work: &mut Vec<NodeWork>,
     ) -> Result<(), MachineError> {
@@ -433,7 +442,7 @@ impl Pointers {
                 let took_ms = now_ms.saturating_sub(since.unwrap_or(now_ms));
                 let read = reply.map(ControlReply::from_bytes).transpose()?;
                 if let (Some(body), Some(ControlReply::Pointer { position, .. })) = (reply, &read) {
-                    on.adopt(&app, body, *position, board, work);
+                    on.adopt(&app, body, *position, work);
                     // A position ahead of a read begun after it was heard was never committed: nothing is owed.
                     if on.wants > on.adopted && on.wants <= wanted {
                         on.wants = None;
@@ -470,7 +479,7 @@ impl Pointers {
 impl OnNode {
     /// The swap: from here on, every handler started runs under this. What may have decided under an older position
     /// is what is open on the app's actors once the row has moved, and hooks that waited for a first read can go on.
-    fn adopt(&mut self, app: &BoardApp, body: &[u8], position: u64, board: &[Row], work: &mut Vec<NodeWork>) {
+    fn adopt(&mut self, app: &BoardApp, body: &[u8], position: u64, work: &mut Vec<NodeWork>) {
         if self.adopted.is_some_and(|adopted| adopted >= position) {
             return;
         }
@@ -481,10 +490,6 @@ impl OnNode {
             value: body.to_vec(),
         });
         self.drain_unread |= swapped;
-        let waiting = waiting_key(app.prefix());
-        for (key, _) in board.iter().filter(|(key, _)| key.starts_with(&waiting)) {
-            work.push(NodeWork::Remove { key: key.clone() });
-        }
     }
 
     /// What is open now, on a turn after the one that moved the row, may have read the old row. What starts from here on

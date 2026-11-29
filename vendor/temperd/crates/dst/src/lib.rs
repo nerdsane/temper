@@ -908,10 +908,7 @@ impl<A: SimActor> Cluster<A> {
     pub fn node_recovering(&self, node: u64) -> bool {
         self.nodes.get(&node).is_some_and(|h| {
             (!h.node.ownership().is_live() && !self.stopped(node))
-                || h.node
-                    .storage()
-                    .actors()
-                    .any(|a| !h.node.status(&a.actor).active)
+                || h.node.storage().any_inactive()
         })
     }
     /// What every node booted from here on starts its actors' code with.

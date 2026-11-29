@@ -91,13 +91,12 @@ fn differences(held: &VerdictRecord, fresh: &VerdictRecord) -> Vec<String> {
         found.push("a node serves other IR from the held record than from admission's".to_string());
     }
     let (held, fresh) = (as_read(held), as_read(fresh));
-    let fields: [(&str, bool); 12] = [
+    let fields: [(&str, bool); 11] = [
         ("key", held.key == fresh.key),
         ("refused-at", held.refused_at == fresh.refused_at),
         ("rule", held.rules == fresh.rules),
         ("log-position", held.log_positions == fresh.log_positions),
         ("compared-with", held.compared_with == fresh.compared_with),
-        ("held-for", held.held == fresh.held),
         (
             "tool, trusted-base, not-yet-proven, kernel-fact, bound or step-not-run (the seed program's own lines left out)",
             held.basis == fresh.basis,

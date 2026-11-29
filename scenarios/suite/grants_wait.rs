@@ -5,24 +5,28 @@
 //! installed, with the seed's faults held, and then they begin (decision 207).
 //!
 //! A try starts guarded counters through doors that don't hold the app's control actor, and restarts the node holding
-//! the most of them of those that don't. From just before the restart until a drawn time on the run's clock, no life of
-//! that node opens a connection to the node holding the control actor (`Sim::cut_connections`, a one-way cut the
-//! schedule places, as it places a pause, and which ends on the run's clock as a partition does): nothing it asks of the
-//! control actor can leave it, so it can hear nothing of its app's grants, while its connections to every other node,
-//! and that node's to it, stay open, so callers' requests reach it and its answers go back on them. Through the other
-//! nodes' fronts, each a single try, as separate callers send, requests go to the counters it holds, one at a time,
-//! while the cut lasts. The seed's faults stay on throughout, and the suite's invariants judge every step, as in the
+//! the most of them of those that don't. From just before the restart, no life of that node opens a connection to the
+//! node holding the control actor (`Sim::cut_connections`, a one-way cut the schedule places, as it places a pause, and
+//! which ends on the run's clock as a partition does): nothing it asks of the control actor can leave it, so it can hear
+//! nothing of its app's grants, while its connections to every other node, and that node's to it, stay open, so
+//! callers' requests reach it and its answers go back on them. Through the other nodes' fronts, each a single try, as
+//! separate callers send, requests go to the counters it holds, one at a time, each to its end before the next, until
+//! one is in flight as its counter's start is in its hook there. The cut holds until then, within the suite's bound on a
+//! wait (`until_one_waits`), and then lasts a drawn time more, so the wait is placed, not drawn; a cut that came to no
+//! wait ends there. The seed's faults stay on throughout, and the suite's invariants judge every step, as in the
 //! storm. Every try is judged, whatever it reached. Tries go on, a lease of the run's clock between, until one has had
 //! a request wait at a start, or `TRIES` have not, and the run says "nothing tested" and fails.
 //!
 //! After the try that reached one, the last try: on fresh guarded counters, placed as a try places its own (an actor
-//! left idle between tries unloads), the node holding the most of them is restarted once more, under a cut of
-//! `LAST_CUT_MS`, and a request to each of its counters, up to `OUT`, is begun at another
-//! node's front and left in flight (`Run::begin`, the front carrying several at once). Once one of them is in flight
-//! at its counter's start on that node, in its hook, with the cut still on, the run is handed over to the suite's
-//! entry, which runs the quiet phase (quiet.rs): the faults stop, and the faults' own end waits the cut out as it waits
-//! out a partition (`Sim::quiet`), so the cut ends inside the quiet phase, which draws no fault, with those requests
-//! still waiting. A last try that doesn't come to that drains its requests under the faults and is tried again.
+//! left idle between tries unloads), the node holding the most of them is restarted once more, under a cut that holds
+//! as a try's does, and a request to each of its counters, up to `OUT`, is begun at another node's front and left in
+//! flight (`Run::begin`, the front carrying several at once). Once one of them is in flight at its counter's start on
+//! that node, in its hook, its ask out for as long as a caller waits past an ask's budget (`ASK_HEAR_ITS_END_MS`: an
+//! answer sooner is late by no door's measure), with the cut still on, the cut is set to end a wire's turn later, the
+//! start still in its hook, and the run is handed over to the suite's entry, which runs the quiet phase (quiet.rs): the
+//! faults stop, and the faults' own end waits the cut out as it waits out a partition (`Sim::quiet`), so the cut ends
+//! inside the quiet phase, which draws no fault, with those requests still waiting. A last try that doesn't come to
+//! that within the bound drains its requests under the faults and is tried again.
 //!
 //! What it judges, in SPEC's words: S-CLUSTER-03, "requests that arrive before then wait for the ready actor's answer
 //! or its typed failure, never an answer from partly recovered or older state"; S-POLICY-04, "the authority that
@@ -74,32 +78,27 @@ use std::collections::BTreeMap;
 
 use super::apps::{self, Place};
 use super::invariant::Heard;
-use super::storm::{Run, move_of};
+use super::storm::{Run, move_of, wait_bound_ms};
 use crate::Ending;
 use crate::client::To;
 use temper_ir::kinds::principal::CallerKind;
 use temper_kernel::commit::MoveReply;
 use temper_kernel::outcome::{CallEnded, WriteOutcome};
 use temper_kernel::start::Holding;
-use temper_sim::{Event, Failure, Schedule, Step, World};
+use temper_sim::{ASK_HEAR_ITS_END_MS, Event, Failure, Schedule, Step, WIRE_TURN_MS, World};
 
 /// The guarded counter's one record type.
 const COUNTER: &str = "Counter";
 /// How many guarded counters a try starts.
 const COUNTERS: usize = 4;
-/// How long a try's cut lasts, each as likely: a schedule draw. It is kept short: while a start waits on the
-/// restarted node, the simulator counts that node in its own recovery, which the seed's faults go for the more
-/// (`FaultKind::weight_in_recovery`), so a long wait mostly ends in its death.
+/// How long a try's cut lasts once a request waits at a start, each as likely: a schedule draw. It is kept short: while
+/// a start waits on the restarted node, the simulator counts that node in its own recovery, which the seed's faults go
+/// for the more (`FaultKind::weight_in_recovery`), so a long wait mostly ends in its death.
 const CUTS_MS: [u64; 2] = [2_000, 5_000];
-/// How many requests a try sends at most, one at a time, while its cut lasts.
+/// How many requests a try sends at most, one at a time, until one waits at a start.
 const SENDS: usize = 8;
 /// How many tries a run makes before it says nothing was tested.
 const TRIES: usize = 20;
-/// How long the last try's cut lasts on the run's clock: long enough for a request begun at a front to reach a start
-/// on the restarted node through its shell's asks under the faults (5 s was not, at seed 1, f851fb4f9, with the plant
-/// in), and under a hook's limit (temperd's `hook_limit_ms`, 30 s, which the simulator doesn't vary), so that a start
-/// waiting as the cut ends, inside the quiet phase, has its time left once its node can hear.
-const LAST_CUT_MS: u64 = 15_000;
 /// How many requests the last try leaves in flight at once, each to a counter of its own on the restarted node.
 const OUT: usize = 2;
 
@@ -614,14 +613,64 @@ pub fn run_of(seed: u64) -> Result<Run, Ending> {
     Run::start_set_up_before_the_faults(seed, vec![("guarded", guarded)])
 }
 
+/// While the node's cut holds, the fronts turn until the node's status has a counter's start in its hook while a
+/// request under one of these keys has its ask of that counter in flight, out at least `aged_ms` on the run's clock since
+/// it was first seen: whether one did before the cut ended or the requests did. Each ask made meanwhile is said in
+/// `seen`, for a try that says why it reached nothing.
+///
+/// A cut that waits on this holds for the suite's bound on any wait (`wait_bound_ms`: twelve leases, twice the widest
+/// skew and one ask's whole wait, as temperd's own quiet phase allows each wait), not for a drawn time: how long a
+/// request's shell takes over its asks before its counter's under the seed's faults is the faults', and a fixed cut
+/// mostly ended first (15 s at seed 1, 485a0f54e0, where a request was still in those asks 85 s after it began). A cut
+/// that ends with none waiting says so, and the try reached nothing.
+fn until_one_waits(
+    run: &mut Run,
+    node: u64,
+    (keys, aged_ms): (&[String], u64),
+    seen: &mut Vec<String>,
+) -> Result<bool, Failure> {
+    let mut out_since: BTreeMap<u64, u64> = BTreeMap::new();
+    loop {
+        let now_ms = run.sim.world().elapsed_ms();
+        for ask in &run.judge.asking {
+            out_since.entry(ask.id).or_insert(now_ms);
+            let said = format!("{} {:?}", ask.actor, ask.to);
+            if seen.len() < 16 && !seen.contains(&said) {
+                seen.push(said);
+            }
+        }
+        let cut = run.sim.world().connections_cut();
+        if !cut.is_some_and(|((from, _), _)| from == node) {
+            return Ok(false);
+        }
+        let watch = run.judge.watch.as_ref();
+        let hooked = watch
+            .and_then(|watch| watch.looks.last())
+            .map(|(_, hooked)| hooked.clone());
+        let hooked = hooked.unwrap_or_default();
+        let waiting = run.judge.asking.iter().any(|ask| {
+            let aged = out_since
+                .get(&ask.id)
+                .is_some_and(|since| now_ms.saturating_sub(*since) >= aged_ms);
+            aged && hooked.contains(&ask.actor) && move_of(&ask.body).is_some_and(|asked| keys.contains(&asked.key))
+        });
+        if waiting {
+            return Ok(true);
+        }
+        if run.a_turn()? == 0 {
+            return Ok(false);
+        }
+    }
+}
+
 /// The last try, under the seed's faults, on fresh counters placed as a try places its own (`placed`): the node holding
-/// the most of them is restarted once more, under a cut of its connections to the control actor's node that ends `LAST_CUT_MS`
-/// from now on the run's clock, and a request to each of its counters, up to `OUT`, is begun at another node's front
-/// and left in flight. The fronts go on until the node's status has one of those counters' starts in its hook while
-/// that request's ask of it is in flight, with the cut still on: then the run is handed over, with the requests in
-/// flight, for the quiet phase, whose own end of the faults waits out the cut (`Sim::quiet`), and the run's judge
-/// holds each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What did not come to that is drained,
-/// under the faults, and why is said.
+/// the most of them is restarted once more, under a cut of its connections to the control actor's node, and a request to
+/// each of its counters, up to `OUT`, is begun at another node's front and left in flight. The cut holds until the
+/// node's status has one of those counters' starts in its hook while that request's ask of it is in flight
+/// (`until_one_waits`), its ask out `ASK_HEAR_ITS_END_MS`: then the cut is set to end a wire's turn later and the run is
+/// handed over, with the requests in flight, for the quiet phase, whose own end of the faults waits out the cut
+/// (`Sim::quiet`), and the run's judge holds each ask in flight as the cut ends to S-CLUSTER-03 (`Watch::judged`). What
+/// did not come to that is drained, under the faults, and why is said.
 fn last_try(
     run: &mut Run,
     (place, at): (Place, usize),
@@ -641,7 +690,7 @@ fn last_try(
     let counters: Vec<(String, String)> = counters.into_iter().take(OUT).collect();
     let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
     run.judge.watch = Some(Watch::held(node, names));
-    let until = run.sim.world().elapsed_ms().saturating_add(LAST_CUT_MS);
+    let until = run.sim.world().elapsed_ms().saturating_add(wait_bound_ms(run));
     run.sim.cut_connections((node, control_on), until);
     run.apply(Step::Crash(node))?;
     // The seed's schedule may bring it back first, as a supervisor does.
@@ -660,40 +709,15 @@ fn last_try(
         keys.push(key);
     }
     let mut seen: Vec<String> = vec![];
-    let mut in_flight = run.front.in_flight();
-    loop {
-        for ask in &run.judge.asking {
-            let said = format!("{} {:?}", ask.actor, ask.to);
-            if seen.len() < 16 && !seen.contains(&said) {
-                seen.push(said);
-            }
-        }
-        let cut_on = run
-            .sim
-            .world()
-            .connections_cut()
-            .is_some_and(|((from, _), _)| from == node);
-        if !cut_on {
-            break;
-        }
-        let hooked = run
-            .judge
-            .watch
-            .as_ref()
-            .and_then(|watch| watch.looks.last().map(|(_, hooked)| hooked.clone()))
-            .unwrap_or_default();
-        let waiting = run.judge.asking.iter().any(|ask| {
-            hooked.contains(&ask.actor) && move_of(&ask.body).is_some_and(|asked| keys.contains(&asked.key))
-        });
-        if waiting {
-            return Ok(Ok(()));
-        }
-        in_flight = run.a_turn()?;
-        if in_flight == 0 {
-            break;
-        }
+    if until_one_waits(run, node, (&keys, ASK_HEAR_ITS_END_MS), &mut seen)? {
+        // The faults stop at this moment on the run's clock (`Sim::quiet` clears them first), so a cut that ends a
+        // wire's turn from now ends inside the quiet phase, the start still in its hook.
+        let ends = run.sim.world().elapsed_ms().saturating_add(WIRE_TURN_MS);
+        run.sim.cut_connections((node, control_on), ends);
+        return Ok(Ok(()));
     }
-    let ended_ms = run.sim.world().elapsed_ms();
+    let (ended_ms, in_flight) = (run.sim.world().elapsed_ms(), run.front.in_flight());
+    run.sim.cut_connections((node, control_on), ended_ms);
     let looks = run.judge.watch.take().map(|watch| watch.looks).unwrap_or_default();
     run.drain()?;
     Ok(Err(format!(
@@ -793,27 +817,24 @@ fn a_try(
     };
     let principal = apps::caller(place.tenant, CallerKind::Person);
     // From the restart on, everything is heard, the restarted node's status is looked at after every transition, and
-    // no life of the restarted node opens a connection to the node holding the control actor until the cut's time on
-    // the run's clock.
+    // no life of the restarted node opens a connection to the node holding the control actor while the cut holds.
     let names: Vec<String> = counters.iter().map(|(_, actor)| actor.clone()).collect();
     run.judge.listened = Some(vec![]);
     run.judge.watch = Some(Watch::of(restarted, names));
     let from = run.sim.world().transition();
-    let until = run
-        .sim
-        .world()
-        .elapsed_ms()
-        .saturating_add(CUTS_MS[draw.choose(CUTS_MS.len())]);
-    run.sim.cut_connections((restarted, control_on), until);
+    let cut_ms = CUTS_MS[draw.choose(CUTS_MS.len())];
+    let holds = run.sim.world().elapsed_ms().saturating_add(wait_bound_ms(run));
+    run.sim.cut_connections((restarted, control_on), holds);
     run.apply(Step::Crash(restarted))?;
     // The seed's schedule may bring it back first, as a supervisor does.
     if !nodes(run).contains(&restarted) {
         run.apply(Step::Boot(restarted))?;
     }
-    // While the cut lasts, one request at a time goes to a counter it holds, each from another caller, through the next
-    // door up but the restarted node, each a single try at that node's front.
-    let mut sent: Vec<Sent> = vec![];
-    while sent.len() < SENDS && run.sim.world().elapsed_ms() < until {
+    // While the cut holds, one request at a time goes to a counter it holds, each from another caller, through the next
+    // door up but the restarted node, each a single try at that node's front, until one waits at its counter's start
+    // (`until_one_waits`); each that doesn't goes to its end before the next.
+    let (mut sent, mut seen, mut waits): (Vec<Sent>, Vec<String>, bool) = (vec![], vec![], false);
+    while !waits && sent.len() < SENDS && run.sim.world().elapsed_ms() < holds {
         let doors: Vec<u64> = nodes(run).into_iter().filter(|node| *node != restarted).collect();
         let Some(door) = doors.get((sent.len() + at) % doors.len().max(1)).copied() else {
             break;
@@ -827,13 +848,22 @@ fn a_try(
             .map_err(|why| failed(run, why))?;
         sent.push(Sent {
             counter: actor.clone(),
-            key,
+            key: key.clone(),
             door,
             at: run.sim.world().transition(),
         });
-        run.send_now(door, &request)?;
+        run.begin_once(door, &request)?;
+        waits = until_one_waits(run, restarted, (&[key], 0), &mut seen)?;
+        if !waits {
+            run.drain()?;
+        }
     }
-    // The cut ends on the run's clock: the seed's schedule runs, faults and all, until it has.
+    // The cut ends the drawn time after a request was found waiting, or now if none was, and the request goes on to its
+    // end: the seed's schedule runs, faults and all, until both have.
+    let now = run.sim.world().elapsed_ms();
+    let until = now.saturating_add(if waits { cut_ms } else { 0 });
+    run.sim.cut_connections((restarted, control_on), until);
+    run.drain()?;
     let now = run.sim.world().elapsed_ms();
     if now < until {
         pass(run, until - now)?;
