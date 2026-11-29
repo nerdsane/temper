@@ -21,12 +21,27 @@
 # "a head-then-main rollback over a store with that commit").
 # ROLLS_BACK_FROM and ROLLS_BACK_TO each name a commit, for another pair of releases: the one rolled back, this tree
 # unless named, and the one the rollback lands on, the release before unless named. The first line names both.
+# The call has no end until the release before is back, however soon or late the kill comes. Each attempt commits its
+# start, reads its destination's key from the operator's vault store and only then calls the door, and the store these
+# nodes are told of is checks/serve-rolls-back/vault.py, which holds each read of a value until told to answer. A read
+# held past VAULT_STORE_STEP ends that attempt with nothing sent, and a later attempt reads again. The destination is
+# localhost, which the door refuses, so the call never leaves this machine and ends as refused, for that cause.
+# Only a destination with a signing module has a key, so that app brings one, scenarios/suite/apps/bearer.rs, and the
+# release before admits that one app with the stand-in reviewer handed that source's hash alone (`--stand-in-passes`).
+# That admission says nothing of review, as its verdict says, and this tests what is kept across a rollback, not review.
+# It is proved and built as any module is: given a list without that hash, this release must refuse it at the review.
+# No seed of admission's runs a signing module, which the door alone runs, and it refuses an app none of whose modules a
+# seed ran. So the app has a second record, which asks docs/first-run/modules/doubles.rs, a sample the stand-in passes
+# by itself: admission's seeds say nothing of the signer either, and that record is in no comparison here. Nor does a
+# signed call go in any seed, since none holds a key, so the seeds say nothing of the signed call. Admission refuses an
+# app that calls outside when no seed saw a call fail, so the app also has a record, Plain, whose first move calls a
+# destination with no key. This check never makes one.
 # The bucket is docker's SeaweedFS, pinned by its digest, so a machine this runs on needs docker and that image or a way
 # to pull it. Exit 1 means a promise is broken, and exit 2 means this could not run.
 # covers = ["C-15"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "checks/serve-rolls-back", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "checks/serve-rolls-back", "scenarios/suite/apps/bearer.rs", "tools/first-run", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # The release a rollback from this one lands on: what a production node runs. A release that moves it on names the new one here.
 before=${ROLLS_BACK_TO:-76e0667c06858f69fa747a0f529bb115f2a36ab5}
@@ -56,8 +71,8 @@ docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/n
     { echo "serve-rolls-back: the bucket's image can't be had, so this can't run"; exit 2; }
 work="$(mktemp -d)" || exit 2
 bucket=temper-rolls-back-check-$$
-pid=
-trap '[ -n "$pid" ] && kill -9 "$pid" 2>/dev/null; docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
+pid='' vault=''
+trap 'kill -9 $pid $vault 2>/dev/null; docker rm -f "$bucket" >/dev/null 2>&1; rm -rf "$work"' EXIT
 builds=${builds:-$work/built-}
 # temper-sim builds the seed program, temper-seeds, which admission runs as one of its tools (S-VERIFY-10).
 build_at() { # <commit> <directory for its tree>
@@ -90,10 +105,11 @@ mkdir -p "$work/data" "$work/secrets"
     printf '{"identities":[{"name":"run","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Admin","Read","Write","List"]}]}' \
         "$access" "$secret" >"$work/secrets/s3.json"
     printf 'user = "%s:%s"\naws-sigv4 = "aws:amz:us-east-1:s3"\n' "$access" "$secret" >"$work/secrets/curl.conf")
-# The bucket's port, and the node's listener with its messaging port the next one up: below the ephemeral range, where
-# no outgoing connection can be holding them, free, and none shared, as one call of tools/first-run/free-ports.py gives.
-read -r port listen < <(python3 -I tools/first-run/free-ports.py 1 2)
-[ -n "${listen:-}" ] || { echo "serve-rolls-back: no ports here are free, so this can't run"; exit 2; }
+# The bucket's port, the node's listener with its messaging port the next one up, and the vault store's port: below the
+# ephemeral range, where no outgoing connection can be holding them, free, and none shared, as one call of
+# tools/first-run/free-ports.py gives.
+read -r port listen vault_port < <(python3 -I tools/first-run/free-ports.py 1 2 1)
+[ -n "${vault_port:-}" ] || { echo "serve-rolls-back: no ports here are free, so this can't run"; exit 2; }
 docker run -d --name "$bucket" --user "$(id -u):$(id -g)" -p "127.0.0.1:$port:8333" -v "$work/data:/data" \
     -v "$work/secrets/s3.json:/s3.json:ro" "$image" server -dir=/data -s3 -s3.config=/s3.json -s3.port=8333 \
     -volume.max=20 -master.volumeSizeLimitMB=128 >/dev/null || { echo "serve-rolls-back: the bucket did not start"; exit 2; }
@@ -107,6 +123,13 @@ for _ in $(seq 1 60); do
     sleep 1
 done
 [ "$(s3 -X DELETE "$endpoint/run/ready")" = 204 ] || { echo "serve-rolls-back: the bucket did not come up"; exit 2; }
+
+# The vault store every node below is told of. It outlives them all.
+python3 -I checks/serve-rolls-back/vault.py "$vault_port" "$work/held" "$work/answers" >"$work/vault.log" 2>&1 &
+vault=$!
+for _ in $(seq 1 50); do grep -q '^holding' "$work/vault.log" && break; sleep 0.2; done
+grep -q '^holding' "$work/vault.log" ||
+    { echo "serve-rolls-back: the vault store did not start, so this can't run: $(tail -n 1 "$work/vault.log")"; exit 2; }
 
 # ---- the release before writes the store and serves it, by its own run.sh, its last life ended by kill -9 ----
 run=$work/run
@@ -127,7 +150,8 @@ serve() { # <temper-serve> <log>
     "$1" --listen ":$listen" --bucket-endpoint "$endpoint" --bucket run \
         --bucket-keys "$work/secrets/keys" --node 1 --data "$run/data" --root-key "$keys/root" \
         --platform-issuer "$keys/operator-issuer" --messaging ":$((listen + 1))" --node-authority "$keys/node-authority.pem" \
-        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$run/stores" >"$2" 2>&1 &
+        --node-certificate "$keys/node.pem" --node-key "$keys/node-key.pem" --stores "$run/stores" \
+        --vault-store "http://127.0.0.1:$vault_port/store" >"$2" 2>&1 &
     pid=$!
     for _ in $(seq 1 900); do
         grep -q 'listening on' "$2" && return 0
@@ -195,10 +219,14 @@ repeats_k() { # <whose> <record> <key> <first answer> <what the last move wrote>
     [ "$code" = 200 ] && [ "$(said says)" = "$5" ] ||
         wrong "$1 ran K's move again over a newer one: $code $(head -c 300 "$work/said")"
 }
-# Admits these bytes for this app with one release's own admission, whose verdict that release's serve reads.
-admit() { # <directory of the release's programs> <app> <file>
+# Runs one release's own admission.
+admission() { # <directory of the release's programs> <what it takes>
     PATH=$HOME/opt/solvers:$(dirname "$(rustup which rustc)"):$HOME/opt/verus-0.2026.10.26/verus-x86-linux:$1:$PATH \
-        "$1/temper-admission" --bundle "$3" --store "$run/stores/${prefix}a$(printf '%32s' "$2" | tr ' ' 0)-" >"$work/admission" 2>&1
+        "$1/temper-admission" "${@:2}" >"$work/admission" 2>&1
+}
+# Admits these bytes for this app with one release's own admission, whose verdict that release's serve reads.
+admit() { # <directory of the release's programs> <app> <file> [--stand-in-passes <file>]
+    admission "$1" --bundle "$3" --store "$run/stores/${prefix}a$(printf '%32s' "$2" | tr ' ' 0)-" "${@:4}"
     grep -q '^admission: admitted ' "$work/admission" || { tail -n 20 "$work/admission" | cut -c1-300; return 1; }
 }
 # Proposes these bytes under this key, sent again under it until every node has the deploy.
@@ -312,75 +340,98 @@ if [ "$rolled" = 1 ]; then
     until_done ann POST /apps '{"readable_name":"kept"}' rolls-back-kept-app || cant "the release before made no app"
     app=$(said app)
     [ -n "$app" ] || cant "the release before named no app"
-    # This app, with its destination as the release before writes one.
-    spec=$work/kept.qnt
+    # This app, with each destination as the release before writes one, the one it calls signed with the app's own key.
+    spec=$work/kept.qnt signer=scenarios/suite/apps/bearer.rs sample=docs/first-run/modules/doubles.rs
     python3 -I - "$work/before/docs/first-run/outside.qnt" checks/serve-rolls-back/kept.qnt >"$spec" <<'EOS' ||
 import re, sys
 
-door = re.compile(r'    DestinationDoor\(\{\n      name: "inside",.*?\n    \}\),\n', re.S)
+door = re.compile(r'    DestinationDoor\(\{\n.*?\n    \}\),\n', re.S)
+kept = [re.compile(part) for part in (r'\n      name: ".*?"', r'host: ".*?"', r'middleware: .*?, params: \[.*?\], keys: \[.*?\],')]
 theirs, ours = (open(path).read() for path in sys.argv[1:])
-found = door.findall(theirs)
-if len(found) != 1 or len(door.findall(ours)) != 1:
+found = [one for one in door.findall(theirs) if 'name: "inside"' in one]
+own = door.findall(ours)
+if len(found) != 1 or len(own) != 2 or any(len(part.findall(one)) != 1 for part in kept for one in found + own):
     sys.exit(1)
-sys.stdout.write(door.sub(lambda _: found[0], ours))
+
+
+def as_theirs(one):
+    written = found[0]
+    for part in kept:
+        written = part.sub(lambda _, its=part.search(one).group(): its, written)
+    return written
+
+
+sys.stdout.write(door.sub(lambda one: as_theirs(one.group()), ours))
 EOS
-        cant "the release before's outside.qnt names no one destination inside"
-    admit "$before_target/debug" "$app" "$spec" || cant "the release before did not admit the app"
-    deploy "$app" "$spec" rolls-back-kept-deploy || cant "the release before did not deploy the app"
-
-    # The state is this run's only while its call has no end and its timer is not due when the release before is back.
-    # The door refuses the call inside the node within moments of the ask, so the node is killed as soon as four asks at
-    # once are answered, and a call the dead node had begun to end waits out EFFECT_WAKE_AFTER, 30 s, in the next. A
-    # round counts only with a record whose call is open and whose timer has not rung after both starts; with none in
-    # twelve rounds this could not run, and it never passes without one.
-    for round in $(seq 1 12); do
-        records=()
-        for one in 1 2 3 4; do
-            name=r$round-$one at="/apps/$app/tdata/Kept('r$round-$one')"
-            until_done ann POST "$at/App.write" '{"says":"first"}' "$name-write" || cant "the release before made no record"
-            until_done ann POST "$at/App.amend" '{"says":"sent under K"}' "$name-k" || cant "the release before did not take K"
-            cp "$work/said" "$work/$name.first"
-            [ "$(said mark "$work/$name.first")" = recorded ] || cant "K's first answer was no first receipt"
-            records+=("$name")
-        done
+        cant "the release before's outside.qnt names no one destination inside, or not its host and what signs it"
+    framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt "$spec" >"$work/kept.bundle"
+    framed bearer.rs "$signer" doubles.rs "$sample" kept.qnt checks/serve-rolls-back/kept.qnt >"$work/ours.bundle"
+    sha256sum "$signer" | cut -d' ' -f1 >"$work/passes"
+    sha256sum checks/serve-rolls-back/kept.qnt | cut -d' ' -f1 >"$work/other-passes"
+    # The list is what passes the signer's review, and nothing else does: without its hash, this release refuses it there.
+    admission "$(dirname "$now")" --bundle "$work/ours.bundle" --store "$work/unlisted" --stand-in-passes "$work/other-passes"
+    if grep -q '^admission: admitted ' "$work/admission"; then
+        wrong "this release admitted a signing module its reviewer's list does not name"
+    else
+        grep -q '^admission: refused [0-9a-f]*: module review: the reviewer gave no answer on bearer: ' "$work/admission" ||
+            { tail -n 5 "$work/admission" | cut -c1-300; cant "this release did not refuse the signing module at its review"; }
+    fi
+    admit "$before_target/debug" "$app" "$work/kept.bundle" --stand-in-passes "$work/passes" ||
+        cant "the release before did not admit the app"
+    deploy "$app" "$work/kept.bundle" rolls-back-kept-deploy || cant "the release before did not deploy the app"
+    # The key its destination is signed with: a value for this run alone, written by a person of the app, with no line's
+    # end, which no header carries.
+    (umask 077; openssl rand -hex 24 | tr -d '\n' >"$work/secrets/api_key")
+    for _ in $(seq 1 60); do
         printf 'header = "Authorization: Bearer %s"\n' "$(cat "$keys/ann.token")" >"$keys/curl.conf"
-        asking=()
-        for name in "${records[@]}"; do
-            curl -sS --max-time 20 --config "$keys/curl.conf" -o /dev/null -w '%{http_code}' -X POST \
-                -H "Idempotency-Key: $name-call" --data-binary '{}' \
-                "http://127.0.0.1:$listen/apps/$app/tdata/Kept('$name')/App.call" >"$work/$name.asked" &
-            asking+=("$!")
-        done
-        wait "${asking[@]}"
-        stop
+        code=$(curl -sS --max-time 120 --config "$keys/curl.conf" -o "$work/said" -w '%{http_code}' -X POST \
+            -H "Idempotency-Key: rolls-back-kept-key" -H "x-temper-vault-version: 0" \
+            --data-binary "@$work/secrets/api_key" "http://127.0.0.1:$listen/apps/$app/vault/api_key")
         rm -f "$keys/curl.conf"
-
-        serve "$now" "$work/now-$round.log" || { wrong "this release did not start over the state the release before made"; break; }
-        for name in "${records[@]}"; do
-            at="/apps/$app/tdata/Kept('$name')"
-            until_done ann POST "$at/App.amend" '{"says":"moved by this release"}' "$name-moved" ||
-                { wrong "this release did not move the record the release before made: $code $(head -c 300 "$work/said")"; break 2; }
-            said position >"$work/$name.moved"
-        done
-        # Where each log starts once this release has moved on it: its moves still held, and what its history says of them.
-        for name in "${records[@]}"; do
-            code=$(ask ann GET "/apps/$app/tdata/Kept('$name')/\$history")
-            echo "$code, moved at $(cat "$work/$name.moved"), held: $(grep -o '"position":[0-9]*,"action":"[a-z_]*"' "$work/said" | tr '\n' ' ')$(grep -o '"from_position":[0-9]*,"earlier":[a-z"]*' "$work/said")" >"$work/$name.log"
-        done
-        stop
-
-        serve "$old" "$work/back-$round.log" || { wrong "the release before did not start again over what this release moved"; break; }
-        for name in "${records[@]}"; do
-            at="/apps/$app/tdata/Kept('$name')"
-            until_done ann GET "$at" || { wrong "the release before did not serve the record this release moved: $code $(head -c 300 "$work/said")"; break 2; }
-            [ "$(cat "$work/$name.asked")" = 200 ] && [ "$(said call)" = asked ] && [ "$(said rang)" = false ] || continue
-            kept=$name
-            break
-        done
-        [ -n "$kept" ] && break
-        echo "serve-rolls-back: round $round placed no record: its calls had ended, or a timer had rung, before the release before was back"
+        [ "$code" = 200 ] && break
+        sleep 0.5
     done
-    [ -n "$kept" ] || [ "$part" = 1 ] || cant "no round left a call open and a timer not yet due"
+    [ "$code" = 200 ] || cant "the release before did not take the app's key"
+
+    # The release before is killed once the store holds its read of the call's key, after the call's start is committed.
+    # The store holds every read until the release before is back, so no release can end the call before then, however
+    # soon or late the kill comes. A kill past VAULT_STORE_STEP, 30 s after the read came, could find the attempt ended,
+    # and the timer, a minute out, must not have rung before the release before is back: a run too slow for either could
+    # not run.
+    at="/apps/$app/tdata/Kept('one')"
+    until_done ann POST "$at/App.write" '{"says":"first"}' one-write || cant "the release before made no record"
+    until_done ann POST "$at/App.amend" '{"says":"sent under K"}' one-k || cant "the release before did not take K"
+    cp "$work/said" "$work/one.first"
+    [ "$(said mark "$work/one.first")" = recorded ] || cant "K's first answer was no first receipt"
+    until_done ann POST "$at/App.call" '{}' one-call || cant "the release before did not take the call"
+    for _ in $(seq 1 60); do [ -s "$work/held" ] && break; sleep 0.5; done
+    [ -s "$work/held" ] || cant "the release before did not read its call's key"
+    stop
+    held_for=$(($(date +%s) - $(tail -n 1 "$work/held")))
+    echo "serve-rolls-back: the release before was killed ${held_for} s after the store held its read of the call's key"
+    [ "$held_for" -lt 29 ] || cant "the release before was killed too late to have its attempt still open"
+
+    if ! serve "$now" "$work/now.log"; then
+        wrong "this release did not start over the state the release before made"
+    elif ! until_done ann POST "$at/App.amend" '{"says":"moved by this release"}' one-moved; then
+        wrong "this release did not move the record the release before made: $code $(head -c 300 "$work/said")"
+    else
+        moved=$(said position)
+        # Where the log starts once this release has moved on it: its moves still held, and what its history says of them.
+        code=$(ask ann GET "$at/\$history")
+        echo "$code, moved at $moved, held: $(grep -o '"position":[0-9]*,"action":"[a-z_]*"' "$work/said" | tr '\n' ' ')$(grep -o '"from_position":[0-9]*,"earlier":[a-z"]*' "$work/said")" >"$work/one.log"
+        stop
+        if ! serve "$old" "$work/back.log"; then
+            wrong "the release before did not start again over what this release moved"
+        elif ! until_done ann GET "$at"; then
+            wrong "the release before did not serve the record this release moved: $code $(head -c 300 "$work/said")"
+        else
+            [ "$(said call)" = asked ] ||
+                wrong "the call ended while its key read was held: $code $(head -c 300 "$work/said")"
+            [ "$(said rang)" = false ] || cant "the timer rang before the release before was back"
+            kept=one
+        fi
+    fi
 fi
 if [ -n "$kept" ]; then
     at="/apps/$app/tdata/Kept('$kept')" first=$work/$kept.first
@@ -390,8 +441,11 @@ if [ -n "$kept" ]; then
     repeats_k "the release before" "$at" "$kept-k" "$first" "moved by this release"
     until_says "$at" rang true ||
         wrong "the release before did not fire the timer armed before the rollback: $code $(head -c 300 "$work/said")"
+    touch "$work/answers"
     until_says "$at" call refused ||
         wrong "the release before did not end the call asked before the rollback: $code $(head -c 300 "$work/said")"
+    [ "$(said cause)" = private_address ] ||
+        wrong "the call asked before the rollback was not refused for its private address: $(head -c 300 "$work/said")"
     if [ "$part" = 0 ]; then
         until_done ann POST "$at/App.amend" '{"says":"moved after the rollback"}' "$kept-after" ||
             wrong "the release before did not move the record again: $code $(head -c 300 "$work/said")"

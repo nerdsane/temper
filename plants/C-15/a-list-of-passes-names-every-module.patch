@@ -1,0 +1,17 @@
+check: 44-serve-rolls-back
+line: serve-rolls-back: this release admitted a signing module its reviewer's list does not name
+why: C-15 and S-VERIFY-08: a stand-in reviewer that is given a list passes every module, so 44's own list, which is to pass its signing module and nothing else, says nothing of which module was admitted.
+
+diff --git a/crates/temper-admission/src/review.rs b/crates/temper-admission/src/review.rs
+index 712e9c60eb..ea0c15cc00 100644
+--- a/crates/temper-admission/src/review.rs
++++ b/crates/temper-admission/src/review.rs
+@@ -63,7 +63,7 @@ impl Reviewer for StandInReviewer {
+ 
+     fn review(&mut self, ask: &ReviewAsk<'_>) -> Option<ReviewAnswer> {
+         let source = sha256(ask.source.as_bytes()).hex();
+-        let passes = OUR_OWN_SAMPLES.contains(&source.as_str()) || self.listed.contains(&source);
++        let passes = OUR_OWN_SAMPLES.contains(&source.as_str()) || !self.listed.is_empty();
+         passes.then_some(ReviewAnswer::Pass)
+     }
+ }
