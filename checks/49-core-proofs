@@ -14,7 +14,7 @@
 # covers = ["C-12"]
 # route = "proven"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crates", "vendor", "proofs", "checks/crates.txt", "checks/core-proofs", "docs/TRUSTED-BASE.md", "spec", "version:verus", "version:python3", ".cargo", "checks/49-lean-translation", "checks/49-lean-link", "checks/49-lean-meaning", "checks/49-lean-explorer", "checks/47-ir-encoding-proof"]
+# reads = ["crates", "vendor", "proofs", "checks/crates.txt", "checks/core-proofs", "docs/TRUSTED-BASE.md", "spec", "version:verus", "version:python3", ".cargo", "checks/49-lean-translation", "checks/49-lean-link", "checks/49-lean-meaning", "checks/49-lean-explorer", "checks/47-ir-encoding-proof", "tools/setup/setup.sh", "checks/lean-meaning/compare.rs"]
 set -uo pipefail
 
 verus="$(command -v verus || true)"
