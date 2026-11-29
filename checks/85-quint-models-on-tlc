@@ -62,8 +62,9 @@ LARGER = Path("checks/quint-models/larger.txt")
 # The held models beside them, run by their own runner on these rows.
 HELD_DIR = Path("models/kernel/quint-held")
 HELD = {RESULTS: Path("checks/quint-models/held-results.txt"), LARGER: Path("checks/quint-models/held-larger.txt")}
-# The TLC these were measured with, by the first line it prints: tla2tools.jar in ~/opt/tlaplus-1.8.0 on the workspaces.
-TLC_VERSION = "TLC2 Version 2026.10.26.231022 (rev: fad899c)"
+# The TLC these run on, by the first line it prints: the 6 Nov tla2tools.jar (sha256 e1f11b75..., docs/SETUP.md). The 26 Oct
+# build they were first measured with (78f7e2c6...) is held nowhere, so 85 was repinned to this one (a Forum post).
+TLC_VERSION = "TLC2 Version 2026.11.06.222357 (rev: d8fb231)"
 # The Quint and Apalache the modules were compiled with. Another version may print another module, so it compiles nothing here.
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
