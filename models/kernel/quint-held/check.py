@@ -42,8 +42,8 @@ COMPILED_DIR = QUINT_DIR / "tla"
 COMPILED = COMPILED_DIR / "compiled.txt"
 RESULTS = QUINT_DIR / "results.txt"
 LARGER = QUINT_DIR / "larger.txt"
-# The TLC these were measured with, by the first line it prints: tla2tools.jar in ~/opt/tlaplus-1.8.0 on the workspaces.
-TLC_VERSION = "TLC2 Version 2026.10.26.231022 (rev: fad899c)"
+# The TLC these run on, by the first line it prints: the 6 Nov tla2tools.jar, as checks/85-quint-models-on-tlc takes.
+TLC_VERSION = "TLC2 Version 2026.11.06.222357 (rev: d8fb231)"
 # The Quint and Apalache the modules were compiled with. Another version may print another module, so it compiles nothing here.
 QUINT_VERSION = "0.33.0"
 APALACHE_VERSION = "0.62.1"
