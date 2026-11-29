@@ -1,6 +1,15 @@
 //! `checks/49-skipped-checkpoint-reported` (S-LOG-10, S-CLUSTER-07): a record actor's commit that is due a checkpoint and
 //! can't store one, from the kernel machine's own answers over its own store.
 //!
+//! The machine is the one a production node hosts for an app's actor: a `PlatformMachine`, which serves the app's bundle
+//! through its `ServedMachine` and that through a `MoveMachine`, started as `Hosted::activate` starts it (`runs_in`,
+//! `serves`, `start`, `recovered`). What it missed is taken from the `PlatformMachine`, beside a bare `MoveMachine` on the
+//! same damaged moves, so a link between them that drops the miss is told apart from an append that never made one. A
+//! `ServedMachine` is made only inside the kernel, so which of its two links dropped it is not told apart. `Hosted`
+//! itself, which frames what it takes as a note, is out of reach here: only the runtime's
+//! `activate` makes one, under a `Ctx` of the runtime's engine and slot, and the simulator that drives it has no way to
+//! misfile a commit row, so its `told` is held by its type alone.
+//!
 //! The damage is a dedup entry whose commit row is not at its position's key: the row of the commit at 1 is filed just
 //! after it, inside the log, so a fold still reads it and its dedup entry, and the lookup of its chain head finds no row.
 //! The same moves run on that log and on an undamaged one.
@@ -25,10 +34,14 @@ use temper_ir::kinds::record::{Field, Record};
 use temper_ir::limits::POLICY_WORK;
 use temper_ir::schema::InputSchema;
 use temper_ir::values::{Name, OpaqueId, Type};
-use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, WRITES_CHECKPOINTS};
+use temper_kernel::claims::name_at_the_door;
+use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
 use temper_kernel::log::{LOG_PREFIX, log_key};
+use temper_kernel::platform::PlatformMachine;
 use temper_kernel::policy::Authority;
 use temper_kernel::read_models::{CHECKPOINT_PREFIX, checkpoint_key};
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles};
 use temper_kernel::status::Missed;
 use temper_kernel::{ActorMachine, MachineError, Row, Txn};
 use temper_policy::machine_for;
@@ -39,6 +52,9 @@ const MISFILED: u64 = 1;
 const DAMAGED_AFTER: u64 = 2;
 /// How many moves each log takes, which is past the first checkpoint after its first.
 const MOVES: u64 = 60;
+/// The tenant and the app the item's actor is under.
+const TENANT: &str = "00000000000000000000000000000001";
+const APP: &str = "00000000000000000000000000000002";
 
 fn name(text: &str) -> Name {
     Name::parse(text).expect("a name in this check is a name")
@@ -197,9 +213,9 @@ fn a_move(at: u64) -> Result<Vec<u8>, MachineError> {
     .to_bytes()
 }
 
-/// One log under the one machine, and what each of its moves did.
-struct Log {
-    machine: MoveMachine,
+/// One log under one machine, and what each of its moves did.
+struct Log<M> {
+    machine: M,
     store: Store,
 }
 
@@ -213,14 +229,42 @@ struct Moved {
     missed: Vec<Missed>,
 }
 
-impl Log {
-    fn new() -> Self {
+impl Log<MoveMachine> {
+    /// The move machine alone, which the hosted one serves the app's bundle through.
+    fn bare() -> Self {
         Self {
             machine: machine_for(app(), Authority::of(vec![]), POLICY_WORK.value()),
             store: Store::default(),
         }
     }
+}
 
+impl Log<PlatformMachine> {
+    /// The item's actor, started as a node starts it when it holds the app's bundle.
+    fn hosted() -> Result<Self, String> {
+        let actor = name_at_the_door(&name("Item"), "one");
+        let running = mint_running(&format!("t{TENANT}-a{APP}-{actor}")).map_err(|why| format!("{why:?}"))?;
+        let RunningScope::Actor(scope) = &running else {
+            return Err(format!("{actor} names no app's actor"));
+        };
+        let serving = Serving {
+            bundle: "bundle-of-items".to_owned(),
+            control_position: 1,
+        };
+        let mut given = NodeBundles::default();
+        given.hold(&scope.app(), HeldBundle::of(app(), serving));
+        let (mut machine, mut store) = (PlatformMachine::default(), Store::default());
+        machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
+        machine.serves(&given, scope);
+        machine.start(&mut store).map_err(|why| why.0)?;
+        machine
+            .recovered(Some(&running), &mut store)
+            .map_err(|why| why.word().to_owned())?;
+        Ok(Self { machine, store })
+    }
+}
+
+impl<M: ActorMachine> Log<M> {
     fn take(&mut self, at: u64) -> Result<Moved, String> {
         let fails = |why: MachineError| format!("{why:?}");
         let before = (self.store.under(LOG_PREFIX), self.store.under(CHECKPOINT_PREFIX));
@@ -258,13 +302,15 @@ fn applied_at(moved: &Moved, at: u64) -> bool {
 }
 
 fn run(broken: &mut Vec<String>) -> Says {
-    let (mut clean, mut damaged) = (Log::new(), Log::new());
+    let (mut clean, mut damaged, mut bare) = (Log::hosted()?, Log::hosted()?, Log::bare());
     let mut due = None;
     for at in 0..MOVES {
         let kept = clean.take(at)?;
         let moved = damaged.take(at)?;
+        let alone = bare.take(at)?;
         if at == DAMAGED_AFTER {
             damaged.misfile(MISFILED)?;
+            bare.misfile(MISFILED)?;
         }
         if at <= DAMAGED_AFTER {
             continue;
@@ -313,7 +359,13 @@ fn run(broken: &mut Vec<String>) -> Says {
             position: at,
             head_at: MISFILED,
         };
-        if moved.missed != [skipped] {
+        if moved.missed != [skipped] && alone.missed == [skipped] {
+            broken.push(format!(
+                "the move at {at} was due a checkpoint and its move machine told {skipped:?}, but the platform machine \
+                 a node hosts it in told {:?}: a machine between them dropped it",
+                moved.missed
+            ));
+        } else if moved.missed != [skipped] {
             broken.push(format!(
                 "the move at {at} was due a checkpoint and stored none, and its machine told {:?}, not {skipped:?}",
                 moved.missed

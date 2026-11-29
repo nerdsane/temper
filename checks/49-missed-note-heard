@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # A commit's note of what it missed is heard by its node: counted and kept as its actor's latest for its status, and said
-# as a line of serve.log by the `say` temper-serve hands it (S-CLUSTER-07). This runs the host's reading of a commit's
-# notes on notes of each kind.
+# as a line of serve.log by the `say` temper-serve hands it when it is new (S-CLUSTER-07). This runs the host's reading
+# of a commit's notes on notes of each kind, the status's reading of a node's report of what it heard, and the
+# platform's `GET /status` through temper-api over that report.
 # covers = ["S-CLUSTER-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/missed-note", "crate:temper-host", "crate:temper-kernel", ".cargo"]
+# reads = ["checks/missed-note", "crate:temper-host", "crate:temper-kernel", "crate:temper-api", ".cargo"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT
@@ -13,10 +14,24 @@ libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
 # Its crates compile in the tree's shared build directory when the runner names one, and link from there.
 shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
 mkdir -p "$libs" || exit 2
-CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-host -p temper-kernel || exit 2
-debug="$libs/debug"
-rustc --edition 2024 --cap-lints allow -o "$built/heard" -L "dependency=$shared/debug/deps" \
-    --extern "temper_host=$debug/libtemper_host.rlib" \
-    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+# Each library is linked by the file cargo says it built, p256 among them, which signs the platform's credential.
+externs=($(CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-host \
+    -p temper-kernel -p temper-api --message-format=json | python3 -I -c '
+import json, sys
+wanted = {"temper_host", "temper_kernel", "temper_api", "temper_ir", "p256"}
+for line in sys.stdin:
+    said = json.loads(line)
+    name = said.get("target", {}).get("name", "").replace("-", "_")
+    if said.get("reason") != "compiler-artifact" or name not in wanted:
+        continue
+    for built in said["filenames"]:
+        if built.endswith(".rlib"):
+            print("--extern", name + "=" + built)
+')) || exit 2
+if [ "${#externs[@]}" -ne 10 ]; then
+    echo "missed-note: cargo named ${#externs[@]} of the 10 words linking the five libraries: ${externs[*]}" >&2
+    exit 2
+fi
+rustc --edition 2024 --cap-lints allow -o "$built/heard" -L "dependency=$shared/debug/deps" "${externs[@]}" \
     checks/missed-note/heard.rs || exit 2
 "$built/heard"
