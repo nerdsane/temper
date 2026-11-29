@@ -128,15 +128,17 @@ fn of_kind<'a>(notes: &'a [Vec<u8>], kind: &'static [u8]) -> impl Iterator<Item 
     notes.iter().filter_map(move |note| note.strip_prefix(kind))
 }
 
-/// What a node has heard `actor`'s commits miss, with what these notes of one of its commits say it missed, each said as
-/// a line of the node's log by `say` (S-CLUSTER-07).
+/// What a node has heard `actor`'s commits miss, with what these notes of one of its commits say it missed, each new one
+/// said as a line of the node's log by `say`: its first, or one at another dedup entry than the latest (S-CLUSTER-07).
 pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut say: impl FnMut(&str)) -> MissesHeard {
     for missed in of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes) {
         let Missed::CheckpointSkipped { position, head_at } = missed;
         let kind = missed.word();
-        say(&format!(
-            "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
-        ));
+        if !matches!(heard.latest, Some(Missed::CheckpointSkipped { head_at: was, .. }) if was == head_at) {
+            say(&format!(
+                "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+            ));
+        }
         heard.heard(missed);
     }
     heard

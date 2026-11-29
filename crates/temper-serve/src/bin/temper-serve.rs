@@ -470,8 +470,8 @@ const fn said_by(kind: FailedAs) -> StoreSaid {
     }
 }
 
-/// How the latest start of one actor ended on this node, and what its commits have missed since, kept under that
-/// actor's own scope (S-TENANT-01, S-CLUSTER-07).
+/// How the latest start of one actor ended on this node, and what its commits have missed over all its starts here, a new
+/// start keeping it, kept under that actor's own scope (S-TENANT-01, S-CLUSTER-07).
 struct ActorEnded(StartEnded, MissesHeard);
 
 impl Scoped for ActorEnded {
@@ -488,12 +488,9 @@ fn hear_misses(starts: &StartsHere, commit: &Confirmed) {
         return;
     };
     starts.with(|kept| {
-        let ended = kept.get(&actor).map(|&ActorEnded(ended, heard)| (ended, heard));
-        let before = ended.map(|(_, heard)| heard).unwrap_or_default();
-        let heard = temper_host::told::hear_misses(&commit.actor, &commit.notes, before, say);
-        if let Some((ended, _)) = ended.filter(|_| heard != before) {
-            kept.insert(&actor, ActorEnded(ended, heard));
-        }
+        let mut unstarted = MissesHeard::default();
+        let heard = kept.get_mut(&actor).map_or(&mut unstarted, |ended| &mut ended.1);
+        *heard = temper_host::told::hear_misses(&commit.actor, &commit.notes, *heard, say);
     });
 }
 
@@ -725,11 +722,9 @@ impl ShellsNode for Shell {
         let actors: Vec<ActorReport> = self.starts.with(|starts| {
             let report = |one: Placed| {
                 let ended = actor_of(&one.actor).and_then(|actor| ended_of(starts, actor));
-                let missed = ended.map(|(_, heard)| heard).unwrap_or_default();
-                ActorReport {
-                    missed,
-                    ..actor_report(one, ended.map(|(ended, _)| ended))
-                }
+                let mut report = actor_report(one, ended.map(|(ended, _)| ended));
+                report.missed = ended.map(|(_, heard)| heard).unwrap_or_default();
+                report
             };
             placed.into_iter().map(report).collect()
         });
@@ -1095,7 +1090,10 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             StartHeard::Unloaded { .. } => None,
         };
         if let (Some(scope), Some(ended)) = (actor_of(&actor), ended) {
-            heard_starts.with(|starts| starts.insert(&scope, ActorEnded(ended, MissesHeard::default())));
+            heard_starts.with(|starts| {
+                let heard = starts.get(&scope).map(|kept| kept.1).unwrap_or_default();
+                starts.insert(&scope, ActorEnded(ended, heard))
+            });
         }
         told.tell(StatusMoved::Start(actor));
     };

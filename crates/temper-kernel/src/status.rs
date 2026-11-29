@@ -66,7 +66,7 @@ pub struct ActorReport {
     /// The epoch of its activation here or of its latest start here, which says whose word is the later.
     pub epoch: Option<u64>,
     pub next_due_ms: Option<u64>,
-    /// What this actor's confirmed commits have missed on this node since its latest start here.
+    /// What this actor's confirmed commits have missed on this node, over all its starts here.
     pub missed: MissesHeard,
 }
 
@@ -109,7 +109,7 @@ impl Missed {
     }
 }
 
-/// What a node has heard an actor's confirmed commits miss since its latest start there (S-CLUSTER-07): the latest, and
+/// What a node has heard an actor's confirmed commits miss, over all its starts there (S-CLUSTER-07): the latest, and
 /// how many. It dies with the process, as the rest of what a node reports does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MissesHeard {
