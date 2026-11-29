@@ -8,10 +8,10 @@
 //! The app is apps/pens.qnt's, as in_parts.rs installs it: waits that hold notes, each a child record in its wait's own
 //! actor, written by a pen of its own. The run installs it with the seed's faults held, opens its waits under the faults,
 //! and once they have ended (`Sim::quiet`) writes:
-//! - on each of `ROTATING` waits, one note of most of a part (`ROWS_PART`), written again `ROUNDS` times, once a round
-//!   on every wait, each round waited on until the list holds it, so the index's log takes a copy of each note each
-//!   round while what it holds stays about the same: Seed's index, many entries and its largest records the ones that
-//!   move;
+//! - on each of `ROTATING` waits, one note of most of a part (`ROWS_PART`): its first text in the first of `ROUNDS`
+//!   rounds and its second, written again over the one before, in each round after, every round waited on until the
+//!   list holds it, so the index's log takes a copy of each note each round while what it holds stays about the same:
+//!   Seed's index, many entries and its largest records the ones that move;
 //! - on one wait, `MANY` notes that are more than one ask together, each well within a part, so its rows go in parts;
 //! - on one wait, one note longer than an ask, written in two halves as no request carries it whole, which no feed can
 //!   carry.
@@ -30,6 +30,7 @@
 //! route = "dst"
 
 use temper_ir::limits::{ASK_BODY, Bytes, CHECKPOINT_ROOM, Caps, Limit, ROWS_PART};
+use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::Name;
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::index::INDEX_ACTOR;
@@ -37,10 +38,11 @@ use temper_kernel::log::LOG_PREFIX;
 
 use super::converges::the_whole_list;
 use super::in_parts::{
-    BETWEEN_ROUNDS, CATCH_UP_MS, asked, index_named, jots_reach, notes_installed, opened, stepped, text_of,
+    BETWEEN_ROUNDS, CATCH_UP_MS, index_named, jots_reach, notes_installed, opened, stepped, text_of,
 };
 use super::{Read, WAIT_SET, Waits, failure_of, read_of, value_after};
 use crate::Ending;
+use crate::client::To;
 use crate::suite::apps;
 use crate::suite::storm::Run;
 use temper_sim::Failure;
@@ -93,14 +95,15 @@ fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
         opened(run, &notes, id)?;
     }
     for at in 0..MANY {
-        written(run, &notes, (&many, &format!("n{at}"), "first"), under(ASK_BODY) / 3)?;
+        written(run, &notes, (&many, &format!("n{at}"), "write"), under(ASK_BODY) / 3)?;
     }
-    written(run, &notes, (&huge, "one", "first"), under(ASK_BODY) / 16 * 9)?;
+    written(run, &notes, (&huge, "one", "write"), under(ASK_BODY) / 16 * 9)?;
     jots_reach(run, &notes, &huge, 1)?;
     written(run, &notes, (&huge, "one", "write_more"), under(ASK_BODY) / 16 * 9)?;
     for round in 0..ROUNDS {
+        let action = if round == 0 { "write" } else { "write_more" };
         for id in &rotating {
-            written(run, &notes, (id, "big", &format!("w{round}")), part / 8 * 7)?;
+            written(run, &notes, (id, "big", action), part / 16 * 7)?;
         }
         let jots = u64::try_from(round).unwrap_or(u64::MAX).saturating_add(1);
         listed(run, &notes, &rotating, Some(jots))?;
@@ -118,18 +121,27 @@ fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A note of this part, this many characters long, written on this wait by a pen of its own for this turn (`turn`), under
-/// one key: a note written again goes over the one before, and the turn `write_more` adds a second text to it.
-fn written(run: &mut Run, notes: &Waits, (id, part, turn): (&str, &str, &str), chars: usize) -> Result<(), Failure> {
+/// A text of this many characters on this wait's note of this part, by a new pen of its own under one key: `write` makes
+/// the note, and `write_more` puts its second text, over the one written before.
+fn written(run: &mut Run, notes: &Waits, (id, part, action): (&str, &str, &str), chars: usize) -> Result<(), Failure> {
     let wait = apps::id(WAIT_SET, id).ok_or_else(|| failure_of(run, format!("no set {WAIT_SET}")))?;
     let input = vec![
         ("wait".to_owned(), wait),
         ("part".to_owned(), apps::text(part)),
-        ("text".to_owned(), text_of(turn, chars)),
+        ("text".to_owned(), text_of(action, chars)),
     ];
-    let pen = format!("{id}-{part}-{turn}");
-    let action = if turn == "write_more" { "write_more" } else { "write" };
-    asked(run, notes, ("Pen", &pen, action), input, &format!("{pen}-key"))
+    let pen = format!("{id}-{part}-{action}-{}", run.sim.world().elapsed_ms());
+    let principal = apps::caller(notes.place.tenant, CallerKind::Person);
+    let request = apps::a_move(notes.place, ("Pen", &pen), (action, input), principal, &format!("{pen}-key"))
+        .map_err(|why| failure_of(run, why))?;
+    let asked = run.ask(To::Any, &request)?;
+    match asked.told {
+        Some(status) if status >= 400 => Err(failure_of(
+            run,
+            format!("{pen}'s {action} of {chars} characters was told {status}"),
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Steps until the whole list holds each of these waits at the position a single read of it reflects, having taken
