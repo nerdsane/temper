@@ -26,7 +26,7 @@
 //! write of a large note may not be told its end, and is asked again under its key once they stop.
 //!
 //! check = "a_list_catches_up_with_an_actor_past_an_ask"
-//! covers = ["S-READ-04"]
+//! covers = ["S-READ-04", "S-READ-02"]
 //! route = "dst"
 //!
 //! A record no feed can carry is said (S-READ-04): one note whose two texts together are more than one ask carries, so
@@ -54,7 +54,7 @@
 //! actor caught up with a part's records missing, and no pass after asks it again.
 //!
 //! check = "a_refused_part_holds_the_actors_place"
-//! covers = ["S-READ-04"]
+//! covers = ["S-READ-04", "S-LOG-03"]
 //! route = "dst"
 
 use temper_ir::kinds::principal::CallerKind;
