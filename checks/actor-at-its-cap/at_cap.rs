@@ -1,0 +1,587 @@
+//! `checks/49-actor-at-its-cap` (S-LOG-10): a record actor whose database is at its cap, its log long and holding no
+//! checkpoint, as release 1 leaves the actors on production that fail every move with "database or disk is full"
+//! (focus, Forum a Forum post: 26 actors on a node at `ACTOR_DATABASE`, every commit kept from position 0, the
+//! free list empty, no checkpoint).
+//!
+//! The machine is the kernel's own `MoveMachine` over the runtime's own store: temperd's `ActorDb`, SQLite with the
+//! page cap the runtime sets from `Config::max_db_bytes` (`PRAGMA max_page_count`), so "database or disk is full" is
+//! SQLite's own, from the cap a node sets. The cap is the small-cap profile's `ACTOR_DATABASE` (production's divided by
+//! `SMALL_CAPS_DIVISOR`), and the machine runs under that profile.
+//!
+//! The log is filled the way release 1 fills it: moves, each through the machine in one transaction of the store, until
+//! a move fails at the cap. A release that writes checkpoints would take its log out as it goes, so while the log is
+//! filled this store keeps every commit and stores no checkpoint, which is what release 1 does of its own accord (at a
+//! release that writes none, nothing is ever held back here, and the count of what was says so).
+//!
+//! Then, as the release under check (a) the next move must commit and answer, store the checkpoint it is due (a log
+//! with none is due one at its next commit), take out every commit before it, and leave the database's rows bounded;
+//! and (b) a start of the actor's machine over that full store must start, within the store's cap. At a release that
+//! writes no checkpoint the next move fails at the cap as it does on production, and that is a broken promise: this
+//! check is release 2's red until the release writes them.
+//!
+//! The script builds this file as a program. Exit 1 is a broken promise.
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+use std::time::Instant;
+
+use temper_ir::kinds::App;
+use temper_ir::kinds::action::{Action, Effect, Sources, Target};
+use temper_ir::kinds::expr::Expr;
+use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
+use temper_ir::kinds::principal::{CallerKind, Principal};
+use temper_ir::kinds::record::{Field, Record};
+use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
+use temper_ir::schema::{InputKey, InputSchema, InputSource};
+use temper_ir::values::{Name, OpaqueId, Text, Type, Value};
+use temper_kernel::claims::name_at_the_door;
+use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
+use temper_kernel::log::LOG_PREFIX;
+use temper_kernel::platform::PlatformMachine;
+use temper_kernel::policy::Authority;
+use temper_kernel::read_models::CHECKPOINT_PREFIX;
+use temper_kernel::scope::{RunningScope, mint_running};
+use temper_kernel::served::{HeldBundle, NodeBundles};
+use temper_kernel::{ActorMachine, MachineError, Row, Txn};
+use temper_policy::{CedarDoors, machine_for};
+use temperd_storage::Config;
+use temperd_storage::db::{ActorDb, LocalDisk};
+
+/// The tenant and the app the item's actor is under.
+const TENANT: &str = "00000000000000000000000000000001";
+const APP: &str = "00000000000000000000000000000002";
+/// Most moves the fill takes before the cap stops one: far more than fit, so a cap never reached is a finding.
+const MOST_MOVES: u64 = 1_000_000;
+
+fn name(text: &str) -> Name {
+    Name::parse(text).expect("a name in this check is a name")
+}
+
+fn set(field: &str, value: Expr) -> Effect {
+    Effect::Set {
+        on: Target::This,
+        field: name(field),
+        value,
+    }
+}
+
+fn status(variant: &str) -> Effect {
+    set(
+        "status",
+        Expr::Variant {
+            name: name(variant),
+            payload: None,
+        },
+    )
+}
+
+fn action(called: &str, sources: Sources, to: &str) -> Action {
+    Action {
+        name: name(called),
+        record: name("World"),
+        sources,
+        input: InputSchema {
+            keys: vec![InputKey {
+                name: name("body"),
+                ty: Type::Text,
+                source: InputSource::Caller,
+            }],
+        },
+        guard: vec![],
+        effects: vec![status(to), set("body", Expr::Input(name("body")))],
+        follow_ons: vec![],
+        published: false,
+        sentence: None,
+    }
+}
+
+fn field(called: &str, ty: Type) -> Field {
+    Field {
+        name: name(called),
+        ty,
+        index: false,
+        server_derived: false,
+        personal_to: None,
+        initial: None,
+        elements_owned_by: None,
+        third_party: None,
+        short_lived: None,
+        sentence: None,
+    }
+}
+
+/// One record whose every move writes its whole body again, as Axia's World records do.
+fn app() -> App {
+    let sum = Type::Sum(["A", "B"].iter().map(|one| (name(one), None)).collect());
+    let from = |one: &str| Sources::Statuses(vec![name(one)]);
+    App {
+        records: vec![Record {
+            name: name("World"),
+            fields: vec![field("status", sum), field("body", Type::Text)],
+            status: name("status"),
+            status_sentences: BTreeMap::new().into(),
+            superstates: vec![],
+            alternate_ids: vec![],
+            parent: None,
+        }],
+        policy: Policy {
+            groups: vec![],
+            roles: vec![],
+            statements: vec![Statement {
+                decision: Decision::Permit,
+                who: Who::Caller(CallerKind::Person),
+                what: What::Moves {
+                    record: RecordRef(name("World")),
+                    actions: ["Open", "Flip", "Back"]
+                        .iter()
+                        .map(|one| ActionRef(name(one)))
+                        .collect(),
+                },
+                condition: None,
+            }],
+        },
+        actions: vec![
+            action("Open", Sources::Absent, "A"),
+            action("Flip", from("A"), "B"),
+            action("Back", from("B"), "A"),
+        ],
+        rules: vec![],
+        timers: vec![],
+        imports: vec![],
+        doors: vec![],
+        module_contracts: vec![],
+        converters: vec![],
+        limits: vec![],
+    }
+}
+
+/// The move at this position: the record opened, then flipped and back, each writing a body of `bytes` bytes that
+/// differs from the last, under its own key.
+fn a_move(at: u64, bytes: usize) -> Result<Vec<u8>, MachineError> {
+    let called = match at {
+        0 => "Open",
+        _ if at % 2 == 1 => "Flip",
+        _ => "Back",
+    };
+    let stamp = format!("{at:020}");
+    let body: String = stamp.chars().cycle().take(bytes).collect();
+    let someone = OpaqueId::new("someone".to_owned());
+    MoveRequest {
+        set: name("World"),
+        action: name(called),
+        record: OpaqueId::new("world".to_owned()),
+        input: vec![("body".to_owned(), Value::Text(Text::new(&body)))],
+        principal: Principal::verified(CallerKind::Person, someone.clone(), Some(someone)),
+        key: format!("key-{at}"),
+        trace_context: vec![],
+        platform_positions: vec![],
+        stored_bytes: None,
+    }
+    .to_bytes()
+}
+
+/// One actor's database, as the runtime opens it, and the transaction a handler runs in.
+struct Store {
+    db: ActorDb,
+    /// While the log is filled as release 1 fills it: no row is taken out and no checkpoint stored, and how many a
+    /// release that writes them asked for.
+    as_release_1: bool,
+    held_back: u64,
+}
+
+fn store_said(failure: temperd_storage::failure::Failure) -> MachineError {
+    MachineError(failure.said)
+}
+
+impl Txn for Store {
+    fn now(&self) -> u64 {
+        1_000
+    }
+    fn epoch(&self) -> u64 {
+        1
+    }
+    fn get(&mut self, key: &[u8]) -> Result<Option<Vec<u8>>, MachineError> {
+        self.db.txn().and_then(|mut txn| txn.get(key)).map_err(store_said)
+    }
+    fn put(&mut self, key: &[u8], value: &[u8]) -> Result<(), MachineError> {
+        if self.as_release_1 && key.starts_with(CHECKPOINT_PREFIX) {
+            self.held_back += 1;
+            return Ok(());
+        }
+        self.db
+            .txn()
+            .and_then(|mut txn| txn.put(key, value))
+            .map_err(store_said)
+    }
+    fn delete(&mut self, key: &[u8]) -> Result<(), MachineError> {
+        if self.as_release_1 && (key.starts_with(LOG_PREFIX) || key.starts_with(CHECKPOINT_PREFIX)) {
+            self.held_back += 1;
+            return Ok(());
+        }
+        self.db.txn().and_then(|mut txn| txn.delete(key)).map_err(store_said)
+    }
+    fn list(&mut self, prefix: &[u8], start: &[u8], most: usize) -> Result<Vec<Row>, MachineError> {
+        self.db
+            .txn()
+            .and_then(|mut txn| txn.list_page(prefix, start, most))
+            .map(|page| page.rows)
+            .map_err(store_said)
+    }
+    fn send(&mut self, _: &str, _: u64, _: Vec<u8>) -> Result<(), MachineError> {
+        Ok(())
+    }
+    fn set_timer(&mut self, name: &str, deadline_ms: u64, payload: &[u8], retries: u32) -> Result<(), MachineError> {
+        self.db
+            .txn()
+            .and_then(|mut txn| txn.set_timer(name, deadline_ms, payload, retries))
+            .map_err(store_said)
+    }
+    fn cancel_timer(&mut self, name: &str) -> Result<(), MachineError> {
+        self.db
+            .txn()
+            .and_then(|mut txn| txn.cancel_timer(name))
+            .map_err(store_said)
+    }
+}
+
+/// What a store holds, by the rows a kernel reads and the pages SQLite counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Held {
+    commits: usize,
+    checkpoints: usize,
+    first_commit: Option<u64>,
+    row_bytes: u64,
+    pages: u64,
+    free_pages: u64,
+}
+
+fn pragma(store: &mut Store, which: &str) -> Result<u64, String> {
+    let said = store
+        .db
+        .txn()
+        .and_then(|mut txn| txn.sql(&format!("PRAGMA {which}"), &[]))
+        .map_err(|why| why.said)?;
+    let shown = format!("{said:?}");
+    let digits: String = shown.chars().filter(char::is_ascii_digit).collect();
+    digits.parse().map_err(|_| format!("PRAGMA {which} said {shown}"))
+}
+
+impl Store {
+    fn held(&mut self) -> Result<Held, String> {
+        self.db.begin().map_err(|why| why.said)?;
+        let looked = (|| {
+            let commits = self.list(LOG_PREFIX, b"", usize::MAX).map_err(|why| why.0)?;
+            let checkpoints = self.list(CHECKPOINT_PREFIX, b"", usize::MAX).map_err(|why| why.0)?;
+            let everything = self.list(b"", b"", usize::MAX).map_err(|why| why.0)?;
+            let first_commit = commits.first().and_then(|(key, _)| {
+                let digits: String = key
+                    .iter()
+                    .map(|byte| char::from(*byte))
+                    .filter(char::is_ascii_digit)
+                    .collect();
+                digits.parse().ok()
+            });
+            Ok(Held {
+                commits: commits.len(),
+                checkpoints: checkpoints.len(),
+                first_commit,
+                row_bytes: everything.iter().map(|(key, row)| (key.len() + row.len()) as u64).sum(),
+                pages: pragma(self, "page_count")?,
+                free_pages: pragma(self, "freelist_count")?,
+            })
+        })();
+        self.db.rollback().map_err(|why| why.said)?;
+        looked
+    }
+
+    /// Runs one handler in one transaction, as the runtime does: kept if it answers, rolled back if it fails.
+    fn handle(&mut self, machine: &mut impl ActorMachine, request: &[u8]) -> Result<Vec<u8>, String> {
+        self.db.begin().map_err(|why| why.said)?;
+        match machine.handle(request, self) {
+            Ok(reply) => match self.db.commit() {
+                Ok(_) => Ok(reply),
+                Err(why) => Err(format!("its commit failed: {}", why.said)),
+            },
+            Err(why) => {
+                let _ = self.db.rollback();
+                Err(why.0)
+            }
+        }
+    }
+
+    /// Starts the item's actor as a node starts it when it holds the app's bundle, over this store.
+    fn start(&mut self) -> Result<PlatformMachine, String> {
+        let actor = name_at_the_door(&name("World"), "world");
+        let running = mint_running(&format!("t{TENANT}-a{APP}-{actor}")).map_err(|why| format!("{why:?}"))?;
+        let RunningScope::Actor(scope) = &running else {
+            return Err(format!("{actor} names no app's actor"));
+        };
+        let serving = Serving {
+            bundle: "bundle-of-worlds".to_owned(),
+            control_position: 1,
+        };
+        let mut given = NodeBundles::default();
+        given.hold(&scope.app(), HeldBundle::of(app(), serving));
+        let mut machine = PlatformMachine::default();
+        machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
+        machine.serves(&given, scope);
+        machine.answers_through(&CedarDoors, &running);
+        self.db.begin().map_err(|why| why.said)?;
+        let started = machine.start(self).map_err(|why| why.0).and_then(|()| {
+            machine
+                .recovered(Some(&running), self)
+                .map_err(|why| why.word().to_owned())
+        });
+        match started {
+            Ok(()) => {
+                self.db
+                    .commit()
+                    .map_err(|why| format!("its start's commit failed: {}", why.said))?;
+                Ok(machine)
+            }
+            Err(why) => {
+                let _ = self.db.rollback();
+                Err(why)
+            }
+        }
+    }
+}
+
+fn open(dir: &str, cap: u64) -> Result<ActorDb, String> {
+    let config = Config {
+        max_db_bytes: cap,
+        ..Config::default()
+    };
+    ActorDb::install(&LocalDisk::real(), dir, &[], &config).map_err(|why| why.said)
+}
+
+fn machine(caps: Caps) -> MoveMachine {
+    machine_for(app(), Authority::of(vec![]), POLICY_WORK.value()).under_caps(caps)
+}
+
+/// One case: a body of this many bytes a move, under this profile.
+struct Case {
+    called: &'static str,
+    caps: Caps,
+    body: usize,
+}
+
+fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, String> {
+    let cap = ACTOR_DATABASE.under(case.caps).value().0;
+    let room = CHECKPOINT_ROOM.under(case.caps).value().0;
+    let dir = format!("{root}/{}", case.called);
+    let mut store = Store {
+        db: open(&dir, cap)?,
+        as_release_1: true,
+        held_back: 0,
+    };
+    let mut moves = machine(case.caps);
+    // The fill: release 1's moves until the cap stops one.
+    let mut next = 0;
+    let stopped = loop {
+        if next >= MOST_MOVES {
+            return Err(format!(
+                "{MOST_MOVES} moves of {} bytes never reached the cap of {cap}",
+                case.body
+            ));
+        }
+        let request = a_move(next, case.body).map_err(|why| why.0)?;
+        match store.handle(&mut moves, &request) {
+            Ok(reply) => match MoveReply::from_bytes(&reply) {
+                Ok(MoveReply::Applied { position }) if position == next => next += 1,
+                other => return Err(format!("the fill's move at {next} came to {other:?}")),
+            },
+            Err(why) => break why,
+        }
+    };
+    let full = store.held()?;
+    let fill_held_back = store.held_back;
+    if !stopped.contains("full") {
+        return Err(format!(
+            "the fill stopped at {next} for something other than the cap: {stopped}"
+        ));
+    }
+    if full.checkpoints != 0 || full.first_commit != Some(0) || full.free_pages != 0 {
+        return Err(format!("the fill did not leave release 1's store: {full:?}"));
+    }
+    let mut said = vec![format!(
+        "{}: the fill stopped at move {next} with \"{stopped}\": {} commits from 0, no checkpoint, {} of {} pages, \
+         {} free, {} row bytes; release 1's store kept by holding back {fill_held_back} writes",
+        case.called,
+        full.commits,
+        full.pages,
+        cap / 4096,
+        full.free_pages,
+        full.row_bytes,
+    )];
+    // (a) The release under check: the next move on the full store.
+    store.as_release_1 = false;
+    let request = a_move(next, case.body).map_err(|why| why.0)?;
+    let took = Instant::now();
+    let answered = store.handle(&mut moves, &request);
+    let took = took.elapsed();
+    let after = store.held()?;
+    match answered.as_ref().map(|reply| MoveReply::from_bytes(reply)) {
+        Ok(Ok(MoveReply::Applied { position })) if position == next => {
+            said.push(format!(
+                "{}: the move at {next} on the full store committed in {took:?}: {} commits from {:?}, {} checkpoint, \
+                 {} pages, {} free, {} row bytes",
+                case.called,
+                after.commits,
+                after.first_commit,
+                after.checkpoints,
+                after.pages,
+                after.free_pages,
+                after.row_bytes
+            ));
+            if after.checkpoints != 1 || after.first_commit != Some(next) || after.commits != 1 {
+                broken.push(format!(
+                    "{}: the move at {next} committed but left {after:?}, not its checkpoint and its own commit alone",
+                    case.called
+                ));
+            }
+            if after.row_bytes >= room {
+                broken.push(format!(
+                    "{}: after its checkpoint the store holds {} row bytes, past CHECKPOINT_ROOM {room}",
+                    case.called, after.row_bytes
+                ));
+            }
+        }
+        other => {
+            broken.push(format!(
+                "{}: the move at {next} on the full store came to {other:?}, with {after:?} (WRITES_CHECKPOINTS is \
+                 {WRITES_CHECKPOINTS})",
+                case.called
+            ));
+            return Ok(said.join("\n"));
+        }
+    }
+    // The moves after it go on, within the cap, and the log stays bounded.
+    let mut most = after;
+    for at in next + 1..next + 1 + 4 * full.commits as u64 {
+        let request = a_move(at, case.body).map_err(|why| why.0)?;
+        let answered = store.handle(&mut moves, &request);
+        let held = store.held()?;
+        if !matches!(answered.as_ref().map(|reply| MoveReply::from_bytes(reply)),
+            Ok(Ok(MoveReply::Applied { position })) if position == at)
+        {
+            broken.push(format!(
+                "{}: the move at {at} after the checkpoint came to {answered:?}, with {held:?}",
+                case.called
+            ));
+            break;
+        }
+        if held.row_bytes > most.row_bytes {
+            most = held;
+        }
+    }
+    said.push(format!(
+        "{}: {} moves after it each committed; the most the store held was {} commits, {} row bytes, {} pages",
+        case.called,
+        4 * full.commits,
+        most.commits,
+        most.row_bytes,
+        most.pages
+    ));
+    if most.row_bytes >= cap {
+        broken.push(format!(
+            "{}: the moves after it reached {} row bytes, the cap",
+            case.called, most.row_bytes
+        ));
+    }
+    // (b) A start over a store full as release 1 left it.
+    let mut again = Store {
+        db: open(&format!("{dir}-start"), cap)?,
+        as_release_1: true,
+        held_back: 0,
+    };
+    let mut moves = machine(case.caps);
+    for at in 0..next {
+        let request = a_move(at, case.body).map_err(|why| why.0)?;
+        again
+            .handle(&mut moves, &request)
+            .map_err(|why| format!("the second fill at {at}: {why}"))?;
+    }
+    again.as_release_1 = false;
+    let took = Instant::now();
+    match again.start() {
+        Ok(mut started) => {
+            let took = took.elapsed();
+            let request = a_move(next, case.body).map_err(|why| why.0)?;
+            let answered = again.handle(&mut started, &request);
+            let held = again.held()?;
+            said.push(format!(
+                "{}: a start over {} commits at the cap started in {took:?}; its next move came to {:?}, with {} \
+                 commits and {} checkpoint",
+                case.called,
+                next,
+                answered.as_ref().map(|reply| MoveReply::from_bytes(reply)),
+                held.commits,
+                held.checkpoints
+            ));
+            if !matches!(
+                answered.as_ref().map(|reply| MoveReply::from_bytes(reply)),
+                Ok(Ok(MoveReply::Applied { .. }))
+            ) {
+                broken.push(format!(
+                    "{}: the started actor's next move came to {answered:?}",
+                    case.called
+                ));
+            }
+        }
+        Err(why) => broken.push(format!("{}: a start over a full store failed: {why}", case.called)),
+    }
+    Ok(said.join("\n"))
+}
+
+fn main() -> ExitCode {
+    let root = std::env::var("AT_CAP_DIR").unwrap_or_else(|_| {
+        std::env::temp_dir()
+            .join(format!("at-cap-{}", std::process::id()))
+            .display()
+            .to_string()
+    });
+    let production = std::env::var("AT_CAP_PRODUCTION").is_ok();
+    // Axia's World records were 120-180 KiB a commit; the second case is that divided as the profile divides sizes.
+    let cases = if production {
+        vec![Case {
+            called: "production-150KiB",
+            caps: Caps::Production,
+            body: 150 * 1024,
+        }]
+    } else {
+        vec![
+            Case {
+                called: "small-150KiB",
+                caps: Caps::Small,
+                body: 150 * 1024,
+            },
+            Case {
+                called: "small-2400B",
+                caps: Caps::Small,
+                body: 2_400,
+            },
+        ]
+    };
+    let mut broken = Vec::new();
+    for case in &cases {
+        match run(case, &root, &mut broken) {
+            Ok(said) => println!("{said}"),
+            Err(why) => {
+                println!("at-cap: could not run {}: {why}", case.called);
+                return ExitCode::from(2);
+            }
+        }
+    }
+    if broken.is_empty() {
+        println!(
+            "at-cap: every actor at its cap with no checkpoint committed its next move, stored its checkpoint, took its log out and started"
+        );
+        ExitCode::SUCCESS
+    } else {
+        for one in broken {
+            println!("at-cap: {one}");
+        }
+        ExitCode::from(1)
+    }
+}
