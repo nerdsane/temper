@@ -1768,6 +1768,12 @@ impl World<'_> {
     pub fn store_objects(&self) -> BTreeMap<String, Vec<u8>> {
         self.vault.map(|at| at.world.objects()).unwrap_or_default()
     }
+    /// Every whole request the operator's object stores in the vault's world have read so far, in order, as the store's
+    /// own log would show it: a scenario reads from these what a node asked the store for. Nothing without a vault.
+    #[must_use]
+    pub fn store_heard(&self) -> Vec<outside::Heard> {
+        self.vault.map(|at| at.world.heard()).unwrap_or_default()
+    }
     /// The cluster's name each node was told its key table is under, and the root key each was configured with, if the
     /// run tells its nodes of a vault: the operator's configuration, which a restore of the store reads it by.
     #[must_use]

@@ -2407,9 +2407,17 @@ const OWNED: Table = Table {
     ..KINDS
 };
 
+/// The album scenarios/files/unpermitted.rs installs, by apps' album: the filer with its doc's reads a member's, whose
+/// moves are the filer's, so the filer's rows hold.
+const ALBUM: Table = Table {
+    name: "album",
+    loaded: apps::album,
+    ..FILER
+};
+
 /// Every fixture bundle's table.
-// Both sides of train 1b added a table (OWNED, JOTS), and B1 added PENS; the count is 18.
-const TABLES: [&Table; 18] = [
+// Both sides of train 1b added a table (OWNED, JOTS), B1 added PENS, and t-v2-blob-bytes ALBUM; the count is 19.
+const TABLES: [&Table; 19] = [
     &COUNTER,
     &RELAY,
     &PAGER,
@@ -2428,6 +2436,7 @@ const TABLES: [&Table; 18] = [
     &BELFRY,
     &OWNED,
     &PENS,
+    &ALBUM,
 ];
 
 /// A table, with the bundle the storm loads it as.

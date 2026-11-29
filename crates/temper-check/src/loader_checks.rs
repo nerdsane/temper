@@ -18,7 +18,7 @@ use temper_ir::kinds::record::{
 use temper_ir::kinds::rule::{Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind};
-use temper_ir::limits::{DepthLeft, Milliseconds, RECURSION};
+use temper_ir::limits::{Bytes, DepthLeft, Milliseconds, RECURSION, REQUEST_BODY};
 use temper_ir::schema::{InputSchema, InputSource, ServerSource};
 use temper_ir::sorted::SortedMap;
 use temper_ir::values::{ERASED_VALUE, Name, Type};
@@ -64,6 +64,9 @@ pub enum Problem {
     OwnershipCycle(Name),
     InitialNotOfItsType(Name),
     SizeBudgetOnNonBlob(Name),
+    /// A blob field's size budget above a request's body, which bounds every file while the node reads a whole request
+    /// into memory (S-READ-08, C-04): no upload could ever reach it.
+    SizeBudgetPastABody(Name),
     NoSourceStatus,
     CallerKeyHoldsServerValue(Name),
     CallerKeyNamesServerField(Name),
@@ -680,8 +683,8 @@ fn check_records(app: &App) -> Result<(), LoaderRefusal> {
         check_owner(app, record)?;
     }
     for limit in &app.limits {
-        if let BundleLimit::BlobSize { record, field, .. } = limit {
-            check_blob_size(app, record, field)?;
+        if let BundleLimit::BlobSize { record, field, size } = limit {
+            check_blob_size(app, record, field, *size)?;
         }
     }
     Ok(())
@@ -806,7 +809,7 @@ fn check_owner(app: &App, record: &Record) -> Result<(), LoaderRefusal> {
     refuse(kind, &record.name, Problem::OwnershipCycle(record.name.clone()))
 }
 
-fn check_blob_size(app: &App, record: &Name, field: &Name) -> Result<(), LoaderRefusal> {
+fn check_blob_size(app: &App, record: &Name, field: &Name, size: Bytes) -> Result<(), LoaderRefusal> {
     let kind = Kind::Record;
     let Some(declared) = app.record(record) else {
         return refuse(kind, record, Problem::Undeclared(record.clone()));
@@ -818,6 +821,11 @@ fn check_blob_size(app: &App, record: &Name, field: &Name) -> Result<(), LoaderR
         (kind, record),
         blob.ty != Type::Blob,
         Problem::SizeBudgetOnNonBlob(field.clone()),
+    )?;
+    refuse_if(
+        (kind, record),
+        REQUEST_BODY.within(size).is_err(),
+        Problem::SizeBudgetPastABody(field.clone()),
     )
 }
 

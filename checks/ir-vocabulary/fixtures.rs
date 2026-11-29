@@ -43,7 +43,7 @@ use temper_ir::kinds::record::{AlternateId, Field, Record, ShortLived, Stamp, Su
 use temper_ir::kinds::rule::{AGGREGATE_FORMS, AggregateForm, HelperFact, ProofStep, Rule, RuleForm};
 use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::kinds::{App, BundleLimit, KINDS, Kind, ProofMethod, Sentence};
-use temper_ir::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, Unit};
+use temper_ir::limits::{Bytes, Count, DECIMAL_DIGITS, DepthLeft, Milliseconds, RECURSION, REQUEST_BODY, Unit};
 use temper_ir::sorted::SortedMap;
 use temper_ir::schema::{
     InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerSource, ServerValues,
@@ -1491,6 +1491,18 @@ fn record_breaks() -> Vec<Break> {
             },
             kind: Kind::Record,
             problem: Problem::SizeBudgetOnNonBlob(name("total")),
+        },
+        Break {
+            what: "a blob's size budget past a request's body, which no upload could reach",
+            change: |app| {
+                for limit in &mut app.limits {
+                    if let BundleLimit::BlobSize { size, .. } = limit {
+                        *size = Bytes(REQUEST_BODY.value().0.saturating_add(1));
+                    }
+                }
+            },
+            kind: Kind::Record,
+            problem: Problem::SizeBudgetPastABody(name("file")),
         },
     ]
 }
