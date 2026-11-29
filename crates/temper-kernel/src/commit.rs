@@ -4087,8 +4087,11 @@ impl MoveMachine {
         let log = LogSoFar::read(self.table.app(), txn)?;
         if matches!(asked.cause, KernelCause::Conversion { .. }) {
             let log = self.converted_first(log.next_position, log, txn)?;
-            let last = log.last_position().unwrap_or_default();
-            return Ok(MoveReply::of_commit(last, None));
+            // A log with no commit, as an actor whose every move was refused keeps, converts nothing and has no position
+            // to name: it is refused as holding no record, a reply that names no position, and a receipt names only a
+            // commit (S-LOG-07).
+            let refused = log.last_position().is_none().then_some(RefusedFor::NoSuchRecord);
+            return Ok(MoveReply::of_commit(log.last_position().unwrap_or_default(), refused));
         }
         let commit_time = log.commit_time(txn.now());
         let cause = CommitCause::Kernel(asked.cause);
