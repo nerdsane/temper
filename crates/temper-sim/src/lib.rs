@@ -2970,7 +2970,8 @@ impl<M: MakesMachine> Sim<M> {
         // A production node's actors are capped at `ACTOR_DATABASE` (W-db-cap), which is storage's own default, so a run
         // under production's profile leaves it there, and its steps and trace as they were.
         if sim.caps != Caps::Production {
-            sim.cluster.cap_actor_databases(ACTOR_DATABASE.under(sim.caps).value().0);
+            let bytes = ACTOR_DATABASE.under(sim.caps).value().0;
+            sim.cluster.cap_actor_databases(bytes);
         }
         sim.engine = Some(engine);
         sim.take(Step::UseEngine(engine), scenario)?;
