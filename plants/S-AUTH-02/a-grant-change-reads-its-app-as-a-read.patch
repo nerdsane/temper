@@ -1,0 +1,18 @@
+check: a_pass_acts_only_in_its_app
+line: a pass bound to here, acting for the tenant's person, giving the role owner in here, was told 200
+by: v2-runs-master
+why: S-AUTH-02 (SPEC.md:911): a pair bound to one app can't make or change an app, and a grant change is a change of its app. The patch puts the grant routes (give_grant, take_grant) back on a plain read of the app (ReadApp) instead of ReadAppToChange, so the standing of the caller's binding is never asked: a pass bound to the app, acting for its owner, gives the owner role, an approver or a key's use there. Planted from the fix's code before the scenario's line was read; the line was read from the scenario after.
+
+diff --git a/crates/temper-api/src/lib.rs b/crates/temper-api/src/lib.rs
+index 3ccd2365db..04f9c31b26 100644
+--- a/crates/temper-api/src/lib.rs
++++ b/crates/temper-api/src/lib.rs
+@@ -3295,7 +3295,7 @@ impl Api {
+             ..GrantAsked::of(holder, what)
+         };
+         let change = grant_change(gives, grant, key, caller.principal.clone());
+-        Self::ask_its_log_to_change(caller, app, to_control(change, At::GrantChanged))
++        Self::ask_its_log(caller, app, to_control(change, At::GrantChanged))
+     }
+ 
+     /// The app read as its caller changes it (`ReadAppToChange`): only a caller whose standing may change an app, a

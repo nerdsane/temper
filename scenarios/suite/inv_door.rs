@@ -561,7 +561,6 @@ fn key_of(body: &[u8]) -> Option<String> {
     }
     match ControlRequest::from_bytes(body).ok()? {
         ControlRequest::Propose { key, .. }
-        | ControlRequest::AnswerHold { key, .. }
         | ControlRequest::Deploy { key, .. }
         | ControlRequest::RecordMaker { key, .. }
         | ControlRequest::Change { key, .. }
@@ -576,7 +575,6 @@ fn key_of(body: &[u8]) -> Option<String> {
         | ControlRequest::MayRead { .. }
         | ControlRequest::MayPropose { .. }
         | ControlRequest::ProposalOf { .. }
-        | ControlRequest::Holds { .. }
         | ControlRequest::ProposedUnder { .. }
         | ControlRequest::AskDecision { .. } => None,
     }

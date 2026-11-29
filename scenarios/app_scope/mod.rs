@@ -22,6 +22,15 @@
 //! - the tenant's person's own credential, under the site's pair of the same issuer, reads the kernel's routes, which is
 //!   done: only the pair bound to `here` is held to it.
 //!
+//! A pair bound to one app can't change an app either, its grants among them (S-AUTH-02; t-v2-run-pass-grants, Opus
+//! review of v2-runs-master, focus-temper-v2, 28 November). `here` declares the role `owner`, which may give its grants,
+//! and the platform gives it to the tenant's person. The platform binds the same issuer for a third audience, its agents
+//! managing apps (`manages_apps`), bound to no app. Then the role `owner`, an approver and a key's use are each given in
+//! `here` (`POST /apps/<app>/grants`), to a holder of its own:
+//! - by the tenant's person, and by an agent managing apps acting for that person: each done;
+//! - by a pass bound to `here` acting for that person, which holds the person's grants as an agent for them does:
+//!   refused 403, since a pass taken from a run's sandbox would otherwise make anyone an owner of its app.
+//!
 //! After the binding the run lets the window a node's door may answer a binding from what it last heard pass, under the
 //! faults while they are on, as keys_follow_the_binding does. Each request is sent again while it is told 503 or nothing,
 //! or, for an ask, while its actor's answer is not known, as there.
@@ -37,7 +46,7 @@ use temper_ir::limits::GRANTS_ASK_AGAIN;
 use temper_sim::{Failure, Schedule, WIDEST_SKEW_MS};
 
 use crate::client::To;
-use crate::suite::apps::{self, Loaded, Place, move_path};
+use crate::suite::apps::{self, Place, move_path};
 use crate::suite::caller::{Claims, Issuer};
 use crate::suite::front;
 use crate::suite::storm::{AUDIENCE, Made, Run, person_of};
@@ -50,6 +59,8 @@ pub const SCENARIOS: &[Entry] = &[Entry {
 
 /// The audience the runs' pair is bound for: its issuer is the tenant's own.
 const RUNS_AUDIENCE: &str = "app-scoped-runs";
+/// The audience of the same issuer's agents that manage apps, bound to no app.
+const MANAGING_AUDIENCE: &str = "app-managing-agents";
 /// The kind its credentials claim, which its binding lists and both counters permit to start.
 const FIXER: &str = "fixer";
 /// The one refusal of a credential bound to one app, on any route that does not name that app.
@@ -58,18 +69,10 @@ const ANOTHER_APP: &str = "bound_to_another_app";
 const CREDENTIAL_LIFE_S: u64 = 3_600;
 /// How many times a request is sent while it is not ended, under the faults and again once quiet.
 const ATTEMPTS: usize = 8;
-/// The guarded counter's text, which the kinds counter edits, as keys_follow_the_binding's does.
-const GUARDED: &str = include_str!("../suite/apps/guarded.qnt");
-const ROLES: &str = r#"pure val roles: List[str] = ["stopper"]"#;
-const STOPPER: &str = r#"{ decide: Permit, who: HasRole("stopper"), what: MovesOf({ record: "Counter", moves: ["stop"] }), when: Always },"#;
-const KINDS: &str = r#"
-  pure val agent_kinds: List[str] = ["fixer"]"#;
-const FIXER_STARTS: &str = r#"
-    { decide: Permit, who: CallerAgentOfKind("fixer"), what: MovesOf({ record: "Counter", moves: ["start"] }), when: Always },"#;
 
 pub fn a_pass_acts_only_in_its_app(seed: u64) -> Ending {
-    let mut run = match kinds_counter()
-        .and_then(|here| Ok((here, kinds_counter()?)))
+    let mut run = match apps::owned_kinds_counter()
+        .and_then(|here| Ok((here, apps::owned_kinds_counter()?)))
         .map_err(|why| Ending::failed(String::new(), why))
         .and_then(|(here, there)| Run::start_set_up_before_the_faults(seed, vec![("here", here), ("there", there)]))
     {
@@ -92,7 +95,8 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         ));
     };
     let seed = run.swarm.seed;
-    let issuer = RunsIssuer::drawn(seed, &made.issuer.name);
+    let issuer = RunsIssuer::drawn(seed, &made.issuer.name, RUNS_AUDIENCE);
+    let manager = RunsIssuer::drawn(seed, &made.issuer.name, MANAGING_AUDIENCE);
     let person = person_of(0, &made.tenant);
     let mut asking = Asking { quiet: false };
     let platform = (&By::Platform, Ends::Answered);
@@ -106,13 +110,26 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         &mut asking,
         platform,
         (&bind, &format!("bind-runs-{seed}")),
-        &issuer.binding(&here),
+        &issuer.binding(&format!(r#""app":"{here}""#)),
     )?;
     expect(
         run,
         answer.as_ref(),
         "",
         &format!("the platform's binding of the tenant's issuer for {RUNS_AUDIENCE}"),
+    )?;
+    let answer = ended(
+        run,
+        &mut asking,
+        platform,
+        (&bind, &format!("bind-managing-{seed}")),
+        &manager.binding(r#""manages_apps":true"#),
+    )?;
+    expect(
+        run,
+        answer.as_ref(),
+        "",
+        &format!("the platform's binding of the tenant's issuer for {MANAGING_AUDIENCE}"),
     )?;
     wait_out_the_window(run)?;
 
@@ -192,7 +209,77 @@ fn scoped(run: &mut Run) -> Result<(), Failure> {
         answer.as_ref(),
         "",
         "the tenant's person, under the site's pair, reading the kernel's routes,",
-    )
+    )?;
+    grants(run, &mut asking, (&made, &here), (&site, &issuer, &manager))
+}
+
+/// The role `owner`, an approver and a key's use, each given in `here` by the tenant's person and by an agent managing
+/// apps for them, which is done, and by a pass bound to `here` acting for them, which is refused 403.
+fn grants(
+    run: &mut Run,
+    asking: &mut Asking,
+    (made, here): (&Made, &str),
+    (site, issuer, manager): (&By, &RunsIssuer, &RunsIssuer),
+) -> Result<(), Failure> {
+    let (seed, person) = (run.swarm.seed, person_of(0, &made.tenant));
+    let owner = format!(
+        r#"{{"issuer":"{}","subject":"{person}","role":"owner"}}"#,
+        made.issuer.name
+    );
+    let given = format!("/tenants/{}/apps/{here}/grants", made.tenant);
+    let answer = ended(
+        run,
+        asking,
+        (&By::Platform, Ends::Answered),
+        (&given, &format!("owner-{seed}")),
+        &owner,
+    )?;
+    expect(
+        run,
+        answer.as_ref(),
+        "",
+        "the platform giving the tenant's person the role owner in here,",
+    )?;
+    let managing = By::Agent(Box::new(manager.clone()), here.to_owned(), person.clone());
+    let pass = By::Agent(Box::new(issuer.clone()), here.to_owned(), person);
+    let path = format!("/apps/{here}/grants");
+    let mut at = 0;
+    for (what, gives) in [
+        ("the role owner", r#""role":"owner""#),
+        ("an approver", r#""approver":true"#),
+        (
+            "a key's use",
+            r#""key_of_module":"relay","key_for_destination":"outside""#,
+        ),
+    ] {
+        for (who, by, bound) in [
+            ("the tenant's person", site, false),
+            (
+                "an agent managing apps, acting for the tenant's person,",
+                &managing,
+                false,
+            ),
+            ("a pass bound to here, acting for the tenant's person,", &pass, true),
+        ] {
+            at += 1;
+            let body = format!(r#"{{"subject":"holder-{at}-of-{}",{gives}}}"#, made.tenant);
+            let key = format!("grant-{at}-{seed}");
+            let answer = ended(run, asking, (by, Ends::Answered), (&path, &key), &body)?;
+            let what = format!("{who} giving {what} in here,");
+            if !bound {
+                expect(run, answer.as_ref(), "", &what)?;
+            } else if !answer.as_ref().is_some_and(|answer| answer.status == 403) {
+                return Err(failed(
+                    run,
+                    format!(
+                        "{what} was told {}, where it should be refused 403",
+                        said(answer.as_ref())
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// That an answer came and is the one refusal of a credential bound to one app elsewhere: 403 `bound_to_another_app`.
@@ -280,12 +367,13 @@ fn told(
 #[derive(Clone)]
 struct RunsIssuer {
     name: String,
+    audience: &'static str,
     key: SigningKey,
 }
 
 impl RunsIssuer {
-    /// Its key, drawn from the seed.
-    fn drawn(seed: u64, name: &str) -> Self {
+    /// Its key, drawn from the seed, for this audience.
+    fn drawn(seed: u64, name: &str, audience: &'static str) -> Self {
         let mut draws = Schedule::stream(seed, "runs issuer");
         loop {
             let mut bytes = [0; 32];
@@ -295,19 +383,22 @@ impl RunsIssuer {
             if let Ok(key) = SigningKey::from_slice(&bytes) {
                 return Self {
                     name: name.to_owned(),
+                    audience,
                     key,
                 };
             }
         }
     }
 
-    /// What binds it to a tenant for its audience with its key, its agents of the kind `fixer`, bound to this app.
-    fn binding(&self, app: &str) -> String {
+    /// What binds it to a tenant for its audience with its key, its agents of the kind `fixer`, and this field: the app
+    /// it is bound to, or its mark.
+    fn binding(&self, field: &str) -> String {
         let point = self.key.verifying_key().to_sec1_point(false);
         let (x, y) = point.as_bytes()[1..].split_at(32);
         format!(
-            r#"{{"issuer":"{}","audience":"{RUNS_AUDIENCE}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"],"app":"{app}"}}"#,
+            r#"{{"issuer":"{}","audience":"{}","keys":[{{"kid":"r","crv":"P-256","x":"{}","y":"{}"}}],"agent_kinds":["{FIXER}"],{field}}}"#,
             self.name,
+            self.audience,
             hex(x),
             hex(y)
         )
@@ -318,26 +409,13 @@ impl RunsIssuer {
         let expires = (now_ms / 1_000).saturating_add(CREDENTIAL_LIFE_S);
         let header = r#"{"alg":"ES256","kid":"r"}"#;
         let payload = format!(
-            r#"{{"iss":"{}","aud":"{RUNS_AUDIENCE}","sub":"{subject}","exp":{expires},"client_id":"run:{app}:{FIXER}","agent_kind":"{FIXER}"}}"#,
-            self.name
+            r#"{{"iss":"{}","aud":"{}","sub":"{subject}","exp":{expires},"client_id":"run:{app}:{FIXER}","agent_kind":"{FIXER}"}}"#,
+            self.name, self.audience
         );
         let signing_input = format!("{}.{}", base64url(header.as_bytes()), base64url(payload.as_bytes()));
         let signature: Signature = self.key.sign(signing_input.as_bytes());
         format!("{signing_input}.{}", base64url(signature.to_bytes().as_slice()))
     }
-}
-
-/// The guarded counter, its agent kind declared and its start permitted to a `fixer` too.
-fn kinds_counter() -> Result<Loaded, String> {
-    apps::edited(("guarded.qnt", GUARDED, &apps::guarded()?), |text| {
-        (text.contains(ROLES) && text.contains(STOPPER)).then(|| {
-            text.replacen(ROLES, &format!("{ROLES}{KINDS}"), 1).replacen(
-                STOPPER,
-                &format!("{STOPPER}{FIXER_STARTS}"),
-                1,
-            )
-        })
-    })
 }
 
 /// Where a request is: under the faults, or once they stopped.

@@ -2197,8 +2197,8 @@ impl<A: SimActor> Cluster<A> {
                 tuning.loading_limit
             ));
         }
-        for actor in core.actors() {
-            let waiting = core.view(actor).map_or(0, |v| v.mailbox.len());
+        for (actor, mailbox) in core.mailboxes() {
+            let waiting = mailbox.len();
             if waiting > tuning.mailbox_limit {
                 violations.push(format!(
                     "{waiting} messages wait for {actor}, past the limit of {}",
@@ -2226,12 +2226,10 @@ impl<A: SimActor> Cluster<A> {
             }
         }
         // A wake takes no mailbox place, and nor does a timer.
-        for actor in core.actors() {
-            let waiting = core.view(actor).map_or_else(Vec::new, |v| v.mailbox);
+        for (actor, mut waiting) in core.mailboxes() {
             let caller_of = |id: &u64| *h.exec.names.get(id).unwrap_or(id);
-            if let Some(id) = waiting
-                .iter()
-                .find(|id| !A::OPAQUE && self.audit.call(caller_of(id)).is_none())
+            if let Some(id) =
+                waiting.find(|id| !A::OPAQUE && self.audit.call(caller_of(id)).is_none())
             {
                 violations.push(format!(
                     "{actor}'s mailbox holds {id}, which no caller sent"

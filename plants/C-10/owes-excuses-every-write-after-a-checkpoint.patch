@@ -1,0 +1,20 @@
+check: 45-assertion-backends
+line: the kernel's machine: the library holds
+why: C-10: owes excuses every write of an actor once any answered commit of it named a checkpoint, not only the writes of its log before that checkpoint. The report counts the excused writes apart from owes, so its sum must fall short of the replies.
+
+diff --git a/crates/temper-sim/src/assertions/properties.rs b/crates/temper-sim/src/assertions/properties.rs
+index 9779959918..46d52007b9 100644
+--- a/crates/temper-sim/src/assertions/properties.rs
++++ b/crates/temper-sim/src/assertions/properties.rs
+@@ -214,10 +214,7 @@ impl Shown {
+         self.answered
+             .get(actor)
+             .is_some_and(|writes| writes.contains_key(write))
+-            && !self
+-                .answered_kept
+-                .get(actor)
+-                .is_some_and(|kept| before_the_checkpoint(write, kept))
++            && !self.answered_kept.contains_key(actor)
+     }
+     /// The answered checkpoint this answered write sits before, which is the one excuse `owes` may take. Written apart
+     /// from `owes`, so the report can hold every reply's write to owed or excused by exactly this (t-v2-actor-db-cap).

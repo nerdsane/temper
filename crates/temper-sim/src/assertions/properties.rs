@@ -30,8 +30,9 @@ pub enum Sighting<'a> {
     /// A run's transaction is about to commit on a node. The actor's database will then hold `writes`, of
     /// which this run made `made`, and `sends` goes out with them. `request` is what started the run, if a
     /// message did. If the commit then fails, a rig shows `RolledBack`. `kept_from` is the write this commit
-    /// names as its actor's checkpoint, if it names one: a view's log may take out its writes before it, the
-    /// ones under the same name up to its last `/` that sort before it, which it holds whole (S-LOG-10).
+    /// keeps its actor's log from, if it keeps one: an index's commit names its latest checkpoint, and a record actor's
+    /// commit that stored its checkpoint keeps from itself (t-v2-actor-db-cap). Its log may take out its writes before
+    /// it, the ones under the same name up to its last `/` that sort before it, which it holds whole (S-LOG-10).
     Committing {
         node: u64,
         actor: &'a str,
@@ -146,6 +147,14 @@ pub(super) struct Shown {
     answered: BTreeMap<String, BTreeMap<String, u64>>,
     /// The latest checkpoint an answered commit of each actor named: its log's writes before it are owed no more.
     answered_kept: BTreeMap<String, String>,
+    /// What each commit that went in kept its actor's log from, by actor and each write the commit made: a restore that
+    /// holds one of those writes holds that commit's transaction, which took out the log's writes before it, so it owes
+    /// none of them, answered or not. Added for t-v2-actor-db-cap: a record actor's checkpoint commit may be a timer's
+    /// fire or other run no caller hears, whose checkpoint `answered_kept` never learns. A checkpoint's own write, the
+    /// commit it keeps from, is named here as its commit goes in, before its run's end is heard: a crash or takeover
+    /// can cut that end off while the commit stands (t-v2-actor-db-cap, index head 6557f59356's
+    /// a_word_is_found_in_any_text_field seed 1).
+    kept_by: BTreeMap<String, BTreeMap<String, String>>,
     /// Every write a commit has held, by actor.
     made: BTreeMap<String, BTreeSet<String>>,
     /// Every write a restore has held, by actor.
@@ -210,6 +219,16 @@ impl Shown {
                 .get(actor)
                 .is_some_and(|kept| before_the_checkpoint(write, kept))
     }
+    /// The answered checkpoint this answered write sits before, which is the one excuse `owes` may take. Written apart
+    /// from `owes`, so the report can hold every reply's write to owed or excused by exactly this (t-v2-actor-db-cap).
+    pub(super) fn excused_by(&self, actor: &str, write: &str) -> Option<&str> {
+        let answered = self
+            .answered
+            .get(actor)
+            .is_some_and(|writes| writes.contains_key(write));
+        let kept = self.answered_kept.get(actor)?;
+        (answered && before_the_checkpoint(write, kept)).then_some(kept.as_str())
+    }
     fn note(&mut self, sighting: &Sighting<'_>) {
         match *sighting {
             Sighting::Holder { node, actor, epoch } => {
@@ -261,6 +280,18 @@ impl Shown {
                     kept_from: kept_from.map(str::to_owned),
                 };
                 self.running.insert((node, actor.to_owned()), run);
+                // A checkpoint's own write names itself as its commit goes in: a restore that holds that write holds
+                // the commit, whether or not its run's end is heard. A commit at that name that is no checkpoint, made
+                // after a restore cut the checkpoint off, takes the name back. Any other write waits for its run's end,
+                // as a write a rollback leaves to an older commit must (t-v2-actor-db-cap).
+                let kept_by = self.kept_by.entry(actor.to_owned()).or_default();
+                for write in made {
+                    if kept_from == Some(*write) {
+                        kept_by.insert((*write).to_owned(), (*write).to_owned());
+                    } else if kept_by.get(*write).is_some_and(|kept| kept.as_str() == *write) {
+                        kept_by.remove(*write);
+                    }
+                }
             }
             Sighting::RolledBack { node, actor, .. } => {
                 self.running.remove(&(node, actor.to_owned()));
@@ -339,6 +370,15 @@ impl Shown {
         let run = run.filter(|run| run.request.as_deref() == request);
         let mut own = Left::default();
         if let Some(run) = run {
+            // A write now names this commit: what it kept from, or nothing, as a write under a name a restore cut off
+            // and a later commit made again is that later commit's (t-v2-actor-db-cap).
+            let kept_by = self.kept_by.entry(actor.to_owned()).or_default();
+            for write in &run.made {
+                match &run.kept_from {
+                    Some(kept) => kept_by.insert(write.clone(), kept.clone()),
+                    None => kept_by.remove(write),
+                };
+            }
             for (to, message) in run.sends {
                 self.senders.entry((to, message)).or_default().push(Sender {
                     from: actor.to_owned(),
@@ -499,6 +539,37 @@ const PROPERTIES: [Property; 11] = [
                     actor: "a",
                     epoch: 2,
                     writes: &[],
+                },
+            ],
+            // A checkpoint whose run's end no one heard, held by the restore, excuses only the writes before it: an
+            // answered write after it is still owed (t-v2-actor-db-cap).
+            &[
+                Sighting::Committing {
+                    node: 1,
+                    actor: "a",
+                    request: None,
+                    writes: &["log/1"],
+                    made: &["log/1"],
+                    sends: &[],
+                    kept_from: Some("log/1"),
+                },
+                Sighting::Committing {
+                    node: 1,
+                    actor: "a",
+                    request: Some(W),
+                    writes: &["log/1", "log/2"],
+                    made: &["log/2"],
+                    sends: &[],
+                    kept_from: Some("log/1"),
+                },
+                run_ended(false),
+                released(true),
+                REPLIED,
+                Sighting::Restored {
+                    node: 2,
+                    actor: "a",
+                    epoch: 2,
+                    writes: &["log/1"],
                 },
             ],
         ],
@@ -680,8 +751,8 @@ fn a_commit_is_all_or_nothing(shown: &Shown, sighting: &Sighting<'_>) -> Option<
     })
 }
 
-/// A write a caller had a reply for survives any later takeover, but a write of a view's log before the latest
-/// checkpoint an answered commit named, which holds it whole (S-LOG-10).
+/// A write a caller had a reply for survives any later takeover, but a write of a log before the latest checkpoint an
+/// answered commit kept it from, which holds it whole (S-LOG-10): an index's, or a record actor's (t-v2-actor-db-cap).
 fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) -> Option<Outcome> {
     let Sighting::Restored {
         actor, epoch, writes, ..
@@ -690,9 +761,13 @@ fn a_restore_holds_every_answered_write(shown: &Shown, sighting: &Sighting<'_>) 
         return None;
     };
     let answered = shown.answered.get(actor)?;
+    // The latest a commit this restore holds kept its log from, which took out the writes before it (t-v2-actor-db-cap).
+    let kept_by = shown.kept_by.get(actor);
+    let held_from = writes.iter().filter_map(|write| kept_by?.get(*write)).max();
+    let taken_out = |write: &str| held_from.is_some_and(|kept| before_the_checkpoint(write, kept));
     let mut owed = answered
         .iter()
-        .filter(|(write, committed_in)| **committed_in < epoch && shown.owes(actor, write))
+        .filter(|(write, committed_in)| **committed_in < epoch && shown.owes(actor, write) && !taken_out(write))
         .peekable();
     owed.peek()?;
     let lost = owed.into_iter().find(|(write, _)| !writes.contains(&write.as_str()));

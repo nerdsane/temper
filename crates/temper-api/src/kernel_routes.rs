@@ -100,7 +100,8 @@ const fn described(path: &'static str, operation: &'static str) -> KernelRoute {
     }
 }
 
-/// A grant given or taken: by whom the policy of the version the app serves permits, or by the platform.
+/// A grant given or taken: by a caller who may change the app whom the policy of the version the app serves permits,
+/// or by the platform.
 const fn granting(path: &'static str, operation: &'static str, by_the_platform: bool) -> KernelRoute {
     KernelRoute {
         method: POST,
@@ -109,7 +110,7 @@ const fn granting(path: &'static str, operation: &'static str, by_the_platform: 
         principal: if by_the_platform {
             "the platform, which the library's built-in statements permit"
         } else {
-            "whom the policy of the version the app serves permits"
+            "a person, or an agent for one under a binding that manages apps, whom the policy of the version the app serves permits"
         },
         takes_key: true,
         body: RouteBody::Json,
@@ -192,7 +193,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "bundle",
             "admission_running",
             "refused_by_admission",
-            "held_for_approval",
             "admission_unknown",
             "new_version_not_checked_yet",
             "not_admitted",
@@ -219,13 +219,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
             "gone",
             "unavailable",
         ],
-        ..BASE
-    },
-    KernelRoute {
-        path: "/apps/{app}/holds",
-        operation: "read_holds",
-        principal: "the holder of the app's approver grant; anyone else is answered as for a missing app",
-        outcomes: &["holds", "no_such", "gone", "unavailable"],
         ..BASE
     },
     described("/apps/{app}/$metadata", "read_metadata"),
@@ -315,29 +308,6 @@ pub const KERNEL_ROUTES: &[KernelRoute] = &[
     granting("/apps/{app}/grants/take", "take_grant", false),
     granting("/tenants/{tenant}/apps/{app}/grants", "platform_give_grant", true),
     granting("/tenants/{tenant}/apps/{app}/grants/take", "platform_take_grant", true),
-    KernelRoute {
-        method: POST,
-        path: "/apps/{app}/bundles/{proposal}/answers",
-        operation: "answer_hold",
-        principal: "who the hold names: for the approver's, the holder of the app's approver grant; never the proposer",
-        takes_key: true,
-        body: RouteBody::Json,
-        options: &[],
-        headers: &[],
-        outcomes: &[
-            "answered",
-            "not_held",
-            "not_that_content",
-            "own_request",
-            "not_its_answerer",
-            "no_such_proposal",
-            "key_conflict",
-            "not_allowed",
-            "no_such",
-            "gone",
-            "unavailable",
-        ],
-    },
     KernelRoute {
         method: POST,
         path: "/apps/{app}/decisions",

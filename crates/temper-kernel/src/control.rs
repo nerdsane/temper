@@ -134,14 +134,6 @@ pub enum ControlRequest {
     AdmissionOf {
         proposal: u64,
     },
-    /// Answer each hold on the proposal at this position its caller answers (S-EVOLVE-06): the version the evolution
-    /// step held back, named by its bundle's hash, so the answer approves exactly that content (S-POLICY-10).
-    AnswerHold {
-        proposal: u64,
-        bundle: String,
-        principal: Principal,
-        key: String,
-    },
     /// Move the pointer to the bundle of the proposal at this position.
     Deploy {
         proposal: u64,
@@ -203,12 +195,6 @@ pub enum ControlRequest {
         proposal: u64,
         principal: Principal,
     },
-    /// Each proposal whose admission is held for the app's approver and not answered yet (S-EVOLVE-06), for the holder
-    /// of the app's approver grant, who alone answers one (`AnswerHold`): anyone else is refused as one that is not its
-    /// answerer. It writes nothing.
-    Holds {
-        principal: Principal,
-    },
     /// The latest proposal this principal journaled under any of these keys of its own, a request's keys for its first
     /// proposal and each it made again after an admission ended unknown (S-COMMIT-03): a request that finds the pointer at its own bundle hears which proposal its earlier try
     /// made, and one that finds a bundle another request deployed hears that it made none (decision 190, DST-FINDINGS
@@ -260,7 +246,6 @@ impl ControlRequest {
                 | Self::MayRead { .. }
                 | Self::MayPropose { .. }
                 | Self::ProposalOf { .. }
-                | Self::Holds { .. }
                 | Self::ProposedUnder { .. }
         )
     }
@@ -289,7 +274,6 @@ impl ControlRequest {
     pub fn callers_key(&self) -> Option<&str> {
         match self {
             Self::Propose { key, .. }
-            | Self::AnswerHold { key, .. }
             | Self::Deploy { key, .. }
             | Self::RecordMaker { key, .. }
             | Self::Change { key, .. }
@@ -305,7 +289,6 @@ impl ControlRequest {
             | Self::MayRead { .. }
             | Self::MayPropose { .. }
             | Self::ProposalOf { .. }
-            | Self::Holds { .. }
             | Self::ProposedUnder { .. } => None,
         }
     }
@@ -346,18 +329,6 @@ impl ControlRequest {
             Self::AdmissionOf { proposal } => {
                 out.push(b'a');
                 write_u64(*proposal, &mut out);
-            }
-            Self::AnswerHold {
-                proposal,
-                bundle,
-                principal,
-                key,
-            } => {
-                out.push(b'r');
-                write_u64(*proposal, &mut out);
-                put_text(bundle, &mut out)?;
-                write_value(&Value::Principal(principal.clone()), &mut out)?;
-                put_text(key, &mut out)?;
             }
             Self::Deploy {
                 proposal,
@@ -419,10 +390,6 @@ impl ControlRequest {
                 write_u64(*proposal, &mut out);
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
             }
-            Self::Holds { principal } => {
-                out.push(b'f');
-                write_value(&Value::Principal(principal.clone()), &mut out)?;
-            }
             Self::ProposedUnder { principal, keys } => {
                 out.push(b'y');
                 write_value(&Value::Principal(principal.clone()), &mut out)?;
@@ -481,12 +448,6 @@ impl ControlRequest {
             b'a' => Self::AdmissionOf {
                 proposal: reader.number()?,
             },
-            b'r' => Self::AnswerHold {
-                proposal: reader.number()?,
-                bundle: reader.text()?,
-                principal: principal(&mut reader)?,
-                key: reader.text()?,
-            },
             b'd' => Self::Deploy {
                 proposal: reader.number()?,
                 principal: principal(&mut reader)?,
@@ -530,9 +491,6 @@ impl ControlRequest {
                 proposal: reader.number()?,
                 principal: principal(&mut reader)?,
             },
-            b'f' => Self::Holds {
-                principal: principal(&mut reader)?,
-            },
             b'y' => {
                 let principal = principal(&mut reader)?;
                 // More keys than one request has are no request's.
@@ -572,8 +530,6 @@ pub enum AdmissionOutcome {
     Admitted,
     /// Its verdict refused the bundle, or could not be read as a verdict on it, and this says why.
     Refused { why: String },
-    /// Its verdict holds the bundle back for the app's approver, not answered yet (S-EVOLVE-06): admitted once it is.
-    Held,
     /// It began, and its end will never come: a start with no end, which refuses the proposal.
     Unknown,
 }
@@ -620,15 +576,6 @@ pub enum ControlRefusal {
     /// What it names as the ref its app source pinned it from names no whole commit id, or is not `kind locator path id`
     /// (decision 190).
     NotASource,
-    /// That proposal's version is not held back for this answer: it was never held, it was admitted or refused, or
-    /// this hold was answered (S-EVOLVE-06).
-    NotHeld,
-    /// No one answers a request they made, or one an agent acting for them made, nor does an agent acting for the same
-    /// person (S-POLICY-05).
-    OwnRequest,
-    /// This caller is not who answers this hold: for the approver's, the holder of the app's approver grant
-    /// (S-POLICY-10).
-    NotItsAnswerer,
     /// The machine could not do this.
     CouldNotRun { why: String },
 }
@@ -658,8 +605,6 @@ pub enum ControlReply {
     DecisionWaits { decision: u64 },
     /// Each grant the log holds, from the first position it does not hold yet back.
     Grants { position: u64, grants: Vec<Grant> },
-    /// Each proposal held for the approver and not answered yet, in the order they were journaled.
-    Holds { holds: Vec<HeldProposal> },
     /// The policy of the version the pointer names lets this caller do what it asked.
     Permitted,
     /// It did not happen.
@@ -687,9 +632,6 @@ impl ControlRefusal {
             Self::NotABundle => out.push(b'h'),
             Self::NoChange => out.push(b'd'),
             Self::NotASource => out.push(b's'),
-            Self::NotHeld => out.push(b'j'),
-            Self::OwnRequest => out.push(b'i'),
-            Self::NotItsAnswerer => out.push(b'r'),
             Self::CouldNotRun { why } => {
                 out.push(b'x');
                 put_text(why, out)?;
@@ -718,9 +660,6 @@ impl ControlRefusal {
             b'h' => Self::NotABundle,
             b'd' => Self::NoChange,
             b's' => Self::NotASource,
-            b'j' => Self::NotHeld,
-            b'i' => Self::OwnRequest,
-            b'r' => Self::NotItsAnswerer,
             b'x' => Self::CouldNotRun { why: reader.text()? },
             _ => {
                 return Err(malformed("a control refusal"));
@@ -738,7 +677,6 @@ impl AdmissionOutcome {
                 out.push(b'x');
                 put_text(why, out)?;
             }
-            Self::Held => out.push(b'h'),
             Self::Unknown => out.push(b'u'),
         }
         Ok(())
@@ -749,7 +687,6 @@ impl AdmissionOutcome {
             b'r' => Self::Running,
             b'a' => Self::Admitted,
             b'x' => Self::Refused { why: reader.text()? },
-            b'h' => Self::Held,
             b'u' => Self::Unknown,
             _ => {
                 return Err(malformed("an admission's outcome"));
@@ -802,10 +739,6 @@ impl ControlReply {
                 out.push(b'h');
                 write_u64(*position, &mut out);
                 put_list(grants, &mut out, |grant, out| grant.write(out))?;
-            }
-            Self::Holds { holds } => {
-                out.push(b'l');
-                put_list(holds, &mut out, |held, out| held.write(out))?;
             }
             Self::Refused { reason } => {
                 out.push(b'r');
@@ -864,13 +797,6 @@ impl ControlReply {
                 }
                 Self::Grants { position, grants }
             }
-            b'l' => {
-                let mut holds = Vec::new();
-                for _ in 0..reader.number()? {
-                    holds.push(HeldProposal::read(&mut reader)?);
-                }
-                Self::Holds { holds }
-            }
             b'r' => Self::Refused {
                 reason: ControlRefusal::read(&mut reader)?,
             },
@@ -881,51 +807,6 @@ impl ControlReply {
         };
         let head = head_named_after(&mut reader)?;
         Ok((reply, head))
-    }
-}
-
-/// A proposal held for the app's approver (S-EVOLVE-06), as [`ControlRequest::Holds`] answers it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeldProposal {
-    /// The position of the control actor's log that journaled it, which an answer names.
-    pub proposal: u64,
-    /// The bundle's hash, in lower-case hex, which an answer names too.
-    pub bundle: String,
-    /// The hash of the version it was checked against, in lower-case hex, or empty for an app's first.
-    pub parent: String,
-    /// Who proposed it.
-    pub proposer: Principal,
-    /// When it was journaled: its first row's commit time.
-    pub at: Time,
-}
-
-impl HeldProposal {
-    fn write(&self, out: &mut Vec<u8>) -> Result<(), MachineError> {
-        write_u64(self.proposal, out);
-        put_text(&self.bundle, out)?;
-        put_text(&self.parent, out)?;
-        write_value(&Value::Principal(self.proposer.clone()), out)?;
-        write_value(&Value::Time(self.at.clone()), out)?;
-        Ok(())
-    }
-
-    fn read(reader: &mut Reader<'_>) -> Result<Self, MachineError> {
-        let proposal = reader.number()?;
-        let bundle = reader.text()?;
-        let parent = reader.text()?;
-        let Value::Principal(proposer) = read_value(reader)? else {
-            return Err(malformed("who proposed a held proposal").into());
-        };
-        let Value::Time(at) = read_value(reader)? else {
-            return Err(malformed("when a held proposal was journaled").into());
-        };
-        Ok(Self {
-            proposal,
-            bundle,
-            parent,
-            proposer,
-            at,
-        })
     }
 }
 
@@ -953,9 +834,14 @@ pub(crate) const SOURCE: &str = "source";
 pub(crate) const HOLDER_EPOCH: &str = "holder_epoch";
 pub(crate) const REFUSED_WHY: &str = "refused_why";
 pub(crate) const ADMITTED: &str = "admitted";
-/// A held proposal's row says this, true, as an admitted one's says `ADMITTED`.
-pub(crate) const HELD: &str = "held";
-const ANSWER_HOLD: &str = "AnswerHold";
+/// What the end row of a proposal held for the app's approver said, true, before 27 Nov, when S-EVOLVE-06 stopped
+/// holding versions back. Nothing writes it now; [`ControlLog::proposal`] reads a stored one as [`HELD_BEFORE`].
+const HELD: &str = "held";
+/// Why a proposal whose stored end held it for an approver stands refused: no answer can admit it, since nothing
+/// answers a hold now, and the same version proposed again is admitted as any valid version is. Its words are its own,
+/// so a reader of the log can tell it from a verdict's refusal.
+pub const HELD_BEFORE: &str =
+    "held for the app's approver under the rule before 27 Nov 2026, which no answer settles now: propose it again";
 /// What holds a grant given or taken in the log, and an erased person.
 pub(crate) const GRANT: &str = "Grant";
 pub(crate) const ERASED: &str = "Erased";
@@ -1214,6 +1100,18 @@ impl Held {
     }
 }
 
+/// How the admission of the proposal at this position of a control actor's log stands, as the actor answers
+/// `AdmissionOf` under a holder of this epoch: none if the log holds no proposal there. A log a release before 27 Nov
+/// wrote may end a proposal held for the app's approver, which reads as refused, [`HELD_BEFORE`] its reason.
+pub fn admission_in(log: &[CommitRecord], proposal: u64, epoch: u64) -> Option<AdmissionOutcome> {
+    let next_position = log.last().map_or(0, |last| last.position.saturating_add(1));
+    let log = ControlLog {
+        commits: log.to_vec(),
+        next_position,
+    };
+    log.proposal(proposal, epoch).map(|asked| asked.outcome)
+}
+
 /// Each grant in force at the end of this control actor's log, in the order they were given: not taken, not held by
 /// an erased person, and not past its expiry at the log's last commit (S-POLICY-03).
 pub fn grants_in(log: &[CommitRecord]) -> Vec<Grant> {
@@ -1273,10 +1171,6 @@ struct Proposal {
     parent: Parent,
     outcome: AdmissionOutcome,
     source: Option<String>,
-    /// Who proposed it: the principal of its first row's commit.
-    proposer: Principal,
-    /// When it was journaled: its first row's commit time.
-    at: Time,
 }
 
 /// A control actor's log as the transaction sees it.
@@ -1311,12 +1205,14 @@ impl ControlLog {
         let mut rows = self.commits.iter().filter(of_it);
         let first = rows.next()?;
         let fields = &written_of(first, PROPOSAL)?.fields;
-        // Its end, and each answer to a hold after it, which says what still waits, or that it is admitted.
+        // Its end, or an answer to its hold journaled before 27 Nov, which admitted it.
         let ended = rows.next_back().and_then(|commit| written_of(commit, PROPOSAL));
         let outcome = match ended {
             Some(end) => match text_of(&end.fields, REFUSED_WHY) {
                 Some(why) => AdmissionOutcome::Refused { why },
-                None if end.fields.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Held,
+                None if end.fields.get(&name(HELD).ok()?) == Some(&Value::Bool(true)) => AdmissionOutcome::Refused {
+                    why: String::from(HELD_BEFORE),
+                },
                 None => AdmissionOutcome::Admitted,
             },
             None if fields.get(&name(HOLDER_EPOCH).ok()?) == Some(&epoch_value(epoch)) => AdmissionOutcome::Running,
@@ -1327,8 +1223,6 @@ impl ControlLog {
             parent: Parent::parse(&text_of(fields, PARENT)?)?,
             outcome,
             source: text_of(fields, SOURCE),
-            proposer: first.principal.clone(),
-            at: first.commit_time.clone(),
         })
     }
 
@@ -1457,8 +1351,7 @@ fn refusal_of(answer: &PolicyAnswer) -> Option<ControlRefusal> {
 }
 
 /// How a verdict record's text ends the admission of this bundle, by what a serving node does with a bundle (C-15):
-/// refused, in the kernel's own words, since a commit holds the answer and no verdict's text; held back for what the
-/// evolution step holds it back for the approver (S-EVOLVE-06); or admitted.
+/// refused, in the kernel's own words, since a commit holds the answer and no verdict's text; or admitted.
 fn end_of_verdict(bundle: BundleHash, text: &str) -> Ended {
     let Some(record) = VerdictRecord::read(text) else {
         return Ended::Refused(RefusedWhy::NoVerdict);
@@ -1467,9 +1360,7 @@ fn end_of_verdict(bundle: BundleHash, text: &str) -> Ended {
     if record.key.bundle != bundle {
         return Ended::Refused(RefusedWhy::OnAnotherBundle);
     }
-    let held = record.held;
     match decide_load(&bundle, &THIS_RELEASE, &[record]) {
-        Load::Serve { .. } if held => Ended::Held,
         Load::Serve { .. } => Ended::Admitted,
         Load::Refused => Ended::Refused(RefusedWhy::DoesNotAdmit),
     }
@@ -1615,7 +1506,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         let outcome = match ended {
             Ended::Refused(why) => AdmissionOutcome::Refused { why: why.text() },
             Ended::Admitted => AdmissionOutcome::Admitted,
-            Ended::Held => AdmissionOutcome::Held,
         };
         let fact = Fact::AdmissionEnded { proposal, ended };
         let request = MoveRequest {
@@ -1628,64 +1518,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             outcome,
             source: asked.source,
         })
-    }
-
-    /// Whether this principal's own id holds the app's approver grant now: who answers a hold, and who alone reads
-    /// which wait.
-    fn is_its_approver(&self, principal: &Principal, txn: &impl Txn) -> bool {
-        let approves =
-            |grant: &HeldGrant| grant.holder == *principal.id() && matches!(grant.gives, Grantable::Approver);
-        self.authority(&self.decided_at(txn)).grants.iter().any(approves)
-    }
-
-    /// An answer to a hold on this proposal's version (S-EVOLVE-06, S-POLICY-05, S-POLICY-10), journaled once under its
-    /// caller's key: by the app's approver, never by the proposer or an agent acting for the same person, and only for
-    /// the bundle the proposal names, so it approves exactly that content. The proposal is then admitted, and its deploy
-    /// goes on as any admitted proposal's does.
-    fn answer_hold(
-        &self,
-        position: u64,
-        (proposal, bundle): (u64, &str),
-        principal: &Principal,
-        key: &str,
-        txn: &mut impl Txn,
-    ) -> Result<ControlReply, MachineError> {
-        let refused = |reason| Ok(ControlReply::Refused { reason });
-        if !may_change_the_app(principal) {
-            return refused(ControlRefusal::Caller);
-        }
-        let input = alloc::vec![
-            (String::from(PROPOSAL), epoch_value(proposal)),
-            (String::from(BUNDLE), Value::Text(bundle.into())),
-        ];
-        let request = Self::asked(name(ANSWER_HOLD)?, input, principal, key)?;
-        if let Some(known) = self.known_key(&request)? {
-            return Ok(known);
-        }
-        let Some(asked) = self.log.proposal(proposal, txn.epoch()) else {
-            return refused(ControlRefusal::NoSuchProposal);
-        };
-        if asked.bundle.hex() != bundle {
-            return refused(ControlRefusal::NotThatContent);
-        }
-        let AdmissionOutcome::Held = asked.outcome else {
-            return refused(ControlRefusal::NotHeld);
-        };
-        let own = holds_the_grants_of(principal).is_some_and(|who| holds_the_grants_of(&asked.proposer) == Some(who));
-        if own || principal.id() == asked.proposer.id() {
-            return refused(ControlRefusal::OwnRequest);
-        }
-        // The approver's answerer: the holder of a live approver grant, by its own id (S-POLICY-10).
-        if !self.is_its_approver(principal, txn) {
-            return refused(ControlRefusal::NotItsAnswerer);
-        }
-        // Its row says the proposal is admitted, as its admission's end does.
-        let fact = Fact::AdmissionEnded {
-            proposal,
-            ended: Ended::Admitted,
-        };
-        self.append(position, &request, Cause::Request, fact, txn)?;
-        Ok(ControlReply::Committed { position })
     }
 
     /// One move of the pointer: the bundle of this proposal, if it was admitted, its modules are compiled here and
@@ -2139,40 +1971,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
         commit_time_after(self.log.commits.last().map(|last| &last.commit_time), txn.now())
     }
 
-    /// Each proposal held for the approver and not answered yet, for the holder of the app's approver grant, by the rule
-    /// an answer to one is held to ([`Self::answer_hold`]): its own id holds the grant now. Anyone else is refused as not
-    /// its answerer.
-    fn holds(&self, principal: &Principal, txn: &impl Txn) -> ControlReply {
-        if !self.is_its_approver(principal, txn) {
-            return ControlReply::Refused {
-                reason: ControlRefusal::NotItsAnswerer,
-            };
-        }
-        let mut journaled: Vec<u64> = Vec::new();
-        for commit in &self.log.commits {
-            if let Some(row) = written_of(commit, PROPOSAL)
-                && let Ok(at) = row.id.to_string().parse::<u64>()
-                && !journaled.contains(&at)
-            {
-                journaled.push(at);
-            }
-        }
-        let holds = journaled
-            .into_iter()
-            .filter_map(|at| {
-                let asked = self.log.proposal(at, txn.epoch())?;
-                matches!(asked.outcome, AdmissionOutcome::Held).then(|| HeldProposal {
-                    proposal: at,
-                    bundle: asked.bundle.hex(),
-                    parent: asked.parent.text(),
-                    proposer: asked.proposer,
-                    at: asked.at,
-                })
-            })
-            .collect();
-        ControlReply::Holds { holds }
-    }
-
     /// Where the admission of the proposal at this position stands.
     fn admission_of(&self, proposal: u64, txn: &impl Txn) -> ControlReply {
         match self.log.proposal(proposal, txn.epoch()) {
@@ -2272,12 +2070,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                 ..
             } => self.propose(position, (bundle, parent, source.as_deref()), principal, key, txn),
             ControlRequest::EndAdmission { proposal, verdict } => self.end_admission(position, *proposal, verdict, txn),
-            ControlRequest::AnswerHold {
-                proposal,
-                bundle,
-                principal,
-                ..
-            } => self.answer_hold(position, (*proposal, bundle), principal, key, txn),
             ControlRequest::Deploy {
                 proposal, principal, ..
             } => self.deploy(position, *proposal, principal, key, txn),
@@ -2309,7 +2101,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             | ControlRequest::MayRead { .. }
             | ControlRequest::MayPropose { .. }
             | ControlRequest::ProposalOf { .. }
-            | ControlRequest::Holds { .. }
             | ControlRequest::ProposedUnder { .. } => Err(MachineError(String::from(
                 "a read the control actor's dispatch took for a write",
             ))),
@@ -2326,7 +2117,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
                     Err(reason) => ControlReply::Refused { reason },
                 },
             ),
-            ControlRequest::Holds { principal } => Ok(self.holds(principal, txn)),
             ControlRequest::ProposedUnder { principal, keys } => Ok(self.proposed_under(principal, keys)),
             ControlRequest::AnswerOf { deploy } => Ok(self.answer_of(*deploy, txn)),
             ControlRequest::Pointer => Ok(self.pointer(txn)),
@@ -2350,7 +2140,6 @@ impl<G: FindsTables, A: AsksTheDoor> Control<'_, G, A> {
             }),
             ControlRequest::Propose { .. }
             | ControlRequest::EndAdmission { .. }
-            | ControlRequest::AnswerHold { .. }
             | ControlRequest::Deploy { .. }
             | ControlRequest::RecordMaker { .. }
             | ControlRequest::Change { .. }
@@ -2487,8 +2276,9 @@ fn position_it_reflects(asked: &ControlRequest, reply: &ControlReply, next: u64)
             | ControlReply::Waiting { position }),
         ) => Some(position),
         (_, &ControlReply::Pointer { position, .. }) if position > 0 => Some(position),
-        (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. })
-        | (ControlRequest::Holds { .. }, ControlReply::Holds { .. }) => next.checked_sub(1),
+        (ControlRequest::AdmissionOf { .. } | ControlRequest::ProposalOf { .. }, ControlReply::Admission { .. }) => {
+            next.checked_sub(1)
+        }
         _ => None,
     }
 }
