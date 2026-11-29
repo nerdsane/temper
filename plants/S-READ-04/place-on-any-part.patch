@@ -1,0 +1,16 @@
+check: a_refused_part_holds_the_actors_place
+line: a part before the last set the place, the last part's records stay stale
+why: the index moves an actor's place on any part of its rows, not only the last: a part before the last sets the place, and if the feed holding the last part is never taken (its node stops before the pass asks again), the next pass takes the actor for caught up and the last part's records are never listed.
+
+diff --git a/crates/temper-kernel/src/commit/index.rs b/crates/temper-kernel/src/commit/index.rs
+index 63585a4069..674c46811f 100644
+--- a/crates/temper-kernel/src/commit/index.rs
++++ b/crates/temper-kernel/src/commit/index.rs
+@@ -1374,7 +1374,6 @@ impl MoveMachine {
+         for (listed, rows) in fed {
+             // A part of an actor's rows but the last moves no place: the index holds the actor caught up only once
+             // every part has come, and a part not taken is asked again with the rest, each copy kept by its own source.
+-            let listed = listed.filter(|_| rows.as_ref().is_none_or(|rows| rows.ends));
+             // An actor asked by a pass is taken up first if no node held it, and its holder's first snapshot of that epoch
+             // is newer than what the pass listed, with no commit in it but what the answer holds; so its place is that
+             // snapshot, if newer, and the next pass does not take it for an actor that moved.
