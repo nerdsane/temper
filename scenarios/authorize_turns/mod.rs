@@ -1,20 +1,23 @@
 //! An authorize asks each record's actor once, however many of its moves it asks about (task
 //! t-v2-perf-authorize-one-turn). UniKon asks `POST /api/authorize` with every move of a record at once, 33 for Seed's
 //! Session, and the route asked the record's actor one ask a move, one after the other, each a whole turn of that actor:
-//! its log read whole and converted, then one decision. One turn of the actor can decide every move asked of it.
+//! its log read whole and converted, then one decision. One turn of each actor can decide every move asked of it.
 //!
 //! The run installs the counter as `turns` (`apps::counter`, whose policy permits a tenant's person `start`, `bump` and
 //! `stop`; the storm's own counter already holds the name `counter`) in the first tenant through the front with the
-//! seed's faults held, and the faults then begin. The tenant's person starts a counter `R`, so its actor has a log, as
-//! Seed's Session has. Then, under the person's own credential, it asks the
-//! front `POST /api/authorize` about one move of `R` at a time (`start`, `bump`, `stop`), and once about six moves of `R`
-//! in one request (`start`, `bump`, `stop`, `start`, `bump`, `stop`). Each try of each request carries a traceparent of
-//! its own, drawn from the seed and the try's number, so the request's span and the asks its shell made inside it are
-//! found among what the nodes said: the `request` line of that trace told 200, and each `actor.ask` or `read` line whose
-//! parent is that request's span and whose app is the counter's. What it holds the run to:
-//! - each of the six answers is byte for byte the answer the one-move request about that action was told;
-//! - the six-move request asked the counter's actors as many times as the one-move request about `start` did: the asks of
-//!   one record's actor do not grow with the moves asked of it.
+//! seed's faults held, and the faults then begin. The tenant's person starts two counters, `R1` and `R2`, and stops
+//! `R2`, so each record's actor has a log, as Seed's Session has: `R1` counts, and `R2` is stopped, which refuses every
+//! move (`bump` and `stop` move only a counting counter, and `start` only a record not there yet). Then, under the
+//! person's own credential, with no write in between, it asks the front `POST /api/authorize` about each move of
+//! [`MANY`] alone, and once about all of them in one request: seven moves on the two records, interleaved, two allowed
+//! and five refused, `bump` asked twice of each record. Each try of each request carries a traceparent of its own,
+//! drawn from the seed and the try's number, so the request's span and the asks its shell made inside it are found among
+//! what the nodes said: the `request` line of that trace told 200, and each `actor.ask` or `read` line whose parent is
+//! that request's span and whose app is the counter's, by the actor the node handed it to. What it holds the run to:
+//! - each of the seven answers, in the request's order, is byte for byte the answer the request about that move alone
+//!   was told, at the same logs;
+//! - the seven-move request asked each record's actor as many times as a request about one move of `R1` asked `R1`'s:
+//!   the asks of a record's actor do not grow with the moves asked of it.
 //!
 //! Each request is sent again while it is told 503 or nothing, or while any of its answers says its actor's decision is
 //! unknown, under the seed's faults, and, if none of those ended it, again once the faults stop, as
@@ -42,17 +45,23 @@ pub const SCENARIOS: &[Entry] = &[Entry {
     run: an_authorize_asks_a_record_once,
 }];
 
-/// The record the asks are about.
+/// The record type the asks are about.
 const RECORD: &str = "Counter";
-/// The moves the many-move request asks about, in order, each with its input: every move the counter's policy permits,
-/// twice.
-const MANY: [(&str, &str); 6] = [
-    ("start", r#"{"from_count":0}"#),
-    ("bump", r#"{"amount":1}"#),
-    ("stop", "{}"),
-    ("start", r#"{"from_count":0}"#),
-    ("bump", r#"{"amount":1}"#),
-    ("stop", "{}"),
+/// Each move's input.
+const START: &str = r#"{"from_count":0}"#;
+const BUMP: &str = r#"{"amount":1}"#;
+const STOP: &str = "{}";
+/// The moves the many-move request asks about, in order, each of a record by its number (0 is `R1`, counting; 1 is
+/// `R2`, stopped) with its input: `R1`'s two `bump`s and its `stop` allowed, `R1`'s `start` and every move of `R2`
+/// refused.
+const MANY: [(usize, &str, &str); 7] = [
+    (0, "bump", BUMP),
+    (1, "bump", BUMP),
+    (0, "start", START),
+    (1, "stop", STOP),
+    (0, "bump", BUMP),
+    (0, "stop", STOP),
+    (1, "bump", BUMP),
 ];
 /// The views a span of a request's ask of an actor is told as: a read of a record or a list, or any other ask.
 const ASKS: [&str; 2] = ["actor.ask", "read"];
@@ -90,90 +99,108 @@ fn asked_once(run: &mut Run) -> Result<(), Failure> {
         tries: Rc::new(Cell::new(0)),
         last: Rc::new(RefCell::new(None)),
     };
-    let record = format!("r-{seed}");
-
-    let started = move_path(&app, RECORD, &record, "start");
-    let answer = ended(
-        run,
-        &mut asking,
-        (&person, Ends::Answered),
-        (&started, &format!("start-{seed}")),
-        r#"{"from_count":0}"#,
-    )?;
-    if !answer.as_ref().is_some_and(front::done) {
-        return Err(failed(
-            run,
-            format!(
-                "the tenant's person starting the counter {record} was told {}, where it should be done",
-                said(answer.as_ref())
-            ),
-        ));
+    let records = [format!("r1-{seed}"), format!("r2-{seed}")];
+    let [first, second] = &records;
+    for (record, action, input) in [
+        (first, "start", START),
+        (second, "start", START),
+        (second, "stop", STOP),
+    ] {
+        let path = move_path(&app, RECORD, record, action);
+        let key = format!("{action}-{record}");
+        let answer = ended(run, &mut asking, (&person, Ends::Answered), (&path, &key), input)?;
+        if !answer.as_ref().is_some_and(front::done) {
+            return Err(failed(
+                run,
+                format!(
+                    "the tenant's person moving the counter {record} {action} was told {}, where it should be done",
+                    said(answer.as_ref())
+                ),
+            ));
+        }
     }
 
-    let counter = format!("{:032x}", place.app);
-    let mut one = BTreeMap::new();
-    for (action, input) in MANY.iter().take(3) {
-        let told = authorized(
-            run,
-            &mut asking,
-            (&person, &app, &counter),
-            (&record, &[(*action, *input)]),
-        )?;
-        one.insert(*action, told);
+    let counter = (&person, app.as_str(), format!("{:032x}", place.app));
+    let named = |(record, action, input): &(usize, &'static str, &'static str)| {
+        (records.get(*record).cloned().unwrap_or_default(), *action, *input)
+    };
+    let mut one: BTreeMap<(usize, &str), Told> = BTreeMap::new();
+    for asked in &MANY {
+        if !one.contains_key(&(asked.0, asked.1)) {
+            let told = authorized(run, &mut asking, (counter.0, counter.1, &counter.2), &[named(asked)])?;
+            one.insert((asked.0, asked.1), told);
+        }
     }
-    let many = authorized(run, &mut asking, (&person, &app, &counter), (&record, &MANY))?;
+    let every: Vec<(String, &str, &str)> = MANY.iter().map(named).collect();
+    let many = authorized(run, &mut asking, (counter.0, counter.1, &counter.2), &every)?;
 
     if many.answers.len() != MANY.len() {
         return Err(failed(
             run,
             format!(
-                "an authorize of {} moves of {record} was told {} answers: {:?}",
+                "an authorize of {} moves was told {} answers: {:?}",
                 MANY.len(),
                 many.answers.len(),
                 many.answers
             ),
         ));
     }
-    for (at, ((action, _), answer)) in MANY.iter().zip(&many.answers).enumerate() {
-        let alone = one.get(action).and_then(|told| told.answers.first());
+    for (at, ((record, action, _), answer)) in every.iter().zip(&many.answers).enumerate() {
+        let alone = MANY
+            .get(at)
+            .and_then(|(number, action, _)| one.get(&(*number, *action)))
+            .and_then(|told| told.answers.first());
         if alone != Some(answer) {
             return Err(failed(
                 run,
                 format!(
-                    "an authorize of {} moves of {record} answered its move {at} ({action}) {answer}, where the \
-                     authorize of that move alone answered {alone:?}",
+                    "an authorize of {} moves answered its move {at} ({record} {action}) {answer}, where the authorize \
+                     of that move alone, at the same log, answered {alone:?}",
                     MANY.len()
                 ),
             ));
         }
     }
-    let Some(single) = one.get("start") else {
-        return Err(failed(run, "nothing tested: no one-move authorize of start".to_owned()));
-    };
-    if single.asks == 0 {
+    let actors = records.clone().map(|record| place.record(RECORD, &record));
+    let [first_actor, _] = &actors;
+    let Some(single) = one
+        .get(&(0, "bump"))
+        .and_then(|told| told.asks.get(first_actor).copied())
+    else {
         return Err(failed(
             run,
             format!(
-                "nothing tested: the one-move authorize of start on {record} has no ask of the counter's actors under \
-                 its request's span"
+                "nothing tested: the authorize of {first} bump alone has no ask of {first_actor} under its request's \
+                 span, where it asked {:?}",
+                one.get(&(0, "bump")).map(|told| &told.asks)
             ),
         ));
-    }
-    if many.asks != single.asks {
+    };
+    let grown: Vec<String> = records
+        .iter()
+        .zip(&actors)
+        .filter_map(|(record, actor)| {
+            let asked = many.asks.get(actor).copied().unwrap_or_default();
+            (asked != single).then(|| format!("{record}'s actor {asked} times"))
+        })
+        .collect();
+    if !grown.is_empty() {
         let each: Vec<String> = one
             .iter()
-            .map(|(action, told)| format!("{action} {}", told.asks))
+            .map(|((record, action), told)| {
+                format!("{}{action} {:?}", if *record == 0 { "R1 " } else { "R2 " }, told.asks)
+            })
             .collect();
         return Err(failed(
             run,
             format!(
-                "an authorize of {} moves of the one record {record} asked the counter's actors {} times, where an \
-                 authorize of one move of it asked them {} (one move alone: {}): the turns of a record's actor grow \
-                 with the moves asked of it",
+                "an authorize of {} moves on two records, interleaved, asked {}, where an authorize of one move of \
+                 {first} asked its actor {single} (by actor: {:?}; each move alone: {}): the turns of a record's actor \
+                 grow with the moves asked of it",
                 MANY.len(),
+                grown.join(" and "),
                 many.asks,
-                single.asks,
-                each.join(", ")
+                each.join("; ")
             ),
         ));
     }
@@ -181,26 +208,33 @@ fn asked_once(run: &mut Run) -> Result<(), Failure> {
 }
 
 /// What an authorize was told, once every answer of it was known: each answer's object as the body wrote it, and how many
-/// asks of the counter's actors its shell made under its request's span.
+/// asks its shell made under its request's span of each of the counter's actors, by the actor's name, `?` for an ask no
+/// node handed to an actor.
 struct Told {
     answers: Vec<String>,
-    asks: usize,
+    asks: BTreeMap<String, usize>,
 }
 
-/// `POST /api/authorize` about these moves of this record, under the person's credential, sent until it is told 200 with
-/// every answer known: what it was told, and how many asks of the counter's actors its answered try made.
+/// `POST /api/authorize` about these moves, each a record's id, an action and its input, under the person's credential,
+/// sent until it is told 200 with every answer known: what it was told, and the asks of the counter's actors its answered
+/// try made.
 fn authorized(
     run: &mut Run,
     asking: &mut Asking,
     (person, app, counter): (&Signer, &str, &str),
-    (record, moves): (&str, &[(&str, &str)]),
+    moves: &[(String, &str, &str)],
 ) -> Result<Told, Failure> {
     let asked: Vec<String> = moves
         .iter()
-        .map(|(action, input)| format!(r#"{{"set":"{RECORD}","id":"{record}","action":"{action}","input":{input}}}"#))
+        .map(|(record, action, input)| {
+            format!(r#"{{"set":"{RECORD}","id":"{record}","action":"{action}","input":{input}}}"#)
+        })
         .collect();
     let body = format!(r#"{{"app":"{app}","moves":[{}]}}"#, asked.join(","));
-    let actions: Vec<&str> = moves.iter().map(|(action, _)| *action).collect();
+    let named: Vec<String> = moves
+        .iter()
+        .map(|(record, action, _)| format!("{record} {action}"))
+        .collect();
     let answer = ended(run, asking, (person, Ends::Known), ("/api/authorize", ""), &body)?;
     let answers = match answer.as_ref() {
         Some(answer) if front::done(answer) && Ends::Known.by(answer) => answers_of(answer),
@@ -210,7 +244,7 @@ fn authorized(
         return Err(failed(
             run,
             format!(
-                "an authorize of {actions:?} on {record} was told {}, where it should be done with every answer known",
+                "an authorize of {named:?} was told {}, where it should be done with every answer known",
                 said(answer.as_ref())
             ),
         ));
@@ -221,36 +255,39 @@ fn authorized(
             "nothing tested: no try of an authorize was made".to_owned(),
         ));
     };
-    let lines: Vec<Line<'_>> = run
+    let lines: Vec<(u64, Line<'_>)> = run
         .sim
         .node_said()
         .iter()
-        .filter_map(|(_, whole)| line_of(whole))
-        .filter(|line| line.fields.get("trace_id").copied() == Some(trace.as_str()))
+        .filter_map(|(node, whole)| line_of(whole).map(|line| (*node, line)))
+        .filter(|(_, line)| line.fields.get("trace_id").copied() == Some(trace.as_str()))
         .collect();
     let requests: Vec<&str> = lines
         .iter()
-        .filter(|line| line.what == "request" && line.fields.get("http.status_code").copied() == Some("200"))
-        .filter_map(|line| line.fields.get("span_id").copied())
+        .filter(|(_, line)| line.what == "request" && line.fields.get("http.status_code").copied() == Some("200"))
+        .filter_map(|(_, line)| line.fields.get("span_id").copied())
         .collect();
     let [request] = requests.as_slice() else {
         return Err(failed(
             run,
             format!(
-                "nothing tested: an authorize of {actions:?} on {record} answered in the trace {trace} has {} request \
-                 lines told 200, not one",
+                "nothing tested: an authorize of {named:?} answered in the trace {trace} has {} request lines told \
+                 200, not one",
                 requests.len()
             ),
         ));
     };
-    let asks = lines
-        .iter()
-        .filter(|line| {
-            ASKS.contains(&line.what)
-                && line.fields.get("parent_span_id").copied() == Some(*request)
-                && line.fields.get("app_id").copied() == Some(counter)
-        })
-        .count();
+    let mut asks = BTreeMap::new();
+    for (node, line) in &lines {
+        let of_the_request = ASKS.contains(&line.what)
+            && line.fields.get("parent_span_id").copied() == Some(*request)
+            && line.fields.get("app_id").copied() == Some(counter);
+        if of_the_request {
+            let span = line.fields.get("span_id").copied().unwrap_or_default();
+            let actor = run.sim.asked_of(*node, span).unwrap_or("?").to_owned();
+            *asks.entry(actor).or_insert(0_usize) += 1;
+        }
+    }
     Ok(Told { answers, asks })
 }
 
