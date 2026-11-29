@@ -4051,13 +4051,14 @@ impl MoveMachine {
         let mut commit = CommitRecord::of_move(position, cause, stored, asked);
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
-        let checkpoint = match checkpoints {
+        let due = match checkpoints {
             Some(app) => checkpoint_due_at(app, &commit, txn)?,
             None => Ok(None),
         };
+        let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
         txn.put(&log_key(position), &commit.to_row()?)?;
-        store_rows_of(position, checkpoint.as_ref().ok().and_then(Option::as_deref), txn)?;
-        Ok((reply, checkpoint.err()))
+        store_rows_of(position, checkpoint.as_deref(), txn)?;
+        Ok((reply, missed))
     }
 
     /// A commit the kernel makes on its own: one append to this actor's log, as the platform, writing no
