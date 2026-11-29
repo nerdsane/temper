@@ -328,7 +328,10 @@ impl Store {
     fn handle(&mut self, machine: &mut impl ActorMachine, request: &[u8]) -> Result<Vec<u8>, String> {
         self.hidden_through.clear();
         self.db.begin().map_err(|why| why.said)?;
-        match machine.handle(request, self) {
+        let handled = machine.handle(request, self);
+        // What the fill hid was hidden for that transaction alone.
+        self.hidden_through.clear();
+        match handled {
             Ok(reply) => match self.db.commit() {
                 Ok(_) => Ok(reply),
                 Err(why) => Err(format!("its commit failed: {}", why.said)),
