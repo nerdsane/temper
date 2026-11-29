@@ -79,6 +79,9 @@ const GUARDED_VERDICT: &str = include_str!("guarded.verdict");
 const WAITS: &str = include_str!("waits.qnt");
 /// What the production admission program journals on the waits' bundle.
 const WAITS_VERDICT: &str = include_str!("waits.verdict");
+/// Waits that hold notes, child records in each wait's own actor (scenarios/lists' in_parts.rs), loaded under the waits'
+/// verdict as an edited waits app is ([`pens`]).
+const PENS: &str = include_str!("pens.qnt");
 /// The first version of a person's own app (scenarios/lists/evolved_module.rs): the counter, whose people may also
 /// propose and deploy.
 const HELD_FIRST: &str = include_str!("held-first.qnt");
@@ -137,6 +140,11 @@ pub fn belfry() -> Result<Loaded, String> {
 /// The waits, through the one generator and the one loader.
 pub fn waits() -> Result<Loaded, String> {
     loaded(("waits.qnt", WAITS), &[], (WAITS_VERDICT, &[]))
+}
+
+/// The waits that hold notes, through the one generator and the one loader, under the waits' verdict ([`edited`]).
+pub fn pens() -> Result<Loaded, String> {
+    edited(("waits.qnt", PENS, &waits()?), |text| Some(text.to_owned()))
 }
 
 /// The filer, through the one generator and the one loader.

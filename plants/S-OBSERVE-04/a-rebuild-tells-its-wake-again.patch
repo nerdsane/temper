@@ -1,6 +1,6 @@
 check: a_wake_is_told_once
 line: times, under the asks
-why: S-OBSERVE-04 (DST-FINDINGS 302 taken back): a rebuild after a run rolled back or a timer failed counts as a wake again, so Execution::built hands out the same claim and restore a second time, with a new ready time, and the events thread puts it back into Woken for the next ask whose time held the claim: a wait's failing close and a read begun with it, both holding its claim, each tell its owner.claim and actor.restore, the one wake told twice in two traces. Seeds 0 and 1 reach it (red at 524d6e9153, scenarios/wake_once/RED.md); 2 and 3 set the case up but told nothing twice, why not traced.
+why: S-OBSERVE-04 (DST-FINDINGS 303 taken back): a rebuild after a run rolled back or a timer failed counts as a wake again, so Execution::built hands out the same claim and restore a second time, with a new ready time, and the events thread puts it back into Woken for the next ask whose time held the claim: a wait's failing close and a read begun with it, both holding its claim, each tell its owner.claim and actor.restore, the one wake told twice in two traces. Seeds 0 and 1 reach it (red at 524d6e9153, scenarios/wake_once/RED.md); 2 and 3 set the case up but told nothing twice, why not traced.
 by: v2-observability
 
 diff --git a/vendor/temperd/crates/execution/src/core.rs b/vendor/temperd/crates/execution/src/core.rs
