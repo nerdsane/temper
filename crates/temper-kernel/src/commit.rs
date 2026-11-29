@@ -3140,11 +3140,12 @@ impl MoveMachine {
             self.told.push(told);
         }
         let reply = self.append_own(request, CommitCause::Move(cause), position, stored, txn)?;
-        for (row, armed) in timer_rows {
-            match armed {
-                Some((deadline_ms, fires)) => txn.set_timer(&row, deadline_ms, &fires, fire_retries())?,
-                None => txn.cancel_timer(&row)?,
-            }
+        for (timer, armed) in timer_rows {
+            let Some((ref deadline_ms, fires)) = armed else {
+                txn.cancel_timer(timer.as_str())?;
+                continue;
+            };
+            txn.set_timer(timer.as_str(), *deadline_ms, &fires, fire_retries())?;
         }
         if touches_effects || leaves_work {
             set_wake(log.wake_after_commit(leaves_work, time_ms), txn)?;
