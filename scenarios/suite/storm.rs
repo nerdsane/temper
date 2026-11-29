@@ -313,7 +313,7 @@ pub struct Storm {
     draws_an_app_first: bool,
     /// The profile of limits its nodes run under (`Scenario::caps`): production's, or the small-cap profile, whose sizes
     /// and counts a short run crosses (t-v2-dst-small-caps).
-    caps: Caps,
+    profile: Caps,
 }
 
 /// The storm of every app of the suite and every invariant (`a_storm_holds_every_invariant`), and the storm the written
@@ -331,7 +331,7 @@ pub const EVERY_INVARIANT: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
     draws_an_app_first: false,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 
 /// The storm a written schedule's run is shaped by: the storm of every invariant's apps, tenants, records, step mix and
@@ -345,7 +345,7 @@ pub const A_WRITTEN_SCHEDULE: Storm = Storm {
 /// A written schedule's run under the small-cap profile (`Caps::Small`): every size and count its nodes read under it is
 /// `SMALL_CAPS_DIVISOR` times smaller, so a short schedule's workload crosses each cap (t-v2-dst-small-caps).
 pub const A_WRITTEN_SCHEDULE_UNDER_SMALL_CAPS: Storm = Storm {
-    caps: Caps::Small,
+    profile: Caps::Small,
     ..A_WRITTEN_SCHEDULE
 };
 
@@ -375,7 +375,7 @@ pub const COMMITS_AND_LOGS: Storm = Storm {
     steps_a_new_holder_back: true,
     sets_up_under_its_faults: false,
     draws_an_app_first: false,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 /// The follow-ons storm (decision 208, the design's storm 2: run/audit-13-nov/H-temperd-way-design.md in the records):
 /// one tenant's relay and waits, a few records of each, its callers' moves at the nodes' fronts, time passing so the
@@ -400,7 +400,7 @@ pub const FOLLOW_ONS: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
     draws_an_app_first: false,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 /// The tenants and sign-in storm (decision 208, the design's storm 4: run/audit-13-nov/H-temperd-way-design.md in the
 /// records): in each of two or three tenants, with two or three people each, the relay, whose runners now and then
@@ -430,7 +430,7 @@ pub const TENANTS_AND_SIGN_IN: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
     draws_an_app_first: false,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 /// How many steps the tenants storm draws: the commits storm's 160 (its reach floors are held over the seed set,
 /// checks/62-storm-reach).
@@ -479,7 +479,7 @@ pub const OUTSIDE_WORK: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: false,
     draws_an_app_first: true,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 /// The installs storm (the design's landing 7e; decision 207 put the install path asked under faults here, once every
 /// written schedule sets up before its faults): its subject is the install path itself, the platform making each
@@ -503,7 +503,7 @@ pub const INSTALLS: Storm = Storm {
     steps_a_new_holder_back: false,
     sets_up_under_its_faults: true,
     draws_an_app_first: false,
-    caps: Caps::Production,
+    profile: Caps::Production,
 };
 /// The record of each tenant's counter a storm's quiet phase makes (`Run::ask_each_counter_a_write`): a name no caller
 /// of the storm names (theirs are `r<n>`), not a bound.
@@ -781,8 +781,8 @@ pub struct Judge {
     /// Whether the audit's floor is held at the run's end, after the quiet phase, as a storm that asks again in its
     /// quiet phase holds it (`Storm::asks_again_in_the_quiet`), and not after the storm.
     floor_at_the_end: bool,
-    /// The profile of limits the run's nodes run under (`Storm::caps`).
-    caps: Caps,
+    /// The profile of limits the run's nodes run under (`Storm::profile`).
+    profile: Caps,
 }
 
 impl Judge {
@@ -937,7 +937,7 @@ impl Judge {
 
 impl Scenario for Judge {
     fn caps(&self) -> Caps {
-        self.caps
+        self.profile
     }
 
     /// An end of an ask the client is making, by the call it went as (`sent_as`), as a client hears its own call's end on
@@ -1733,7 +1733,7 @@ impl Run {
             commits_at: BTreeMap::new(),
             looked: (0, 0, 0),
             floor_at_the_end: shape.asks_again_in_the_quiet,
-            caps: shape.caps,
+            profile: shape.profile,
         };
         for invariant in &judge.invariants {
             invariant.left_before(&left_before);
@@ -1749,7 +1749,7 @@ impl Run {
             sim,
             judge,
             shape,
-            front: Front::of(seed, root, &at, shape.caps),
+            front: Front::of(seed, root, &at, shape.profile),
             platform,
             made: vec![],
             draw: Schedule::stream(seed, "suite storm steps"),
