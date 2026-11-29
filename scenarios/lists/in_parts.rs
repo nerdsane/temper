@@ -352,7 +352,7 @@ fn rounds_with_too_long(run: &Run, notes: &Waits) -> String {
 
 /// Steps until a single read of this wait finds it has taken this many of its pens' messages: a pen's message is
 /// taken after its write is answered, and a note's second text can only be added once the note is there.
-fn jots_reach(run: &mut Run, notes: &Waits, id: &str, jots: u64) -> Result<(), Failure> {
+pub(super) fn jots_reach(run: &mut Run, notes: &Waits, id: &str, jots: u64) -> Result<(), Failure> {
     let asked_at = run.sim.world().elapsed_ms();
     let mut last = String::from("no read");
     while run.sim.world().elapsed_ms() <= asked_at.saturating_add(CATCH_UP_MS) {

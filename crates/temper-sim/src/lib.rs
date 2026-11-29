@@ -6267,7 +6267,7 @@ impl<M: MakesMachine> Sim<M> {
                 held.hold_stored(&actor.app(), stored, serving.clone());
             }
         }
-        let mut held = Given::from(held).following_grants_by(grants.follower());
+        let mut held = Given::from(held).under_caps(self.caps).following_grants_by(grants.follower());
         self.found.remove(&node);
         if let Some(store) = self.options.store.clone() {
             let found = FoundBundles::default();

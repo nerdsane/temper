@@ -13,12 +13,13 @@
 //!   round while what it holds stays about the same: Seed's index, many entries and its largest records the ones that
 //!   move;
 //! - on one wait, `MANY` notes that are more than one ask together, each well within a part, so its rows go in parts;
-//! - on one wait, one note longer than a part, which no feed can carry.
+//! - on one wait, one note longer than an ask, written in two halves as no request carries it whole, which no feed can
+//!   carry.
 //!
 //! What it holds the cluster to, once the faults have ended:
 //! - every wait whose every record fits in a part is listed at the position a single read of it reflects, within
 //!   [`CATCH_UP_MS`](super::in_parts::CATCH_UP_MS), and no row is ahead of its record;
-//! - the wait with a note longer than a part is named by a node's line about the app's index, so no actor stays
+//! - the wait with a note longer than an ask is named by a node's line about the app's index, so no actor stays
 //!   skipped without the node saying so;
 //! - the log of the app's index and of each wait, as the store's files hold it, stays within what a checkpoint and the
 //!   commits after it may hold before the next (`CHECKPOINT_ROOM`) and one commit, at most one feed (`ASK_BODY`);
@@ -35,7 +36,9 @@ use temper_kernel::commit::index::INDEX_ACTOR;
 use temper_kernel::log::LOG_PREFIX;
 
 use super::converges::the_whole_list;
-use super::in_parts::{BETWEEN_ROUNDS, CATCH_UP_MS, asked, index_named, notes_installed, opened, stepped, text_of};
+use super::in_parts::{
+    BETWEEN_ROUNDS, CATCH_UP_MS, asked, index_named, jots_reach, notes_installed, opened, stepped, text_of,
+};
 use super::{Read, WAIT_SET, Waits, failure_of, read_of, value_after};
 use crate::Ending;
 use crate::suite::apps;
@@ -92,15 +95,17 @@ fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
     for at in 0..MANY {
         written(run, &notes, (&many, &format!("n{at}"), "first"), under(ASK_BODY) / 3)?;
     }
-    written(run, &notes, (&huge, "one", "first"), part.saturating_add(part / 4))?;
+    written(run, &notes, (&huge, "one", "first"), under(ASK_BODY) / 16 * 9)?;
+    jots_reach(run, &notes, &huge, 1)?;
+    written(run, &notes, (&huge, "one", "write_more"), under(ASK_BODY) / 16 * 9)?;
     for round in 0..ROUNDS {
         for id in &rotating {
             written(run, &notes, (id, "big", &format!("w{round}")), part / 8 * 7)?;
         }
         let jots = u64::try_from(round).unwrap_or(u64::MAX).saturating_add(1);
         listed(run, &notes, &rotating, Some(jots))?;
+        within_their_room(run, &notes, &every)?;
     }
-    within_their_room(run, &notes, &every)?;
     listed(run, &notes, &fits, None)?;
     said(run, &notes, &huge)?;
     within_their_room(run, &notes, &every)?;
@@ -114,7 +119,7 @@ fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
 }
 
 /// A note of this part, this many characters long, written on this wait by a pen of its own for this turn (`turn`), under
-/// one key: a note written again goes over the one before.
+/// one key: a note written again goes over the one before, and the turn `write_more` adds a second text to it.
 fn written(run: &mut Run, notes: &Waits, (id, part, turn): (&str, &str, &str), chars: usize) -> Result<(), Failure> {
     let wait = apps::id(WAIT_SET, id).ok_or_else(|| failure_of(run, format!("no set {WAIT_SET}")))?;
     let input = vec![
@@ -123,7 +128,8 @@ fn written(run: &mut Run, notes: &Waits, (id, part, turn): (&str, &str, &str), c
         ("text".to_owned(), text_of(turn, chars)),
     ];
     let pen = format!("{id}-{part}-{turn}");
-    asked(run, notes, ("Pen", &pen, "write"), input, &format!("{pen}-key"))
+    let action = if turn == "write_more" { "write_more" } else { "write" };
+    asked(run, notes, ("Pen", &pen, action), input, &format!("{pen}-key"))
 }
 
 /// Steps until the whole list holds each of these waits at the position a single read of it reflects, having taken
@@ -203,7 +209,7 @@ fn said(run: &mut Run, notes: &Waits, id: &str) -> Result<(), Failure> {
     }
     Err(failure_of(
         run,
-        format!("{id}'s note is longer than a part, its actor {actor} was never listed, and no node said so"),
+        format!("{id}'s note is longer than an ask, its actor {actor} was never listed, and no node said so"),
     ))
 }
 
