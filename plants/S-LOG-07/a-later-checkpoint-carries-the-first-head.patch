@@ -1,0 +1,18 @@
+check: 49-actor-at-its-cap
+line: asked again after a second checkpoint named head
+by: v2-actor-db-cap
+why: S-LOG-07 at release 2: a checkpoint written after another carries the first head the earlier one kept for every dedup entry, not each entry's own, so a retry after the second checkpoint names another commit's head (release 2 review finding 2; focus a Forum post; t-v2-release-2).
+
+diff --git a/crates/temper-kernel/src/commit/checkpoint.rs b/crates/temper-kernel/src/commit/checkpoint.rs
+index 3a88a4aee9..77c10252ba 100644
+--- a/crates/temper-kernel/src/commit/checkpoint.rs
++++ b/crates/temper-kernel/src/commit/checkpoint.rs
+@@ -129,7 +129,7 @@ impl LogSoFar {
+         })?;
+         let mut answering: Vec<(&DedupEntry, Vec<u8>)> = Vec::new();
+         for entry in self.seen.values().filter(|entry| entry.time >= opens) {
+-            let head = self.heads.get(&entry.position).cloned();
++            let head = self.heads.values().next().cloned();
+             let Some(head) = head.map_or_else(|| head_of(entry.position), |head| Ok(Some(head)))? else {
+                 return Ok(Err(entry.position));
+             };
