@@ -1,0 +1,17 @@
+check: 44-serve-outside
+line: serve-outside: the door's refusal was not each record's next move, before and after kill -9
+why: S-DOOR-08: the door calls an app's destination with no limit on the addresses it reaches, so an app can call loopback, link-local and private addresses on the node's own network. On this node a call to localhost gets no answer, where it should be refused. The client's own refusal is as it was, so a check that calls the client alone doesn't see it.
+
+diff --git a/crates/temper-egress/src/secret/door.rs b/crates/temper-egress/src/secret/door.rs
+index 915d90c527..ad6ee64a4e 100644
+--- a/crates/temper-egress/src/secret/door.rs
++++ b/crates/temper-egress/src/secret/door.rs
+@@ -35,7 +35,7 @@ const LEADS: [&[u8]; 3] = [&[], &[0], &[0, 0]];
+ const APP_BOUNDS: Bounds = Bounds {
+     reply: REPLY_THROUGH_THE_DOOR,
+     step: DESTINATION_DEADLINE_CEILING,
+-    addresses: Addresses::PublicOnly,
++    addresses: Addresses::Any,
+ };
+ /// The escapes a far side may read as a dot or a separator, decoded or decoded again.
+ const READ_AS_PATH: &[(&str, &str)] = &[

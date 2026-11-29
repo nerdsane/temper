@@ -1,0 +1,17 @@
+check: 44-real-socket
+line: real-socket: a call that may reach public addresses alone:
+why: S-DOOR-08: the client takes loopback for a public address, so a call that may reach public addresses alone connects to this machine's own loopback. The IPv4 test leaves loopback out of what it calls private.
+
+diff --git a/crates/temper-egress/src/client.rs b/crates/temper-egress/src/client.rs
+index a0e87e18b3..64ec2f64dd 100644
+--- a/crates/temper-egress/src/client.rs
++++ b/crates/temper-egress/src/client.rs
+@@ -747,7 +747,7 @@ fn is_private(address: IpAddr) -> bool {
+ fn is_private_v4(v4: Ipv4Addr) -> bool {
+     let [first, second, ..] = v4.octets();
+     let unrouted = first == 0 || (first ^ 0x64 == 0 && second >> 6 == 1);
+-    unrouted || v4.is_loopback() || v4.is_private() || v4.is_link_local()
++    unrouted || v4.is_private() || v4.is_link_local()
+ }
+ 
+ /// The IPv4 address this one writes: mapped, compatible, NAT64 or 6to4.
