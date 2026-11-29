@@ -3,9 +3,10 @@
 //! Session, and the route asked the record's actor one ask a move, one after the other, each a whole turn of that actor:
 //! its log read whole and converted, then one decision. One turn of the actor can decide every move asked of it.
 //!
-//! The run installs the counter (`apps::counter`, whose policy permits a tenant's person `start`, `bump` and `stop`) in
-//! the first tenant through the front with the seed's faults held, and the faults then begin. The tenant's person starts
-//! a counter `R`, so its actor has a log, as Seed's Session has. Then, under the person's own credential, it asks the
+//! The run installs the counter as `turns` (`apps::counter`, whose policy permits a tenant's person `start`, `bump` and
+//! `stop`; the storm's own counter already holds the name `counter`) in the first tenant through the front with the
+//! seed's faults held, and the faults then begin. The tenant's person starts a counter `R`, so its actor has a log, as
+//! Seed's Session has. Then, under the person's own credential, it asks the
 //! front `POST /api/authorize` about one move of `R` at a time (`start`, `bump`, `stop`), and once about six moves of `R`
 //! in one request (`start`, `bump`, `stop`, `start`, `bump`, `stop`). Each try of each request carries a traceparent of
 //! its own, drawn from the seed and the try's number, so the request's span and the asks its shell made inside it are
@@ -61,7 +62,7 @@ const ATTEMPTS: usize = 8;
 pub fn an_authorize_asks_a_record_once(seed: u64) -> Ending {
     let mut run = match apps::counter()
         .map_err(|why| Ending::failed(String::new(), why))
-        .and_then(|counter| Run::start_set_up_before_the_faults(seed, vec![("counter", counter)]))
+        .and_then(|counter| Run::start_set_up_before_the_faults(seed, vec![("turns", counter)]))
     {
         Ok(run) => run,
         Err(ending) => return ending,
