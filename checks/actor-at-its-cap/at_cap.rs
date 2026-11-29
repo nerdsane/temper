@@ -19,6 +19,10 @@
 //! writes no checkpoint the next move fails at the cap as it does on production, and that is a broken promise: this
 //! check is release 2's red until the release writes them.
 //!
+//! A retry of the first move's key, once its commit is taken out, must get the receipt it got before, the same chain
+//! head among it (S-LOG-07, finding 74). And where every move arms the record's timer, as World records may, the move
+//! on the full store must commit as well, the timer's row written in the same transaction as what is taken out.
+//!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
 use std::collections::BTreeMap;
@@ -26,14 +30,15 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use temper_ir::kinds::App;
-use temper_ir::kinds::action::{Action, Effect, Sources, Target};
+use temper_ir::kinds::action::{Action, Effect, FollowOn, Sources, Target};
 use temper_ir::kinds::expr::Expr;
 use temper_ir::kinds::policy::{ActionRef, Decision, Policy, RecordRef, Statement, What, Who};
 use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::{Field, Record};
+use temper_ir::kinds::timer::{Timer, TimerWhen};
 use temper_ir::limits::{ACTOR_DATABASE, CHECKPOINT_ROOM, Caps, POLICY_WORK};
 use temper_ir::schema::{InputKey, InputSchema, InputSource};
-use temper_ir::values::{Name, OpaqueId, Text, Type, Value};
+use temper_ir::values::{Int, Name, OpaqueId, Text, Type, Value};
 use temper_kernel::claims::name_at_the_door;
 use temper_kernel::commit::{MoveMachine, MoveReply, MoveRequest, Serving, WRITES_CHECKPOINTS};
 use temper_kernel::log::LOG_PREFIX;
@@ -76,7 +81,26 @@ fn status(variant: &str) -> Effect {
     )
 }
 
-fn action(called: &str, sources: Sources, to: &str) -> Action {
+/// Whether each move arms the record's timer, and with what the timer's fire is to take: World records may arm one on
+/// every move, and a store at its cap has no page for a timer row that grows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Timed {
+    No,
+    /// The same short text every move: a timer row that never changes its size.
+    Short,
+    /// The move's own body, so the timer row is as long as the move's body and grows with it.
+    Body,
+}
+
+/// The timer every move arms when the case says so, and the action its fire runs.
+const NUDGE: &str = "nudge";
+
+fn action(called: &str, sources: Sources, to: &str, timed: Timed) -> Action {
+    let takes = match timed {
+        Timed::No => None,
+        Timed::Short => Some(Expr::Literal(Value::Text(Text::new("a short nudge")))),
+        Timed::Body => Some(Expr::Input(name("body"))),
+    };
     Action {
         name: name(called),
         record: name("World"),
@@ -90,7 +114,13 @@ fn action(called: &str, sources: Sources, to: &str) -> Action {
         },
         guard: vec![],
         effects: vec![status(to), set("body", Expr::Input(name("body")))],
-        follow_ons: vec![],
+        follow_ons: takes
+            .map(|takes| FollowOn::ArmTimer {
+                timer: name(NUDGE),
+                input: BTreeMap::from([(name("body"), takes)]).into(),
+            })
+            .into_iter()
+            .collect(),
         published: false,
         sentence: None,
     }
@@ -111,8 +141,9 @@ fn field(called: &str, ty: Type) -> Field {
     }
 }
 
-/// One record whose every move writes its whole body again, as Axia's World records do.
-fn app() -> App {
+/// One record whose every move writes its whole body again, as Axia's World records do, and arms its timer as the case
+/// says.
+fn app(timed: Timed) -> App {
     let sum = Type::Sum(["A", "B"].iter().map(|one| (name(one), None)).collect());
     let from = |one: &str| Sources::Statuses(vec![name(one)]);
     App {
@@ -142,12 +173,23 @@ fn app() -> App {
             }],
         },
         actions: vec![
-            action("Open", Sources::Absent, "A"),
-            action("Flip", from("A"), "B"),
-            action("Back", from("B"), "A"),
+            action("Open", Sources::Absent, "A", timed),
+            action("Flip", from("A"), "B", timed),
+            action("Back", from("B"), "A", timed),
+            Action {
+                effects: vec![set("body", Expr::Input(name("body")))],
+                ..action("Nudged", Sources::Statuses(vec![name("A"), name("B")]), "A", Timed::No)
+            },
         ],
         rules: vec![],
-        timers: vec![],
+        timers: vec![Timer {
+            name: name(NUDGE),
+            record: name("World"),
+            when: TimerWhen::Wait {
+                after: Expr::Literal(Value::Milliseconds(Int::from_i128(60_000))),
+            },
+            fires: name("Nudged"),
+        }],
         imports: vec![],
         doors: vec![],
         module_contracts: vec![],
@@ -345,7 +387,7 @@ impl Store {
     }
 
     /// Starts the item's actor as a node starts it when it holds the app's bundle, over this store.
-    fn start(&mut self) -> Result<PlatformMachine, String> {
+    fn start(&mut self, timed: Timed) -> Result<PlatformMachine, String> {
         let actor = name_at_the_door(&name("World"), "world");
         let running = mint_running(&format!("t{TENANT}-a{APP}-{actor}")).map_err(|why| format!("{why:?}"))?;
         let RunningScope::Actor(scope) = &running else {
@@ -356,7 +398,7 @@ impl Store {
             control_position: 1,
         };
         let mut given = NodeBundles::default();
-        given.hold(&scope.app(), HeldBundle::of(app(), serving));
+        given.hold(&scope.app(), HeldBundle::of(app(timed), serving));
         let mut machine = PlatformMachine::default();
         machine.runs_in(Ok(running.clone())).map_err(|why| why.0)?;
         machine.serves(&given, scope);
@@ -410,8 +452,8 @@ fn copy_files(from: &str, to: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn machine(caps: Caps) -> MoveMachine {
-    machine_for(app(), Authority::of(vec![]), POLICY_WORK.value()).under_caps(caps)
+fn machine(caps: Caps, timed: Timed) -> MoveMachine {
+    machine_for(app(timed), Authority::of(vec![]), POLICY_WORK.value()).under_caps(caps)
 }
 
 /// One case: a body of this many bytes a move, under this profile.
@@ -421,6 +463,10 @@ struct Case {
     body: usize,
     /// Prints how long every this many moves of the fill take, or none at 0.
     every: u64,
+    timed: Timed,
+    /// How many bytes longer each move's body is once the store is full than the fill's were: a record's body varies
+    /// from move to move, as Axia's World records' did, and a longer one needs pages it did not before.
+    grows: usize,
 }
 
 fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, String> {
@@ -435,7 +481,8 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
         held_back: 0,
         hidden_through: BTreeMap::new(),
     };
-    let mut moves = machine(case.caps);
+    let mut moves = machine(case.caps, case.timed);
+    let later_body = case.body + case.grows;
     // The fill: release 1's moves until the cap stops one.
     let mut next = if reused { store.held()?.commits as u64 } else { 0 };
     let stopped = loop {
@@ -497,7 +544,7 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
     let repeat = a_move(0, case.body).map_err(|why| why.0)?;
     let first_repeat = store.handle(&mut moves, &repeat)?;
     let first_head = chain_head_named(CallEnded::Replied(&first_repeat));
-    let request = a_move(next, case.body).map_err(|why| why.0)?;
+    let request = a_move(next, later_body).map_err(|why| why.0)?;
     let took = Instant::now();
     let answered = store.handle(&mut moves, &request);
     let took = took.elapsed();
@@ -553,10 +600,21 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
         MoveReply::from_bytes(&later),
         shown(&later_head),
     ));
+    // A retry gets the receipt its first answer gave, its chain head among it, whether or not its commit has been taken
+    // out since (S-LOG-07): the head a caller checks its commit against.
+    let replayed_first = matches!(MoveReply::from_bytes(&later), Ok(MoveReply::Replayed { position: 0 }));
+    if !replayed_first || later_head != first_head || first_head.as_ref().is_none_or(Vec::is_empty) {
+        broken.push(format!(
+            "{}: the key of move 0 asked again after its commit was taken out named head {:?}, not {:?} as before",
+            case.called,
+            shown(&later_head),
+            shown(&first_head),
+        ));
+    }
     // The moves after it go on, within the cap, and the log stays bounded.
     let mut most = after;
     for at in next + 1..next + 1 + 4 * full.commits as u64 {
-        let request = a_move(at, case.body).map_err(|why| why.0)?;
+        let request = a_move(at, later_body).map_err(|why| why.0)?;
         let answered = store.handle(&mut moves, &request);
         let held = store.held()?;
         if !matches!(answered.as_ref().map(|reply| MoveReply::from_bytes(reply)),
@@ -596,10 +654,10 @@ fn run(case: &Case, root: &str, broken: &mut Vec<String>) -> Result<String, Stri
         hidden_through: BTreeMap::new(),
     };
     let took = Instant::now();
-    match again.start() {
+    match again.start(case.timed) {
         Ok(mut started) => {
             let took = took.elapsed();
-            let request = a_move(next, case.body).map_err(|why| why.0)?;
+            let request = a_move(next, later_body).map_err(|why| why.0)?;
             let answered = again.handle(&mut started, &request);
             let held = again.held()?;
             said.push(format!(
@@ -641,6 +699,8 @@ fn main() -> ExitCode {
             caps: Caps::Production,
             body: 150 * 1024,
             every: 100,
+            timed: Timed::No,
+            grows: 0,
         }]
     } else {
         vec![
@@ -649,12 +709,44 @@ fn main() -> ExitCode {
                 caps: Caps::Small,
                 body: 150 * 1024,
                 every: 0,
+                timed: Timed::No,
+                grows: 0,
             },
             Case {
                 called: "small-2400B",
                 caps: Caps::Small,
                 body: 2_400,
                 every: 0,
+                timed: Timed::No,
+                grows: 0,
+            },
+            // Every move arms the record's timer, its row the same size each time, and the store's next move is a
+            // page longer than the fill's.
+            Case {
+                called: "small-2400B-timer-short",
+                caps: Caps::Small,
+                body: 2_400,
+                every: 0,
+                timed: Timed::Short,
+                grows: 4_096,
+            },
+            // Every move arms it with its body, so the timer's row spills to overflow pages and the store's next move,
+            // a page longer, needs more of them: written before anything is taken out, they find no page.
+            Case {
+                called: "small-2400B-timer-body",
+                caps: Caps::Small,
+                body: 2_400,
+                every: 0,
+                timed: Timed::Body,
+                grows: 4_096,
+            },
+            Case {
+                called: "small-150KiB-timer-body",
+                caps: Caps::Small,
+                body: 150 * 1024,
+                every: 0,
+                timed: Timed::Body,
+                grows: 4_096,
             },
         ]
     };
