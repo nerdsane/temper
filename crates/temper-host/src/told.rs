@@ -124,7 +124,7 @@ pub fn noted(kind: &[u8], form: &[u8]) -> Vec<u8> {
 }
 
 /// The forms of these notes of this kind, each past its byte.
-fn of_kind(notes: &[Vec<u8>], kind: &'static [u8]) -> impl Iterator<Item = &[u8]> {
+fn of_kind<'a>(notes: &'a [Vec<u8>], kind: &'static [u8]) -> impl Iterator<Item = &'a [u8]> {
     notes.iter().filter_map(move |note| note.strip_prefix(kind))
 }
 
