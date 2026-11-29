@@ -23,7 +23,8 @@
 //! checkpoint, must get the receipts they got before, the same chain heads among them (S-LOG-07, finding 74). Where
 //! every move arms the record's timer, as World records may, the move on the full store must commit as well, and the
 //! store hold the timer row that move armed. And a conversion pass's ask to an actor whose only move was refused, its
-//! log empty, must answer without naming a position (release 2 review findings 1-3).
+//! log empty, must answer without naming a position (release 2 review findings 1-3). A first move told on nothing, as a
+//! door asks an actor with no files, must go to the actor.
 //!
 //! The script builds this file as a program. Exit 1 is a broken promise.
 
@@ -559,6 +560,22 @@ fn refused_only(root: &str, broken: &mut Vec<String>) -> Result<String, String> 
     ))
 }
 
+/// A first move asked of an actor with no files, as a door asks it before any node takes the actor up (temper-host
+/// door.rs `at_the_door`): it tries to leave a row, so it goes to the actor, whatever its reply on a store that keeps
+/// nothing came to. Its commit has no row there, and no head, so a reply built on it fails, and a door that took that
+/// failure for the answer would fail the ask on every retry (the storm's 55 misses on a_storm_holds_every_invariant
+/// seed 4, release 2).
+fn first_move_on_nothing(broken: &mut Vec<String>) -> String {
+    let mut moves = machine(Caps::Small, Timed::No);
+    let told = a_move(0, 100).and_then(|request| moves.told_on_nothing(None, &request, 1_000));
+    if !matches!(told, Ok(None)) {
+        broken.push(format!(
+            "on-nothing: a first move told on nothing came to {told:?}, not sent to the actor"
+        ));
+    }
+    format!("on-nothing: a first move told on nothing came to {told:?}")
+}
+
 /// One case: a body of this many bytes a move, under this profile.
 struct Case {
     called: &'static str,
@@ -888,6 +905,7 @@ fn main() -> ExitCode {
         ]
     };
     let mut broken = Vec::new();
+    println!("{}", first_move_on_nothing(&mut broken));
     match refused_only(&root, &mut broken) {
         Ok(said) => println!("{said}"),
         Err(why) => {
