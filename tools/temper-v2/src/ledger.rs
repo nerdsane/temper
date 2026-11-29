@@ -18,8 +18,8 @@ use crate::{
 
 pub const ROUTES: [&str; 6] = ["proven", "runtime", "dst", "qa", "structure", "budget"];
 const DECLARED_IN: [&str; 2] = ["checks", "scenarios"];
-/// SPEC.md and DECISIONS.md at the root are the build records' own text, copied whole (decision 218 (a)): SPEC shows a
-/// covers line to say how one is written, as docs/VERIFICATION.md does, and that text is not reworded here.
+/// SPEC.md and DECISIONS.md at the root are the one canonical copy (Rita, 29 Nov 2026, on decision 218 (a)): SPEC shows
+/// a covers line to say how one is written, as docs/VERIFICATION.md does, and its text is not reworded for this rule.
 const MAY_MENTION_COVERS: [&str; 9] = [
     ".",
     ":(exclude)checks",

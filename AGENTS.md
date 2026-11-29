@@ -1,6 +1,6 @@
 # Rules for agents building Temper v2
 
-Read this before you change anything. What v2 promises is in SPEC.md, kept outside this repo at the path in `TEMPER_V2_SPEC`.
+Read this before you change anything. What v2 promises is in SPEC.md at this repo's root, the one canonical copy. The checks and tools read it at the path in `TEMPER_V2_SPEC`, so set that to this file (`TEMPER_V2_SPEC=$PWD/SPEC.md`).
 
 ## The rule
 
@@ -85,7 +85,7 @@ Work goes straight to main in small pushes, from a checkout of your own. There a
 
 1. Commit. Then `git pull --no-rebase --no-edit origin main`. Resolve conflicts so both sides' behaviour stays.
 2. `cargo build --workspace`, `cargo fmt --all --check`, and `temper-v2 dst <scenario> --seeds 3 --twice` for your own scenarios.
-3. Push with `run/pushf.sh <your checkout>`, never `git push ... :main`: it merges each new main, checks that the merge builds and is formatted, refuses it when it is further over checks/81-lines-and-packages' budgets than main is, and pushes the commit it checked. It refuses a protected change unless a commit carries `Per decision <N>; reviewed run/reviews/<file>.md` whose decision DECISIONS.md holds as Rita's (any decision not marked as the lead's ruling) and whose review is a file there, or a line in the form `Approved: Rita, ...` (the older `Approved: Sesh, ...` still reads), which it takes unread. pushf.sh, DECISIONS.md and the reviews are in the records, outside this repo, so a checkout of this repo alone has no way here to land on main.
+3. Push with `run/pushf.sh <your checkout>`, never `git push ... :main`: it merges each new main, checks that the merge builds and is formatted, refuses it when it is further over checks/81-lines-and-packages' budgets than main is, and pushes the commit it checked. It refuses a protected change unless a commit carries `Per decision <N>; reviewed run/reviews/<file>.md` whose decision DECISIONS.md holds as Rita's (any decision not marked as the lead's ruling) and whose review is a file there, or a line in the form `Approved: Rita, ...` (the older `Approved: Sesh, ...` still reads), which it takes unread. pushf.sh and the reviews are in the records, outside this repo, so a checkout of this repo alone has no way here to land on main.
 
 - **Push whenever something works.** Commit red, then green, and push them together. Never push a scenario you have seen fail, on step 2's seeds or any other run. Nothing before a push runs every seed, so the background checks may still find it red on main: then fix it forward.
 - **Don't run the whole `temper-v2 check` or `plant all`.** The background checks run them on main. A promise counts as met on each check's newest answer on main's line, and on a pass only while nothing it reads has changed since. If a check goes red, the lead tells whoever broke it, and they fix it on main.

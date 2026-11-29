@@ -133,8 +133,8 @@ if [ -n "$named" ]; then
 fi
 
 # ---- no Antithesis, by any name, in any crate or lock ----
-# SPEC.md and DECISIONS.md at the root are the build records' own text, copied whole (decision 218 (a)). SPEC states
-# this rule (C-10), naming Antithesis to leave it out, which puts nothing of it in v2; that text is not reworded here.
+# SPEC.md and DECISIONS.md at the root are the one canonical copy (Rita, 29 Nov 2026, on decision 218 (a)). SPEC states
+# this rule (C-10), naming Antithesis to leave it out, which puts nothing of it in v2; its text is not reworded for this.
 named="$(search -i antithesis -- . ':!plants/' ":!$this_check" ':!SPEC.md' ':!DECISIONS.md')"
 if [ -n "$named" ]; then
     rule_broken "Antithesis is not in v2: $named"
