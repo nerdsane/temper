@@ -251,3 +251,25 @@ node that no longer has a place for it. It is red on the same line at 5c7836b02a
 predates the harness change that exposed the read-back class.
 
 scenario=an_evolved_apps_module_answers_on_a_running_node seed=30 commit=3292075c377b0d69957498deda10bbd42c34eca4 owner=Sesh assertion=transition 51048: door_holds () broke at the run's end: teaca29d548843eae4646f3be4859ff31-a1262ff49a05b7e13748be9fe5a79a7be-Page-evolved-1 on node 3: its log never read again before the run's end, so the writes it holds were never asked of the door: disk I/O error (1 log(s) unread in all)
+
+## An actor whose records are past one ask (S-READ-04, DST-FINDINGS 301)
+
+Run on the warm pool (warm-13, job v2-kernel-b1-1795911865-34933), 29 November 2026, at a60e34c1f1, on main d16586e0b6
+before the fix: seeds 0 to 3 of each. Only the large wait is behind; the small wait moved beside it is listed where its
+read is, and the passes tell `too_long=1`. Production: Seed's session actor on a production node, 20:39Z.
+
+scenario=a_list_catches_up_with_an_actor_past_an_ask seed=0 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 35323: in 900000 ms after the last move, the list never caught up with the single reads: round 78: ["ip-0-large: listed at 5, read at 7"]; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
+
+scenario=a_list_catches_up_with_an_actor_past_an_ask seed=1 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 29337: in 900000 ms after the last move, the list never caught up with the single reads: round 93: ["ip-1-large: listed at 5, read at 7"]; the index's passes told rows no feed could carry in 3 of 6 rounds (too_long=1)
+
+scenario=a_list_catches_up_with_an_actor_past_an_ask seed=2 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 27360: in 900000 ms after the last move, the list never caught up with the single reads: round 48: ["ip-2-large: listed at 5, read at 7"]; the index's passes told rows no feed could carry in 2 of 5 rounds (too_long=1)
+
+scenario=a_list_catches_up_with_an_actor_past_an_ask seed=3 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 32955: in 900000 ms after the last move, the list never caught up with the single reads: round 77: ["ip-3-large: listed at 5, read at 7"]; the index's passes told rows no feed could carry in 3 of 4 rounds (too_long=1)
+
+scenario=a_record_no_feed_can_carry_is_said seed=0 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 24262: in 900000 ms after a note of 4800000 characters was written on Wait-ip-0-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
+
+scenario=a_record_no_feed_can_carry_is_said seed=1 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 19963: in 900000 ms after a note of 4800000 characters was written on Wait-ip-1-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
+
+scenario=a_record_no_feed_can_carry_is_said seed=2 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 18948: in 900000 ms after a note of 4800000 characters was written on Wait-ip-2-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
+
+scenario=a_record_no_feed_can_carry_is_said seed=3 commit=a60e34c1f1df1a0c9d200cfcd05e2e93d153b160 assertion=transition 22210: in 900000 ms after a note of 4800000 characters was written on Wait-ip-3-huge, no node said its index could not be fed it; the index's passes told rows no feed could carry in 3 of 3 rounds (too_long=1)
