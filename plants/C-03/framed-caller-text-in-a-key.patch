@@ -3,17 +3,17 @@ line: ::handle hands text to the store, where two values can make one row or one
 why: C-03: the caller's record id goes into a key in the framed form a row's value may hold, which is no pass for a key.
 
 diff --git a/crates/temper-kernel/src/commit.rs b/crates/temper-kernel/src/commit.rs
-index d274eb18bb..b802a85197 100644
+index 4ff3803960..36a087219a 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
-@@ -4060,7 +4060,9 @@ impl MoveMachine {
-             Some((app, caps)) => checkpoint_due_at(app, caps, &commit, txn)?,
-             None => None,
+@@ -4056,7 +4056,9 @@ impl MoveMachine {
+             None => Ok(None),
          };
+         let (missed, checkpoint) = (due.as_ref().err().copied(), due.unwrap_or_default());
 -        txn.put(&log_key(position), &commit.to_row()?)?;
 +        let mut key = log_key(position);
 +        put_text(request.record.as_str(), &mut key);
 +        txn.put(&key, &commit.to_row()?)?;
          store_rows_of(position, checkpoint.as_deref(), txn)?;
-         Ok(reply)
+         Ok((reply, missed))
      }

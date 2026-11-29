@@ -1,0 +1,18 @@
+check: 49-missed-note-heard
+line: new to its actor (its first, or at another dedup entry than its latest), said no line on the node's log
+by: v2-actor-db-cap
+why: S-CLUSTER-07: a node says a miss on serve.log only for an actor's first, so a commit that misses its checkpoint at another dedup entry than the one the operator already read of is counted but never said; serve.log goes quiet on a new kind of damage (a Forum post, t-v2-checkpoint-miss-reported).
+
+diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
+index 5089b28359..8589aff0c0 100644
+--- a/crates/temper-host/src/told.rs
++++ b/crates/temper-host/src/told.rs
+@@ -134,7 +134,7 @@ pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut s
+     for missed in of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes) {
+         let Missed::CheckpointSkipped { position, head_at } = missed;
+         let kind = missed.word();
+-        if !matches!(heard.latest, Some(Missed::CheckpointSkipped { head_at: was, .. }) if was == head_at) {
++        if heard.latest.is_none() {
+             say(&format!(
+                 "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+             ));

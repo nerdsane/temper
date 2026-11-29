@@ -749,6 +749,10 @@ impl ActorMachine for ServedMachine {
     fn take_told(&mut self) -> Vec<crate::moved::MoveTold> {
         self.moves.as_mut().map(ActorMachine::take_told).unwrap_or_default()
     }
+
+    fn take_missed(&mut self) -> Vec<crate::status::Missed> {
+        self.moves.as_mut().map(ActorMachine::take_missed).unwrap_or_default()
+    }
 }
 
 /// The latest deploy of its app this actor's log was written under, as the end of its log says: the control log's

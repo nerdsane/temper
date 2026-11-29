@@ -14,7 +14,7 @@ use temper_ir::values::{Name, OpaqueId, Value};
 use crate::log::Reader;
 use crate::platform::{PlatformAction, PlatformRefusal, PlatformReply, PlatformRequest, field, key_named};
 use crate::scope::RunningScope;
-use crate::status::{ActorReport, Placed};
+use crate::status::{ActorReport, MissesHeard, Placed};
 use crate::{MachineError, NodeRow, OnNode, Row, Txn};
 
 /// What a cluster's first start's asks are told from any caller's by, which every node's shares, so that one move
@@ -443,7 +443,8 @@ pub fn app_status_of(control_on_each_node: impl IntoIterator<Item = (StartStatus
 }
 
 /// What a node says of one actor it has a place for (S-CLUSTER-07): how it holds it, read against how its latest start
-/// there ended, if one has, and the epoch of its activation there or else of that start.
+/// there ended, if one has, and the epoch of its activation there or else of that start. What its commits missed is the
+/// node's to add, since it hears them (S-CLUSTER-07).
 pub fn actor_report(one: Placed, ended: Option<StartEnded>) -> ActorReport {
     ActorReport {
         start: status_of(ended, one.holding),
@@ -451,6 +452,7 @@ pub fn actor_report(one: Placed, ended: Option<StartEnded>) -> ActorReport {
         actor: one.actor,
         holding: one.holding,
         next_due_ms: one.next_due_ms,
+        missed: MissesHeard::default(),
     }
 }
 
@@ -527,6 +529,7 @@ impl NodeStarts {
                 start: status_of(Some(*ended), Holding::NotHeld),
                 epoch: Some(ended.epoch()),
                 next_due_ms: None,
+                missed: MissesHeard::default(),
             })
             .collect();
         let placed = placed.into_iter().map(|one| {

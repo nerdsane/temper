@@ -668,7 +668,7 @@ fn root_table(root: [u8; 32]) -> KeyTable<RootKey> {
 /// The commit that names these changes, read back from its row as a store's writer would after a crash, and
 /// which must say what the move that journaled them said.
 fn journaled(rows: &mut Rows, changes: &[OutsideChange], broken: &mut Vec<String>) -> Result<CommitRecord, MachineError> {
-    let machine = MoveMachine::new(TransitionTable::new(orders()), serving());
+    let mut machine = MoveMachine::new(TransitionTable::new(orders()), serving());
     let told = machine.journal_outside(&request("KernelChange", "the-store"), Cause::Request, changes, rows)?;
     let last = rows.rows.iter().rev().find(|(key, _)| key.starts_with(LOG_PREFIX));
     let row = last.ok_or_else(|| MachineError("no commit for that move".to_string()))?.1;
