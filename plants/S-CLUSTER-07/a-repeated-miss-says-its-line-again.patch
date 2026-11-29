@@ -1,0 +1,24 @@
+check: 49-missed-note-heard
+line: a repeat at its latest's dedup entry, said a line on the node's log again
+by: v2-actor-db-cap
+why: S-CLUSTER-07: a node says every miss on serve.log, a repeat at its actor's latest dedup entry too, so an actor whose every commit due a checkpoint misses it writes a line per commit and the log fills with what the operator already read, where focus asked for a line only when a miss is new (a Forum post, t-v2-checkpoint-miss-reported).
+
+diff --git a/crates/temper-host/src/told.rs b/crates/temper-host/src/told.rs
+index 5089b28359..6f0d5920cc 100644
+--- a/crates/temper-host/src/told.rs
++++ b/crates/temper-host/src/told.rs
+@@ -134,11 +134,9 @@ pub fn hear_misses(actor: &str, notes: &[Vec<u8>], mut heard: MissesHeard, mut s
+     for missed in of_kind(notes, MISSED_NOTE).filter_map(Missed::from_bytes) {
+         let Missed::CheckpointSkipped { position, head_at } = missed;
+         let kind = missed.word();
+-        if !matches!(heard.latest, Some(Missed::CheckpointSkipped { head_at: was, .. }) if was == head_at) {
+-            say(&format!(
+-                "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
+-            ));
+-        }
++        say(&format!(
++            "serve: {actor} missed {kind} at position {position}: no chain head for the dedup entry at {head_at}"
++        ));
+         heard.heard(missed);
+     }
+     heard
