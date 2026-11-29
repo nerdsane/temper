@@ -570,7 +570,7 @@ fn first_move_on_nothing(broken: &mut Vec<String>) -> String {
     let told = a_move(0, 100).and_then(|request| moves.told_on_nothing(None, &request, 1_000));
     if !matches!(told, Ok(None)) {
         broken.push(format!(
-            "on-nothing: a first move told on nothing came to {told:?}, not sent to the actor"
+            "on-nothing: a first move told on nothing was not sent to the actor: it came to {told:?}"
         ));
     }
     format!("on-nothing: a first move told on nothing came to {told:?}")
