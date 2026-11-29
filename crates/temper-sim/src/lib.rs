@@ -62,7 +62,9 @@ use temper_host::store_said;
 use temper_io::listen::{Held, Ready};
 use temper_ir::encoding::read_stored;
 use temper_ir::kinds::door::Door;
-use temper_ir::limits::{ALLOWED_CLOCK_SKEW, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY};
+use temper_ir::limits::{
+    ACTOR_DATABASE, ALLOWED_CLOCK_SKEW, ASK_BODY, Caps, DepthLeft, RECURSION, TRACE_DIGEST_EVERY, WAKE_SCAN_EVERY,
+};
 use temper_kernel::asks::Asks;
 use temper_kernel::commit::{MoveRequest, Serving};
 use temper_kernel::control::position_on_board;
@@ -1941,6 +1943,11 @@ pub trait Scenario {
     fn done(&self, _world: &World<'_>) -> bool {
         false
     }
+    /// The profile of limits the run's nodes run under (`temper_ir::limits::Caps`), as each is handed it when it boots:
+    /// production's, unless the scenario runs under the small-cap profile, whose sizes and counts a short run crosses.
+    fn caps(&self) -> Caps {
+        Caps::Production
+    }
     /// The first request of an install the workload starts now, if it wants one. The seed says when
     /// this is asked. This is the seam for the install unit: nothing here knows what an install is.
     fn begin_install(&mut self, _rng: &mut Schedule) -> Option<Request> {
@@ -2129,6 +2136,8 @@ pub struct Sim<M: MakesMachine> {
     changes: Schedule,
     /// One seed's faults are this many times as likely.
     fault_rate: u32,
+    /// The profile of limits its nodes run under, as its scenario says (`Scenario::caps`).
+    caps: Caps,
     /// What the bucket has been asked, in a run that counts it.
     bucket_work: BTreeMap<String, BucketWork>,
     trace: Trace,
@@ -2670,6 +2679,7 @@ impl<M: MakesMachine> Sim<M> {
             fault: Schedule::stream(seed, "fault"),
             changes: Schedule::stream(seed, "change"),
             fault_rate: [1, 2, 4][Schedule::stream(seed, "rate").choose(3)],
+            caps: scenario.caps(),
             options,
             trace: Trace(0xcbf2_9ce4_8422_2325),
             transitions: 0,
@@ -2895,7 +2905,7 @@ impl<M: MakesMachine> Sim<M> {
             return Err(sim.failure("no node would start: --kernel-commit takes a commit in lower-case hex".to_owned()));
         };
         sim.kernel_commit = commit;
-        let mut held = Given::from(held);
+        let mut held = Given::from(held).under_caps(sim.caps);
         if let Some(store) = sim.options.store.clone() {
             held = held.finding_others_in(store);
             holds_any = true;
@@ -2921,6 +2931,9 @@ impl<M: MakesMachine> Sim<M> {
             timing,
             disk_seed: Some(stream_seed(seed, "disk")),
             draw_seed: Some(stream_seed(seed, "draws")),
+            // A production node's actors are capped at `ACTOR_DATABASE` (W-db-cap), which is storage's own default, so a
+            // run under production's profile leaves it there and its schedule as it was.
+            max_db_bytes: (sim.caps != Caps::Production).then(|| ACTOR_DATABASE.under(sim.caps).value().0),
         };
         let engine = ExecTuning {
             scanner: true,
@@ -2941,8 +2954,10 @@ impl<M: MakesMachine> Sim<M> {
         sim.engine = Some(engine);
         sim.take(Step::UseEngine(engine), scenario)?;
         let defaults = MessagingTuning::default();
+        // A node's messaging carries no body past `ASK_BODY`, as the pinned runtime's carries none past 4 MiB.
         let messaging = MessagingTuning {
             peer_waiting_limit: sim.options.peer_waiting_limit.unwrap_or(defaults.peer_waiting_limit),
+            max_message_bytes: usize::try_from(ASK_BODY.under(sim.caps).value().0).unwrap_or(usize::MAX),
             ..defaults
         };
         sim.take(Step::UseRouter(Some(messaging)), scenario)?;
@@ -5819,6 +5834,7 @@ impl<M: MakesMachine> Sim<M> {
                         apps: &self.outside_apps,
                         modules: &self.options.modules,
                         api_names: &self.api_hosts,
+                        caps: self.caps,
                         finding,
                         vault,
                         life: (self.root_key(), life),

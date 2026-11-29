@@ -18,7 +18,7 @@ use std::task::{Context, Poll, Waker};
 
 use temper_egress::effects::{DoorCall, DoorCalling, DoorSeen, attempt_hears, ended, status_hears};
 use temper_ir::limits::{
-    ASK_BODY, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
+    ASK_BODY, Caps, Count, EFFECT_JOURNAL_ASKS, INDEX_ASK_AGAIN_AFTER, INDEX_FEED_ACTORS, INDEX_PASS_AFTER_START,
     INDEX_PASS_EVERY, INDEX_PASS_PAGE, INDEX_PASS_RELIST, Milliseconds,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
@@ -67,6 +67,10 @@ pub trait NodeSeam: Send + Sync {
     /// Asks any actor, held here or not, through the transaction, and gets its reply past the recheck (section 0's way
     /// for a node-local task to ask).
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a>;
+    /// The profile of limits this node runs under (`temper_ir::limits::Caps`): production's, unless the simulator's.
+    fn caps(&self) -> Caps {
+        Caps::Production
+    }
     /// Ends this long from now, on this node's clock, and, dropped before then, waits no more (`OutsideIo::after`): an
     /// index's feed drops its wait whenever the soonest of what it waits for moves, sooner or later
     /// (`IndexFeed::wait_for_the_soonest`).
@@ -370,7 +374,7 @@ impl<S: NodeSeam + Clone + 'static> IndexFeed<S> {
             let now = self.seam.mono_ms();
             let index_waits = self.index_waited.is_some_and(|(_, until)| until > now);
             if !self.heard.is_empty() && !index_waits {
-                let most = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+                let most = usize::try_from(INDEX_FEED_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
                 let batch: Vec<String> = self.heard.keys().take(most).cloned().collect();
                 for actor in &batch {
                     self.heard.remove(actor);
@@ -466,7 +470,7 @@ async fn fed<S: NodeSeam>(seam: &S, index: &str, batch: Vec<String>) -> Fed<Stri
     let (answers, mut ended) = rows_of(seam, &batch, String::clone).await;
     let feed =
         |answers: &[(String, Vec<u8>)]| feed_of(&answers.iter().map(|(_, answer)| answer.clone()).collect::<Vec<_>>());
-    let feeds = feeds_within(&answers, &feed, &mut ended);
+    let feeds = feeds_within(&answers, &feed, &mut ended, seam.caps());
     tell_too_long(seam, index, &ended.too_long);
     for (body, part) in feeds {
         if ended.refused.is_empty() {
@@ -535,7 +539,7 @@ async fn rows_of<S: NodeSeam, T: Clone>(
     let mut answers = Vec::new();
     for (actor, said) in actors.iter().zip(all_of(asks).await) {
         match said {
-            Ok(answer) => match rows_in_parts(&answer) {
+            Ok(answer) => match rows_in_parts(&answer, seam.caps()) {
                 Some(parts) => answers.extend(parts.into_iter().map(|one| (actor.clone(), one))),
                 None => answers.push((actor.clone(), answer)),
             },
@@ -557,8 +561,9 @@ fn feeds_within<'a, T: Clone>(
     answers: &'a [(T, Vec<u8>)],
     feed: &impl Fn(&[(T, Vec<u8>)]) -> Option<Vec<u8>>,
     ended: &mut Fed<T>,
+    caps: Caps,
 ) -> Vec<FeedOf<'a, T>> {
-    let most = usize::try_from(ASK_BODY.value().0).unwrap_or(usize::MAX);
+    let most = usize::try_from(ASK_BODY.under(caps).value().0).unwrap_or(usize::MAX);
     let (mut feeds, mut parts) = (Vec::new(), vec![answers]);
     while let Some(part) = parts.pop() {
         let bytes = part
@@ -640,8 +645,8 @@ fn tell_too_long<S: NodeSeam>(seam: &S, index: &str, too_long: &[(impl AsRef<str
 /// of its asks again ([`Pass::again`]). A take-up is a round 1 under a new epoch.
 async fn catch_up<S: NodeSeam>(seam: S, prefix: String, index: String, began: Option<u64>) {
     let control = format!("{prefix}{CONTROL_ACTOR}");
-    let page = usize::try_from(INDEX_PASS_PAGE.value().0).unwrap_or(usize::MAX);
-    let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+    let page = usize::try_from(INDEX_PASS_PAGE.under(seam.caps()).value().0).unwrap_or(usize::MAX);
+    let batch = usize::try_from(INDEX_FEED_ACTORS.under(seam.caps()).value().0).unwrap_or(usize::MAX);
     // An index's passes are its app's, and what they share is kept under that app's scope. A name the door reads as no
     // app's never passes, and is not begun again either, as the board serves it.
     let Some(app) = seam.app_of(&index) else {
@@ -823,7 +828,7 @@ impl<S: NodeSeam> Pass<'_, S> {
                 .collect();
             pass_feed_of(&answers)
         };
-        let feeds = feeds_within(&answers, &feed, &mut ended);
+        let feeds = feeds_within(&answers, &feed, &mut ended, self.seam.caps());
         let too_long: Vec<(&str, u64)> = ended
             .too_long
             .iter()
@@ -934,7 +939,7 @@ impl<S: NodeSeam> Pass<'_, S> {
     /// no feed could carry, and how many are left to ask again, none of them under way, so a round that fed nothing and
     /// caught up on its asks again says so.
     async fn again(&self, now: u64) {
-        let batch = usize::try_from(INDEX_FEED_ACTORS.value().0).unwrap_or(usize::MAX);
+        let batch = usize::try_from(INDEX_FEED_ACTORS.under(self.seam.caps()).value().0).unwrap_or(usize::MAX);
         let mut due: Vec<(u64, String, StoredAt)> = self.asks(|asks| {
             let index_ends = asks.index_waited.map_or(0, |(_, ends)| ends);
             asks.again

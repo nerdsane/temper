@@ -54,7 +54,7 @@ use temper_ir::hash::sha256;
 use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
 use temper_ir::limits::{
-    ACTOR_DATABASE, BUCKET_CONNECTIONS, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
+    ACTOR_DATABASE, BUCKET_CONNECTIONS, Caps, Count, Milliseconds, NODE_OWN_FILES, OUTSIDE_CONNECTIONS_AT_ONCE,
     REQUESTS_AT_ONCE, SIMULATION_RUNS_WITHIN, STATUS_WAIT_HELD, WAKE_SCAN_EVERY,
 };
 use temper_ir::values::{Name, OpaqueId, Value};
@@ -1196,6 +1196,7 @@ fn run(settings: Settings) -> Result<(), WillNotServe> {
             held: outside::Held {
                 api_names: settings.api_names,
                 grants: grants.clone(),
+                caps: Caps::Production,
             },
         },
         grants,

@@ -35,7 +35,7 @@ use temper_host::grants::heard_within_the_window;
 use temper_host::pointers::wanted_by_a_wait;
 use temper_host::request_nonce;
 use temper_host::status::{node_report, served_on_board};
-use temper_ir::limits::{Milliseconds, STATUS_WAIT_HELD};
+use temper_ir::limits::{Caps, Milliseconds, STATUS_WAIT_HELD};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::Row;
 use temper_kernel::admitted::verdicts_among;
@@ -95,10 +95,10 @@ pub fn cluster_root(seed: u64) -> KeyBytes {
 
 impl Front {
     #[must_use]
-    pub fn of(seed: u64, root: KeyBytes, store: &str) -> Self {
+    pub fn of(seed: u64, root: KeyBytes, store: &str, caps: Caps) -> Self {
         Self {
             api: Rc::new({
-                let mut api = Api::new(KeyMaterial::from_bytes(root));
+                let mut api = Api::new(KeyMaterial::from_bytes(root)).under_caps(caps);
                 api.find_others_in(Box::new(apps::FoundIn(store.to_owned())));
                 api
             }),

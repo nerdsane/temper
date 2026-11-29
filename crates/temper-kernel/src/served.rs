@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 
 use temper_ir::encoding::StoredUnread;
 use temper_ir::kinds::App;
-use temper_ir::limits::{DepthLeft, RECURSION};
+use temper_ir::limits::{Caps, DepthLeft, RECURSION};
 use temper_ir::values::{Int, Time};
 use temper_ir::verdict_record::VerdictRecord;
 use temper_step::TransitionTable;
@@ -230,6 +230,10 @@ pub trait FindsTables {
     /// [`Self::grants_of`], so an answer heard between the two never vouches for older grants.
     fn grants_in_their_window(&self, _app: &ScopeHandle<AppScope>) -> bool {
         true
+    }
+    /// The profile of limits this node runs under: production's, unless the simulator hands it its small-cap profile.
+    fn caps(&self) -> Caps {
+        Caps::Production
     }
 }
 
@@ -489,7 +493,7 @@ impl ActorMachine for ServedMachine {
             self.holds = Some(bundle.holds());
             let loaded = bundle.clone().machine();
             self.unreadable = loaded.as_ref().err().copied();
-            self.moves = loaded.ok();
+            self.moves = loaded.ok().map(|moves| moves.under_caps(given.caps()));
             self.grants = bundle.grants.then(|| given.grants_of(&app, false).flatten());
         }
     }
@@ -586,7 +590,7 @@ impl ActorMachine for ServedMachine {
             (Some(Ok(loaded)), Some(moves)) => moves.serve_under(serving, Some(loaded), (doors, running)),
             (Some(Ok(loaded)), None) => {
                 self.unreadable = None;
-                self.moves = Some(MoveMachine::of_loaded(loaded, serving));
+                self.moves = Some(MoveMachine::of_loaded(loaded, serving).under_caps(given.caps()));
             }
             (Some(Err(why)), _) => {
                 self.unreadable = Some(why);

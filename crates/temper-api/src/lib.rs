@@ -24,7 +24,7 @@ use temper_ir::kinds::principal::{CallerKind, Principal};
 use temper_ir::kinds::record::Field;
 use temper_ir::kinds::{App, BundleLimit};
 use temper_ir::limits::{
-    ACTORS_ONE_SIMULATION_READS, Bytes, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS,
+    ACTORS_ONE_SIMULATION_READS, Bytes, Caps, Count, DepthLeft, IDEMPOTENCY_KEY, Limit, MOVES_ONE_AUTHORIZE_ASKS,
     PROPOSALS_OF_ONE_REQUEST, RECURSION, REQUEST_BODY, STATUS_WAIT_HELD, proposal_keys_of_one_request,
 };
 use temper_ir::schema::{InputKey, InputSource, ServerSource};
@@ -1147,7 +1147,7 @@ fn file_object(actors: &str, under: &str, bare: &str, blob: &Blob) -> String {
 /// The one action of this record type that takes stored bytes, which its upload route runs, and its file's size budget:
 /// the one its blob field declares, or else a request body's, which bounds every budget while the shell reads a whole
 /// request into memory (C-04).
-fn upload_of(app: &App, set: &Name) -> Option<(Name, Bytes)> {
+fn upload_of(app: &App, set: &Name, caps: Caps) -> Option<(Name, Bytes)> {
     let field = &file_field(app, set)?.name;
     let stored = |key: &InputKey| key.source == InputSource::Server(ServerSource::StoredBytes);
     let mut takes = app
@@ -1171,7 +1171,7 @@ fn upload_of(app: &App, set: &Name) -> Option<(Name, Bytes)> {
             None
         }
     });
-    Some((action.name.clone(), declared.unwrap_or(REQUEST_BODY.value())))
+    Some((action.name.clone(), declared.unwrap_or(REQUEST_BODY.under(caps).value())))
 }
 
 /// The one blob field of this record type, which its `$value` reads.
@@ -1567,6 +1567,8 @@ pub struct Api {
     /// name: each module's compiled bytes, in hex, as serving loads them.
     held_beside: BTreeMap<String, BTreeMap<String, Vec<u8>>>,
     finds: Option<Box<dyn FindsBundles>>,
+    /// The profile of limits its node runs under: production's, unless the simulator hands it its small-cap profile.
+    caps: Caps,
 }
 
 impl Api {
@@ -1576,7 +1578,15 @@ impl Api {
             held: BTreeMap::new(),
             held_beside: BTreeMap::new(),
             finds: None,
+            caps: Caps::Production,
         }
+    }
+
+    /// This API under this profile of limits.
+    #[must_use]
+    pub fn under_caps(mut self, caps: Caps) -> Self {
+        self.caps = caps;
+        self
     }
 
     pub fn find_others_in(&mut self, finds: Box<dyn FindsBundles>) {
@@ -1642,13 +1652,9 @@ impl Api {
             return undeclared_route(&request.method, path);
         };
         let body_bytes = Bytes(u64::try_from(request.body.len()).unwrap_or(u64::MAX));
-        if REQUEST_BODY.within(body_bytes).is_err() {
-            return done(refused_past(
-                Status::Malformed,
-                "body_past_its_limit",
-                None,
-                REQUEST_BODY,
-            ));
+        let body_limit = REQUEST_BODY.under(self.caps);
+        if body_limit.within(body_bytes).is_err() {
+            return done(refused_past(Status::Malformed, "body_past_its_limit", None, body_limit));
         }
         let options = match Options::read(query) {
             Ok(options) => options,
@@ -3354,7 +3360,7 @@ impl Api {
                 if let Some(turn) = app.and_then(|app| personal_file(app, &moving.set, &bundle)) {
                     return turn;
                 }
-                match app.and_then(|app| upload_of(app, &moving.set)) {
+                match app.and_then(|app| upload_of(app, &moving.set, self.caps)) {
                     Some((_, Bytes(budget))) if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > budget => {
                         let past = refused_naming(Status::BodyTooLong, "file_past_its_budget", moving.set.as_str());
                         return done(under_bundle(past, &bundle));

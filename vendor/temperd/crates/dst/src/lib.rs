@@ -435,6 +435,11 @@ pub struct Tuning {
     /// before it existed.
     #[serde(default)]
     pub draw_seed: Option<u64>,
+    /// The most bytes each actor's database may hold (`temperd_storage::Config::max_db_bytes`), where a run caps it below
+    /// storage's own default: v2's simulator under its small-cap profile (v2's own patch, t-v2-dst-small-caps). Absent,
+    /// storage's default, as in schedules saved before it existed, which it leaves byte for byte as they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_db_bytes: Option<u64>,
 }
 impl Tuning {
     /// For a run following a model, or a journal a model will read. No clock moves in
@@ -453,6 +458,7 @@ impl Tuning {
         },
         disk_seed: None,
         draw_seed: None,
+        max_db_bytes: None,
     };
 }
 
@@ -1903,6 +1909,9 @@ impl<A: SimActor> Cluster<A> {
                     timing: tuning.timing,
                     ..temperd_storage::Config::default()
                 };
+                if let Some(bytes) = tuning.max_db_bytes {
+                    self.config.max_db_bytes = bytes;
+                }
                 self.disk_seed = tuning.disk_seed;
                 self.draw_seed = tuning.draw_seed;
                 if tuning.instant_retries {

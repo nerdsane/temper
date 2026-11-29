@@ -84,7 +84,7 @@ const HALF_CHARS: usize = 2_400_000;
 /// How many rounds the list is read with the run's faults on.
 const ROUNDS_UNDER_FAULTS: usize = 4;
 /// How many steps of the run go by between rounds.
-const BETWEEN_ROUNDS: usize = 60;
+pub(super) const BETWEEN_ROUNDS: usize = 60;
 /// How many batches of `BETWEEN_ROUNDS` steps may go by with the run's clock standing still before the run is taken for
 /// stuck: a large write's moves, bucket confirms and messages can fall at one instant, and on seed 1 at 8ceb281471 61
 /// to 120 steps did (a probe, warm job v2-kernel-b1p-1795910894-95044), so one batch is too few; 100 batches is fifty
@@ -92,7 +92,7 @@ const BETWEEN_ROUNDS: usize = 60;
 const STILL_BATCHES: usize = 100;
 /// How long on the run's clock, once the last move is asked, the list may take to catch up: three of the index's
 /// catch-up passes (`temper_ir::limits::INDEX_PASS_EVERY`), as converges.rs gives it.
-const CATCH_UP_MS: u64 = 15 * 60 * 1_000;
+pub(super) const CATCH_UP_MS: u64 = 15 * 60 * 1_000;
 /// What a node says of a round of its index's passes (`temper_host::node_task`).
 const ROUND: &str = "index: a round of its passes";
 /// What an index's log names an actor's place by (commit/index.rs `word::PLACE`).
@@ -146,7 +146,7 @@ fn notes_of(run: &Run) -> Option<Waits> {
 
 /// A move of a record of this type by the tenant's first person, under its one key, so a move asked again is the same
 /// move: its end does not matter here, since every judgement is of what the reads and the nodes say after it.
-fn asked(
+pub(super) fn asked(
     run: &mut Run,
     notes: &Waits,
     (set, id, action): (&str, &str, &str),
@@ -160,7 +160,7 @@ fn asked(
 }
 
 /// A text of this many characters, the same for the same part.
-fn text_of(part: &str, chars: usize) -> Value {
+pub(super) fn text_of(part: &str, chars: usize) -> Value {
     let text: String = part.chars().chain(core::iter::repeat('n')).take(chars).collect();
     apps::text(&text)
 }
@@ -184,11 +184,11 @@ fn jotted(run: &mut Run, notes: &Waits, (id, part): (&str, &str), chars: usize) 
 }
 
 /// A wait opened, under its one key.
-fn opened(run: &mut Run, notes: &Waits, id: &str) -> Result<(), Failure> {
+pub(super) fn opened(run: &mut Run, notes: &Waits, id: &str) -> Result<(), Failure> {
     asked(run, notes, (WAIT_SET, id, "open"), Vec::new(), &format!("{id}-open"))
 }
 
-fn notes_installed(run: &Run) -> Result<Waits, Failure> {
+pub(super) fn notes_installed(run: &Run) -> Result<Waits, Failure> {
     notes_of(run).ok_or_else(|| {
         failure_of(
             run,
@@ -242,7 +242,7 @@ fn caught_up(run: &mut Run, seed: u64) -> Result<(), Failure> {
 }
 
 /// The run stepped `BETWEEN_ROUNDS` at a time until its clock moves, up to `STILL_BATCHES` batches.
-fn stepped(run: &mut Run, round: usize) -> Result<(), Failure> {
+pub(super) fn stepped(run: &mut Run, round: usize) -> Result<(), Failure> {
     let before = run.sim.world().elapsed_ms();
     for _ in 0..STILL_BATCHES {
         run.steps(BETWEEN_ROUNDS)?;
@@ -321,7 +321,7 @@ fn judged_round(run: &mut Run, notes: &Waits, ids: &[String], round: usize) -> R
 }
 
 /// The tenant and app a node's views name this app's index by.
-fn index_named(notes: &Waits) -> (String, String) {
+pub(super) fn index_named(notes: &Waits) -> (String, String) {
     let index = notes.place.actor(INDEX_ACTOR);
     let mut parts = index.split('-');
     let (tenant, app) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));

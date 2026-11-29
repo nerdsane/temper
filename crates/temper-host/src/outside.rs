@@ -11,7 +11,7 @@ use temper_api::shell::AskEnded;
 use temper_egress::effects::{DoorCall, DoorCalling};
 use temper_ir::kinds::door::Door;
 use temper_ir::kinds::module::ModuleContract;
-use temper_ir::limits::{GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
+use temper_ir::limits::{Caps, GRANTS_ASK_AGAIN, MODULE_DEADLINE_TICK, Milliseconds, POINTER_TURN_EVERY};
 use temper_ir::values::{Name, Value};
 use temper_ir::views::{Shown, View};
 use temper_kernel::keys::VaultKey;
@@ -36,6 +36,8 @@ pub struct Held {
     /// What this life of the node follows of its apps' grants, the one following its door asks under, so each ask of its
     /// own is decided under grants heard within their window (S-POLICY-04, [`under_current_grants`]).
     pub grants: NodeGrants,
+    /// The profile of limits this node runs under: production's, unless the simulator hands it its small-cap profile.
+    pub caps: Caps,
 }
 
 /// What a node's outside work holds of one app: its key prefix and handle, the bundle it was started with, if one is
@@ -111,6 +113,10 @@ impl<N: OutsideIo> Clone for OnANode<N> {
 impl<N: OutsideIo> NodeSeam for OnANode<N> {
     /// Asked through the node as any caller's ask is, once the grants it is decided under were heard within their
     /// window: an index's pass asks with no caller at any door, often long after the last (DST-FINDINGS 247).
+    fn caps(&self) -> Caps {
+        self.held.caps
+    }
+
     fn ask<'a>(&'a self, actor: &'a str, body: Vec<u8>) -> Asking<'a> {
         let (io, grants, actor) = (self.io.clone(), self.held.grants.clone(), actor.to_owned());
         let asked = self.io.beside(Box::pin(async move {

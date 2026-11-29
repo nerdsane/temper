@@ -292,8 +292,13 @@ fn read_entry(item: &Item, tokens: &[String], literals: &[(usize, &str)]) -> std
     let ["Limit", "<", unit, ">"] = ty[..] else {
         return Err("every constant in this file is a Limit with its unit".to_string());
     };
-    let init = words(&item.init);
-    let form = "write Limit::new(\"resource\", value, Reason::Kind(\"reason\"))";
+    let mut init = words(&item.init);
+    let form = "write Limit::new(\"resource\", value, Reason::Kind(\"reason\")), and .fixed(\"why\") after it if the small-cap profile leaves it";
+    // A limit the small-cap profile leaves as it is says why after it, in a literal of its own (`Limit::fixed`).
+    let fixed = init.ends_with(&[".", "fixed", "(", ")"]);
+    if fixed {
+        init.truncate(init.len() - 4);
+    }
     let ["Limit", "::", "new", "(", ",", args @ ..] = &init[..] else {
         return Err(form.to_string());
     };
@@ -303,9 +308,24 @@ fn read_entry(item: &Item, tokens: &[String], literals: &[(usize, &str)]) -> std
     };
     let inside = |literal: &&(usize, &str)| item.init.contains(&literal.0);
     let found: Vec<&(usize, &str)> = literals.iter().filter(inside).collect();
-    let [(resource_at, resource), (reason_at, text)] = found[..] else {
+    let ([(resource_at, resource), (reason_at, text)] | [(resource_at, resource), (reason_at, text), _]) = found[..] else {
         return Err(form.to_string());
     };
+    if let [.., (why_at, why)] = found[..]
+        && fixed
+    {
+        if found.len() != 3 || *why_at != item.init.start + init.len() + 3 {
+            return Err(form.to_string());
+        }
+        if why.split_whitespace().count() < FEWEST_WORDS {
+            return Err(format!("why the small-cap profile leaves it says too little: {why:?}"));
+        }
+        if unit != "Bytes" && unit != "Count" {
+            return Err(format!("the small-cap profile scales only sizes and counts, so a limit in {unit} needs no .fixed"));
+        }
+    } else if found.len() != 2 {
+        return Err(form.to_string());
+    }
     let resource_is_first = *resource_at == item.init.start + 4;
     let reason_is_last = *reason_at == item.init.start + 5 + value.len() + 1 + 4;
     if !resource_is_first || !reason_is_last {

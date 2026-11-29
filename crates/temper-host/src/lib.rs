@@ -14,7 +14,7 @@ use core::task::{Context, Poll, Waker};
 use temper_egress::vault::Draws;
 use temper_ir::hash::sha256;
 use temper_ir::kinds::App;
-use temper_ir::limits::{GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
+use temper_ir::limits::{Caps, GRANTS_ASK_AGAIN, OVERDUE_FROM, OVERDUE_RATE_SPAN, POLICY_WORK};
 use temper_ir::views::{SpanId, TraceId};
 use temper_kernel::policy::MakesDoors;
 use temper_kernel::seal::{KeyBytes, Nonce};
@@ -116,6 +116,8 @@ pub struct Given {
     store: Option<BundleStore>,
     grants: Option<Box<dyn FollowsGrants>>,
     found: Option<FoundBundles>,
+    /// The profile of limits the node runs under: production's, unless the simulator hands it its small-cap profile.
+    caps: Caps,
 }
 
 impl From<NodeBundles> for Given {
@@ -125,11 +127,19 @@ impl From<NodeBundles> for Given {
             store: None,
             grants: None,
             found: None,
+            caps: Caps::Production,
         }
     }
 }
 
 impl Given {
+    /// These, under this profile of limits (`FindsTables::caps`).
+    #[must_use]
+    pub fn under_caps(mut self, caps: Caps) -> Self {
+        self.caps = caps;
+        self
+    }
+
     /// What this node fires this app's overdue timers at.
     fn overdue_of(&self, app: &ScopeHandle<AppScope>) -> StatedOverdue {
         self.bundles.overdue_of(app)
@@ -227,6 +237,10 @@ impl FindsTables for AtItsTime<'_> {
     fn grants_in_their_window(&self, app: &ScopeHandle<AppScope>) -> bool {
         let grants = self.0.grants.as_ref();
         grants.is_none_or(|grants| grants.in_window(app, self.1))
+    }
+
+    fn caps(&self) -> Caps {
+        self.0.caps
     }
 }
 

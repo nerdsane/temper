@@ -7,7 +7,7 @@ index d274eb18bb..3012f5671c 100644
 --- a/crates/temper-kernel/src/commit.rs
 +++ b/crates/temper-kernel/src/commit.rs
 @@ -4060,7 +4060,7 @@ impl MoveMachine {
-             Some(app) => checkpoint_due_at(app, &commit, txn)?,
+             Some((app, caps)) => checkpoint_due_at(app, caps, &commit, txn)?,
              None => None,
          };
 -        txn.put(&log_key(position), &commit.to_row()?)?;

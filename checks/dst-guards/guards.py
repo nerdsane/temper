@@ -133,13 +133,15 @@ QUIET_CALLS = {"quiet": "quiet", "faults_end": "faults-end", "end_seeded_faults"
 HELD_CALLS = {"start_with_faults_held": "faults-held"}
 HELD_AT = {(f"{SUITE}/storm.rs", "start_for_the_storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults"),
            # A cluster the release before left, up again with nothing installed (W-ir17-upgrade-red, 22 November).
-           (f"{SUITE}/storm.rs", "start_upgraded")}
+           (f"{SUITE}/storm.rs", "start_upgraded"),
+           # A written schedule's start under the small-cap profile (t-v2-dst-small-caps, 29 November).
+           (f"{SUITE}/storm.rs", "start_under_small_caps")}
 # Where the held start's two ends may be named (decision 207): the storm's start only from the suite's entry, and the
 # faults begun only in the storm, right after its setup, and in the written schedules' start, right after theirs; and
 # that start only by the schedules a review has let take it, the cut-off schedules' first, each a row here.
 HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
              "begin_faults": {(f"{SUITE}/storm.rs", "storm"), (f"{SUITE}/storm.rs", "start_set_up_before_the_faults"),
-                              (f"{SUITE}/storm.rs", "start_upgraded")},
+                              (f"{SUITE}/storm.rs", "start_upgraded"), (f"{SUITE}/storm.rs", "start_under_small_caps")},
              # The upgrade scenario's (W-ir17-upgrade-red, Sesh and Rita, hub chat, 22 November).
              "start_upgraded": {("scenarios/upgrade/mod.rs",
                                  "a_cluster_upgraded_from_the_release_before_serves_its_apps")},
@@ -248,13 +250,17 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # The feed-in-parts scenario's (S-LOG-03, task t-v2-feed-in-parts,
                                                 # focus-temper-v2, Forum a Forum post).
                                                 ("scenarios/lists/in_parts.rs", "started")},
+             # The small-cap profile's one schedule (t-v2-dst-small-caps, Rita's directive via hub a Forum post).
+             "start_under_small_caps": {("scenarios/lists/small_caps.rs", "every_cap_holds_under_small_caps")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
 # begin, so the run it hands back is under its faults and no step of a schedule's own comes before them (decision 207).
 HELD_ORDER = {(f"{SUITE}/storm.rs", "start_set_up_before_the_faults"):
               ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"],
-              (f"{SUITE}/storm.rs", "start_upgraded"): ["start_with_faults_held", "begin_faults"]}
+              (f"{SUITE}/storm.rs", "start_upgraded"): ["start_with_faults_held", "begin_faults"],
+              (f"{SUITE}/storm.rs", "start_under_small_caps"):
+              ["start_with_faults_held", "set_up_before_the_faults", "begin_faults"]}
 # The simulator's held start and its begin, whose bodies `numbers` pins as it pins the waits', so a change that keeps the
 # faults held past `begin_faults`, or holds fewer of them, needs a row.
 HELD_BODIES = {"start_with_faults_held", "begin_faults", "faults_held", "with_held_pass", "refuse_while_held",
@@ -275,7 +281,7 @@ HELD_SETUP = "set_up_before_the_faults"
 # `Self::` or another type's path, a receiver other than `self`, a `use ... as`, an imported const) is not seen.
 HELD_BEFORE = {"start_for_the_storm", HELD_SETUP}
 # Where the faults begin, before which what each names is walked: the storm, and the written schedules' held start.
-HELD_BEGINS = ("storm", "start_set_up_before_the_faults")
+HELD_BEGINS = ("storm", "start_set_up_before_the_faults", "start_under_small_caps")
 BEFORE_ALLOWED = {
     # The start, its first pass over the install path, and the setup.
     "start_for_the_storm", "starting", "start", "found", HELD_SETUP, "pending_install", "install_next", "install",

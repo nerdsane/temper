@@ -57,6 +57,7 @@ mod passes;
 mod record_logs;
 mod restarts;
 mod searches;
+mod small_caps;
 mod sources;
 mod started_with;
 mod starting;
@@ -104,6 +105,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "a_refused_part_holds_the_actors_place",
         run: in_parts::a_refused_part_holds_the_actors_place,
+    },
+    Entry {
+        name: "every_cap_holds_under_small_caps",
+        run: small_caps::every_cap_holds_under_small_caps,
     },
     Entry {
         name: "a_list_after_reads_lists_what_is_stored",

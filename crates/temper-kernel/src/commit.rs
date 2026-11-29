@@ -72,7 +72,7 @@ use temper_ir::kinds::principal::{CallerKind, Cause, Principal};
 use temper_ir::kinds::record::KERNEL_COMMIT_ACTION;
 use temper_ir::kinds::{App, Sentence};
 use temper_ir::limits::{
-    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
+    CHAIN_RANGE_COMMITS, CLAIM_CHECK_AFTER, Caps, Count, EFFECT_WAKE_AFTER, Milliseconds, TIMER_DELIVERY_RETRIES,
 };
 use temper_ir::schema::{InputKey, InputRefusal, InputRefusalReason, InputSchema, InputSource, ServerValues};
 use temper_ir::values::{Blob, Int, Name, OpaqueId, Text, Time, Value};
@@ -2070,6 +2070,8 @@ pub struct MoveMachine {
     index_view: Option<index::IndexView>,
     /// What each move its run committed did, until the host takes it (`ActorMachine::take_told`).
     told: Vec<MoveTold>,
+    /// The profile of limits its node runs under (`FindsTables::caps`), production's unless the simulator's.
+    pub(crate) caps: Caps,
 }
 
 impl PolicySide for UnderPolicy {
@@ -2095,7 +2097,15 @@ impl MoveMachine {
             own_name: None,
             index_view: None,
             told: Vec::new(),
+            caps: Caps::Production,
         }
+    }
+
+    /// This machine under the profile of limits its node runs under.
+    #[must_use]
+    pub fn under_caps(mut self, caps: Caps) -> Self {
+        self.caps = caps;
+        self
     }
 
     /// Every move of this machine goes through this door, under these grants.
@@ -4010,6 +4020,7 @@ impl MoveMachine {
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let checkpoints = (!self.runs_the_index()).then(|| self.table.app());
+        let checkpoints = checkpoints.map(|app| (app, self.caps));
         Self::append_commit(&self.serving, request, cause, position, stored, checkpoints, txn)
     }
 
@@ -4024,7 +4035,7 @@ impl MoveMachine {
         cause: CommitCause,
         position: u64,
         stored: Stored,
-        checkpoints: Option<&App>,
+        checkpoints: Option<(&App, Caps)>,
         txn: &mut impl Txn,
     ) -> Result<MoveReply, MachineError> {
         let params_digest = if cause == CommitCause::Move(Cause::Request) {
@@ -4046,7 +4057,7 @@ impl MoveMachine {
         commit.previous_hash = head_before(position, txn)?;
         let reply = DedupEntry::of(&commit)?.receipt(Mark::Recorded);
         let checkpoint = match checkpoints {
-            Some(app) => checkpoint_due_at(app, &commit, txn)?,
+            Some((app, caps)) => checkpoint_due_at(app, caps, &commit, txn)?,
             None => None,
         };
         txn.put(&log_key(position), &commit.to_row()?)?;
@@ -4254,7 +4265,12 @@ pub(crate) fn every_commit(txn: &mut impl Txn) -> Result<Vec<CommitRecord>, Mach
 /// (`checkpoint_due`): the fold of the log so far with this commit on it. When it is due, every commit and checkpoint
 /// before this commit is taken out first, in this transaction, so a database at its cap has their room for this commit
 /// and its checkpoint, and a crash keeps both or neither (S-LOG-10).
-fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Result<Option<Vec<u8>>, MachineError> {
+fn checkpoint_due_at(
+    app: &App,
+    caps: Caps,
+    commit: &CommitRecord,
+    txn: &mut impl Txn,
+) -> Result<Option<Vec<u8>>, MachineError> {
     if !checkpoint::WRITES_CHECKPOINTS {
         return Ok(None);
     }
@@ -4262,6 +4278,7 @@ fn checkpoint_due_at(app: &App, commit: &CommitRecord, txn: &mut impl Txn) -> Re
     log.fold_commit(app, commit)?;
     log.counted(commit, &commit.to_row()?);
     if !checkpoint_due(
+        caps,
         log.checkpoint,
         log.entries_held(),
         log.checkpoint_bytes,
