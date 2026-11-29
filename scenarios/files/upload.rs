@@ -269,7 +269,11 @@ fn told(
 
 /// The tenant's person at this place, as its issuer signs them in.
 pub(super) fn person(at: &AppAt, person: usize) -> Signer {
-    (at.made.issuer.clone(), AUDIENCE.to_owned(), person_of(person, &at.made.tenant))
+    (
+        at.made.issuer.clone(),
+        AUDIENCE.to_owned(),
+        person_of(person, &at.made.tenant),
+    )
 }
 
 /// A request signed by this signer at whichever front its tries reach, under this key, sent again under it while no try

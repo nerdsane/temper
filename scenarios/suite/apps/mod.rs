@@ -156,9 +156,9 @@ pub fn filer() -> Result<Loaded, String> {
 /// read by its app's members (scenarios/files/unpermitted.rs). Its moves are the filer's, so the filer's policy rows hold.
 pub fn album() -> Result<Loaded, String> {
     const STATEMENTS: &str = "pure val statements: List[Statement] = [";
-    const READS: &str = r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
-    const MEMBERS_READ: &str =
-        r#"{ decide: Permit, who: HasRole("member"), what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
+    const READS: &str =
+        r#"{ decide: Permit, who: CallerPerson, what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
+    const MEMBERS_READ: &str = r#"{ decide: Permit, who: HasRole("member"), what: ReadsOf({ record: "Doc", fields: AllFields }), when: Always },"#;
     const ROLES: &str = r#"pure val roles: List[str] = ["member"]
   "#;
     edited(("filer.qnt", FILER, &filer()?), |text| {

@@ -25,9 +25,7 @@
 //! covers = ["S-READ-08", "S-READ-01"]
 //! route = "dst"
 
-use super::upload::{
-    AppAt, Signer, app_at, failed, person, read_as, said, seeded, told_as, value_path,
-};
+use super::upload::{AppAt, Signer, app_at, failed, person, read_as, said, seeded, told_as, value_path};
 use crate::Ending;
 use crate::suite::apps;
 use crate::suite::front;
@@ -72,10 +70,16 @@ fn read_only_by_members(run: &mut Run) -> Result<(), Failure> {
     let (member, other) = (person(&album, 0), person(&album, 1));
     let key = format!("{id}-up");
     let up = told_as(run, &member, ("PUT", &path), &key, &bytes)?;
-    if !up.as_ref().is_none_or(|answer| front::done(answer) || front::unavailable(answer)) {
+    if !up
+        .as_ref()
+        .is_none_or(|answer| front::done(answer) || front::unavailable(answer))
+    {
         return Err(failed(
             run,
-            format!("under the faults, the upload of {id} (PUT {path}) was answered {}", said(up.as_ref())),
+            format!(
+                "under the faults, the upload of {id} (PUT {path}) was answered {}",
+                said(up.as_ref())
+            ),
         ));
     }
     run.sim.quiet(&mut run.judge)?;
@@ -85,7 +89,10 @@ fn read_only_by_members(run: &mut Run) -> Result<(), Failure> {
         if !again.as_ref().is_some_and(front::done) {
             return Err(failed(
                 run,
-                format!("once quiet, the upload of {id} sent again under its key was answered {}", said(again.as_ref())),
+                format!(
+                    "once quiet, the upload of {id} sent again under its key was answered {}",
+                    said(again.as_ref())
+                ),
             ));
         }
     }
@@ -170,7 +177,10 @@ fn given_membership(run: &mut Run, album: &AppAt, member: &Signer) -> Result<(),
     if !given.as_ref().is_some_and(front::done) {
         return Err(failed(
             run,
-            format!("once quiet, the platform giving the role {MEMBER} (POST {path}) was answered {}", said(given.as_ref())),
+            format!(
+                "once quiet, the platform giving the role {MEMBER} (POST {path}) was answered {}",
+                said(given.as_ref())
+            ),
         ));
     }
     let every = run.swarm.nodes.clone();
@@ -190,7 +200,9 @@ fn fetches_of(run: &Run, hash: &str) -> usize {
 /// Whether two answers are the same refusal: one status and one code.
 fn same_refusal(one: Option<&ApiAnswer>, other: Option<&ApiAnswer>) -> bool {
     match (one, other) {
-        (Some(one), Some(other)) => one.status == other.status && front::said(one, "code") == front::said(other, "code"),
+        (Some(one), Some(other)) => {
+            one.status == other.status && front::said(one, "code") == front::said(other, "code")
+        }
         _ => false,
     }
 }
