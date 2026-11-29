@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# A commit's note of what it missed is heard by its node: counted and kept as its actor's latest for its status, and said
+# as a line of serve.log by the `say` temper-serve hands it (S-CLUSTER-07). This runs the host's reading of a commit's
+# notes on notes of each kind.
+# covers = ["S-CLUSTER-07"]
+# route = "structure"
+# What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
+# reads = ["checks/missed-note", "crate:temper-host", "crate:temper-kernel", ".cargo"]
+set -uo pipefail
+built="$(mktemp -d)" || exit 2
+trap 'rm -rf "$built"' EXIT
+libs="${TEMPER_V2_CHECK_LIBS:-${CARGO_TARGET_DIR:-$PWD/target}/checks/${0##*/}}"
+# Its crates compile in the tree's shared build directory when the runner names one, and link from there.
+shared="${TEMPER_V2_SHARED_BUILD:-$libs}"
+mkdir -p "$libs" || exit 2
+CARGO_BUILD_BUILD_DIR="$shared" CARGO_TARGET_DIR="$libs" cargo build -q --locked -p temper-host -p temper-kernel || exit 2
+debug="$libs/debug"
+rustc --edition 2024 --cap-lints allow -o "$built/heard" -L "dependency=$shared/debug/deps" \
+    --extern "temper_host=$debug/libtemper_host.rlib" \
+    --extern "temper_kernel=$debug/libtemper_kernel.rlib" \
+    checks/missed-note/heard.rs || exit 2
+"$built/heard"
