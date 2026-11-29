@@ -102,6 +102,10 @@ pub const SCENARIOS: &[Entry] = &[
         run: in_parts::a_record_no_feed_can_carry_is_said,
     },
     Entry {
+        name: "a_refused_part_holds_the_actors_place",
+        run: in_parts::a_refused_part_holds_the_actors_place,
+    },
+    Entry {
         name: "a_list_after_reads_lists_what_is_stored",
         run: after_reads::a_list_after_reads_lists_what_is_stored,
     },

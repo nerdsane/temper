@@ -1210,6 +1210,12 @@ pub const ROWS_PART: Limit<Bytes> = Limit::new(
     Reason::Resource("half of an ask's 4 MiB, the rest left for a feed's framing and the names and places beside it"),
 );
 
+const _: [(); 1] = [(); if ROWS_PART.value().0.saturating_mul(2) == ASK_BODY.value().0 {
+    1
+} else {
+    0
+}];
+
 /// How many actors one feed of an app's index asks for their rows at once and hands it together (S-READ-04).
 pub const INDEX_FEED_ACTORS: Limit<Count> = Limit::new(
     "actors one feed of an index asks and hands at once",

@@ -39,19 +39,39 @@
 //! check = "a_record_no_feed_can_carry_is_said"
 //! covers = ["S-READ-04"]
 //! route = "dst"
+//!
+//! A refused part holds the actor's place (S-READ-04): the index refuses a feed while an actor's parts are in flight,
+//! and no later part sets the actor's place until every part has come. The run installs the same app, ends the faults
+//! once a wait is opened, jots `NOTES` notes on it, more than an ask carries together, and lists the waits, which takes
+//! the index up. Its pass feeds the pens first, then the wait's first part alone, then its others; once the index has
+//! placed every pen, its node's disk has no room until the next run of the index there, the first part's, has ended, so
+//! that feed is refused and the later ones go on once the index's wait ends. The moment the index's log there places
+//! the wait, the node stops, as a deploy stops it, so nothing it held to ask again is asked; it starts again, and the
+//! run lists the waits round after round, which takes the index up again.
+//!
+//! What it holds the index to, as its log shows it: within [`CATCH_UP_MS`] it holds every note of the wait. An index
+//! that places an actor on a part but the last, or on a last part sent after an earlier part was refused, holds the
+//! actor caught up with a part's records missing, and no pass after asks it again.
+//!
+//! check = "a_refused_part_holds_the_actors_place"
+//! covers = ["S-READ-04"]
+//! route = "dst"
 
 use temper_ir::kinds::principal::CallerKind;
 use temper_ir::values::{Name, Value};
 use temper_kernel::claims::name_at_the_door;
-use temper_kernel::commit::index::INDEX_ACTOR;
+use temper_kernel::commit::CommitRecord;
+use temper_kernel::commit::index::{INDEX_ACTOR, entries_of};
+use temper_kernel::log::LOG_PREFIX;
 
+use super::checkpoints::stored_log;
 use super::converges::the_whole_list;
 use super::{Read, WAIT_SET, Waits, failure_of, read_of, value_after};
 use crate::Ending;
 use crate::client::To;
 use crate::suite::apps;
 use crate::suite::storm::Run;
-use temper_sim::Failure;
+use temper_sim::{Failure, Step};
 
 /// How many notes the large wait is given.
 const NOTES: usize = 6;
@@ -75,6 +95,8 @@ const STILL_BATCHES: usize = 100;
 const CATCH_UP_MS: u64 = 15 * 60 * 1_000;
 /// What a node says of a round of its index's passes (`temper_host::node_task`).
 const ROUND: &str = "index: a round of its passes";
+/// What an index's log names an actor's place by (commit/index.rs `word::PLACE`).
+const PLACE: &str = "index_place";
 
 pub fn a_list_catches_up_with_an_actor_past_an_ask(seed: u64) -> Ending {
     let mut run = match started(seed) {
@@ -91,6 +113,15 @@ pub fn a_record_no_feed_can_carry_is_said(seed: u64) -> Ending {
         Err(ending) => return ending,
     };
     let judged = said(&mut run, seed);
+    run.ended(judged.err())
+}
+
+pub fn a_refused_part_holds_the_actors_place(seed: u64) -> Ending {
+    let mut run = match started(seed) {
+        Ok(run) => run,
+        Err(ending) => return ending,
+    };
+    let judged = held(&mut run, seed);
     run.ended(judged.err())
 }
 
@@ -377,4 +408,145 @@ fn said(run: &mut Run, seed: u64) -> Result<(), Failure> {
             HALF_CHARS.saturating_mul(2)
         ),
     ))
+}
+
+fn held(run: &mut Run, seed: u64) -> Result<(), Failure> {
+    let notes = notes_installed(run)?;
+    let wait = format!("ip-{seed}-held");
+    opened(run, &notes, &wait)?;
+    run.sim.quiet(&mut run.judge)?;
+    run.drain()?;
+    opened(run, &notes, &wait)?;
+    for at in 0..NOTES {
+        jotted(run, &notes, (&wait, &format!("n{at}")), NOTE_CHARS)?;
+    }
+    jots_reach(run, &notes, &wait, u64::try_from(NOTES).unwrap_or(u64::MAX))?;
+    let actor = Name::parse(WAIT_SET)
+        .map(|set| name_at_the_door(&set, &wait))
+        .map_err(|why| failure_of(run, format!("no set {WAIT_SET}: {why:?}")))?;
+    let index = notes.place.actor(INDEX_ACTOR);
+    the_whole_list(run, &notes)?.map_err(|why| failure_of(run, why))?;
+    let holder = until(run, "no node took the index up", |run| holder_of(run, &index))?;
+    // The pass feeds the pens first, then the wait's first part alone, then its others: once the index places every pen,
+    // its node's disk has no room until the next run of the index there, the first part's, has ended.
+    let log = |run: &Run| log_of(run, holder, &index);
+    let pens_placed = |run: &Run| log(run).iter().filter(|(word, _)| word == PLACE).count() >= NOTES;
+    until(run, "the index never placed the pens", |run| {
+        pens_placed(run).then_some(())
+    })?;
+    run.apply(Step::NoRoom(holder, None))?;
+    let open = |run: &Run| on(run, holder, |node| node.run_open(&index)) == Some(true);
+    until(run, "the pens' last run never ended", |run| (!open(run)).then_some(()))?;
+    until(run, "no run of the index opened after the pens'", |run| {
+        open(run).then_some(())
+    })?;
+    until(run, "the first part's run never ended", |run| {
+        (!open(run)).then_some(())
+    })?;
+    run.apply(Step::FreeDisk(holder))?;
+    // Its node stops once the place is in the bucket too, so the commit that wrote it outlives the stop.
+    let places = |log: &[(String, String)]| log.iter().any(|(word, of)| word == PLACE && *of == actor);
+    let stored = |run: &Run| {
+        let log = stored_log(run, &index).unwrap_or_default();
+        places(&log.iter().flat_map(|commit| entries_of(commit).0).collect::<Vec<_>>())
+    };
+    let placed = |run: &Run| places(&log_of(run, holder, &index)) && stored(run);
+    // The first part was refused if the index held none of its notes when the pass's round ended, or when it placed
+    // the wait if that came first.
+    let first_in = |run: &Run| {
+        let log = log_of(run, holder, &index);
+        log.iter().any(|(record, id)| record == "Note" && id.contains("n0"))
+    };
+    let (tenant, app) = index_named(&notes);
+    let ended = |run: &Run| {
+        let mut said = run.sim.node_said().iter();
+        said.any(|(node, line)| *node == holder && of_the_index(line, ROUND, (&tenant, &app)))
+    };
+    let what = "the index's first pass never ended or placed the wait";
+    until(run, what, |run| (ended(run) || placed(run)).then_some(()))?;
+    if first_in(run) {
+        let said = run
+            .sim
+            .node_said()
+            .iter()
+            .rev()
+            .find(|(_, line)| of_the_index(line, ROUND, (&tenant, &app)));
+        return Err(failure_of(
+            run,
+            format!("nothing tested: the wait's first part got through in its pass's first feeds: {said:?}"),
+        ));
+    }
+    until(run, "the index never placed the wait", |run| placed(run).then_some(()))?;
+    run.apply(Step::Crash(holder))?;
+    run.apply(Step::Boot(holder))?;
+    let stopped_at = run.sim.world().elapsed_ms();
+    let parts: Vec<String> = (0..NOTES).map(|at| format!("n{at}")).collect();
+    let mut missing = parts.clone();
+    let mut round = 0;
+    while run.sim.world().elapsed_ms() <= stopped_at.saturating_add(CATCH_UP_MS) {
+        stepped(run, round)?;
+        // A list takes the index up, as an observer's would; what it answers is not judged here.
+        the_whole_list(run, &notes)?.map_err(|why| failure_of(run, why))?;
+        let log = holder_of(run, &index)
+            .map(|node| log_of(run, node, &index))
+            .unwrap_or_default();
+        let copied = |part: &String| {
+            log.iter()
+                .any(|(record, id)| record == "Note" && id.contains(part.as_str()))
+        };
+        missing = parts.iter().filter(|part| !copied(part)).cloned().collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        round = round.saturating_add(1);
+    }
+    let what = if parts.last().is_some_and(|last| !missing.contains(last)) {
+        "part 1 refused, the last part set the place, part 1's records stay stale"
+    } else {
+        "a part before the last set the place, the last part's records stay stale"
+    };
+    Err(failure_of(
+        run,
+        format!(
+            "in {CATCH_UP_MS} ms after the index's node stopped, its log held no copy of the wait's notes {missing:?}: \
+             {what}"
+        ),
+    ))
+}
+
+/// Steps one at a time until this finds something, for as long as the list may take to catch up.
+fn until<T>(run: &mut Run, never: &str, mut found: impl FnMut(&Run) -> Option<T>) -> Result<T, Failure> {
+    let from = run.sim.world().elapsed_ms();
+    while run.sim.world().elapsed_ms() <= from.saturating_add(CATCH_UP_MS) {
+        if let Some(it) = found(run) {
+            return Ok(it);
+        }
+        run.steps(1)?;
+    }
+    Err(failure_of(run, format!("nothing tested: in {CATCH_UP_MS} ms {never}")))
+}
+
+/// What this node shows, if it is up.
+fn on<T>(run: &Run, node: u64, show: impl Fn(&temper_sim::NodeView<'_>) -> T) -> Option<T> {
+    run.sim.world().nodes().iter().find(|view| view.id() == node).map(show)
+}
+
+/// The node that holds this actor, if one does.
+fn holder_of(run: &Run, actor: &str) -> Option<u64> {
+    let world = run.sim.world();
+    let nodes = world.nodes();
+    nodes
+        .iter()
+        .find(|view| view.actors().iter().any(|held| held == actor))
+        .map(temper_sim::NodeView::id)
+}
+
+/// What each commit of this node's copy of the index's log writes: a copy's type and id, or a place and its actor.
+fn log_of(run: &Run, node: u64, index: &str) -> Vec<(String, String)> {
+    let rows = on(run, node, |view| view.rows(index, LOG_PREFIX)).and_then(|rows| rows.ok().flatten());
+    rows.unwrap_or_default()
+        .iter()
+        .filter_map(|(_, row)| CommitRecord::from_row(row).ok())
+        .flat_map(|commit| entries_of(&commit).0)
+        .collect()
 }

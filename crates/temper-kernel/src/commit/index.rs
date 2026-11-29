@@ -913,7 +913,9 @@ impl ActorRows {
         let mut reader = Reader::over(bytes);
         let ends = match Said::of(reader.byte()?) {
             Some(Said::Rows) => true,
-            // No older release reads this form: every node runs one release and restarts whole (DST findings 296).
+            // No older release reads this form: each sandbox and bucket runs one temper-serve, its messaging bound to
+            // 127.0.0.1 (deploy/node/serve.sh), killed whole before a release starts (deploy/node/put.sh), and temperd
+            // keeps no request across a crash (vendor/temperd/crates/temperd/src/requests.rs). DST-FINDINGS 301.
             Some(Said::RowsPart) => false,
             _ => return Err(malformed("an actor's rows")),
         };
