@@ -244,7 +244,10 @@ HELD_ENDS = {"start_for_the_storm": {(f"{SUITE}/mod.rs", "a_storm")},
                                                 # (task t-v2-actor-db-cap, DST-FINDINGS 255, 27 November).
                                                 ("scenarios/lists/heavy.rs", "an_index_checkpoints_by_bytes_too"),
                                                 ("scenarios/lists/record_logs.rs",
-                                                 "an_actor_s_log_stays_within_its_checkpoints")},
+                                                 "an_actor_s_log_stays_within_its_checkpoints"),
+                                                # The feed-in-parts scenario's (S-LOG-03, task t-v2-feed-in-parts,
+                                                # focus-temper-v2, Forum a Forum post).
+                                                ("scenarios/lists/in_parts.rs", "started")},
              # The install path's mark (`temper_sim::HeldPass`), made only where the install path sends its requests.
              "of_the_install_path": {(f"{SUITE}/storm.rs", "install")}}
 # What the written schedules' start names, each once and in this order: the held start, the setup, and then the faults'
