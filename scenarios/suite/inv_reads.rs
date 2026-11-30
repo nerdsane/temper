@@ -140,7 +140,10 @@ impl SeenLog {
                 .map(|(row, commit)| (row.clone(), commit.clone()))
                 .collect();
             if let Some((_, next)) = taken.first() {
-                let joins = self.behind.last().is_some_and(|(row, commit)| links((row, commit), next));
+                let joins = self
+                    .behind
+                    .last()
+                    .is_some_and(|(row, commit)| links((row, commit), next));
                 if !joins {
                     self.behind.clear();
                 }
@@ -194,7 +197,10 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
                 .rebuilt(&read.actor)
                 .map_err(|why| self.broken(format!("{}: the bucket's files do not rebuild: {why}", read.actor)))?
                 .unwrap_or_default();
-            let log: Vec<KeptRow> = rows.into_iter().filter(|(key, _)| key.starts_with(LOG_PREFIX)).collect();
+            let log: Vec<KeptRow> = rows
+                .into_iter()
+                .filter(|(key, _)| key.starts_with(LOG_PREFIX))
+                .collect();
             let commits = commits_of(None, 0, &read.actor, &log);
             let rows: RowsRead = Rc::new(log);
             let behind = logs
@@ -391,7 +397,10 @@ enum Store {
 /// the same row there; `None` where none shows it, or they differ (a replaced holder's tail not yet dropped).
 fn verdict(shows: &[Shows]) -> Option<Written> {
     let first = shows.first()?;
-    shows.iter().all(|one| one.row == first.row).then(|| first.written.clone())
+    shows
+        .iter()
+        .all(|one| one.row == first.row)
+        .then(|| first.written.clone())
 }
 
 /// What a store's log now, these rows and their commits as `commits_of` decoded them, with these rows kept behind it,
@@ -425,7 +434,10 @@ fn shown(
             written: written.unwrap_or(Written::Never),
         }));
     };
-    let Some((at, upto)) = usize::try_from(after).ok().and_then(|at| Some((at, at.checked_add(1)?))) else {
+    let Some((at, upto)) = usize::try_from(after)
+        .ok()
+        .and_then(|at| Some((at, at.checked_add(1)?)))
+    else {
         return Ok(Store::Short);
     };
     if upto > commits.len() {
