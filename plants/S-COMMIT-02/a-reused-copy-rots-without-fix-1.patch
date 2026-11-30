@@ -90,15 +90,15 @@ index 32705c80e3..7bf8905ec2 100644
                  disk: disk.clone(),
                  dir: dir.to_owned(),
                  reading: false,
-@@ -468,7 +466,7 @@ impl Writer {
-         }
+@@ -470,7 +468,7 @@ impl Writer {
+         self.at_its_cap.set(false);
          self.connection
              .execute_batch("BEGIN IMMEDIATE")
 -            .map_err(|e| self.failed(e))?;
 +            .map_err(text)?;
          self.open = true;
          self.wrote = false;
-         self.at_its_cap.set(false);
+         self.written.drop_staged();
 @@ -477,7 +475,11 @@ impl Writer {
      }
      /// What a call to SQLite failed with. One that says the database is corrupt is damage (`crate::written`).
