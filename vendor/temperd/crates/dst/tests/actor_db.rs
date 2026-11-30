@@ -672,6 +672,24 @@ fn a_database_exactly_at_its_cap_replaces_a_large_row_on_the_pages_it_frees() {
         assert_eq!(db.commit().unwrap(), 2);
         assert_eq!(pages(&mut db), size);
 
+        // With a cap one page smaller, that first write is one page over it, and is refused.
+        let config = Config {
+            max_db_bytes: (count as u64 - 1) * 4096,
+            ..Config::default()
+        };
+        let mut one_over = ActorDb::install(&bed.disk, &bed.dir("c"), &[], &config).unwrap();
+        let before = pages(&mut one_over);
+        one_over.begin().unwrap();
+        let refused = one_over
+            .txn()
+            .unwrap()
+            .put(b"large", &[1; 400_000])
+            .unwrap_err();
+        assert_eq!(refused.kind, FailureKind::AtItsCap);
+        one_over.rollback().unwrap();
+        assert_eq!(pages(&mut one_over), before);
+        assert_eq!(one_over.seq(), 0);
+
         // Past the cap, only the transaction that went there is rolled back.
         db.begin().unwrap();
         let refused = db.txn().unwrap().put(b"more", &[3; 400_000]).unwrap_err();
