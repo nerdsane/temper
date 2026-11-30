@@ -202,6 +202,8 @@ enum Msg<A> {
     },
     /// What the engine says of each actor now, for whoever runs the node.
     Look(Sender<BTreeMap<String, View>>),
+    /// What the engine says of one actor now, if it holds it, for whoever runs the node.
+    LookAt(String, Sender<Option<View>>),
     /// One request of the store for whoever runs the node, through what its own requests go through.
     OfStore(Operation, Sender<Response>),
     Stop,
@@ -214,6 +216,7 @@ impl<A> std::fmt::Debug for Msg<A> {
             Self::Net(report) => write!(f, "Net({report:?})"),
             Self::Done { done, .. } => write!(f, "Done({done:?})"),
             Self::Look(_) => write!(f, "Look"),
+            Self::LookAt(actor, _) => write!(f, "LookAt({actor})"),
             Self::OfStore(operation, _) => write!(f, "OfStore({operation:?})"),
             Self::Stop => write!(f, "Stop"),
         }
@@ -458,6 +461,12 @@ impl<A: Actor> Runtime<A> {
         let _ = self.to_core.send(Msg::Look(told));
         hears
     }
+    /// A channel that will be told what the engine says of this one actor now. A stopped node drops it.
+    pub fn look_at(&self, actor: &str) -> Receiver<Option<View>> {
+        let (told, hears) = mpsc::channel();
+        let _ = self.to_core.send(Msg::LookAt(actor.to_owned(), told));
+        hears
+    }
     /// A channel that will be told what the store says to this. A stopped node drops it.
     pub fn of_store(&self, operation: Operation) -> Receiver<Response> {
         let (told, hears) = mpsc::channel();
@@ -671,6 +680,9 @@ fn core_thread<A: Actor>(
                     .filter_map(|actor| Some((actor.to_owned(), execution.view(actor)?)))
                     .collect();
                 let _ = told.send(views);
+            }
+            Msg::LookAt(actor, told) => {
+                let _ = told.send(brain.engine().execution().view(&actor));
             }
             Msg::OfStore(operation, told) => executor.of_store(operation, told),
             Msg::Stop => break,

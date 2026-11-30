@@ -762,7 +762,11 @@ impl<A: Actor> NodeReads for Node<A> {
     }
 
     fn view_of(&self, actor: &str) -> Option<View> {
-        self.views().remove(actor)
+        let hears = held(&self.0.runtime).look_at(actor);
+        hears
+            .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
+            .ok()
+            .flatten()
     }
 
     fn views(&self) -> BTreeMap<String, View> {
