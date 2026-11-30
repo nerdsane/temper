@@ -9,13 +9,13 @@
 //! minute that filled the node's load queue, and the set never emptied, so the deploy's answer never came.
 //!
 //! The run's first tenant installs the suite's apps through the front, by the storm's own setup with the seed's faults
-//! held, and the faults then stop (`Sim::quiet`). The tenant's person makes an app, deploys its first version and starts
-//! `RECORDS` counters. Every node dies and boots under a file table of `OPEN_FILES` (`Sim::restart_holding_open_files`),
-//! which holds `LOADED` actors at once, and every node but the one holding the app's control actor stays down, so the
-//! run is one node, as a production node is. Each counter's owner record then names the older life at the epoch `before` it
-//! reads. Two leases later the person deploys a second version, and its answer leaves the node asked to settle the
-//! older life. Time then passes and the run is judged at every transition (`Settling`) on the store, as the node
-//! itself reads it:
+//! held, and the faults then stop (`Sim::quiet`). The tenant's person makes an app and deploys its first version;
+//! every node but the one holding the app's control actor then goes down and stays down, so the run is one node, as
+//! a production node is, and the person starts `RECORDS` counters, each on that node. It dies and boots under a file table of
+//! `OPEN_FILES` (`Sim::restart_holding_open_files`), which holds `LOADED` actors at once. Each counter's owner record
+//! then names the node's older life at the epoch `before` it reads. Two leases later the person deploys a second
+//! version, and its answer leaves the node asked to settle the older life. Time then passes and the run is judged at
+//! every transition (`Settling`) on the store, as the node itself reads it:
 //!
 //! - No counter is claimed again once its own life has stored it: a snapshot under an epoch past `before` and below the
 //!   one its owner record names now is a second load after the first was stored.
@@ -24,6 +24,13 @@
 //!   snapshot is listed under that very epoch (a snapshot under an older epoch, or none yet, is not stored).
 //! - The barrier passes the deploy within `ANSWER_WITHIN_MS`, and the deploy asked again then says
 //!   `nodes_confirmed: true`.
+//!
+//! One written step, for a claim of this life whose first snapshot is not stored yet: the first counter's uploads of a
+//! snapshot stay on their way (its puts under its bucket prefix, as `Sim::pending_store_ops` lists them, held back as
+//! schedules.rs holds an upload) until every other counter is stored in the node's life and `HOLD_PAST_MS` more has
+//! passed. Meanwhile time passes a tick at a time with the store's work held, and the store's work is done between
+//! ticks a step at a time with that counter's upload held. The older life's snapshot of it, under an older epoch, is
+//! no snapshot of this life's claim, so the barrier must not pass while the upload is held.
 //!
 //! Why it has no seeded faults (its rows in checks/dst-guards/fault-free.txt name S-EVOLVE-03): the restart under a
 //! small file table is the fault it places, as the older life's scenario places it, and under the seed's faults a crash
@@ -39,8 +46,9 @@ use temper_api::ApiAnswer;
 use temper_host::pointers::board_key;
 use temper_ir::verdict_record::VerdictRecord;
 use temper_kernel::NodeRow;
+use temper_kernel::platform::PlatformMachine;
 use temper_kernel::scope::mint_running;
-use temper_sim::{Event, Failure, NodeView, Scenario, Schedule, World};
+use temper_sim::{Event, Failure, IoId, NodeView, Scenario, Schedule, Sim, Step, StoreKind, World};
 
 use crate::Ending;
 use crate::client::To;
@@ -69,6 +77,11 @@ const ANSWER_WITHIN_MS: u64 = 120_000;
 const LOOK_EVERY_MS: u64 = 2_000;
 /// How many times a request is asked again a lease later while no try was told an end.
 const ASKS: usize = 8;
+/// How long the held upload stays held once every other counter is stored: five looks at the older life, each a
+/// `POINTER_ASK_AGAIN` (1 s) after the last ended, so a look that took the held counter for stored has answered.
+const HOLD_PAST_MS: u64 = 5_000;
+/// How much time a tick of the held phase passes, with the store's work held: the simulator's own tick.
+const HELD_TICK_MS: u64 = 1_000;
 
 pub fn a_node_loads_each_actor_of_its_older_life_once(seed: u64) -> Ending {
     let mut run = match Run::start_set_up_before_the_faults(seed, vec![]) {
@@ -126,6 +139,15 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
         ));
     }
     run.judge.served.push((place.control(), first.hash.clone()));
+    let every = run.swarm.nodes.clone();
+    let holder = run.sim.world().owner(&place.control()).and_then(|(node, _)| node);
+    let Some(kept) = holder.or_else(|| every.first().copied()) else {
+        return Err(failed(run, "nothing tested: the run has no node".to_owned()));
+    };
+    // One node from here, as a production node is, before any counter starts: each counter's older life is this node's own.
+    for node in every.iter().copied().filter(|node| *node != kept) {
+        run.apply(Step::Crash(node))?;
+    }
     let mut records = Vec::new();
     for at in 0..RECORDS {
         let path = apps::move_path(&app_id, "Counter", &format!("once-{at}"), "start");
@@ -148,29 +170,29 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     }
 
     run.sim.restart_holding_open_files(OPEN_FILES, &mut run.judge)?;
-    let (every, lease_ms) = (run.swarm.nodes.clone(), run.sim.lease_ms());
-    let kept = run
-        .sim
-        .world()
-        .owner(&place.control())
-        .and_then(|(node, _)| node)
-        .or_else(|| every.first().copied());
-    for node in every.iter().copied().filter(|node| Some(*node) != kept) {
-        run.apply(temper_sim::Step::Crash(node))?;
-    }
-    let Some(kept) = kept else {
-        return Err(failed(
-            run,
-            "nothing tested: no node holds the app's control actor".to_owned(),
-        ));
-    };
-    let before: BTreeMap<String, u64> = {
+    let lease_ms = run.sim.lease_ms();
+    let owners: Vec<(String, Option<(Option<u64>, u64)>)> = {
         let world = run.sim.world();
         records
             .iter()
-            .filter_map(|record| Some((record.clone(), world.owner(record)?.1)))
+            .map(|record| (record.clone(), world.owner(record)))
             .collect()
     };
+    if let Some((record, owner)) = owners
+        .iter()
+        .find(|(_, owner)| owner.is_none_or(|(node, _)| node != Some(kept)))
+    {
+        let said = format!("nothing tested: {record}'s owner record names {owner:?}, not the one node {kept}");
+        return Err(failed(run, said));
+    }
+    let before: BTreeMap<String, u64> = owners
+        .into_iter()
+        .filter_map(|(record, owner)| Some((record, owner?.1)))
+        .collect();
+    let Some(held) = records.first().cloned() else {
+        return Err(failed(run, "nothing tested: no counter started".to_owned()));
+    };
+    let held_prefix = Sim::<PlatformMachine>::bucket_prefix(&held);
     run.sim.pass(lease_ms.saturating_mul(2), &every, &mut run.judge)?;
 
     apps::admit(&run.front.store, &place.actor(""), &second);
@@ -208,8 +230,10 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
     if let Err(why) = settling.judged(&run.sim.world()) {
         return Err(failed(run, why));
     }
+    let mut rest_stored_ms: Option<u64> = None;
     while settling.passed.is_none() {
-        let waited_ms = run.sim.world().elapsed_ms().saturating_sub(asked_ms);
+        let now_ms = run.sim.world().elapsed_ms();
+        let waited_ms = now_ms.saturating_sub(asked_ms);
         if waited_ms >= ANSWER_WITHIN_MS {
             let said = format!(
                 "the node's barrier did not pass its deploy at {position} within {ANSWER_WITHIN_MS} ms of its answer \
@@ -218,7 +242,36 @@ fn settled(run: &mut Run) -> Result<(), Failure> {
             );
             return Err(failed(run, said));
         }
-        run.sim.pass(LOOK_EVERY_MS, &every, &mut settling)?;
+        if rest_stored_ms.is_some_and(|at| now_ms >= at.saturating_add(HOLD_PAST_MS)) {
+            run.sim.pass(LOOK_EVERY_MS, &every, &mut settling)?;
+            continue;
+        }
+        // The store's work, a step at a time with no time passing, all but the held counter's snapshot uploads.
+        loop {
+            let uploads: Vec<IoId> = run
+                .sim
+                .pending_store_ops()
+                .into_iter()
+                .filter(|op| {
+                    op.kind == StoreKind::Put && op.key.starts_with(&held_prefix) && op.key.ends_with(".snapshot")
+                })
+                .map(|op| op.id)
+                .collect();
+            let at = run.sim.world().transition();
+            let allowed = |step: &Step| !matches!(step, Step::Apply(id) if uploads.contains(id));
+            if !run.sim.drive(&mut settling, allowed, |world| world.transition() > at)? {
+                break;
+            }
+        }
+        run.sim.pass_where(
+            HELD_TICK_MS,
+            |step| !matches!(step, Step::Apply(_)),
+            &every,
+            &mut settling,
+        )?;
+        if rest_stored_ms.is_none() && settling.stored_but(&run.sim.world(), &held) {
+            rest_stored_ms = Some(run.sim.world().elapsed_ms());
+        }
     }
     let again = to_an_end(run, &person, (&bundles, key), &second.written)?;
     if !again
@@ -304,6 +357,23 @@ impl Settling<'_> {
         })
     }
 
+    /// Whether every counter but this one is stored in the node's life, by the store.
+    fn stored_but(&self, world: &World<'_>, held: &str) -> bool {
+        self.before
+            .iter()
+            .filter(|(record, _)| *record != held)
+            .all(|(record, before)| {
+                world.owner(record).is_some_and(|(holder, epoch)| {
+                    holder == Some(self.node)
+                        && epoch > *before
+                        && world
+                            .stored_files(record)
+                            .iter()
+                            .any(|file| file.snapshot && file.epoch == epoch)
+                })
+            })
+    }
+
     /// The counters not yet stored in the node's life, by the store, for a failure to say.
     fn left(&self, world: &World<'_>) -> String {
         let left = self.before.iter().filter(|(record, before)| {
@@ -316,10 +386,26 @@ impl Settling<'_> {
                     .iter()
                     .any(|file| file.snapshot && file.epoch == epoch)
         });
+        let left: Vec<String> = left
+            .map(|(record, before)| {
+                let serving: Vec<(String, u64)> = world
+                    .nodes()
+                    .iter()
+                    .flat_map(|view| view.serving())
+                    .filter(|(actor, _)| actor == record)
+                    .collect();
+                format!(
+                    "{record}: before {before}, owner {:?}, files {:?}, serving {serving:?}",
+                    world.owner(record),
+                    world.stored_files(record)
+                )
+            })
+            .collect();
         format!(
-            "{} of {} counters not stored in its life",
-            left.count(),
-            self.before.len()
+            "{} of {} counters not stored in its life: {}",
+            left.len(),
+            self.before.len(),
+            left.join("; ")
         )
     }
 }
