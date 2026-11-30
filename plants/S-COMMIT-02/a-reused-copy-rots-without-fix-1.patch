@@ -5,10 +5,10 @@ by: v2-corrupt
 why: a copy its next claim reuses rots, and fix (1) is gone. a_log_has_no_gap's end look reads each log as its node would on its next claim (Cluster::reopened_rows_or_failure): production's reuse opens a copy of the node's files, and where that reads as damage production's install restores the actor from the bucket. This plant does two things. It flips the schema page of every copy that look reuses (a copy the node holds, which the reuse opens as the node's next claim would after the eviction that sets its marker at the owner's epoch; or, on a disk a fault changed, a kept copy its node let go whose marker plus one is the next claim's epoch. The end look reads a let-go copy only while it is kept unread, so on most seeds every flipped copy is a held one), as a page that rotted where it lay; and it takes vendor/temperd's db.rs and written.rs back to before fix (1) (d6226a82b2), so SQLite's "malformed database schema" on that reuse is no longer damage. With fix (1) in and the flip alone, every flipped copy is restored from the bucket and the seeds pass (warm jobs v2-corrupt-20261128T191424Z-40649 and the gate's flip-only run); with both, the reuse fails as an ordinary failure, the log stays unread, and the end look breaks. So it is red without fix (1) and green with it. The repo's plant format cannot say "green with the fix" by itself, so the fix's absence is part of this patch, and the flip alone is run as a scratch branch. Filed under S-COMMIT-02 because the ledger takes a plant only under an ID a declaration of its check covers, and a_log_has_no_gap covers none; this scenario's one declaration without an invariant (audit.rs) covers S-COMMIT-02, and a plant against a check with no invariant counts toward no row.
 
 diff --git a/vendor/temperd/crates/dst/src/lib.rs b/vendor/temperd/crates/dst/src/lib.rs
-index 75a5a4e327..cfec1a6704 100644
+index 98ba35fe3a..a2918254ec 100644
 --- a/vendor/temperd/crates/dst/src/lib.rs
 +++ b/vendor/temperd/crates/dst/src/lib.rs
-@@ -1495,6 +1495,8 @@ impl<A: SimActor> Cluster<A> {
+@@ -1494,6 +1494,8 @@ impl<A: SimActor> Cluster<A> {
                  copy.write(path, &bytes);
              }
          }
@@ -18,11 +18,11 @@ index 75a5a4e327..cfec1a6704 100644
              .reuse_held_to(&activation, kept, self.wall)
              .and_then(|_| {
 diff --git a/vendor/temperd/crates/storage/src/db.rs b/vendor/temperd/crates/storage/src/db.rs
-index 1d3049bd1d..e0a4babda5 100644
+index 32705c80e3..7bf8905ec2 100644
 --- a/vendor/temperd/crates/storage/src/db.rs
 +++ b/vendor/temperd/crates/storage/src/db.rs
 @@ -18,10 +18,10 @@ use crate::{
-     failure::Failure,
+     failure::{Failure, FailureKind},
      ltx::{ChangeFile, PAGE_SIZE, PageSums, image_pages, rebuild},
      wal::Wal,
 -    written::{Damage, Written, corrupt},
@@ -34,7 +34,7 @@ index 1d3049bd1d..e0a4babda5 100644
      hooks::{AuthAction, Authorization},
      params,
      types::Value,
-@@ -286,7 +286,7 @@ impl ActorDb {
+@@ -291,7 +291,7 @@ impl ActorDb {
              .writer
              .connection
              .query_row("PRAGMA quick_check", [], |r| r.get(0))
@@ -43,7 +43,7 @@ index 1d3049bd1d..e0a4babda5 100644
          if check != "ok" {
              return Err(format!("restored database failed its check: {check}").into());
          }
-@@ -311,23 +311,20 @@ impl ActorDb {
+@@ -316,24 +316,21 @@ impl ActorDb {
      }
      fn open(disk: &LocalDisk, dir: &str, config: &Config) -> Result<Self> {
          let path = Self::path(dir);
@@ -68,11 +68,13 @@ index 1d3049bd1d..e0a4babda5 100644
          let seq = writer
              .query_row("SELECT seq FROM _temperd_meta", [], |r| r.get::<_, i64>(0))
 -            .map_err(failed)? as u64;
+-        let page_limit = pages_in(config.max_db_bytes).max(page_count(&writer).map_err(failed)?);
 +            .map_err(text)? as u64;
++        let page_limit = pages_in(config.max_db_bytes).max(page_count(&writer).map_err(text)?);
          let guarded = Arc::new(AtomicBool::new(false));
          let flag = guarded.clone();
          writer.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
-@@ -339,11 +336,12 @@ impl ActorDb {
+@@ -345,11 +342,12 @@ impl ActorDb {
          }));
          let log_frames = Wal::parse(&disk.files.read(&format!("{path}-wal"))).committed() as u64;
          writer.wal_hook(Some(note_log_frames));
@@ -88,7 +90,7 @@ index 1d3049bd1d..e0a4babda5 100644
                  disk: disk.clone(),
                  dir: dir.to_owned(),
                  reading: false,
-@@ -460,7 +458,7 @@ impl Writer {
+@@ -468,7 +466,7 @@ impl Writer {
          }
          self.connection
              .execute_batch("BEGIN IMMEDIATE")
@@ -96,8 +98,8 @@ index 1d3049bd1d..e0a4babda5 100644
 +            .map_err(text)?;
          self.open = true;
          self.wrote = false;
-         self.written.drop_staged();
-@@ -468,7 +466,11 @@ impl Writer {
+         self.at_its_cap.set(false);
+@@ -477,7 +475,11 @@ impl Writer {
      }
      /// What a call to SQLite failed with. One that says the database is corrupt is damage (`crate::written`).
      fn failed(&self, error: rusqlite::Error) -> Failure {
@@ -110,12 +112,13 @@ index 1d3049bd1d..e0a4babda5 100644
      }
      /// A read held to what this process wrote: one that differs is damage, and so is any read of a damaged database.
      fn held(&self, read: impl FnOnce(&Written) -> std::result::Result<(), String>) -> Result {
-@@ -560,11 +562,9 @@ impl Writer {
+@@ -569,12 +571,10 @@ impl Writer {
              if self.wrote {
                  self.connection
                      .execute("UPDATE _temperd_meta SET seq = seq + 1", [])
 -                    .map_err(|e| self.failed(e))?;
 +                    .map_err(text)?;
+                 self.within_its_cap()?;
              }
 -            self.connection
 -                .execute_batch("COMMIT")
@@ -124,7 +127,7 @@ index 1d3049bd1d..e0a4babda5 100644
          })();
          match result {
              Ok(()) => {
-@@ -591,9 +591,7 @@ impl Writer {
+@@ -601,9 +601,7 @@ impl Writer {
              self.log_may_be_reset |= self.wrote;
              self.open = false;
              if !self.connection.is_autocommit() {
@@ -135,7 +138,7 @@ index 1d3049bd1d..e0a4babda5 100644
              }
          }
          self.damage.refused()
-@@ -615,9 +613,7 @@ impl Capturer {
+@@ -652,9 +650,7 @@ impl Capturer {
      pub fn release(&mut self) -> Result {
          if self.reading {
              self.reading = false;
@@ -146,7 +149,7 @@ index 1d3049bd1d..e0a4babda5 100644
          }
          Ok(())
      }
-@@ -636,13 +632,11 @@ impl Capturer {
+@@ -673,13 +669,11 @@ impl Capturer {
          if self.reading {
              return Err("the capturer is already reading".into());
          }
@@ -162,7 +165,7 @@ index 1d3049bd1d..e0a4babda5 100644
          self.reading = true;
          Ok(self.disk.files.read(&self.wal_path()))
      }
-@@ -733,11 +727,7 @@ impl Capturer {
+@@ -770,11 +764,7 @@ impl Capturer {
              pages.insert(f.page, page);
          }
          let file = if snapshot {
@@ -175,7 +178,7 @@ index 1d3049bd1d..e0a4babda5 100644
              let (db_pages, whole) = image_pages(&image);
              let mut sums = PageSums::default();
              sums.apply(db_pages, &whole);
-@@ -830,7 +820,7 @@ impl Capturer {
+@@ -867,7 +857,7 @@ impl Capturer {
          self.scrub(&wal)?;
          self.checkpointer
              .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
@@ -184,7 +187,7 @@ index 1d3049bd1d..e0a4babda5 100644
          Ok(true)
      }
      /// Clear the way for the next commit to start the log over. No commit may land during
-@@ -1048,15 +1038,13 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
+@@ -1085,15 +1075,13 @@ fn timer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TimerRow> {
  }
  
  fn timer_rows(c: &Connection) -> Result<Vec<TimerRow>> {
@@ -207,7 +210,7 @@ index 1d3049bd1d..e0a4babda5 100644
  }
  
  /// Every timer in a stored database image, in firing order, and the current entry.
-@@ -1090,24 +1078,23 @@ fn kv_rows(c: &Connection, prefix: &[u8]) -> rusqlite::Result<Vec<(Vec<u8>, Vec<
+@@ -1127,25 +1115,24 @@ fn kv_rows(c: &Connection, prefix: &[u8]) -> rusqlite::Result<Vec<(Vec<u8>, Vec<
      Ok(out)
  }
  
@@ -232,14 +235,15 @@ index 1d3049bd1d..e0a4babda5 100644
      // 256 KiB, as the execution layer's capacity numbers assume.
 -    c.pragma_update(None, "cache_size", -256).map_err(failed)?;
 +    c.pragma_update(None, "cache_size", -256).map_err(text)?;
-     let limit = (config.max_db_bytes / PAGE_SIZE as u64).max(1) as i64;
+     // The cap itself is `Writer::within_its_cap`'s to hold.
+     let limit = pages_in(config.sqlite_max_db_bytes.max(config.max_db_bytes)) as i64;
      c.query_row(&format!("PRAGMA max_page_count={limit}"), [], |_| Ok(()))
 -        .map_err(failed)?;
 +        .map_err(text)?;
      Ok(c)
  }
  
-@@ -1176,7 +1163,10 @@ impl Txn<'_> {
+@@ -1227,7 +1214,10 @@ impl Txn<'_> {
      /// What a call to SQLite failed with (`Writer::failed`), an observer's marking nothing.
      fn failed(&self, error: rusqlite::Error) -> Failure {
          if self.observing {
