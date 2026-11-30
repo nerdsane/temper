@@ -50,8 +50,9 @@ pub mod program;
 pub mod start;
 pub mod status;
 
-/// What the kernel hears of what the runtime says a failure of a store came to. A database at its cap can't be written,
-/// as a disk that refused can't, and neither says anything of what the actor holds.
+/// What the kernel hears of what the runtime says a failure of a store came to.
+/// A database at its cap can't be written, as a disk that refused can't, and neither says anything of what the actor
+/// holds.
 pub const fn store_said(kind: Option<FailureKind>) -> StoreSaid {
     match kind {
         Some(FailureKind::FileUnreadable) => StoreSaid::FileUnreadable,
