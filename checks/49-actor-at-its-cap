@@ -6,7 +6,7 @@
 # the page cap a node sets (`max_page_count` from the small-cap profile's ACTOR_DATABASE), so "database or disk is full"
 # is the store's own. At a release that writes no checkpoint the move fails at the cap, as on production
 # (focus, Forum a Forum post), and this check is red.
-# covers = ["S-LOG-10"]
+# covers = ["S-LOG-10", "S-LOG-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
 # reads = ["checks/actor-at-its-cap", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", ".cargo"]
