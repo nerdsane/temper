@@ -706,6 +706,34 @@ fn a_database_exactly_at_its_cap_replaces_a_large_row_on_the_pages_it_frees() {
     });
 }
 
+/// The cap that the run before it hit says nothing of a run whose BEGIN fails.
+#[test]
+fn a_run_whose_begin_fails_is_not_told_the_last_ones_cap() {
+    both(|bed| {
+        let config = Config {
+            max_db_bytes: 64 * 4096,
+            ..Config::default()
+        };
+        let db = ActorDb::install(&bed.disk, &bed.dir("a"), &[], &config).unwrap();
+        let (mut writer, _capturer) = db.split();
+        writer.begin().unwrap();
+        let refused = writer
+            .txn()
+            .unwrap()
+            .put(b"large", &[1; 400_000])
+            .unwrap_err();
+        assert_eq!(refused.kind, FailureKind::AtItsCap);
+        writer.rollback().unwrap();
+        assert!(writer.at_its_cap());
+
+        // Another connection holds SQLite's write lock, so this BEGIN fails.
+        let mut other = ActorDb::reopen(&bed.disk, &bed.dir("a"), &config, None).unwrap();
+        other.begin().unwrap();
+        assert!(writer.begin().is_err());
+        assert!(!writer.at_its_cap());
+    });
+}
+
 #[test]
 fn a_restore_refuses_a_damaged_image() {
     both(|bed| {
