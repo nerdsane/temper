@@ -733,7 +733,11 @@ fn a_refusal_that_can_clear_up_keeps_a_no_waiter_send_going() {
 /// `OutOfFiles` comes from an injected refusal, because no code produces it yet.
 #[test]
 fn a_refusal_waiting_cannot_help_ends_every_send_at_once() {
-    for reason in [RefuseReason::LoadFailed, RefuseReason::OutOfFiles] {
+    for reason in [
+        RefuseReason::LoadFailed,
+        RefuseReason::OutOfFiles,
+        RefuseReason::AtItsCap,
+    ] {
         let mut r = Rig::new();
         let seq = r.on_wire(1, "a", 2);
         let out = r.refuse(seq, &reason);

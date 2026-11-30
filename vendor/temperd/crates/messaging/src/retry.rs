@@ -87,6 +87,7 @@ mod tests {
             RefuseReason::LoadFailed,
             RefuseReason::OutOfFiles,
             RefuseReason::AtCapacity,
+            RefuseReason::AtItsCap,
         ] {
             assert!(!can_clear_up(&SendError::NeverRan(NeverRan::Refused(
                 reason
