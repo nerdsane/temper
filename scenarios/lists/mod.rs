@@ -48,6 +48,7 @@ use temper_sim::Failure;
 
 mod adopted;
 mod after_reads;
+mod checkpointed_reads;
 mod checkpoints;
 mod converges;
 mod evolved_module;
@@ -149,6 +150,10 @@ pub const SCENARIOS: &[Entry] = &[
     Entry {
         name: "an_actor_s_log_stays_within_its_checkpoints",
         run: record_logs::an_actor_s_log_stays_within_its_checkpoints,
+    },
+    Entry {
+        name: "a_read_past_its_checkpoint_is_judged",
+        run: checkpointed_reads::a_read_past_its_checkpoint_is_judged,
     },
 ];
 

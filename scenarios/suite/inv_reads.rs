@@ -21,8 +21,10 @@
 //! The log an answer is held to is the one every node that serves the actor's log as far as that position shows the
 //! same, row for row, up to it: logs that differ there (a replaced holder's tail not yet dropped) leave the answer for a
 //! later look, and at the run's end the bucket's rows decide it, as temperd's own reader rebuilds them
-//! (`Snapshot::rebuilt`). An answer no look could hold to a log by then is counted, never passed: the audit holds the
-//! position it names to the bucket (audit.rs).
+//! (`Snapshot::rebuilt`). An answer no look could hold to a log by then is counted, as 'reads not judged: N', and one or
+//! more breaks this at the run's end: a read left unjudged is a gap in what S-LOG-03 holds, never a pass (focus,
+//! a Forum post, for t-v2-judge-decodes-only-new-rows: before, it was counted and passed, while a read whose log
+//! a checkpoint started past 0 stayed waiting for good).
 //!
 //! What it doesn't judge, of S-LOG-03: a history's or a list's answer, an index actor's rows (S-READ-04), a view over
 //! several actors, a read that names a minimum position (the kernel's `ReadRequest` names none yet), a record not yet
@@ -92,7 +94,7 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
         self.look(seen)
     }
     /// The run's last look, and then each read still waiting held to the bucket's rows, as temperd's own reader rebuilt
-    /// them when the end look's snapshot was taken.
+    /// them when the end look's snapshot was taken; a read none of them could hold breaks it (`counted` says how many).
     fn at_the_end(&self, seen: &Snapshot) -> Result<(), Broken> {
         self.look(seen)?;
         let mut judged = self.judged.try_borrow_mut().map_err(|_| self.broken(in_use()))?;
@@ -111,7 +113,18 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
                 None => judged.waiting.push(read),
             }
         }
-        Ok(())
+        match judged.waiting.first() {
+            Some(read) => Err(self.broken(format!(
+                "reads not judged: {}, the first of them of {} {:?} on {} at position {}: no node's log and not the \
+                 bucket's held its actor's log up to that position",
+                judged.waiting.len(),
+                read.record.as_str(),
+                read.id,
+                read.actor,
+                read.position
+            ))),
+            None => Ok(()),
+        }
     }
     fn judged(&self) -> Vec<(&'static str, u64)> {
         let Ok(judged) = self.judged.try_borrow() else {
@@ -130,7 +143,7 @@ impl Invariant for AReadHoldsItsLogAtItsPosition {
     }
     fn counted(&self) -> Option<String> {
         let judged = self.judged.try_borrow().ok()?;
-        Some(format!("{} reads no log showed that far", judged.waiting.len()))
+        Some(format!("reads not judged: {}", judged.waiting.len()))
     }
 }
 
