@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use temperd_ownership::store::{Operation, Response};
-use temperd_ownership::{Owner, actor_prefix, is_shortened, named_in, owner_key};
+use temperd_ownership::{Owner, Process, actor_prefix, is_shortened, named_in, owner_key};
 use temperd_storage::names::{Name, parse_stored};
 
 use crate::MessageId;
@@ -92,6 +92,8 @@ pub trait NodeReads {
     fn views(&self) -> BTreeMap<String, View>;
     /// One operation on this node's store, and its answer: nothing if the store did not answer.
     fn of_store(&self, operation: Operation) -> Option<Response>;
+    /// This life of this node, as its owner records name it: nothing if no process of it is running.
+    fn life(&self) -> Option<Process>;
 }
 
 /// What is open on an actor: the messages running or held behind their check, and whether a run with no caller is.
@@ -108,11 +110,13 @@ pub struct OpenWork {
 pub enum Standing {
     /// No owner record names a holder, so it was handed off clean.
     Clean,
-    /// This life holds it, and its first snapshot is stored.
+    /// Its owner record names this life, and a snapshot is stored under the epoch it names, whether or not this life
+    /// holds it in memory now.
     Stored,
-    /// This life holds it, and its first snapshot is on its way.
+    /// This life holds it under the epoch its owner record names, and its first snapshot there is on its way.
     Claimed,
-    /// A holder other than this life is named, or the store did not say.
+    /// A holder other than this life is named, this life's claim has no snapshot stored and is not held, or the store
+    /// did not say.
     Older,
 }
 
@@ -216,8 +220,10 @@ pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
     if owner.holder.is_none() {
         return Standing::Clean;
     }
-    let holds = reads.view_of(actor).and_then(|view| view.activation);
-    if !holds.is_some_and(|held| held.epoch == owner.epoch) {
+    // By the owner record, not by what is in memory: an actor put out idle or to make room keeps its record naming this
+    // life, and a claim only moves its epoch on, so a snapshot under the epoch the record names now was stored by this
+    // life's latest claim (a production node, 30 November: read by memory, every actor put out read older and was loaded again).
+    if owner.holder != reads.life() {
         return Standing::Older;
     }
     let epoch_files = format!("{}/e{}/", actor_prefix(actor), owner.epoch);
@@ -225,9 +231,13 @@ pub fn standing<R: NodeReads + ?Sized>(reads: &R, actor: &str) -> Standing {
         .iter()
         .any(|key| key.ends_with(".snapshot"))
     {
-        Standing::Stored
-    } else {
+        return Standing::Stored;
+    }
+    let holds = reads.view_of(actor).and_then(|view| view.activation);
+    if holds.is_some_and(|held| held.epoch == owner.epoch) {
         Standing::Claimed
+    } else {
+        Standing::Older
     }
 }
 
