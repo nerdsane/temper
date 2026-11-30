@@ -620,8 +620,13 @@ impl OnNode {
 
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
     fn give_the_answer(&mut self, app: &BoardApp, facts: &impl NodeFacts, work: &mut Vec<NodeWork>) {
-        self.older
-            .retain(|actor, older| !older.has_ended(&facts.open_work(actor)));
+        // A run with no caller seen not running has ended: one running at a later look is a newer one, such as a
+        // timer's, which no answer waits on, so an actor whose timers keep it busy cannot hold its app's answer.
+        self.older.retain(|actor, older| {
+            let now = facts.open_work(actor);
+            older.no_caller &= now.no_caller;
+            !older.has_ended(&now)
+        });
         let Some(adopted) = self.adopted else {
             return;
         };
