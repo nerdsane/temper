@@ -423,9 +423,17 @@ impl Pointers {
         let asking = |on: &OnNode| on.wants > on.adopted && (on.asking_since_ms.is_some() || now_ms >= on.ask_again_ms);
         let swaps = self.apps.values().any(asking) || work.iter().any(moves);
         let mut reads = usize::try_from(OLDER_LIFE_READS_PER_TURN.value().0).unwrap_or(usize::MAX);
+        // The reads are shared among the apps looking now, each taking its part of what the apps before it left, so an
+        // app's answer waits on its own size and not on the apps before it (a production node, 30 November: a look at Arni Ops'
+        // 14,500 actors took every turn's reads, and Axia's and Pulse's answers waited on all of them).
+        let mut looking = self.apps.values().filter(|on| !swaps && on.looks_now(now_ms)).count();
         for (app, on) in &mut self.apps {
-            if !swaps {
-                on.look_at_the_older_life(app, facts, &mut reads, &mut self.said, &mut work);
+            if !swaps && on.looks_now(now_ms) {
+                let share = reads.div_ceil(looking.max(1));
+                let mut left = share;
+                on.look_at_the_older_life(app, facts, &mut left, &mut self.said, &mut work);
+                reads = reads.saturating_sub(share.saturating_sub(left));
+                looking = looking.saturating_sub(1);
             }
             on.give_the_answer(app, facts, &mut work);
             on.go_on_with_the_pass(app, facts, &mut self.said, &mut work)?;
@@ -559,9 +567,7 @@ impl OnNode {
         said: &mut Vec<String>,
         work: &mut Vec<NodeWork>,
     ) {
-        let due = self.look_from.is_some() || facts.now_ms() >= self.look_again_ms;
-        let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
-        if !self.answer_asked || settled || !due || *reads == 0 {
+        if !self.looks_now(facts.now_ms()) || *reads == 0 {
             return;
         }
         if self.older_life.is_none() {
@@ -602,6 +608,14 @@ impl OnNode {
             // The answer is asked again every 2 s, so a look each second after the last ended answers it no later.
             self.look_again_ms = facts.now_ms().saturating_add(POINTER_ASK_AGAIN.value().0);
         }
+    }
+
+    /// Whether a look at the older life goes on now, or begins: its answer is asked, the older life is not yet settled,
+    /// and a look is part way or due again.
+    fn looks_now(&self, now_ms: u64) -> bool {
+        let due = self.look_from.is_some() || now_ms >= self.look_again_ms;
+        let settled = self.older_life.as_ref().is_some_and(BTreeSet::is_empty);
+        self.answer_asked && !settled && due
     }
 
     /// A deploy is answered once what ran under older positions has ended and no older life can write.
