@@ -185,6 +185,40 @@ struct Watched {
     /// shows).
     pending: Vec<(Decided, Wait)>,
     judged: Reached,
+    /// The key each finished ask and each run was sent under, read once ([`Keys`]).
+    keys: Keys,
+}
+
+/// The key each finished ask (`Sees::heard`) and each run (`Sees::runs`) was sent under, as `key_of` reads it from its
+/// body, in their order, each decoded once a run. Both are only ever added to, and an ask's or a run's body never
+/// changes once it is there (storm.rs sets only a run's end), so the keys of the first of them are those read at an
+/// earlier look, and a look decodes only the bodies past those. Added for t-v2-judge-decodes-only-new-rows: every look
+/// decoded every ask's body and every run's again, for each move it judged (`key_of` through `plain_move`), and on
+/// every_cap_holds_under_small_caps seed 69 the storm's judge spent much of its time there.
+#[derive(Debug, Default)]
+struct Keys {
+    heard: Vec<Option<String>>,
+    runs: Vec<Option<String>>,
+}
+
+impl Keys {
+    /// The keys of the asks and the runs this look sees, those read before kept.
+    fn read(&mut self, seen: &dyn Sees) {
+        let (heard, runs) = (seen.heard(), seen.runs());
+        let new_heard = heard.get(self.heard.len()..).unwrap_or_default();
+        self.heard.extend(new_heard.iter().map(|one| key_of(&one.body)));
+        let new_runs = runs.get(self.runs.len()..).unwrap_or_default();
+        self.runs.extend(new_runs.iter().map(|run| key_of(&run.body)));
+    }
+
+    /// The key the ask at this place of `Sees::sent` was sent under: a finished ask's as read, and one going on, which
+    /// is past them, read now.
+    fn of_sent(&self, at: usize, one: &Heard) -> Option<String> {
+        match self.heard.get(at) {
+            Some(key) => key.clone(),
+            None => key_of(&one.body),
+        }
+    }
 }
 
 /// The nodes that held an ask's actor at every look so far, and those that held its app's control actor too.
@@ -311,6 +345,7 @@ impl GrantsReachInTime {
             .try_borrow_mut()
             .map_err(|_| "this check's state is already in use by another look".to_owned())?;
         watched.looks = watched.looks.saturating_add(1);
+        watched.keys.read(seen);
         let heard = seen.heard();
         let sent = seen.sent();
         let mut asked: Vec<(Decided, bool)> = std::mem::take(&mut watched.pending)
@@ -799,14 +834,22 @@ fn window_states(
     decided: &Decided,
     control: &str,
     on_the_holder: std::ops::RangeInclusive<usize>,
+    keys: &Keys,
 ) -> Result<BTreeSet<usize>, String> {
-    let under_its_key = |run: &&RunStarted| {
+    let under_its_key = |(run, key): &(&RunStarted, &Option<String>)| {
         run.actor == decided.actor
-            && key_of(&run.body).as_deref() == Some(decided.request.key.as_str())
+            && key.as_deref() == Some(decided.request.key.as_str())
             && run.after >= decided.first.1
             && run.after <= decided.ended_at
     };
-    let runs: Vec<&RunStarted> = seen.runs().iter().filter(under_its_key).collect();
+    // Each run with its key as `Keys` read it: the look read the key of every run it sees (`Keys::read`).
+    let runs: Vec<&RunStarted> = seen
+        .runs()
+        .iter()
+        .zip(&keys.runs)
+        .filter(under_its_key)
+        .map(|(run, _)| run)
+        .collect();
     let position = |one: &GrantsHeard| match ControlReply::from_bytes(one.reply.as_deref()?) {
         Ok(ControlReply::Grants { position, .. }) => usize::try_from(position).ok(),
         _ => None,
@@ -985,15 +1028,18 @@ fn judge(
     // after that commit; a key asked again from before it, as the quiet phase asks, proves nothing either way.
     let sent = seen.sent();
     let after_it = |one: &&&Heard| one.sent_at > decided.ended_at;
+    let keys = &watched.keys;
     let asked_before: BTreeSet<String> = sent
         .iter()
-        .filter(|one| !after_it(one))
-        .filter_map(|one| key_of(&one.body))
+        .enumerate()
+        .filter(|(_, one)| !after_it(one))
+        .filter_map(|(at, one)| keys.of_sent(at, one))
         .collect();
     let asked_after: BTreeSet<String> = sent
         .iter()
-        .filter(after_it)
-        .filter_map(|one| key_of(&one.body))
+        .enumerate()
+        .filter(|(_, one)| after_it(one))
+        .filter_map(|(at, one)| keys.of_sent(at, one))
         .filter(|key| !asked_before.contains(key))
         .collect();
     let latest = control_log
@@ -1004,7 +1050,9 @@ fn judge(
     // A policy that reads no grant decides alike under every state of the control log, and its node follows none of
     // them, so it has no window: every state stands.
     let states = match decided.rule {
-        Rule::Elsewhere if reads_grants(&app.policy) => window_states(seen, decided, &control, committed..=latest)?,
+        Rule::Elsewhere if reads_grants(&app.policy) => {
+            window_states(seen, decided, &control, committed..=latest, keys)?
+        }
         Rule::OnTheHolder | Rule::Elsewhere => (committed..=latest).collect(),
     };
     if let Some(&beyond) = states.iter().find(|&&end| end > control_log.len()) {
