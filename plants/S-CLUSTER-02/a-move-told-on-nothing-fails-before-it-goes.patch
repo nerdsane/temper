@@ -1,5 +1,5 @@
-check: 49-actor-at-its-cap
-line: a first move told on nothing was not sent to the actor
+check: commits_and_logs_hold_through_a_storm
+line: the storm left with no answer was not answered
 by: v2-actor-db-cap
 why: S-CLUSTER-02 at release 2: told_on_nothing passes a handler's failure up before it reads whether the move tried to write, so a first move asked of an actor with no files, whose receipt finds no head on a store that keeps nothing, fails at the door on every retry instead of going to the actor (the storm red; focus a Forum post; t-v2-release-2).
 
