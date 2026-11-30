@@ -99,7 +99,10 @@ pub fn node_report(
 #[must_use]
 pub fn with_older_lives(mut report: NodeReport, looks: &[(String, OlderLife)]) -> NodeReport {
     for app in &mut report.apps {
-        app.older_life = looks.iter().find(|(prefix, _)| *prefix == app.actors).map(|(_, look)| *look);
+        app.older_life = looks
+            .iter()
+            .find(|(prefix, _)| *prefix == app.actors)
+            .map(|(_, look)| *look);
     }
     report
 }

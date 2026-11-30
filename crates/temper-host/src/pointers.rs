@@ -352,8 +352,8 @@ struct OnNode {
     /// The last actor a look read, while a look at the older life has more to read.
     look_from: Option<String>,
     /// How many actors the latest look read `Claimed` and `Older`, so far while it goes on, for a status to say.
-    claimed: u64,
-    older: u64,
+    read_claimed: u64,
+    read_older: u64,
     /// What was said of how the last pointer ask left the node behind, and of a listing not taken whole.
     ask_said: Option<String>,
     listing_said: Option<String>,
@@ -574,7 +574,7 @@ impl OnNode {
         };
         let from = self.look_from.take();
         if from.is_none() {
-            (self.claimed, self.older) = (0, 0);
+            (self.read_claimed, self.read_older) = (0, 0);
         }
         let next: Vec<String> = left
             .range::<String, _>((
@@ -589,9 +589,9 @@ impl OnNode {
         for actor in next {
             match facts.standing(&actor) {
                 Standing::Clean | Standing::Stored => _ = left.remove(&actor),
-                Standing::Claimed => self.claimed = self.claimed.saturating_add(1),
+                Standing::Claimed => self.read_claimed = self.read_claimed.saturating_add(1),
                 Standing::Older => {
-                    self.older = self.older.saturating_add(1);
+                    self.read_older = self.read_older.saturating_add(1);
                     work.push(NodeWork::Load { actor: actor.clone() });
                 }
             }
@@ -736,11 +736,14 @@ impl PointerTurns {
         let asked = self.pointers.apps.iter().filter(|(_, on)| on.answer_asked);
         asked
             .map(|(app, on)| {
-                let left = on.older_life.as_ref().map(|left| u64::try_from(left.len()).unwrap_or(u64::MAX));
+                let left = on
+                    .older_life
+                    .as_ref()
+                    .map(|left| u64::try_from(left.len()).unwrap_or(u64::MAX));
                 let look = OlderLife {
                     left,
-                    claimed: on.claimed,
-                    older: on.older,
+                    claimed: on.read_claimed,
+                    older: on.read_older,
                     looking: on.look_from.is_some(),
                 };
                 (app.prefix().to_owned(), look)

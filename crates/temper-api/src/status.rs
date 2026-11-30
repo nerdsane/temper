@@ -391,7 +391,10 @@ fn app_fields(app: &ListedApp, reading: &AppReading) -> Vec<(&'static str, Strin
     // deploy's answer, and `left` "not listed" until a listing of the app came back whole.
     let older_life = |look: OlderLife| {
         written(&[
-            ("left", look.left.map_or_else(|| quoted("not listed"), |left| left.to_string())),
+            (
+                "left",
+                look.left.map_or_else(|| quoted("not listed"), |left| left.to_string()),
+            ),
             ("claimed", look.claimed.to_string()),
             ("older", look.older.to_string()),
             ("looking", look.looking.to_string()),
