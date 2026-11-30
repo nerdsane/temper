@@ -11,7 +11,7 @@
 # covers = ["S-DOOR-01"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", "checks/one-way-out", ".cargo", "checks/admission-binary/app.qnt"]
+# reads = ["crates", "vendor", "scenarios", "checks/crates.txt", "checks/one-way-out", ".cargo", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
 set -euo pipefail
 cargo run -q --locked -p temper-v2 -- crate-graph
 built="$(mktemp -d)"
