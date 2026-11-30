@@ -17,7 +17,7 @@
 # covers = ["U-SIM-01"]
 # route = "runtime"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-sim-app", "crate:temper-check", "tools/first-run", "tools/module-compile", "checks/serve-modules/bundle.rs", "docs/app-sim", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers"]
+# reads = ["crate:temper-serve", "crate:temper-admission", "crate:temper-sim", "crate:temper-sim-app", "crate:temper-check", "tools/first-run", "tools/module-compile", "checks/serve-modules/bundle.rs", "docs/app-sim", "docs/first-run", "version:python3", ".cargo", "outside:/home/user/opt/solvers", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 if [ -n "${TEMPER_V2_SHARED_BUILD:-}" ]; then
     export CARGO_BUILD_BUILD_DIR="$TEMPER_V2_SHARED_BUILD" CARGO_TARGET_DIR="$TEMPER_V2_SHARED_BUILD/checks/${0##*/}"

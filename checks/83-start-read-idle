@@ -11,7 +11,7 @@
 # covers = ["S-CLUSTER-06", "B-06", "B-07"]
 # route = "budget"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/start-read-idle", "crate:temper-serve", "crate:temper-admission", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-api"]
+# reads = ["crate:temper-sim", "crate:temper-kernel", "crate:temper-ir", "crate:temper-step", "checks/start-read-idle", "crate:temper-serve", "crate:temper-admission", "crate:temper-check", "crate:temper-quint", "crate:temper-quint-parser", "crate:temper-api", "crates/temper-simulate/src/draws.rs", "crates/temper-simulate/src/lib.rs", "crates/temper-simulate/src/world.rs"]
 set -uo pipefail
 built="$(mktemp -d)" || exit 2
 trap 'rm -rf "$built"' EXIT

@@ -11,7 +11,7 @@
 # covers = ["S-EVOLVE-14"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["crates", "scenarios", "vendor", "checks/kernel-generic", "checks/quint-skin", "checks/crates.txt", "checks/one-door/under_the_door.rs", "checks/one-step/delivered.rs", "checks/admission-binary/app.qnt"]
+# reads = ["crates", "scenarios", "vendor", "checks/kernel-generic", "checks/quint-skin", "checks/crates.txt", "checks/one-door/under_the_door.rs", "checks/one-step/delivered.rs", "checks/admission-binary/app.qnt", "tools/temper-sim-app/src/bin/temper-sim-app.rs"]
 set -euo pipefail
 cargo run -q --locked -p temper-v2 -- crate-graph
 built="$(mktemp -d)"

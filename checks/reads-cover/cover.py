@@ -181,6 +181,15 @@ def compiled(build):
                     break
             if dep_info:
                 break
+            # A build script's artifact is build/<package>-<hash>/build-script-build, and cargo writes its dep-info
+            # beside it under the unit's own name, build_script_build-<hash>.d. Exactly one such file is read; none, or
+            # more than one, is said and the check cannot tell, so it never guesses which build it ran.
+            if base == "build-script-build":
+                found = sorted(f for f in os.listdir(folder) if re.fullmatch(r"build_script_build-[0-9a-f]+\.d", f))
+                if len(found) != 1:
+                    cannot(f"{len(found)} build_script_build-*.d beside {name}, not one: {found}")
+                dep_info = os.path.join(folder, found[0])
+                break
         if dep_info is None:
             cannot(f"no dep-info beside {message.get('filenames')} for {message.get('target', {}).get('name')}")
         read += 1

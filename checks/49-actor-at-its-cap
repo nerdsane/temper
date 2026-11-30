@@ -9,7 +9,7 @@
 # covers = ["S-LOG-10", "S-LOG-07"]
 # route = "structure"
 # What this reads, so that a commit that changes none of it keeps its last pass (decision 116).
-# reads = ["checks/actor-at-its-cap", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", ".cargo"]
+# reads = ["checks/actor-at-its-cap", "crate:temper-ir", "crate:temper-step", "crate:temper-kernel", "crate:temper-policy", "vendor/temperd/crates/storage", ".cargo", "scenarios/suite/seeds/table_workload.rs", "scenarios/suite/seeds/watching.rs"]
 set -uo pipefail
 # temperd-storage is no member of the workspace, so cargo builds it as the simulator's, which runs the same store.
 built="$(mktemp -d)" || exit 2
