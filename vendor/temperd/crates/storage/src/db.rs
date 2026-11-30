@@ -466,12 +466,13 @@ impl Writer {
         if self.open {
             return Err("a handler is already running".into());
         }
+        // First, so that a run whose BEGIN fails isn't told the last one's cap.
+        self.at_its_cap.set(false);
         self.connection
             .execute_batch("BEGIN IMMEDIATE")
             .map_err(|e| self.failed(e))?;
         self.open = true;
         self.wrote = false;
-        self.at_its_cap.set(false);
         self.written.drop_staged();
         Ok(())
     }

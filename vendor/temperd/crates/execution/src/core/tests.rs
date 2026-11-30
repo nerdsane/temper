@@ -1740,3 +1740,477 @@ fn a_wake_routed_elsewhere_is_refused_and_the_actor_is_forgotten() {
     );
     assert!(b.e.view("a").is_none());
 }
+
+// ---- The size cap ----
+
+impl Bed {
+    /// A step at `ms` that leaves the core consistent.
+    fn then(&mut self, ms: u64, event: Event) -> Vec<Effect> {
+        self.step_at(at(ms), event);
+        self.e.validate().unwrap();
+        self.out.clone()
+    }
+    fn goes_through(&mut self, ms: u64, id: u64) -> u64 {
+        self.then(ms, Event::Receive(message(id, "a")));
+        self.started(id)
+    }
+    fn refused_at_its_cap(&mut self, ms: u64, id: u64) {
+        assert_eq!(
+            self.then(ms, Event::Receive(message(id, "a"))),
+            [refused(id, RefuseReason::AtItsCap)],
+            "message {id} at {ms} ms"
+        );
+    }
+    fn returns(&mut self, ms: u64, work: u64, result: RunResult, firing: Option<Firing>) {
+        self.then(
+            ms,
+            Event::Returned {
+                work,
+                result,
+                sends: vec![],
+                notes: vec![],
+                timers: TimerReport {
+                    change: None,
+                    firing,
+                },
+            },
+        );
+    }
+    fn release(&mut self, ms: u64, said: &[Effect]) {
+        for e in said {
+            if let Effect::Hold {
+                activation, ticket, ..
+            } = e
+            {
+                let event = Event::Release {
+                    activation: activation.clone(),
+                    tickets: vec![*ticket],
+                };
+                self.then(ms, event);
+            }
+        }
+    }
+    /// Its rollback ends, its error leaves and its one rebuild ends. Returns the wait an observer was told of.
+    fn rolls_back(&mut self, ms: u64, work: u64, seq: u64, at_its_cap: bool) -> Option<u64> {
+        let event = Event::RolledBack {
+            work,
+            seq,
+            at_its_cap,
+        };
+        let said = self.then(ms, event);
+        self.then(ms, Event::Ended { work });
+        self.release(ms, &said);
+        let mut wait = None;
+        for e in said {
+            match e {
+                Effect::AtItsCap { wait_ms, .. } => wait = Some(wait_ms),
+                Effect::Build { work, activation } => {
+                    let change = Default::default();
+                    self.then(
+                        ms,
+                        Event::Built {
+                            work,
+                            activation,
+                            change,
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+        wait
+    }
+    fn fails_at_its_cap(&mut self, ms: u64, work: u64, seq: u64) -> u64 {
+        self.returns(ms, work, RunResult::Err("full".into()), None);
+        self.rolls_back(ms, work, seq, true)
+            .expect("an observer is told of the wait")
+    }
+    fn commits(&mut self, ms: u64, work: u64, seq: u64) {
+        self.returns(ms, work, RunResult::Ok(vec![]), None);
+        let event = Event::Committed {
+            work,
+            seq,
+            log_frames: 0,
+        };
+        let said = self.then(ms, event);
+        self.then(ms, Event::Ended { work });
+        self.release(ms, &said);
+    }
+    /// An actor whose run failed at its cap at 1,000 ms, after its fifth commit. Its wait ends at 3,000 ms.
+    fn at_its_cap() -> Self {
+        let mut b = Self::new(config());
+        b.load(1, "a");
+        let work = b.started(1);
+        assert_eq!(b.fails_at_its_cap(1_000, work, 5), 2_000);
+        b
+    }
+    fn unloaded_at_its_cap() -> Self {
+        let mut b = Self::at_its_cap();
+        assert_eq!(
+            b.then(1_001, Event::LetGo("a".into())),
+            [Effect::Close(activation("a"))],
+            "its wait doesn't keep it loaded"
+        );
+        b.closes(1_002, &activation("a"));
+        b
+    }
+    fn closes(&mut self, ms: u64, a: &Activation) {
+        self.then(ms, Event::FinalStored(a.clone()));
+        self.then(ms, Event::Gone(a.clone()));
+        assert!(self.e.view("a").is_none());
+    }
+    /// The claim and the restore that a load began with end, and its hook starts.
+    fn restores(&mut self, ms: u64, a: &Activation) -> u64 {
+        self.then(ms, Event::ClaimWon(a.clone()));
+        self.then(ms, Event::Installed(a.clone()));
+        self.out
+            .iter()
+            .find_map(|e| match e {
+                Effect::Build { work, .. } => Some(*work),
+                _ => None,
+            })
+            .expect("a hook started")
+    }
+    fn built(&mut self, ms: u64, a: &Activation, work: u64, earliest_ms: Option<u64>) {
+        self.then(
+            ms,
+            Event::Built {
+                work,
+                activation: a.clone(),
+                change: change(earliest_ms, None),
+            },
+        );
+    }
+}
+
+/// Ends this run at this time.
+type End = fn(&mut Bed, u64, u64);
+/// Fails a load, and returns when it failed and the epoch of the next claim.
+type FailedLoad = fn(&mut Bed) -> (u64, u64);
+
+fn under_epoch(epoch: u64) -> Activation {
+    Activation {
+        epoch,
+        ..activation("a")
+    }
+}
+fn unload() -> Event {
+    Event::Unload {
+        actor: "a".into(),
+        reason: "why".into(),
+    }
+}
+
+#[test]
+fn each_failure_at_the_cap_refuses_every_message_for_twice_as_long() {
+    let mut b = Bed::new(config());
+    b.load(1, "a");
+    let mut work = b.started(1);
+    let (mut ms, mut waits) = (1_000, vec![]);
+    for id in (10..110).step_by(10) {
+        let wait = b.fails_at_its_cap(ms, work, 5);
+        b.refused_at_its_cap(ms, id);
+        b.refused_at_its_cap(ms + wait - 1, id + 1);
+        waits.push(wait);
+        ms += wait;
+        work = b.goes_through(ms, id + 2);
+        b.refused_at_its_cap(ms, id + 3);
+    }
+    assert_eq!(
+        waits,
+        [
+            2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000, 300_000
+        ]
+    );
+}
+
+#[test]
+fn the_wait_starts_over_after_its_longest_with_writes_and_no_failure_at_the_cap() {
+    for (writes_for_ms, wait) in [(299_999, 4_000), (300_000, 2_000)] {
+        let mut b = Bed::at_its_cap();
+        let work = b.goes_through(3_000, 2);
+        b.commits(3_000, work, 6);
+        let ms = 3_000 + writes_for_ms;
+        let work = b.goes_through(ms, 3);
+        assert_eq!(b.fails_at_its_cap(ms, work, 6), wait, "{writes_for_ms} ms");
+    }
+}
+
+#[test]
+fn what_goes_through_and_commits_no_write_starts_a_wait_as_long() {
+    let ends: [(&str, End); 4] = [
+        ("a read", |b, ms, work| b.commits(ms, work, 5)),
+        ("a handler's error", |b, ms, work| {
+            b.returns(ms, work, RunResult::Err("no".into()), None);
+            assert_eq!(b.rolls_back(ms, work, 5, false), None);
+        }),
+        ("a cancelled handler", |b, ms, work| {
+            b.returns(ms, work, RunResult::Cancelled, None);
+            assert_eq!(b.rolls_back(ms, work, 5, false), None);
+        }),
+        ("a commit the disk refused", |b, ms, work| {
+            b.returns(ms, work, RunResult::Ok(vec![]), None);
+            let error = "the disk is full".into();
+            b.then(ms, Event::CommitFailed { work, error });
+            assert_eq!(b.rolls_back(ms, work, 5, false), None);
+        }),
+    ];
+    for (what, end) in ends {
+        let mut b = Bed::at_its_cap();
+        let mut ms = 3_000;
+        for id in [10, 20, 30] {
+            let work = b.goes_through(ms, id);
+            b.refused_at_its_cap(ms + 1, id + 1);
+            end(&mut b, ms + 2, work);
+            b.refused_at_its_cap(ms + 2, id + 2);
+            b.refused_at_its_cap(ms + 2_001, id + 3);
+            ms += 2_002;
+        }
+        let work = b.goes_through(ms, 40);
+        assert_eq!(b.fails_at_its_cap(ms, work, 5), 4_000, "after {what}");
+    }
+}
+
+#[test]
+fn a_small_write_lets_messages_through_again_and_keeps_the_waits_length() {
+    let mut b = Bed::at_its_cap();
+    let work = b.goes_through(3_000, 2);
+    b.commits(3_001, work, 6);
+    // A read after it starts no wait, and messages wait for each other again.
+    let work = b.goes_through(3_002, 3);
+    b.commits(3_002, work, 6);
+    let work = b.goes_through(3_002, 4);
+    assert!(
+        b.then(3_003, Event::Receive(message(5, "a"))).is_empty(),
+        "it waits"
+    );
+    b.returns(3_004, work, RunResult::Err("full".into()), None);
+    let said = b.then(
+        3_004,
+        Event::RolledBack {
+            work,
+            seq: 6,
+            at_its_cap: true,
+        },
+    );
+    assert!(said.contains(&refused(5, RefuseReason::AtItsCap)));
+    assert!(said.contains(&Effect::AtItsCap {
+        activation: activation("a"),
+        wait_ms: 4_000
+    }));
+}
+
+#[test]
+fn a_failed_load_of_an_actor_at_its_cap_starts_a_wait_as_long() {
+    let fails: [(&str, FailedLoad); 4] = [
+        ("a failed hook", |b| {
+            let a = under_epoch(2);
+            let work = b.restores(3_000, &a);
+            let event = Event::BuildFailed {
+                work,
+                activation: a.clone(),
+                error: "no".into(),
+            };
+            let said = b.then(3_000, event);
+            assert!(said.contains(&refused(2, RefuseReason::LoadFailed)));
+            b.closes(3_000, &a);
+            (3_000, 3)
+        }),
+        ("a hook past its limit", |b| {
+            let a = under_epoch(2);
+            let work = b.restores(3_000, &a);
+            let said = b.then(33_000, Event::Timer);
+            assert!(said.contains(&refused(2, RefuseReason::LoadFailed)));
+            b.then(33_000, Event::Ended { work });
+            b.closes(33_000, &a);
+            (33_000, 3)
+        }),
+        ("a failed restore", |b| {
+            let a = under_epoch(2);
+            b.then(3_000, Event::ClaimWon(a.clone()));
+            b.then(3_000, Event::StorageFailed(a));
+            let said = b.then(3_000, unload());
+            assert!(said.contains(&refused(2, RefuseReason::Fenced)));
+            (3_000, 3)
+        }),
+        ("a failed claim", |b| {
+            let said = b.then(3_000, unload());
+            assert!(said.contains(&refused(2, RefuseReason::Fenced)));
+            (3_000, 2)
+        }),
+    ];
+    for (what, fail) in fails {
+        let mut b = Bed::unloaded_at_its_cap();
+        let first = b.then(3_000, Event::Receive(message(2, "a")));
+        assert_eq!(first, [claim("a")]);
+        let (failed_ms, epoch) = fail(&mut b);
+        b.refused_at_its_cap(failed_ms, 3);
+        b.refused_at_its_cap(failed_ms + 1_999, 4);
+        let ms = failed_ms + 2_000;
+        let next = b.then(ms, Event::Receive(message(5, "a")));
+        assert_eq!(next, [claim("a")], "after {what}");
+        let a = under_epoch(epoch);
+        let work = b.restores(ms, &a);
+        b.built(ms, &a, work, None);
+        let work = b.started(5);
+        assert_eq!(b.fails_at_its_cap(ms, work, 5), 4_000, "after {what}");
+    }
+}
+
+#[test]
+fn after_a_restore_to_an_earlier_commit_a_write_still_ends_the_waits() {
+    let mut b = Bed::at_its_cap();
+    b.then(1_001, Event::StorageFailed(activation("a")));
+    b.then(1_001, unload());
+    b.then(3_000, Event::Receive(message(2, "a")));
+    let a = under_epoch(2);
+    let work = b.restores(3_000, &a);
+    b.built(3_000, &a, work, None);
+    let work = b.started(2);
+    b.commits(3_000, work, 3);
+    b.refused_at_its_cap(3_000, 3);
+    let work = b.goes_through(5_000, 4);
+    b.commits(5_000, work, 4);
+    b.goes_through(5_000, 5);
+}
+
+#[test]
+fn a_wakes_load_of_an_actor_at_its_cap_waits_and_is_what_goes_through() {
+    let a = under_epoch(2);
+    let load = |earliest_ms| {
+        let mut b = Bed::unloaded_at_its_cap();
+        let early = b.then(2_999, Event::WakeLoad("a".into()));
+        assert_eq!(early, [Effect::WakeRefused("a".into())]);
+        let wake = b.then(3_000, Event::WakeLoad("a".into()));
+        assert_eq!(wake, [claim("a")]);
+        let work = b.restores(3_000, &a);
+        b.built(3_500, &a, work, earliest_ms);
+        b
+    };
+    let mut nothing_due = load(None);
+    nothing_due.refused_at_its_cap(3_500, 2);
+    nothing_due.refused_at_its_cap(5_499, 3);
+    nothing_due.goes_through(5_500, 4);
+
+    // A due timer runs first. Waiting before it would let the actor unload, and each wake's load find it again.
+    let mut due = load(Some(1));
+    let work = due.started_timer();
+    due.returns(3_600, work, RunResult::NothingDue, None);
+    let event = Event::Committed {
+        work,
+        seq: 5,
+        log_frames: 0,
+    };
+    due.then(3_600, event);
+    due.refused_at_its_cap(3_600, 2);
+    due.refused_at_its_cap(5_599, 3);
+    due.goes_through(5_600, 4);
+}
+
+#[test]
+fn timers_and_library_runs_wait_for_the_cap_with_no_asker() {
+    let mut b = Bed::at_its_cap();
+    for ms in [1_000, 1_500, 2_999] {
+        assert!(
+            b.then(ms, Event::TimerDue(activation("a"))).is_empty(),
+            "{ms} ms"
+        );
+        assert!(b.then(ms, Event::Timer).is_empty(), "{ms} ms");
+        assert_eq!(b.e.next_wakeup_ms(at(ms)), Some(3_000 - ms));
+    }
+    b.then(3_000, Event::Timer);
+    let work = b.started_timer();
+    let full = || RunResult::Err("full".into());
+    b.returns(3_000, work, full(), Some(firing("t")));
+    assert_eq!(b.rolls_back(3_000, work, 5, true), Some(4_000));
+    for event in [
+        Event::TimerDue(activation("a")),
+        Event::ReconcileWanted(activation("a")),
+        Event::Timer,
+    ] {
+        assert!(b.then(6_999, event).is_empty());
+    }
+    b.then(7_000, Event::Timer);
+    let (work, run) = b.started_library();
+    assert_eq!(run, LibraryRun::Retry(firing("t")));
+    // Its own failure at the cap makes the wait longer, and it has no instance to rebuild.
+    b.returns(7_000, work, full(), None);
+    let event = Event::RolledBack {
+        work,
+        seq: 5,
+        at_its_cap: true,
+    };
+    let said = b.then(7_000, event);
+    assert!(said.contains(&Effect::AtItsCap {
+        activation: activation("a"),
+        wait_ms: 8_000
+    }));
+    assert!(!said.iter().any(|e| matches!(
+        e,
+        Effect::Build { .. } | Effect::StartLibrary { .. } | Effect::StartTimer { .. }
+    )));
+    assert!(b.then(14_999, Event::Timer).is_empty());
+    b.then(15_000, Event::Timer);
+    assert_eq!(b.started_library().1, LibraryRun::Reconcile);
+}
+
+#[test]
+fn a_cleanup_that_writes_nothing_leaves_the_turn_to_what_waits_behind_it() {
+    let mut b = Bed::at_its_cap();
+    let cleanup = Event::CleanupWanted {
+        activation: activation("a"),
+        entry: "k".into(),
+    };
+    assert!(b.then(2_000, cleanup).is_empty());
+    assert!(
+        b.then(2_000, Event::TimerDue(activation("a"))).is_empty(),
+        "it waits"
+    );
+    b.then(3_000, Event::Timer);
+    let (work, _) = b.started_library();
+    b.returns(3_000, work, RunResult::Ok(vec![]), None);
+    let event = Event::Committed {
+        work,
+        seq: 5,
+        log_frames: 0,
+    };
+    b.then(3_000, event);
+    b.started_timer();
+}
+
+#[test]
+fn the_mark_outlives_an_unload_and_goes_when_another_node_may_have_held_the_actor() {
+    for (epoch, kept) in [(2, true), (3, false)] {
+        let mut b = Bed::unloaded_at_its_cap();
+        b.refused_at_its_cap(1_003, 2);
+        let next = b.then(3_000, Event::Receive(message(3, "a")));
+        assert_eq!(next, [claim("a")]);
+        b.refused_at_its_cap(3_000, 4);
+        let a = under_epoch(epoch);
+        let work = b.restores(3_000, &a);
+        b.built(3_000, &a, work, None);
+        let work = b.started(3);
+        let wait = b.fails_at_its_cap(3_000, work, 5);
+        let again = if kept { 4_000 } else { 2_000 };
+        assert_eq!(wait, again, "under epoch {epoch}");
+    }
+    for lost in [unload(), Event::Stopped("lease".into())] {
+        let mut b = Bed::at_its_cap();
+        b.then(1_001, lost);
+        b.then(1_001, Event::LeaseReady);
+        let next = b.then(1_001, Event::Receive(message(2, "a")));
+        assert_eq!(next, [claim("a")]);
+    }
+    let mut b = Bed::unloaded_at_its_cap();
+    b.then(3_000, Event::Receive(message(2, "a")));
+    let route = Event::Route {
+        actor: "a".into(),
+        node: 2,
+        address: "b".into(),
+    };
+    b.then(3_000, route);
+    let next = b.then(3_000, Event::Receive(message(3, "a")));
+    assert_eq!(next, [claim("a")]);
+    b.then(3_000, Event::Receive(message(4, "a")));
+    assert_eq!(b.view("a").mailbox, [3, 4], "with no mark, both wait");
+}

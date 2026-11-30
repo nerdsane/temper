@@ -137,7 +137,7 @@ pub enum RefuseReason {
     /// This node is not the owner and will not become it, because its release lacks the actor type or the message. The
     /// sender goes to another node.
     CannotRun,
-    /// The actor's last run failed at its database's size cap, and it waits before it runs another.
+    /// A run of the actor failed at its database's size cap and no commit has written since, so it waits before another.
     AtItsCap,
 }
 
@@ -176,7 +176,8 @@ pub struct Config {
     /// How soon a compaction that could not finish is tried again.
     pub compact_retry_ms: u64,
     /// How long an actor waits after a run that failed at its database's size cap. Each failure after that waits twice
-    /// as long. A failed run costs a rebuild, a full read of a database as large as the cap.
+    /// as long, and whatever goes through in between and commits no write starts a wait as long as the last. A failed
+    /// run costs a rebuild, a full read of a database as large as the cap.
     pub cap_wait_ms: u64,
     /// The longest that wait gets, so a fix reaches the actor within it, and how long commits must go on writing with
     /// no such failure before the next one starts from the first wait.

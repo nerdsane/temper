@@ -556,6 +556,7 @@ impl Engine {
         self.out.push(Output::Work(work));
     }
     fn storage_failed(&mut self, activation: Activation) {
+        self.tell_core(Event::StorageFailed(activation.clone()));
         self.tell_node(NodeInput::Owner(OwnerEvent::StorageFailed(activation)));
     }
     fn current(&self, a: &Activation) -> bool {
@@ -852,6 +853,9 @@ impl Engine {
                     }
                     Notice::FinalStored(activation) => {
                         self.tell_core(Event::FinalStored(activation.clone()));
+                    }
+                    Notice::Failed { activation, .. } => {
+                        self.tell_core(Event::StorageFailed(activation.clone()));
                     }
                     _ => {}
                 }

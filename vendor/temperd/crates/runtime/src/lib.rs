@@ -990,12 +990,12 @@ impl<A: Actor> Executor<A> {
                     times,
                 });
             }
-            // Said once for each wait, never for each message it refuses.
+            // Said once for each run that failed there, never for each message it refuses or wait that starts again.
             Output::AtItsCap {
                 activation,
                 wait_ms,
             } => said::line(format_args!(
-                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms",
+                "{} is at its database's size cap under epoch {}, so it refuses every message for {wait_ms}ms at a time until a commit writes",
                 activation.actor, activation.epoch
             )),
             Output::Owner(_)

@@ -37,6 +37,8 @@ pub enum Event {
         actor: String,
         reason: String,
     },
+    /// This activation's storage failed, so its `Unload` comes next, with no other node's claim behind it.
+    StorageFailed(Activation),
     Stopped(String),
     CloseRefused(Activation),
     FinalStored(Activation),
@@ -213,7 +215,8 @@ pub enum Effect {
         message: MessageId,
         reason: RefuseReason,
     },
-    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long.
+    /// For observers: a run failed at its database's size cap, so this actor runs nothing for this long. A wait that
+    /// starts again at the same length isn't told.
     AtItsCap {
         activation: Activation,
         wait_ms: u64,
@@ -407,6 +410,8 @@ struct Slot {
     last_turn: Turn,
     /// A run failed at its database's size cap, so nothing runs here until then.
     cap_wait_until_ms: Option<u64>,
+    /// Its storage failed, so the `Unload` that follows is no sign of another node.
+    storage_failed: bool,
     /// It stays loaded, however long it is idle.
     pinned: bool,
     /// It goes as soon as it is idle, however long that has been.
@@ -443,6 +448,7 @@ impl Slot {
             cleanups: VecDeque::new(),
             last_turn: Turn::None,
             cap_wait_until_ms: None,
+            storage_failed: false,
             pinned: false,
             let_go: false,
             woke: WakeTimes {
@@ -463,6 +469,7 @@ impl Slot {
         self.cleanups.clear();
         self.last_turn = Turn::None;
         self.cap_wait_until_ms = None;
+        self.storage_failed = false;
     }
     fn wants_load(&self) -> bool {
         !self.mailbox.is_empty() || self.woken
@@ -883,8 +890,17 @@ impl Execution {
                 activation,
                 tickets,
             } => self.release(now_ms, &activation, tickets),
+            Event::StorageFailed(a) => {
+                if let Some(s) = self.actors.get_mut(&a.actor)
+                    && s.holds(&a)
+                {
+                    s.storage_failed = true;
+                }
+            }
             Event::Unload { actor, .. } => {
                 self.fence(&actor, &RefuseReason::Fenced);
+                // If its mark is still here, its storage or its claim failed.
+                self.wait_again(now_ms, &actor);
                 self.settle(now_ms, &actor);
             }
             Event::Stopped(_) => {
@@ -1011,7 +1027,7 @@ impl Execution {
             return;
         }
         let slot = self.actors.get(&m.actor);
-        // Once its wait ends, one message at a time goes through, until a commit writes.
+        // Once its wait ends, one message goes through. Unless that commits a write, the next wait begins.
         if self.caps.waits_until(&m.actor).is_some_and(|until| {
             now_ms < until || slot.is_some_and(|s| s.run.is_some() || !s.mailbox.is_empty())
         }) {
@@ -1273,6 +1289,7 @@ impl Execution {
             self.finish_part(now_ms, work, Part::Task);
             return;
         }
+        let load = self.stage(&a.actor) == Some(Stage::Building);
         if let Some(s) = self.actors.get_mut(&a.actor) {
             // A wake is told once. Only a build that ends a wake (Building) is one: a rebuild after a run rolled back or a
             // timer failed (Rebuilding) keeps the activation, its claim and its restore, so it is the same wake again.
@@ -1296,6 +1313,10 @@ impl Execution {
         });
         self.finish_part(now_ms, work, Part::Task);
         self.try_start(now_ms, &a.actor);
+        // A wake's load with nothing to run is all that went through.
+        if load && self.actors.get(&a.actor).is_some_and(Slot::idle) {
+            self.wait_again(now_ms, &a.actor);
+        }
         self.settle(now_ms, &a.actor);
     }
     fn build_failed(&mut self, now_ms: u64, work: u64, a: &Activation) {
@@ -1313,6 +1334,7 @@ impl Execution {
     /// from now on wait, and start the next load once this activation has closed.
     fn hook_failed(&mut self, now_ms: u64, actor: &str) {
         self.refuse_mailbox(actor, &RefuseReason::LoadFailed);
+        self.wait_again(now_ms, actor);
         if let Some(s) = self.actors.get_mut(actor) {
             s.building = None;
             s.hook_failed = true;
@@ -1573,6 +1595,8 @@ impl Execution {
         s.log_frames = log_frames;
         s.idle_since_ms = now_ms;
         let moving = matches!(run.kind, RunKind::Library(LibraryRun::Reconcile));
+        // A library run holds no instance and reads no more than its own rows, so what waits behind it still goes.
+        let library = matches!(run.kind, RunKind::Library(_));
         let mut retire = run.retire;
         if let RunKind::Library(LibraryRun::Cleanup { entry }) = run.kind {
             retire.push(entry);
@@ -1597,6 +1621,9 @@ impl Execution {
                 });
             }
             self.finish_part(now_ms, work, Part::Disk);
+            if !library {
+                self.wait_again(now_ms, &actor);
+            }
             self.try_start(now_ms, &actor);
             return;
         }
@@ -1635,6 +1662,9 @@ impl Execution {
             retire,
         });
         self.finish_part(now_ms, work, Part::Disk);
+        if !library {
+            self.wait_again(now_ms, &actor);
+        }
         self.try_start(now_ms, &actor);
     }
     fn commit_failed(&mut self, now_ms: u64, work: u64, error: String) {
@@ -1736,6 +1766,8 @@ impl Execution {
         });
         if at_its_cap {
             self.wait_out_cap(now_ms, &activation, seq);
+        } else {
+            self.wait_again(now_ms, &actor);
         }
         let Some(s) = self.actors.get_mut(&actor) else {
             return;
@@ -1783,15 +1815,28 @@ impl Execution {
         }
     }
 
-    /// A run failed at the size cap, so this actor runs nothing until its wait ends. No handler
-    /// ran for the waiting messages, so a refusal is true.
+    /// What went through after a wait at the size cap has ended. Unless a commit wrote, this
+    /// actor waits as long again. An actor with no mark goes on as it was.
+    fn wait_again(&mut self, now_ms: u64, actor: &str) {
+        if let Some(until_ms) = self.caps.again(now_ms, actor) {
+            self.wait_until(actor, until_ms);
+        }
+    }
+    /// This actor runs nothing until its wait ends. No handler ran for the waiting messages, so a
+    /// refusal is true.
+    fn wait_until(&mut self, actor: &str, until_ms: u64) {
+        if let Some(s) = self.actors.get_mut(actor)
+            && s.activation.is_some()
+        {
+            s.cap_wait_until_ms = Some(until_ms);
+        }
+        self.refuse_mailbox(actor, &RefuseReason::AtItsCap);
+        self.refuse_wake(actor);
+    }
+    /// A run failed at the size cap, so this actor waits before its next.
     fn wait_out_cap(&mut self, now_ms: u64, a: &Activation, seq: u64) {
         let wait_ms = self.caps.failed(&self.config, now_ms, a, seq);
-        if let Some(s) = self.actors.get_mut(&a.actor) {
-            s.cap_wait_until_ms = Some(now_ms.saturating_add(wait_ms));
-        }
-        self.refuse_mailbox(&a.actor, &RefuseReason::AtItsCap);
-        self.refuse_wake(&a.actor);
+        self.wait_until(&a.actor, now_ms.saturating_add(wait_ms));
         self.out.push(Effect::AtItsCap {
             activation: a.clone(),
             wait_ms,
@@ -1860,6 +1905,7 @@ impl Execution {
         let run = s.run.take();
         let building = s.building.take();
         let activation = s.activation.take();
+        let storage_failed = s.storage_failed;
         s.forget_timers();
         s.stage = Stage::Waiting;
         s.hook_failed = false;
@@ -1918,7 +1964,9 @@ impl Execution {
             }
         }
         if let Some(a) = activation {
-            self.caps.lost(actor);
+            if !storage_failed {
+                self.caps.lost(actor);
+            }
             self.out.push(Effect::Unloaded(a));
         }
         self.refuse_wake(actor);
