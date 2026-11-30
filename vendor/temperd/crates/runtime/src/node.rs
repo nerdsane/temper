@@ -303,6 +303,8 @@ struct Running<A: Actor> {
     with_files: Arc<Mutex<WithFiles>>,
     /// How the latest wake of each actor it holds went, which its events thread keeps.
     woken: Arc<Mutex<Woken>>,
+    /// This start of the node, as its owner records name it.
+    life: Process,
 }
 
 /// A node that stopped holds nothing and never will again, so its process goes, for whatever
@@ -489,7 +491,7 @@ impl<A: Actor> Node<A> {
                 usize::try_from(settings.bucket_requests_at_once).unwrap_or(usize::MAX),
             ),
         });
-        let given = Arc::new(given);
+        let (given, life) = (Arc::new(given), options.process);
         let messaging = MessagingOptions::new(
             listener,
             Tls {
@@ -528,6 +530,7 @@ impl<A: Actor> Node<A> {
             listing,
             with_files,
             woken,
+            life,
         })))
     }
 
@@ -774,6 +777,10 @@ impl<A: Actor> NodeReads for Node<A> {
         hears
             .recv_timeout(Duration::from_millis(ASK_WITHIN_MS))
             .ok()
+    }
+
+    fn life(&self) -> Option<Process> {
+        Some(self.0.life)
     }
 }
 
